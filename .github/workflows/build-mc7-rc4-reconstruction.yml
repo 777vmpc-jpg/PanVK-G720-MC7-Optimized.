@@ -75,6 +75,21 @@ jobs:
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' am "$RUNNER_TEMP/reconstruction.mbox"
           test "$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" = 46c1678956a23ba0ed6b5db36bf6e29fbc260849
 
+      - name: Verify provoking vertex GPU address fix
+        run: |
+          set -euo pipefail
+          patch="$PWD/patches/0002-fix-provoking-vertex-fn-address-truncation.patch"
+          if git -C source/work/mesa apply --reverse --check "$patch"; then
+            echo "64-bit GPU address fix already present"
+          elif git -C source/work/mesa apply --check "$patch"; then
+            git -C source/work/mesa apply "$patch"
+            git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -am 'Preserve 64-bit provoking vertex GPU address'
+          else
+            echo "::error::Cannot verify or apply GPU address fix; inspect reconstructed draw code"
+            exit 1
+          fi
+          git -C source/work/mesa diff --check HEAD
+
       - name: Build Android ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
