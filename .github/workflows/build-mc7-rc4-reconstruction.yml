@@ -80,8 +80,12 @@ jobs:
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
-          cd source
-          MESA="$PWD/work/mesa" bash ./scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
+          set -euo pipefail
+          git init android-build-tools
+          git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          git -C android-build-tools checkout --detach FETCH_HEAD
+          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf" \
+            bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
       - name: Verify ELF and generate package
         run: |
