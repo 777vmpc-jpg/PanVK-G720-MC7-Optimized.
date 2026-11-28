@@ -110,6 +110,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 PORTING/scripts/apply-mc7-linear-swapchain.py
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('source/work/mesa/src/vulkan/runtime/vk_android.c')
+          s = p.read_text()
+          old = '   (void)format;\n   (void)usage;\n\n   if (!vk_android_cpu_usable_swapchain_requested)'
+          new = '   if (format != VK_FORMAT_R8G8B8A8_UNORM ||\n       !(usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))\n      return false;\n\n   if (!vk_android_cpu_usable_swapchain_requested)'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
           cd source/work/mesa
           git diff --check
           grep -n -E 'vk_android_swapchain_cpu_usage|AHB usage query|vk_android_request_linear_swapchain' src/vulkan/runtime/vk_android.c src/panfrost/vulkan/panvk_physical_device.c
@@ -143,10 +152,10 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "PanVK Faux123 1.1.9 G720 MC7 ANB FD Fallback",
+            "name": "MC7 v2 - PanVK Faux123 1.1.9",
             "description": "Experimental Android Kbase/CSF port from pinned Mesa and public patches, with the MediaTek linear-AHB usage behavior reconstructed from Faux123 1.1.9. Not byte-identical to Faux123 and not hardware-validated for BOTWRecomp.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-anb-fd-fallback",
+            "packageVersion": "1.1.9-mc7-v2",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
@@ -164,7 +173,7 @@ jobs:
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: PanVK-Faux123-1.1.9-G720-MC7
+          name: MC7 v2 - PanVK Faux123 1.1.9
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
