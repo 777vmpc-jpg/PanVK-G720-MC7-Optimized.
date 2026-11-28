@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-07]
+    branches: [panvk/mc7-build-09]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -90,6 +90,12 @@ jobs:
           fi
           git -C source/work/mesa diff --check HEAD
 
+      - name: Record memory import and synchronization source for regression comparison
+        run: |
+          mkdir -p dist
+          git -C source/work/mesa rev-parse 'HEAD^{tree}' > dist/mesa-tree.txt
+          git -C source/work/mesa log -20 --oneline > dist/mesa-history.txt
+          grep -nE 'SAME_VA|NEED_MMAP|gpu_va =|GPU_SEMAPHORE_WAITS' source/work/mesa/src/panfrost/lib/kmod/kbase_kmod.c > dist/memory-import-audit.txt || true
       - name: Export reconstructed source for debugging
         run: |
           mkdir -p dist
@@ -97,12 +103,16 @@ jobs:
       - name: Upload reconstructed source
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Build-07-source
-          path: dist/mesa-reconstructed.tar.gz
+          name: MC7-Build-09-source
+          path: |
+            dist/mesa-reconstructed.tar.gz
+            dist/mesa-tree.txt
+            dist/mesa-history.txt
+            dist/memory-import-audit.txt
           if-no-files-found: error
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-07
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-09
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -133,8 +143,8 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 07",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with Android buffer and FP32 blending changes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 09",
+            "description": "Experimental diagnostic baseline for Mali-G720 MC7; Build 05 equivalence not established.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "1.1.9",
             "vendor": "Mesa",
@@ -143,20 +153,20 @@ jobs:
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7_PanVK_Faux123_1.1.9_Build_07.zip
+          archive=MC7_PanVK_Faux123_1.1.9_Build_09.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7_PanVK_Faux123_1.1.9_Build_07.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7_PanVK_Faux123_1.1.9_Build_09.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Faux123-1.1.9-Build-07
+          name: MC7-PanVK-Faux123-1.1.9-Build-09
           path: |
-            dist/MC7_PanVK_Faux123_1.1.9_Build_07.zip
+            dist/MC7_PanVK_Faux123_1.1.9_Build_09.zip
             dist/SHA256SUMS
             dist/mesa-head.txt
             dist/elf-header.txt
