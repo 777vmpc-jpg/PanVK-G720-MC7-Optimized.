@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-07]
+    branches: [panvk/mc7-build-08]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -90,6 +90,40 @@ jobs:
           fi
           git -C source/work/mesa diff --check HEAD
 
+      - name: Restore expanded push descriptor storage
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/work/mesa/src/panfrost/vulkan")
+          p = root / "panvk_descriptor_set_layout.h"
+          s = p.read_text()
+          old = "#define MAX_PUSH_DESCS                32"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, old + "\n/* Combined image samplers may expand to multiple hardware descriptors. */\n#define MAX_PUSH_DESC_STORAGE (MAX_PUSH_DESCS * 6)"))
+          for name, count in [("panvk_cmd_desc_state.h", 1), ("panvk_cmd_meta.h", 2)]:
+              p = root / name
+              s = p.read_text()
+              assert s.count("[MAX_PUSH_DESCS]") == count
+              p.write_text(s.replace("[MAX_PUSH_DESCS]", "[MAX_PUSH_DESC_STORAGE]"))
+          p = root / "panvk_vX_cmd_desc_state.c"
+          s = p.read_text()
+          old = "   push_set->layout = set_layout;\n   push_set->desc_count = set_layout->desc_count;"
+          assert s.count(old) == 2
+          guard = "   if (set_layout->desc_count > MAX_PUSH_DESC_STORAGE) {\n      vk_command_buffer_set_error(&" 
+          for cmd in ["cmd", "cmdbuf"]:
+              s = s.replace(old, guard + cmd + "->vk, VK_ERROR_OUT_OF_HOST_MEMORY);\n      return;\n   }\n\n" + old.replace("push_set->layout", "push_set->layout"), 1) if cmd == "cmd" else s
+          # Insert second guard in the template entry point only.
+          marker = "panvk_per_arch(CmdPushDescriptorSetWithTemplate2KHR)"
+          a, b = s.split(marker, 1)
+          assert b.count(old) == 1
+          b = b.replace(old, guard + "cmdbuf->vk, VK_ERROR_OUT_OF_HOST_MEMORY);\n      return;\n   }\n\n" + old)
+          p.write_text(a + marker + b)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -am 'Restore expanded push descriptor backing storage and bounds checks'
+          git -C source/work/mesa rev-parse 'HEAD^{tree}'
+ 
       - name: Export reconstructed source for debugging
         run: |
           mkdir -p dist
@@ -97,12 +131,12 @@ jobs:
       - name: Upload reconstructed source
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Build-07-source
+          name: MC7-Build-08-source
           path: dist/mesa-reconstructed.tar.gz
           if-no-files-found: error
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-07
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-08
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -133,30 +167,30 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 07",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with Android buffer and FP32 blending changes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 08",
+            "description": "Experimental RC4 reconstruction with expanded push descriptor backing storage and bounds checks.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9",
+            "packageVersion": "1.1.9-mc7-build08",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7_PanVK_Faux123_1.1.9_Build_07.zip
+          archive=MC7_PanVK_Faux123_1.1.9_Build_08.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7_PanVK_Faux123_1.1.9_Build_07.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7_PanVK_Faux123_1.1.9_Build_08.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Faux123-1.1.9-Build-07
+          name: MC7-PanVK-Faux123-1.1.9-Build-08
           path: |
-            dist/MC7_PanVK_Faux123_1.1.9_Build_07.zip
+            dist/MC7_PanVK_Faux123_1.1.9_Build_08.zip
             dist/SHA256SUMS
             dist/mesa-head.txt
             dist/elf-header.txt
