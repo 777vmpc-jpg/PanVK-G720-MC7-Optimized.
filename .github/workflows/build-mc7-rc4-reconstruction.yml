@@ -90,8 +90,19 @@ jobs:
           fi
           git -C source/work/mesa diff --check HEAD
 
+      - name: Export reconstructed source for debugging
+        run: |
+          mkdir -p dist
+          git -C source/work/mesa archive --format=tar.gz -o "$PWD/dist/mesa-reconstructed.tar.gz" HEAD
+      - name: Upload reconstructed source
+        uses: actions/upload-artifact@v4
+        with:
+          name: MC7-Build-07-source
+          path: dist/mesa-reconstructed.tar.gz
+          if-no-files-found: error
       - name: Build Android ARM64 Vulkan ICD
         env:
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-07
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
