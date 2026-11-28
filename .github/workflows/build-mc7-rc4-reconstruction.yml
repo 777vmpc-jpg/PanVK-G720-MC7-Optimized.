@@ -94,6 +94,9 @@ jobs:
           cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
+          llvm-readelf -n dist/package/libvulkan_panfrost.so | tee dist/elf-notes.txt
+          llvm-readelf -Ws dist/package/libvulkan_panfrost.so > dist/elf-symbols.txt
+          grep -F vk_icdGetInstanceProcAddr dist/elf-symbols.txt
           grep -Eq 'Class: +ELF64' dist/elf-header.txt
           grep -Eq 'Type: +DYN' dist/elf-header.txt
           grep -Eq 'Machine: +AArch64' dist/elf-header.txt
@@ -111,20 +114,25 @@ jobs:
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=PanVK-Faux123-1.1.9-G720-MC7-RC4-Reconstruction.adpkg.zip
+          archive=MC7_PanVK_Faux123_1.1.9_Build_06.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/PanVK-Faux123-1.1.9-G720-MC7-RC4-Reconstruction.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7_PanVK_Faux123_1.1.9_Build_06.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 RC4 Reconstruction - PanVK Faux123 1.1.9
+          name: MC7-PanVK-Faux123-1.1.9-Build-06
           path: |
-            dist/package/libvulkan_panfrost.so
-            dist/package/meta.json
+            dist/MC7_PanVK_Faux123_1.1.9_Build_06.zip
+            dist/SHA256SUMS
+            dist/mesa-head.txt
+            dist/elf-header.txt
+            dist/elf-dynamic.txt
+            dist/elf-notes.txt
+            dist/elf-symbols.txt
           if-no-files-found: error
           retention-days: 14
