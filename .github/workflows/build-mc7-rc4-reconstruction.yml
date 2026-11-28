@@ -119,10 +119,10 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 RC4 Reconstruction - PanVK Faux123 1.1.9",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 06",
             "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with Android buffer and FP32 blending changes.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-rc4-reconstruction",
+            "packageVersion": "1.1.9-mc7-build-06",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
