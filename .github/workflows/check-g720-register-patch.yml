@@ -106,15 +106,6 @@ jobs:
           python3 PORTING/scripts/apply-g720-csf.py source/work/mesa
           git -C source/work/mesa diff --check
 
-      - name: Add Android WSI failure-stage diagnostics
-        run: |
-          set -euo pipefail
-          python3 PORTING/scripts/instrument-android-wsi.py
-          cd source/work/mesa
-          git diff --check
-          git diff --stat
-          grep -n 'panvk-wsi-diag:' src/panfrost/vulkan/panvk_wsi.c
-
       - name: Port Faux123 1.1.9 MediaTek linear AHB rule
         run: |
           set -euo pipefail
@@ -165,20 +156,17 @@ jobs:
           archive=PanVK-Faux123-1.1.9-G720-MC7-ANB-FD-Fallback.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
+          test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
           sha256sum dist/PanVK-Faux123-1.1.9-G720-MC7-ANB-FD-Fallback.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
-      - name: Upload test package and diagnostics
+      - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: panvk-g720-mc7-test
+          name: PanVK-Faux123-1.1.9-G720-MC7
           path: |
-            dist/PanVK-Faux123-1.1.9-G720-MC7-ANB-FD-Fallback.adpkg.zip
-            dist/SHA256SUMS
-            dist/mesa-head.txt
-            dist/elf-header.txt
-            dist/elf-dynamic.txt
-            dist/reference-faux123-1.1.9/**
+            dist/package/libvulkan_panfrost.so
+            dist/package/meta.json
           if-no-files-found: error
           retention-days: 14
