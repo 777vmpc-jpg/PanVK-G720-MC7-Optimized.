@@ -12,6 +12,7 @@
 #include <sys/system_properties.h>
 #include <stdio.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -73,6 +74,8 @@ static _Atomic(PFN_vkGetPhysicalDeviceMemoryProperties) native_memory_props;
  * Only full, host-visible coherent allocations are eligible. */
 static _Atomic(PFN_vkGetInstanceProcAddr) native_gipa;
 static _Atomic(PFN_vkGetDeviceProcAddr) native_gdpa;
+static _Atomic(PFN_vkGetPhysicalDeviceProperties2) native_props2;
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name);
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 struct tracked_device {
     VkDevice device;
@@ -111,6 +114,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     PFN_vkGetPhysicalDeviceMemoryProperties props = atomic_load(&native_memory_props);
     if (!create) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = create(pd, info, alloc, out);
+    LOGI("R3 CreateDevice intercepted: %d", r);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -192,6 +196,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
+    LOGI("R3 placed MapMemory2 intercepted: tracked=%d", m != NULL);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
         !m->size || m->size > SIZE_MAX) return VK_ERROR_MEMORY_MAP_FAILED;
@@ -217,13 +222,34 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         unmap(dev, info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
+    /* Verify the entire source is one shared VMA and the destination is
+     * an existing inaccessible reservation before using MREMAP_FIXED. */
+    FILE *maps = fopen("/proc/self/maps", "re");
+    bool source_ok = false, target_ok = false;
+    if (maps) {
+        char line[1024], perms[5];
+        unsigned long lo, hi;
+        while (fgets(line, sizeof(line), maps)) {
+            if (sscanf(line, "%lx-%lx %4s", &lo, &hi, perms) != 3) continue;
+            if (lo <= src && src + len <= hi && perms[0] == 'r' &&
+                perms[1] == 'w' && perms[3] == 's') source_ok = true;
+            if (lo <= dst && dst + len <= hi && perms[0] == '-' &&
+                perms[1] == '-' && perms[2] == '-') target_ok = true;
+        }
+        fclose(maps);
+    }
+    if (!source_ok || !target_ok) {
+        LOGE("R3 shared VMA validation failed: source=%d target=%d", source_ok, target_ok);
+        unmap(dev, info->memory);
+        return VK_ERROR_MEMORY_MAP_FAILED;
+    }
     /* old_size=0 duplicates a shareable VMA; it must not move the source. */
     void *alias = mremap(native, 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
                          placed->pPlacedAddress);
     if (alias == MAP_FAILED) {
         int err = errno;
         unmap(dev, info->memory);
-        LOGE("R2 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R3 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -234,7 +260,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     m->alias = alias;
     m->alias_size = len;
     *out = alias;
-    LOGI("R2 shared VMA alias created, size=%zu; original map retained", len);
+    LOGI("R3 shared VMA alias created, size=%zu; original map retained", len);
     return VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
@@ -275,6 +301,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_unmap(VkDevice dev, VkDeviceMemory mem)
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)bridge_allocate;
     if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)bridge_free;
     if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)bridge_destroy_device;
@@ -287,7 +314,33 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return intercept_device(name, vendor_device_proc(dev, name));
+    if (!name) return NULL;
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    PFN_vkVoidFunction real = vendor_device_proc(dev, name);
+    if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
+        LOGI("R3 GDPA route %s native=%p", name, (void *)real);
+    return intercept_device(name, real);
+}
+static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
+{
+    PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
+    if (!fn) return;
+    fn(pd, out);
+    for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
+            VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
+            const char suffix[] = " [MC7 Bridge R3 active]";
+            size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
+            if (n + sizeof(suffix) <= sizeof(d->driverInfo))
+                memcpy(d->driverInfo + n, suffix, sizeof(suffix));
+        } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
+            VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
+            const char suffix[] = " [MC7 Bridge R3 active]";
+            size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
+            if (n + sizeof(suffix) <= sizeof(d->driverInfo))
+                memcpy(d->driverInfo + n, suffix, sizeof(suffix));
+        }
+    }
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, const char *name)
 {
@@ -301,6 +354,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     if (!real) return NULL;
     if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)bridge_gipa;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    if (!strcmp(name, "vkGetPhysicalDeviceProperties2") || !strcmp(name, "vkGetPhysicalDeviceProperties2KHR")) {
+        atomic_store(&native_props2, (PFN_vkGetPhysicalDeviceProperties2)real);
+        return (PFN_vkVoidFunction)bridge_props2;
+    }
     if (!strcmp(name, "vkCreateDevice")) {
         atomic_store(&native_create_device, (PFN_vkCreateDevice)real);
         PFN_vkGetPhysicalDeviceMemoryProperties props =
@@ -362,7 +419,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R2 forwarding enabled; unadvertised placed alias probe");
+    LOGI("Vendor HAL R3 forwarding enabled; unadvertised placed alias probe");
     return 0;
 }
 
@@ -373,7 +430,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R2",
+        .name = "MC7 Vendor HAL Bridge R3",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
