@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-18-heap-profile]
+    branches: [panvk/mc7-build-19-performance]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -181,7 +181,7 @@ jobs:
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-18-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-19-RC4-Meta
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -209,28 +209,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 18",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with CSF framebuffer bounds and optional tiler heap timing.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 19",
+            "description": "Build 18 baseline rebuild for Mali-G720 MC7; CI trigger repair, no new performance patches.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build18",
+            "packageVersion": "1.1.9-mc7-build19",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 18
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 19
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip
           if-no-files-found: error
           retention-days: 14
