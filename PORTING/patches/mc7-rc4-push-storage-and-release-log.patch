@@ -1,0 +1,73 @@
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+index 9b82fc3..aaa4451 100644
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+@@ -54,7 +54,7 @@ panvk_shader_res_table_count(struct panvk_shader_desc_state *shader_desc_state)
+ struct panvk_push_set {
+    struct panvk_cmd_pool_obj base;
+    struct panvk_descriptor_set set;
+-   struct panvk_opaque_desc descs[MAX_PUSH_DESCS];
++   struct panvk_opaque_desc descs[MAX_PUSH_DESCS * 6];
+ };
+ 
+ struct panvk_descriptor_state {
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+index 6beab5f..1d9bbf1 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -56,7 +56,7 @@ cmd_desc_state_bind_sets(struct panvk_descriptor_state *desc_state,
+ static struct panvk_descriptor_set *
+ cmd_get_push_desc_set(struct vk_command_buffer *vk_cmdbuf,
+                       struct panvk_descriptor_state *desc_state,
+-                      uint32_t set_idx)
++                      uint32_t set_idx, uint32_t desc_count)
+ {
+    struct panvk_cmd_buffer *cmdbuf =
+       container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
+@@ -65,6 +65,10 @@ cmd_get_push_desc_set(struct vk_command_buffer *vk_cmdbuf,
+    struct panvk_push_set *push_set;
+ 
+    assert(set_idx < MAX_SETS);
++   if (unlikely(desc_count > ARRAY_SIZE(push_set->descs))) {
++      vk_command_buffer_set_error(vk_cmdbuf, VK_ERROR_UNKNOWN);
++      return NULL;
++   }
+ 
+    if (likely(desc_state->push_sets[set_idx])) {
+       push_set = container_of(desc_state->push_sets[set_idx],
+@@ -376,7 +380,7 @@ push_desc_set_write(struct panvk_cmd_buffer *cmd,
+       to_panvk_descriptor_set_layout(playout->set_layouts[info->set]);
+ 
+    struct panvk_descriptor_set *push_set =
+-      cmd_get_push_desc_set(&cmd->vk, desc, info->set);
++      cmd_get_push_desc_set(&cmd->vk, desc, info->set, set_layout->desc_count);
+    if (!push_set)
+       return;
+ 
+@@ -429,7 +433,7 @@ panvk_per_arch(CmdPushDescriptorSetWithTemplate2KHR)(
+    struct panvk_descriptor_state *desc_state =
+       panvk_cmd_get_desc_state(cmdbuf, template->bind_point);
+    struct panvk_descriptor_set *push_set =
+-      cmd_get_push_desc_set(&cmdbuf->vk, desc_state, set);
++      cmd_get_push_desc_set(&cmdbuf->vk, desc_state, set, set_layout->desc_count);
+    if (!push_set)
+       return;
+ 
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 1b66f10..fadf52f 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -765,8 +765,11 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
+       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+       .semaphore = queue->anb_semaphore,
+    };
+-   return device->dispatch_table.GetSemaphoreFdKHR(vk_device_to_handle(device),
+-                                                   &get_fd, pNativeFenceFd);
++   result = device->dispatch_table.GetSemaphoreFdKHR(vk_device_to_handle(device),
++                                                      &get_fd, pNativeFenceFd);
++   if (result != VK_SUCCESS)
++      mesa_loge("android-wsi: could not export release fence: %d", result);
++   return result;
+ }
+ 
+ #if ANDROID_API_LEVEL >= 26
