@@ -971,6 +971,23 @@ jobs:
           git -C source diff --check
           git -C source add src
           git -C source commit -m 'MC7 R15 direct BC3 decode, conservative MRT FPK and legacy nested map refcount'
+      - name: Fix R14 CSF initialization caller ABI
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c")
+          s = p.read_text()
+          old = "pan_kmod_kbase_csf_submit(queue->kbase_group, &call, 1, 0, 0, NULL, NULL);"
+          new = "pan_kmod_kbase_csf_submit(queue->kbase_group, &call, 1, 0, 0, NULL, NULL, NULL);"
+          if s.count(old) != 1:
+              raise SystemExit("CSF initialization call anchor mismatch")
+          p.write_text(s.replace(old, new, 1))
+          PY
+          git -C source grep -n 'pan_kmod_kbase_csf_submit(' -- src
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+          git -C source commit -m 'Fix R14 CSF init caller for prior_waits argument'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
