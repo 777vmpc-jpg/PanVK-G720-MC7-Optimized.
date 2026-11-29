@@ -1,8 +1,8 @@
-name: Build 26 R6.1 Mesa 27 MC7
+name: Build 26 R7 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r6-display-log]
+    branches: [panvk/mc7-build-26-r7-memory-render]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -408,7 +408,7 @@ jobs:
                             roots[i], pkg, getpid());
                 mc7_display_fp = fopen(path, "a");
                 if (mc7_display_fp) {
-                   fprintf(mc7_display_fp, "MC7 Mesa27 R6.1 display diagnostics, pid=%d, package=%s\n",
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R7 display diagnostics, pid=%d, package=%s\n",
                            getpid(), pkg);
                    fflush(mc7_display_fp);
                    __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
@@ -451,13 +451,107 @@ jobs:
           once("panfrost/vulkan/panvk_physical_device.c",
                "   /* pipeline binary props rely on disk cache init state */",
                """   if (device->vk.android_ahb_linear_rgba_render)
-                mesa_logw("MC7-WSI: R6 physical device initialized, modern linear AHB enabled");
+                mesa_logw("MC7-WSI: R7 physical device initialized, modern linear AHB enabled");
 
              /* pipeline binary props rely on disk cache init state */""")
           PY
           git -C source diff --check
           git -C source add src
           git -C source commit -m 'MC7 modern Android AHB query and export request CPU-linear RGBA plus display diagnostics'
+      - name: MC7 R7 bounded transient pools and synchronization correctness
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/src/panfrost/vulkan")
+          def once(path, old, new):
+              p = root / path
+              s = p.read_text()
+              if s.count(old) != 1:
+                  raise SystemExit("R7 anchor mismatch: " + path + ": " + old[:100])
+              p.write_text(s.replace(old,new,1))
+          # Trim only already released, reusable BOs. Never touch in-flight BOs.
+          once("panvk_mempool.c", '#include "kmod/pan_kmod.h"',
+               '#include "kmod/pan_kmod.h"\n#include "kmod/kbase_kmod.h"\n#include "pan_props.h"')
+          once("panvk_mempool.c", "void\npanvk_pool_reset(struct panvk_pool *pool)",
+               """static void
+          mc7_trim_idle_bos(struct panvk_bo_pool *pool, uint64_t limit)
+          {
+             uint64_t kept = 0;
+             list_for_each_entry_safe(struct panvk_priv_bo, bo, &pool->free_bos, node) {
+                const uint64_t size = pan_kmod_bo_size(bo->bo);
+                if (size > limit - kept) {
+                   list_del(&bo->node);
+                   panvk_priv_bo_unref(bo);
+                } else {
+                   kept += size;
+                }
+             }
+          }
+
+          void
+          panvk_pool_reset(struct panvk_pool *pool)""")
+          once("panvk_mempool.c", "   pool->bo_count = 0;\n   pool->transient_bo = NULL;",
+               """   if (pan_kmod_dev_is_kbase(pool->dev->kmod.dev) &&
+                 pan_arch(pool->dev->kmod.dev->props.gpu_id) == 12 &&
+                 __builtin_popcountll(pool->dev->kmod.dev->props.shader_present) == 7) {
+                if (pool->bo_pool)
+                   mc7_trim_idle_bos(pool->bo_pool, 8ull * 1024 * 1024);
+                if (pool->big_bo_pool)
+                   mc7_trim_idle_bos(pool->big_bo_pool, 16ull * 1024 * 1024);
+             }
+             pool->bo_count = 0;
+             pool->transient_bo = NULL;
+             pool->transient_offset = 0;""")
+          # RELEASE_RESOURCES must trim after common reset returns idle BOs to the pools.
+          once("panvk_cmd_pool.c", """   if (release_resources) {
+                panvk_bo_pool_cleanup(&pool->tls_big_bo_pool);
+                panvk_bo_pool_cleanup(&pool->varying_big_bo_pool);
+             }
+
+             return vk_common_ResetCommandPool(_device, commandPool, flags);""",
+               """   VkResult result = vk_common_ResetCommandPool(_device, commandPool, flags);
+             if (result == VK_SUCCESS && release_resources) {
+                panvk_bo_pool_cleanup(&pool->cs_bo_pool);
+                panvk_bo_pool_cleanup(&pool->desc_bo_pool);
+                panvk_bo_pool_cleanup(&pool->varying_bo_pool);
+                panvk_bo_pool_cleanup(&pool->varying_big_bo_pool);
+                panvk_bo_pool_cleanup(&pool->tls_bo_pool);
+                panvk_bo_pool_cleanup(&pool->tls_big_bo_pool);
+             }
+             return result;""")
+          # Restore deferred pNext before the stack-local NativeBuffer disappears.
+          once("panvk_android.c", """   result = panvk_android_anb_init(dev, create_info, img);
+             if (result != VK_SUCCESS)
+                return result;""",
+               """   result = panvk_android_anb_init(dev, create_info, img);
+             create_info->pNext = local_anb.pNext;
+             if (result != VK_SUCCESS)
+                return result;""")
+          # Never render into a buffer whose acquire fence failed to signal.
+          once("panvk_android.c", """      if (ret <= 0)
+                   mesa_logw("panvk: the acquire fence did not signal (poll %d), drawing anyway", ret);
+                close(nativeFenceFd);
+                nativeFenceFd = -1;""",
+               """      const bool signaled = ret > 0 && (pfd.revents & POLLIN) &&
+                                     !(pfd.revents & (POLLERR | POLLNVAL));
+                close(nativeFenceFd);
+                nativeFenceFd = -1;
+                if (!signaled) {
+                   mesa_logw("MC7-WSI: acquire fence failed poll=%d revents=0x%x",
+                             ret, (unsigned)pfd.revents);
+                   return VK_ERROR_DEVICE_LOST;
+                }""")
+          # Propagate a failed CPU wait, rather than submit dependent work anyway.
+          once("csf/panvk_vX_gpu_queue.c", """         dev->vk.sync->wait(dev->vk.sync, waits, vk_submit->wait_count, INT64_MAX,
+                                      DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL, NULL);""",
+               """         if (dev->vk.sync->wait(dev->vk.sync, waits, vk_submit->wait_count, INT64_MAX,
+                                          DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL, NULL))
+                      return vk_queue_set_lost(&queue->vk, "kbase: semaphore wait failed");""")
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan
+          git -C source commit -m 'MC7 R7 trim idle BOs, honor release resources, fix Android acquire and deferred ANB lifetime, check sync wait'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -478,7 +572,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R6.1", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request and display diagnostics.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r6.1", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R7", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request and display diagnostics.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r7", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -494,13 +588,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R6.1-debug
+          name: MC7-Mesa27-Build-26-R7-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R6.1
+          name: MC7-PanVK-Mesa27-Build-26-R7
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
