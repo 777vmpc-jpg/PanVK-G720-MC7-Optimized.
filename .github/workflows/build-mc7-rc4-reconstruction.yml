@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-21-heap-memory]
+    branches: [panvk/mc7-build-22-vertex]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -492,11 +492,48 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_vX_device.c
           git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_device.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: pack shader binaries into 128 KiB executable slabs'
+          # Expand actual CSF vertex-buffer tracking, not just a reported cap.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("source/work/mesa/src/panfrost/vulkan")
+          for rel in ("panvk_cmd_draw.h", "csf/panvk_cmd_buffer.h"):
+              p = root / rel
+              s = p.read_text()
+              pattern = r"(?m)^#define MAX_VBS\s+16[ \t]*$"
+              if len(re.findall(pattern, s)) != 1:
+                  raise SystemExit("Vertex buffer tracking limit changed: " + rel)
+              s = re.sub(pattern, "#if PAN_ARCH == 12\n#define MAX_VBS 32\n#else\n#define MAX_VBS 16\n#endif", s, count=1)
+              p.write_text(s)
+          p = root / "panvk_vX_physical_device.c"
+          s = p.read_text()
+          marker = ".maxVertexInputAttributes = MAX_VBS,"
+          if s.count(marker) != 1:
+              raise SystemExit("Vertex attribute property changed")
+          # Keep the old attribute cap. The separate vertex-binding array is larger.
+          s = s.replace(marker, ".maxVertexInputAttributes = 16,", 1)
+          marker = ".maxVertexInputBindings = MAX_VBS,"
+          if s.count(marker) != 1:
+              raise SystemExit("Vertex binding property changed")
+          s = s.replace(marker, """.maxVertexInputBindings =
+                   (PAN_ARCH == 12 &&
+                    device->kmod.dev->props.gpu_id == 0xc8700010 &&
+                    util_bitcount(device->kmod.dev->props.shader_present) == 7)
+                     ? MAX_VBS : 16,""", 1)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa grep -n -E 'MAX_VBS|MAX_VS_ATTRIBS|vb\.bufs\[' -- src/panfrost/vulkan || true
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/panfrost/vulkan
+          git -C source/work/mesa add src/panfrost/vulkan
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: expand vertex binding tracking to 32, retain existing attribute cap'
+          # Record timestamp and submission paths for source-based follow-up.
+          git -C source/work/mesa grep -n -E 'timestampValidBits|timestampPeriod|gpu_can_query_timestamp|MALI_CS_STATE_TIMESTAMP|KBASE.*TIMESTAMP|KBASE.*RENEW_WORK' -- src/panfrost | head -n 200 || true
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-21-RC4-Heap
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-22-RC4-Vertex
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -524,28 +561,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3",
-            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 22 Vertex",
+            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs and experimental 32 vertex bindings on target MC7.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build21-heap-memory-r3",
+            "packageVersion": "1.1.9-mc7-build22-vertex",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-22-Vertex.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-22-Vertex.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 22 Vertex
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-22-Vertex.adpkg.zip
           if-no-files-found: error
           retention-days: 14
