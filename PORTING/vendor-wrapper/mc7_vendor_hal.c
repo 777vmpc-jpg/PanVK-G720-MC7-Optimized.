@@ -1,12 +1,13 @@
 #define _GNU_SOURCE
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Original bridge portions MIT; BC module and combined R23 GPL-3.0-or-later.
+ * Original bridge portions MIT; BC module and combined R24 GPL-3.0-or-later.
  * Experimental Android HAL forwarding bridge; no vendor binary included.
  */
 #include <hardware/hwvulkan.h>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R23-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R24-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -169,34 +170,56 @@ struct mc7_vma_query {
 };
 _Static_assert(sizeof(struct mc7_vma_query)==104,"procmap ABI");
 static atomic_bool mc7_vma_unavailable;
+static atomic_uint mc7_vma_reports;
+static void mc7_vma_report(const char *stage,int err,uint64_t flags){
+    if(atomic_fetch_add(&mc7_vma_reports,1)<4)
+        LOGI("R24 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
+}
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
 {
     if(atomic_load(&mc7_vma_unavailable))return false;
     int fd=open("/proc/self/maps",O_RDONLY|O_CLOEXEC);
-    if(fd<0)return false;
+    if(fd<0){int err=errno;mc7_vma_report("open",err,0);if(err==EACCES||err==EPERM)atomic_store(&mc7_vma_unavailable,true);return false;}
     bool ok=true;
     uintptr_t pos=dst;
     while(pos<dst+len){
         struct mc7_vma_query q={.size=sizeof(q),.query_addr=pos};
         if(ioctl(fd,_IOWR('f',17,struct mc7_vma_query),&q)){
-            if(errno==ENOTTY||errno==ENOSYS||errno==EINVAL||errno==EPERM)
+            int err=errno;mc7_vma_report("target ioctl",err,0);
+            if(err==ENOTTY||err==ENOSYS||err==EINVAL||err==EPERM||err==EACCES||err==EOPNOTSUPP)
                 atomic_store(&mc7_vma_unavailable,true);
             ok=false;break;
         }
         if(q.vma_start>pos||q.vma_end<=pos||(q.vma_flags&4u)||
-           (fd_alias?(q.vma_flags&8u):(q.vma_flags&3u))){ok=false;break;}
+           (fd_alias?(q.vma_flags&8u):(q.vma_flags&3u))){mc7_vma_report("target permissions",0,q.vma_flags);ok=false;break;}
         pos=(uintptr_t)q.vma_end;
     }
     if(ok&&!fd_alias){
         struct mc7_vma_query q={.size=sizeof(q),.query_addr=src};
-        ok=!ioctl(fd,_IOWR('f',17,struct mc7_vma_query),&q)&&
-           q.vma_start<=src&&q.vma_end>=src+len&&(q.vma_flags&11u)==11u;
+        int result=ioctl(fd,_IOWR('f',17,struct mc7_vma_query),&q);
+        int err=result?errno:0;
+        ok=!result&&q.vma_start<=src&&q.vma_end>=src+len&&(q.vma_flags&11u)==11u;
+        if(!ok){mc7_vma_report("source",err,q.vma_flags);if(err==ENOTTY||err==ENOSYS||err==EPERM||err==EACCES||err==EOPNOTSUPP)atomic_store(&mc7_vma_unavailable,true);}
     }
     close(fd);
     return ok;
 }
 
+/* Parse only hexadecimal addresses in the /proc maps hot path. */
+static inline unsigned long mc7_map_hex(const char *p,char **end){
+    unsigned long v=0;
+    const char *start=p;
+    for(;;p++){
+        unsigned c=(unsigned char)*p,d;
+        if(c>='0'&&c<='9')d=c-'0';
+        else if((c|32u)>='a'&&(c|32u)<='f')d=(c|32u)-'a'+10u;
+        else break;
+        if(v>(ULONG_MAX-d)/16u){*end=(char *)start;return 0;}
+        v=v*16u+d;
+    }
+    *end=(char *)p;return v;
+}
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name);
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 struct tracked_device {
@@ -317,12 +340,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R23 native robustness enable failed %d; retry original feature chain",r);
+        LOGE("R24 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R23 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
+    LOGI("R24 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
     if (names && r!=VK_SUCCESS) {
-        LOGE("R23 external-memory extension enable failed: %d",r);
+        LOGE("R24 external-memory extension enable failed: %d",r);
         r=create(pd,info,alloc,out);
     } else if (names) {
         ahb |= add_ahb;
@@ -330,7 +353,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         fd |= add_fd;
     }
     free(names);
-    LOGI("R23 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    LOGI("R24 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -713,7 +736,7 @@ done:
 close_libs:
     if (nativewindow) dlclose(nativewindow);
     if (android) dlclose(android);
-    LOGI("R23 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+    LOGI("R24 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
 }
 
 /* Independent DMA-BUF export and DMA-HEAP import probes, using real
@@ -839,7 +862,7 @@ done:
     if(mem)fr(dev,mem,NULL);
     if(import_fd>=0)close(import_fd);
     if(fd>=0)close(fd);
-    LOGI("R23 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
+    LOGI("R24 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
@@ -857,7 +880,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    if (!m) LOGE("R23 placed MapMemory2: untracked allocation");
+    if (!m) LOGE("R24 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
@@ -919,12 +942,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         setvbuf(maps,buf,_IOFBF,sizeof(buf));
         while(fgets(line,sizeof(line),maps)){
             char *p,*q;
-            unsigned long lo=strtoul(line,&p,16);
+            unsigned long lo=mc7_map_hex(line,&p);
             if(p==line||*p!='-')continue;
-            unsigned long hi=strtoul(p+1,&q,16);
+            unsigned long hi=mc7_map_hex(p+1,&q);
             if(q==p+1||hi<=lo)continue;
             while(*q==' '||*q=='\t')q++;
-            if(strlen(q)<4)continue;
+            if(!q[0]||!q[1]||!q[2]||!q[3])continue;
             if(!source_ok&&lo<=src&&src+len<=hi&&q[0]=='r'&&q[1]=='w'&&q[3]=='s')
                 source_ok=true;
             if(!target_ok&&!target_failed&&hi>covered){
@@ -946,7 +969,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_fetch_add(&validation_ns,elapsed);
     atomic_store(&placed_stage,!source_ok?7:!target_ok?8:9);
     if(!source_ok||!target_ok){
-        LOGE("R23 VMA validation failed: source=%d target=%d",source_ok,target_ok);
+        LOGE("R24 VMA validation failed: source=%d target=%d",source_ok,target_ok);
         unmap(dev,info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -958,7 +981,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         int err = errno;
         atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R23 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R24 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -972,9 +995,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0){
-        LOGI("R23 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
+        LOGI("R24 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
-        LOGI("R23 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
+        LOGI("R24 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
     }
     return VK_SUCCESS;
 }
@@ -1059,7 +1082,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R23 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R24 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -1067,19 +1090,19 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R23 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    LOGI("R24 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R23 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R24 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R23 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R24 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -1184,12 +1207,12 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R23 defaults skipped: host commit differs");
+        LOGI("R24 defaults skipped: host commit differs");
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
-        LOGI("R23 defaults deferred: DM_TEMP not available in native environment");
+        LOGI("R24 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
     char dir[800];
@@ -1200,7 +1223,7 @@ static void mc7_performance_defaults(void)
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         char chosen[1024]={0},keys[1024],cache[1024],stamp[1100];
         time_t newest=0;
-        const unsigned candidates[]={22,21,20,19,18,17,16,15};
+        const unsigned candidates[]={23,22,21,20,19,18,17,16,15};
         for(unsigned i=0;i<sizeof(candidates)/sizeof(candidates[0]);i++){
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R%u-fp0.bin",dir,candidates[i]);
             if(n<=0||(size_t)n>=sizeof(cache))continue;
@@ -1216,12 +1239,12 @@ static void mc7_performance_defaults(void)
         int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
             if(setenv("DM_VK_PCACHE",chosen,0))unsetenv("DM_VK_PREWARM_FILE");
-            else LOGI("R23 native cache selected: %s",chosen);
+            else LOGI("R24 native cache selected: %s",chosen);
         }
     }
     if(!getenv("DM_VK_PREWARM_MAX"))setenv("DM_VK_PREWARM_MAX","768",0);
     if(!getenv("DM_VK_PREWARM"))setenv("DM_VK_PREWARM","2",0);
-    LOGI("R23 NXNative prewarm defaults: max=%s threads=%s commit=%s",
+    LOGI("R24 NXNative prewarm defaults: max=%s threads=%s commit=%s",
         getenv("DM_VK_PREWARM_MAX")?getenv("DM_VK_PREWARM_MAX"):"host",
         getenv("DM_VK_PREWARM")?getenv("DM_VK_PREWARM"):"host",
         build&&*build?"matched":"not exported");
@@ -1267,7 +1290,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R23 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R24 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1278,7 +1301,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R23",
+        .name = "MC7 Vendor HAL Bridge R24",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
