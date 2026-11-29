@@ -17,26 +17,32 @@ for name in ("s3tc","rgtc","bc6","bc7"):
 void main() {
     bool bc5=registers.format==141||registers.format==142;
     bool sn=registers.format==140||registers.format==142;
-    uint count=bc5?2u:4u;
-    uint x=gl_GlobalInvocationID.x*count;
-    uint y=gl_GlobalInvocationID.y,z=gl_GlobalInvocationID.z;
-    if(x>=uint(registers.width)||y>=uint(registers.height)||z>=uint(registers.depth))return;
-    uint in_word=(registers.src.x+z*registers.src_slice_B+(y/4u)*registers.src_row_B)/4u;
-    uint out_word=(registers.dst.x+z*registers.dst_slice_B+y*registers.dst_row_B)/4u;
-    vec4 values=vec4(0.0);
-    for(uint i=0u;i<count;i++){
-        uint px=x+i;
-        if(px>=uint(registers.width))break;
-        uint w=in_word+(px/4u)*(bc5?4u:2u);
-        int pixel=int((y%4u)*4u+px%4u);
-        uvec2 a=uvec2(scratch.data[w],scratch.data[w+1u]);
-        values[bc5?i*2u:i]=sn?decode_alpha_rgtc_snorm(a,pixel):decode_alpha_rgtc(a,pixel);
-        if(bc5){
-            uvec2 b=uvec2(scratch.data[w+2u],scratch.data[w+3u]);
-            values[i*2u+1u]=sn?decode_alpha_rgtc_snorm(b,pixel):decode_alpha_rgtc(b,pixel);
+    uint x=gl_GlobalInvocationID.x*4u;
+    uint y=gl_GlobalInvocationID.y*4u,z=gl_GlobalInvocationID.z;
+    uint width=uint(registers.width),height=uint(registers.height);
+    if(x>=width||y>=height||z>=uint(registers.depth))return;
+    uint in_word=(registers.src.x+z*registers.src_slice_B+(y/4u)*registers.src_row_B)/4u+(x/4u)*(bc5?4u:2u);
+    uvec2 a=uvec2(scratch.data[in_word],scratch.data[in_word+1u]);
+    uvec2 b=uvec2(0u);
+    if(bc5)b=uvec2(scratch.data[in_word+2u],scratch.data[in_word+3u]);
+    // One invocation owns an entire 4x4 compressed block.
+    // Preserve the previous per-pixel decode arithmetic and padding.
+    for(uint dy=0u;dy<4u&&y+dy<height;dy++){
+        uint out_word=(registers.dst.x+z*registers.dst_slice_B+(y+dy)*registers.dst_row_B)/4u;
+        vec4 first=vec4(0.0),second=vec4(0.0);
+        for(uint dx=0u;dx<4u&&x+dx<width;dx++){
+            int pixel=int(dy*4u+dx);
+            float va=sn?decode_alpha_rgtc_snorm(a,pixel):decode_alpha_rgtc(a,pixel);
+            if(bc5){
+                float vb=sn?decode_alpha_rgtc_snorm(b,pixel):decode_alpha_rgtc(b,pixel);
+                if(dx<2u){first[dx*2u]=va;first[dx*2u+1u]=vb;}
+                else{second[(dx-2u)*2u]=va;second[(dx-2u)*2u+1u]=vb;}
+            }else first[dx]=va;
         }
+        uint base=out_word+(bc5?x/2u:x/4u);
+        scratch.data[base]=sn?packSnorm4x8(first):packUnorm4x8(first);
+        if(bc5&&x+2u<width)scratch.data[base+1u]=sn?packSnorm4x8(second):packUnorm4x8(second);
     }
-    scratch.data[out_word+x/count]=sn?packSnorm4x8(values):packUnorm4x8(values);
 }
 """
     else:
