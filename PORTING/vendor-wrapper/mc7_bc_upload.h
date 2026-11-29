@@ -23,7 +23,7 @@ static uint64_t mc7_bc_row(uint64_t w,uint32_t tex){return (w*tex+3u)&~3ull;}
 #define BC_MAX_BYTES (8ull*1024*1024)
 #define BC_LIVE_BYTES (384ull*1024*1024)
 struct bc_image { VkDevice dev; VkImage image; VkFormat format; struct bc_image *next; };
-struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
+struct bc_temp { VkDevice owner; VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
 struct bc_device;
@@ -40,6 +40,11 @@ static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_
 static struct bc_device *bc_devices;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
+static pthread_mutex_t bc_idle_mu=PTHREAD_MUTEX_INITIALIZER;
+static struct bc_temp *bc_idle;
+static uint64_t bc_idle_bytes;
+static atomic_uint_fast64_t bc_pool_hits;
+#define BC_IDLE_LIMIT (16ull<<20)
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
 static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
@@ -59,21 +64,48 @@ static VkFormat bc_find_image(VkImage img){
     VkFormat fmt=i?i->format:VK_FORMAT_UNDEFINED;
     pthread_mutex_unlock(&bc_mu);return fmt;
 }
+/* Only reset/implicitly reset command buffers may return completed scratch.
+ * Idle objects stay tied to the original VkDevice and descriptor layout. */
+static void bc_delete_temp(struct bc_temp *t){
+    BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",t->owner);
+    BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",t->owner);
+    BC_FN(PFN_vkDestroyDescriptorPool,dp,"vkDestroyDescriptorPool",t->owner);
+    if(t->descriptor_pool&&dp)dp(t->owner,t->descriptor_pool,NULL);
+    if(t->buf&&db)db(t->owner,t->buf,NULL);
+    if(t->mem&&fr)fr(t->owner,t->mem,NULL);
+    atomic_fetch_sub(&bc_bytes,t->bytes);free(t);
+}
+static bool bc_idle_put(struct bc_temp *t){
+    if(t->capacity>(2ull<<20)||atomic_load(&bc_bytes)>(128ull<<20))return false;
+    pthread_mutex_lock(&bc_idle_mu);
+    bool keep=t->bytes<=BC_IDLE_LIMIT-bc_idle_bytes;
+    if(keep){t->used=false;t->next=bc_idle;bc_idle=t;bc_idle_bytes+=t->bytes;}
+    pthread_mutex_unlock(&bc_idle_mu);return keep;
+}
+static struct bc_temp *bc_idle_take(VkDevice dev,uint64_t capacity){
+    pthread_mutex_lock(&bc_idle_mu);
+    struct bc_temp **best=NULL;
+    for(struct bc_temp **p=&bc_idle;*p;p=&(*p)->next)
+        if((*p)->owner==dev&&(*p)->capacity>=capacity&&(*p)->capacity<=capacity*2&&
+           (!best||(*p)->capacity<(*best)->capacity))best=p;
+    struct bc_temp *t=best?*best:NULL;
+    if(t){*best=t->next;bc_idle_bytes-=t->bytes;t->next=NULL;}
+    pthread_mutex_unlock(&bc_idle_mu);
+    if(t)atomic_fetch_add(&bc_pool_hits,1);
+    return t;
+}
+static void bc_idle_trim(VkDevice dev){
+    struct bc_temp *list=NULL;
+    pthread_mutex_lock(&bc_idle_mu);
+    struct bc_temp **p=&bc_idle;
+    while(*p){struct bc_temp *t=*p;if(t->owner!=dev){p=&t->next;continue;}
+        *p=t->next;bc_idle_bytes-=t->bytes;t->next=list;list=t;}
+    pthread_mutex_unlock(&bc_idle_mu);
+    while(list){struct bc_temp *t=list;list=t->next;bc_delete_temp(t);}
+}
 static void bc_reset_temps(struct bc_cmd *c,bool retain){
-    struct bc_temp *keep=NULL;
-    if(retain && atomic_load(&bc_bytes)<(64ull<<20)){
-        struct bc_temp **p=&c->temps;
-        while(*p){if((*p)->capacity<=262144){keep=*p;*p=keep->next;keep->next=NULL;break;}p=&(*p)->next;}
-    }
-    BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",c->dev);
-    BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",c->dev);
-    BC_FN(PFN_vkDestroyDescriptorPool,dp,"vkDestroyDescriptorPool",c->dev);
     while(c->temps){struct bc_temp *t=c->temps;c->temps=t->next;
-        if(t->descriptor_pool&&dp)dp(c->dev,t->descriptor_pool,NULL);
-        if(t->buf&&db)db(c->dev,t->buf,NULL);
-        if(t->mem&&fr)fr(c->dev,t->mem,NULL);
-        atomic_fetch_sub(&bc_bytes,t->bytes);free(t);}
-    if(keep){keep->used=false;c->temps=keep;}
+        if(!retain||!bc_idle_put(t))bc_delete_temp(t);}
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
@@ -111,6 +143,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
 }
 static void bc_destroy_device(VkDevice dev){
     bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true);
+    bc_idle_trim(dev);
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
         struct bc_image **i=&bc_images[k];
@@ -168,7 +201,7 @@ static struct bc_device *bc_init(VkDevice dev){
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R24 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R25 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -317,6 +350,9 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
     if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
+    struct bc_temp *idle=bc_idle_take(dev,capacity);
+    if(idle){idle->next=c->temps;c->temps=idle;*out=idle;atomic_fetch_add(&bc_reuse,1);return VK_SUCCESS;}
+    if(atomic_load(&bc_bytes)>(128ull<<20))bc_idle_trim(dev);
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
     BC_FN(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements",dev);
     BC_FN(PFN_vkAllocateMemory,al,"vkAllocateMemory",dev);BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",dev);
@@ -327,11 +363,12 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     BC_FN(PFN_vkUpdateDescriptorSets,up,"vkUpdateDescriptorSets",dev);
     if(!cb||!db||!req||!al||!fr||!bind||!dp||!dd||!ds||!up)return VK_ERROR_FEATURE_NOT_PRESENT;
     struct bc_temp *t=calloc(1,sizeof(*t));if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    t->owner=dev;
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=capacity,.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     VkResult r=cb(dev,&bi,NULL,&t->buf);if(r)goto fail;
     VkMemoryRequirements mr;req(dev,t->buf,&mr);if(mr.size>BC_MAX_BYTES){r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
     uint64_t old=atomic_fetch_add(&bc_bytes,mr.size);
-    if(old+mr.size>BC_LIVE_BYTES){atomic_fetch_sub(&bc_bytes,mr.size);r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
+    if(old+mr.size>BC_LIVE_BYTES){atomic_fetch_sub(&bc_bytes,mr.size);bc_idle_trim(dev);old=atomic_fetch_add(&bc_bytes,mr.size);if(old+mr.size>BC_LIVE_BYTES){atomic_fetch_sub(&bc_bytes,mr.size);r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}}
     t->bytes=mr.size;
     VkPhysicalDeviceMemoryProperties mp={0};
     pthread_mutex_lock(&memory_lock);for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){mp=d->memory;break;}pthread_mutex_unlock(&memory_lock);
@@ -360,7 +397,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R24 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R25 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -435,7 +472,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R24 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done%1024==0)LOGI("R25 BC shared idle pool hits=%llu",(unsigned long long)atomic_load(&bc_pool_hits));
+    if(done<=8||done%128==0)LOGI("R25 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
