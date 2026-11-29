@@ -1,0 +1,41 @@
+diff --git a/src/util/log.c b/src/util/log.c
+index b98b82f..bbbd1e8 100644
+--- a/src/util/log.c
++++ b/src/util/log.c
+@@ -39,6 +39,7 @@
+ 
+ #if DETECT_OS_ANDROID
+ #include <android/log.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #endif
+ 
+@@ -130,11 +131,24 @@ panvk_open_display_log(void)
+       return NULL;
+ 
+    char path[512];
+-   snprintf(path, sizeof(path),
+-            "/storage/emulated/0/Android/data/%.*s/files/panvk_display_%d_XXXXXX.txt",
+-            (int)len, process, getpid());
++   const char *downloads = "/storage/emulated/0/Download/panvk_faux123";
++   int fd = -1;
++   if (mkdir(downloads, 0775) == 0 || errno == EEXIST) {
++      snprintf(path, sizeof(path), "%s/panvk_display_%.*s_%d_XXXXXX.txt",
++               downloads, (int)len, process, getpid());
++      fd = mkstemps(path, 4);
++   }
+ 
+-   int fd = mkstemps(path, 4);
++   if (fd < 0) {
++      const int open_error = errno;
++      __android_log_print(ANDROID_LOG_WARN, "MESA",
++                          "Cannot create PanVK log in %s: errno=%d",
++                          downloads, open_error);
++      snprintf(path, sizeof(path),
++               "/storage/emulated/0/Android/data/%.*s/files/panvk_display_%d_XXXXXX.txt",
++               (int)len, process, getpid());
++      fd = mkstemps(path, 4);
++   }
+    if (fd < 0) {
+       const int open_error = errno;
+       __android_log_print(ANDROID_LOG_ERROR, "MESA",
