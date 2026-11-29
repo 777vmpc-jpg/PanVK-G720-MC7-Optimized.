@@ -127,7 +127,7 @@ static bool bc_grow_sets(struct bc_cmd *c){
     if(!p)return false;
     c->sets=p;c->scap=cap;return true;
 }
-static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove){
+static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove,bool retain){
     struct bc_cmd *list=NULL;
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<1024;k++){
@@ -135,14 +135,14 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
         if(remove){*p=c->next;c->next=list;list=c;}
-        else{bc_release_temps(c);p=&c->next;}
+        else{bc_reset_temps(c,retain);p=&c->next;}
     }
     }
     pthread_mutex_unlock(&bc_mu);
     while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);bc_free_tracking(c);}
 }
 static void bc_destroy_device(VkDevice dev){
-    bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true);
+    bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true,false);
     bc_idle_trim(dev);
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
@@ -184,14 +184,23 @@ static struct bc_device *bc_init(VkDevice dev){
     const struct {const uint32_t *code;size_t size;} shaders[]={
         {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
         {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)}};
+    BC_FN(PFN_vkCreatePipelineCache,create_cache,"vkCreatePipelineCache",dev);
+    BC_FN(PFN_vkDestroyPipelineCache,destroy_cache,"vkDestroyPipelineCache",dev);
+    VkPipelineCache decoder_cache=VK_NULL_HANDLE;
+    if(create_cache&&destroy_cache){
+        VkPipelineCacheCreateInfo cache_info={.sType=VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        if(create_cache(dev,&cache_info,NULL,&decoder_cache)!=VK_SUCCESS)decoder_cache=VK_NULL_HANDLE;
+    }
     for(unsigned i=0;i<4;i++){
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
-        if((r=sm(dev,&mi,NULL,&m)))goto done;
+        if((r=sm(dev,&mi,NULL,&m)))break;
         VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
-        r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);if(r)goto done;
+        r=cp(dev,decoder_cache,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);if(r)break;
     }
+    if(decoder_cache)destroy_cache(dev,decoder_cache,NULL);
+    if(r)goto done;
     d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
     d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
     d->bind=(PFN_vkCmdBindPipeline)vendor_device_proc(dev,"vkCmdBindPipeline");
@@ -291,10 +300,10 @@ static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,ui
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset_pool(VkDevice dev,VkCommandPool pool,VkCommandPoolResetFlags flags){
     BC_FN(PFN_vkResetCommandPool,fn,"vkResetCommandPool",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(dev,pool,flags);if(!r)bc_cleanup_cmds(dev,pool,false,false);return r;
+    VkResult r=fn(dev,pool,flags);if(!r){bool retain=!(flags&VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT);bc_cleanup_cmds(dev,pool,false,false,retain);if(!retain)bc_idle_trim(dev);}return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_pool(VkDevice dev,VkCommandPool pool,const VkAllocationCallbacks *a){
-    BC_FN(PFN_vkDestroyCommandPool,fn,"vkDestroyCommandPool",dev);if(fn)fn(dev,pool,a);bc_cleanup_cmds(dev,pool,false,true);
+    BC_FN(PFN_vkDestroyCommandPool,fn,"vkDestroyCommandPool",dev);if(fn)fn(dev,pool,a);bc_cleanup_cmds(dev,pool,false,true,false);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
@@ -304,7 +313,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkComman
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     BC_FN(PFN_vkResetCommandBuffer,fn,"vkResetCommandBuffer",c->dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(cb,flags);if(!r)bc_reset_temps(c,!(flags&VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT));return r;
+    VkResult r=fn(cb,flags);if(!r){bool retain=!(flags&VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);bc_reset_temps(c,retain);if(!retain){bc_idle_trim(c->dev);free(c->pushes);free(c->sets);c->pushes=NULL;c->sets=NULL;c->pcap=0;c->scap=0;}}return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
     PFN_vkEndCommandBuffer fn=atomic_load(&bc_native_end);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
