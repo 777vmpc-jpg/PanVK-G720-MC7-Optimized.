@@ -1,8 +1,8 @@
-name: Build 26 R2 Mesa 27 MC7
+name: Build 26 R3 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r2-memory]
+    branches: [panvk/mc7-build-26-r3-descriptors]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -204,6 +204,36 @@ jobs:
           git -C source diff --stat
           git -C source add src/panfrost
           git -C source commit -m 'Experimental MC7 DMA heap allocation, export and exact placed mapping'
+      - name: Port bounded push descriptor storage and meta save
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/src/panfrost/vulkan")
+          def change(path, old, new, count=1):
+              p = root / path
+              s = p.read_text()
+              if s.count(old) != count:
+                  raise SystemExit("Descriptor port anchor mismatch: " + path + ": " + old)
+              p.write_text(s.replace(old, new))
+          change("panvk_cmd_desc_state.h", "descs[MAX_PUSH_DESCS];", "descs[MAX_PUSH_DESCS * 6];")
+          change("panvk_cmd_meta.h", "desc_storage[MAX_PUSH_DESCS];",
+                 "desc_storage[ARRAY_SIZE(((struct panvk_push_set *)0)->descs)];", 2)
+          change("panvk_vX_cmd_desc_state.c", "uint32_t set_idx)\n{", "uint32_t set_idx, uint32_t desc_count)\n{")
+          change("panvk_vX_cmd_desc_state.c", "   assert(set_idx < MAX_SETS);",
+                 """   if (unlikely(set_idx >= MAX_SETS ||
+                               desc_count > ARRAY_SIZE(push_set->descs))) {
+                vk_command_buffer_set_error(vk_cmdbuf, VK_ERROR_UNKNOWN);
+                return NULL;
+             }""")
+          change("panvk_vX_cmd_desc_state.c", "cmd_get_push_desc_set(&cmd->vk, desc, info->set);",
+                 "cmd_get_push_desc_set(&cmd->vk, desc, info->set, set_layout->desc_count);")
+          change("panvk_vX_cmd_desc_state.c", "cmd_get_push_desc_set(&cmdbuf->vk, desc_state, set);",
+                 "cmd_get_push_desc_set(&cmdbuf->vk, desc_state, set, set_layout->desc_count);")
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan
+          git -C source commit -m 'Port RC4 bounded push descriptor and meta save capacity to Mesa 27'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -224,14 +254,29 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R2", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; experimental DMA-heap placed mapping and export; runtime validation required.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r2", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R3", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps plus bounded push descriptor storage and meta save; runtime validation required.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r3", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
+      - name: Preserve separate debug symbols
+        run: |
+          set -euo pipefail
+          mkdir -p dist/debug
+          BIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/llvm-objcopy" --only-keep-debug source/build-android/src/panfrost/vulkan/libvulkan_panfrost.so dist/debug/libvulkan_panfrost.so.debug
+          "$BIN/llvm-readelf" -n dist/package/libvulkan_panfrost.so > dist/debug/build-id.txt
+          git -C source rev-parse HEAD > dist/debug/source-head.txt
+          "$BIN/llvm-nm" -n source/build-android/src/panfrost/vulkan/libvulkan_panfrost.so > dist/debug/symbols.txt
+      - name: Upload debug symbols separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: MC7-Mesa27-Build-26-R3-debug
+          path: dist/debug/
+          retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R2
+          name: MC7-PanVK-Mesa27-Build-26-R3
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
