@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R15
+name: MC7 Mali Vendor HAL Bridge R18
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r15]
+    branches: [mali/mc7-vendor-wrapper-r18]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -77,20 +77,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R15",
-                      description="Experimental native robustness, GPU AHB coherency probe and BDA tracing; compact BC decoder and placed memory retained; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="15",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R18",
+                      description="R15 rendering baseline; bounded NXNative prewarm and compatible persistent native pipeline cache; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="18",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R15.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R15.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R15.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R15.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R18.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R18.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R18.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R18.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R15
+          name: MC7-Mali-Vendor-Bridge-R18
           path: dist/package/
           if-no-files-found: error
           retention-days: 14
