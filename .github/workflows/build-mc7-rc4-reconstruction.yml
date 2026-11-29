@@ -270,7 +270,8 @@ jobs:
           s = once(s, "      *grallocUsage |= MALI_GRALLOC_USAGE_NO_AFBC | GRALLOC_USAGE_HW_COMPOSER;\n   return result;",
                       """      *grallocUsage |= MALI_GRALLOC_USAGE_NO_AFBC | GRALLOC_USAGE_HW_COMPOSER;
              if (result == VK_SUCCESS && mc7_linear_swapchain(device, format))
-                *grallocUsage |= GRALLOC_USAGE_SW_READ_RARELY | GRALLOC_USAGE_SW_WRITE_RARELY;
+                /* Gralloc0 READ/WRITE_RARELY use the same ABI bits as these Gralloc1 enums (0x2, 0x20). */
+                *grallocUsage |= GRALLOC1_CONSUMER_USAGE_CPU_READ | GRALLOC1_PRODUCER_USAGE_CPU_WRITE;
              return result;""")
           s = once(s, "      *grallocConsumerUsage |= GRALLOC_USAGE_HW_COMPOSER;\n   }\n   return result;",
                       """      *grallocConsumerUsage |= GRALLOC_USAGE_HW_COMPOSER;
@@ -281,7 +282,7 @@ jobs:
              }
              return result;""")
           # Gralloc1 enums are declared by this header in the common Android runtime.
-          s = once(s, '#include <errno.h>', '#include <errno.h>\n#include <hardware/gralloc.h>\n#include <hardware/gralloc1.h>')
+          s = once(s, '#include <errno.h>', '#include <errno.h>\n#include <hardware/gralloc1.h>')
           s = once(s, "   mod_info.pNext = create_info->pNext;",
                       """   mesa_logi("MC7-WSI: ANB format=%u extent=%ux%u modifier=0x%llx planes=%u pitch=%llu offset=%llu",
                          (unsigned)create_info->format, create_info->extent.width,
