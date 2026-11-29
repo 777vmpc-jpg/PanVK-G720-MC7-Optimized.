@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* SPDX-License-Identifier: MIT
  * Experimental Android HAL forwarding bridge; no vendor binary included.
  */
@@ -10,6 +11,9 @@
 #include <string.h>
 #include <sys/system_properties.h>
 #include <stdio.h>
+#include <stdatomic.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MC7Vendor", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MC7Vendor", __VA_ARGS__)
@@ -62,6 +66,251 @@ static void load_vendor(void)
     LOGE("Vendor HAL unavailable in current linker namespace");
 }
 
+static _Atomic(PFN_vkCreateDevice) native_create_device;
+static _Atomic(PFN_vkGetPhysicalDeviceMemoryProperties) native_memory_props;
+/* R2: test Linux shared VMA duplication without moving the vendor's
+ * own mapping. No extension advertised; NXNative's genuine probe decides.
+ * Only full, host-visible coherent allocations are eligible. */
+static _Atomic(PFN_vkGetInstanceProcAddr) native_gipa;
+static _Atomic(PFN_vkGetDeviceProcAddr) native_gdpa;
+static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+struct tracked_device {
+    VkDevice device;
+    VkPhysicalDeviceMemoryProperties memory;
+    struct tracked_device *next;
+};
+struct tracked_memory {
+    VkDevice device;
+    VkDeviceMemory memory;
+    VkDeviceSize size;
+    void *alias;
+    size_t alias_size;
+    struct tracked_memory *next;
+};
+static struct tracked_device *devices;
+static struct tracked_memory *memories;
+
+static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
+{
+    PFN_vkGetDeviceProcAddr fn = atomic_load(&native_gdpa);
+    return fn ? fn(device, name) : NULL;
+}
+static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
+{
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_memory *m = memories;
+    while (m && (m->device != dev || m->memory != mem)) m = m->next;
+    pthread_mutex_unlock(&memory_lock);
+    return m; /* Vulkan requires external synchronization for this memory. */
+}
+static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
+    VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
+    const VkAllocationCallbacks *alloc, VkDevice *out)
+{
+    PFN_vkCreateDevice create = (PFN_vkCreateDevice)atomic_load(&native_create_device);
+    PFN_vkGetPhysicalDeviceMemoryProperties props = atomic_load(&native_memory_props);
+    if (!create) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = create(pd, info, alloc, out);
+    if (r != VK_SUCCESS || !props) return r;
+    struct tracked_device *d = calloc(1, sizeof(*d));
+    if (!d) return r;
+    d->device = *out;
+    props(pd, &d->memory);
+    pthread_mutex_lock(&memory_lock);
+    d->next = devices;
+    devices = d;
+    pthread_mutex_unlock(&memory_lock);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
+    VkDevice dev, const VkAllocationCallbacks *alloc)
+{
+    PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_memory **m = &memories;
+    while (*m) {
+        if ((*m)->device != dev) { m = &(*m)->next; continue; }
+        struct tracked_memory *old = *m;
+        *m = old->next;
+        if (old->alias) munmap(old->alias, old->alias_size);
+        free(old);
+    }
+    struct tracked_device **d = &devices;
+    while (*d && (*d)->device != dev) d = &(*d)->next;
+    if (*d) { struct tracked_device *old = *d; *d = old->next; free(old); }
+    pthread_mutex_unlock(&memory_lock);
+    if (destroy) destroy(dev, alloc);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
+    VkDevice dev, const VkMemoryAllocateInfo *info,
+    const VkAllocationCallbacks *alloc, VkDeviceMemory *out)
+{
+    PFN_vkAllocateMemory fn = (PFN_vkAllocateMemory)vendor_device_proc(dev, "vkAllocateMemory");
+    if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = fn(dev, info, alloc, out);
+    if (r != VK_SUCCESS) return r;
+    const VkMemoryPropertyFlags required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_device *d = devices;
+    while (d && d->device != dev) d = d->next;
+    if (d && info->memoryTypeIndex < d->memory.memoryTypeCount &&
+        (d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags & required) == required) {
+        struct tracked_memory *m = calloc(1, sizeof(*m));
+        if (m) {
+            m->device = dev; m->memory = *out; m->size = info->allocationSize;
+            m->next = memories; memories = m;
+        }
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL bridge_free(
+    VkDevice dev, VkDeviceMemory mem, const VkAllocationCallbacks *alloc)
+{
+    PFN_vkFreeMemory fn = (PFN_vkFreeMemory)vendor_device_proc(dev, "vkFreeMemory");
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_memory **p = &memories;
+    while (*p && ((*p)->device != dev || (*p)->memory != mem)) p = &(*p)->next;
+    struct tracked_memory *m = *p;
+    if (m) *p = m->next;
+    pthread_mutex_unlock(&memory_lock);
+    if (m) {
+        if (m->alias) munmap(m->alias, m->alias_size);
+        free(m);
+    }
+    if (fn) fn(dev, mem, alloc);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
+    VkDevice dev, const VkMemoryMapInfoKHR *info, void **out)
+{
+    PFN_vkMapMemory2KHR normal = (PFN_vkMapMemory2KHR)vendor_device_proc(dev, "vkMapMemory2KHR");
+    if (!normal) normal = (PFN_vkMapMemory2KHR)vendor_device_proc(dev, "vkMapMemory2");
+    if (!(info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT))
+        return normal ? normal(dev, info, out) : VK_ERROR_EXTENSION_NOT_PRESENT;
+    if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
+    *out = NULL;
+    struct tracked_memory *m = lookup_memory(dev, info->memory);
+    if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
+        info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
+        !m->size || m->size > SIZE_MAX) return VK_ERROR_MEMORY_MAP_FAILED;
+    const VkBaseInStructure *next = (const VkBaseInStructure *)info->pNext;
+    const VkMemoryMapPlacedInfoEXT *placed = NULL;
+    for (; next; next = next->pNext)
+        if (next->sType == VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT)
+            placed = (const VkMemoryMapPlacedInfoEXT *)next;
+    long page = sysconf(_SC_PAGESIZE);
+    if (!placed || !placed->pPlacedAddress || page <= 0 ||
+        (uintptr_t)placed->pPlacedAddress % (size_t)page ||
+        m->size % (size_t)page) return VK_ERROR_MEMORY_MAP_FAILED;
+    PFN_vkMapMemory map = (PFN_vkMapMemory)vendor_device_proc(dev, "vkMapMemory");
+    PFN_vkUnmapMemory unmap = (PFN_vkUnmapMemory)vendor_device_proc(dev, "vkUnmapMemory");
+    if (!map || !unmap) return VK_ERROR_MEMORY_MAP_FAILED;
+    void *native = NULL;
+    VkResult r = map(dev, info->memory, 0, VK_WHOLE_SIZE, 0, &native);
+    if (r != VK_SUCCESS) return r;
+    size_t len = (size_t)m->size;
+    uintptr_t src = (uintptr_t)native, dst = (uintptr_t)placed->pPlacedAddress;
+    if (!native || src % (size_t)page || src > UINTPTR_MAX - len ||
+        dst > UINTPTR_MAX - len || (src < dst + len && dst < src + len)) {
+        unmap(dev, info->memory);
+        return VK_ERROR_MEMORY_MAP_FAILED;
+    }
+    /* old_size=0 duplicates a shareable VMA; it must not move the source. */
+    void *alias = mremap(native, 0, len, MREMAP_MAYMOVE | MREMAP_FIXED,
+                         placed->pPlacedAddress);
+    if (alias == MAP_FAILED) {
+        int err = errno;
+        unmap(dev, info->memory);
+        LOGE("R2 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        return VK_ERROR_MEMORY_MAP_FAILED;
+    }
+    if (alias != placed->pPlacedAddress) {
+        munmap(alias, len);
+        unmap(dev, info->memory);
+        return VK_ERROR_MEMORY_MAP_FAILED;
+    }
+    m->alias = alias;
+    m->alias_size = len;
+    *out = alias;
+    LOGI("R2 shared VMA alias created, size=%zu; original map retained", len);
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
+    VkDevice dev, const VkMemoryUnmapInfoKHR *info)
+{
+    struct tracked_memory *m = lookup_memory(dev, info->memory);
+    if (m && m->alias) {
+        if (info->flags & ~VK_MEMORY_UNMAP_RESERVE_BIT_EXT)
+            return VK_ERROR_MEMORY_MAP_FAILED;
+        PFN_vkUnmapMemory fn = (PFN_vkUnmapMemory)vendor_device_proc(dev, "vkUnmapMemory");
+        if (!fn) return VK_ERROR_MEMORY_MAP_FAILED;
+        if (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
+            if (mmap(m->alias, m->alias_size, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+                return VK_ERROR_MEMORY_MAP_FAILED;
+        } else if (munmap(m->alias, m->alias_size)) {
+            return VK_ERROR_MEMORY_MAP_FAILED;
+        }
+        m->alias = NULL; m->alias_size = 0;
+        fn(dev, info->memory);
+        return VK_SUCCESS;
+    }
+    PFN_vkUnmapMemory2KHR fn = (PFN_vkUnmapMemory2KHR)vendor_device_proc(dev, "vkUnmapMemory2KHR");
+    if (!fn) fn = (PFN_vkUnmapMemory2KHR)vendor_device_proc(dev, "vkUnmapMemory2");
+    return fn ? fn(dev, info) : VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+static VKAPI_ATTR void VKAPI_CALL bridge_unmap(VkDevice dev, VkDeviceMemory mem)
+{
+    struct tracked_memory *m = lookup_memory(dev, mem);
+    if (m && m->alias) {
+        VkMemoryUnmapInfoKHR info = { .sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .memory = mem };
+        (void)bridge_unmap2(dev, &info);
+        return;
+    }
+    PFN_vkUnmapMemory fn = (PFN_vkUnmapMemory)vendor_device_proc(dev, "vkUnmapMemory");
+    if (fn) fn(dev, mem);
+}
+static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
+{
+    if (!real) return NULL;
+    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)bridge_allocate;
+    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)bridge_free;
+    if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)bridge_destroy_device;
+    if (!strcmp(name, "vkUnmapMemory")) return (PFN_vkVoidFunction)bridge_unmap;
+    if (!strcmp(name, "vkMapMemory2KHR") || !strcmp(name, "vkMapMemory2"))
+        return (PFN_vkVoidFunction)bridge_map2;
+    if (!strcmp(name, "vkUnmapMemory2KHR") || !strcmp(name, "vkUnmapMemory2"))
+        return (PFN_vkVoidFunction)bridge_unmap2;
+    return real;
+}
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
+{
+    return intercept_device(name, vendor_device_proc(dev, name));
+}
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, const char *name)
+{
+    PFN_vkGetInstanceProcAddr gipa = atomic_load(&native_gipa);
+    if (!gipa || !name) return NULL;
+    PFN_vkVoidFunction real = gipa(inst, name);
+    if (inst) {
+        PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
+        if (gdpa) atomic_store(&native_gdpa, gdpa);
+    }
+    if (!real) return NULL;
+    if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)bridge_gipa;
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    if (!strcmp(name, "vkCreateDevice")) {
+        atomic_store(&native_create_device, (PFN_vkCreateDevice)real);
+        PFN_vkGetPhysicalDeviceMemoryProperties props =
+            (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
+        if (props) atomic_store(&native_memory_props, props);
+        return (PFN_vkVoidFunction)bridge_create_device;
+    }
+    return intercept_device(name, real);
+}
+
 struct bridge_device {
     hwvulkan_device_t hal;
     struct hw_device_t *vendor;
@@ -107,11 +356,13 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* Preserve native Vulkan dispatchable handles and every feature/extension
      * exactly as the installed ARM driver exposes them. */
     b->hal = *v;
+    atomic_store(&native_gipa, v->GetInstanceProcAddr);
+    b->hal.GetInstanceProcAddr = bridge_gipa;
     b->hal.common.module = (struct hw_module_t *)mod;
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL forwarding enabled; no emulated extensions");
+    LOGI("Vendor HAL R2 forwarding enabled; unadvertised placed alias probe");
     return 0;
 }
 
@@ -122,7 +373,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R1",
+        .name = "MC7 Vendor HAL Bridge R2",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
