@@ -21,7 +21,21 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh -O "$RUNNER_TEMP/llvm.sh"
           chmod +x "$RUNNER_TEMP/llvm.sh"
           sudo "$RUNNER_TEMP/llvm.sh" 21
-          sudo apt-get install -y llvm-21-dev libclang-21-dev clang-21 libclc-21-dev libllvmspirvlib-21-dev
+          sudo apt-get install -y llvm-21-dev libclang-21-dev clang-21 libclc-21-dev
+          # Noble lacks the LLVM 21 translator package. Build matching upstream source.
+          git clone --depth 1 --branch v21.1.5 https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git "$RUNNER_TEMP/spirv-translator"
+          test "$(git -C "$RUNNER_TEMP/spirv-translator" rev-parse HEAD)" = a76fd0702de564476fb31e8a15f1415f05ad8951
+          cmake -S "$RUNNER_TEMP/spirv-translator" -B "$RUNNER_TEMP/spirv-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
+            -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm -DLLVM_SPIRV_BUILD_EXTERNAL=ON \
+            -DLLVM_SPIRV_INCLUDE_TESTS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build "$RUNNER_TEMP/spirv-build" --parallel 2
+          sudo cmake --install "$RUNNER_TEMP/spirv-build"
+          sudo ldconfig
+          export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:${PKG_CONFIG_PATH:-}"
+          pkg-config --modversion LLVMSPIRVLib
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+          /usr/lib/llvm-21/bin/llvm-config --version
           python3 -m pip install --user --break-system-packages "meson>=1.4"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
