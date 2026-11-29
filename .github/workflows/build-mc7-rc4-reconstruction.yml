@@ -376,6 +376,90 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan
           git -C source/work/mesa add src/panfrost/vulkan
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Bound heap TERM backlog to two and avoid unsynchronized option caches'
+          # Reconstruct public 226/231 behavior on RC4 without the later
+          # memory-statistics dependencies. Keep two windows of recent usage.
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/work/mesa/src/panfrost/vulkan")
+          def once(s, old, new):
+              if s.count(old) != 1:
+                  raise SystemExit("Autotrim source anchor mismatch: " + old[:100])
+              return s.replace(old, new, 1)
+          p = root / "panvk_cmd_pool.h"
+          s = p.read_text()
+          s = once(s, "   struct list_head push_sets;", """   struct list_head push_sets;
+             /* Two 64-reset windows of returned BO counts. */
+             unsigned trim_current[5], trim_previous[5], trim_resets;""")
+          p.write_text(s)
+          p = root / "panvk_cmd_pool.c"
+          s = p.read_text()
+          s = once(s, "pool = vk_alloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,",
+                      "pool = vk_zalloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,")
+          marker = "VKAPI_ATTR VkResult VKAPI_CALL\npanvk_ResetCommandPool("
+          helper = """/* Reclaim old free-list slabs without cycling allocations every frame.
+           * Only free BOs returned by reset, never pending command buffers. */
+          static void
+          mc7_trim_free_bos(struct panvk_bo_pool *pool, unsigned keep)
+          {
+             unsigned have = list_length(&pool->free_bos);
+             while (have > keep && !list_is_empty(&pool->free_bos)) {
+                struct panvk_priv_bo *bo =
+                   list_last_entry(&pool->free_bos, struct panvk_priv_bo, node);
+                list_del(&bo->node);
+                panvk_priv_bo_unref(bo);
+                have--;
+             }
+          }
+
+          """
+          s = once(s, marker, helper + marker)
+          old = "   VkResult result = vk_common_ResetCommandPool(_device, commandPool, flags);"
+          new = """   const char *trim_opt = getenv("PANVK_CMD_POOL_AUTOTRIM");
+             const bool auto_trim = !release_resources &&
+                                    !(trim_opt && trim_opt[0] == '0');
+             struct panvk_bo_pool *pools[] = {
+                &pool->cs_bo_pool, &pool->desc_bo_pool, &pool->varying_bo_pool,
+                &pool->tls_bo_pool, &pool->tls_big_bo_pool,
+             };
+             unsigned before[5] = {0};
+             if (auto_trim)
+                for (unsigned i = 0; i < 5; i++)
+                   before[i] = list_length(&pools[i]->free_bos);
+
+          """ + old
+          s = once(s, old, new)
+          old = """   if (result == VK_SUCCESS && release_resources)
+                panvk_cmd_pool_release_free_bos(pool);
+
+             return result;"""
+          new = """   if (result == VK_SUCCESS && release_resources)
+                panvk_cmd_pool_release_free_bos(pool);
+
+             if (result == VK_SUCCESS && auto_trim) {
+                for (unsigned i = 0; i < 5; i++) {
+                   unsigned after = list_length(&pools[i]->free_bos);
+                   unsigned used = after > before[i] ? after - before[i] : 0;
+                   pool->trim_current[i] = MAX2(pool->trim_current[i], used);
+                   unsigned peak = MAX2(pool->trim_current[i], pool->trim_previous[i]);
+                   mc7_trim_free_bos(pools[i], peak + MAX2(peak / 4, 2));
+                }
+                if (++pool->trim_resets >= 64) {
+                   pool->trim_resets = 0;
+                   for (unsigned i = 0; i < 5; i++) {
+                      pool->trim_previous[i] = pool->trim_current[i];
+                      pool->trim_current[i] = 0;
+                   }
+                }
+             }
+
+             return result;"""
+          s = once(s, old, new)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_cmd_pool.c src/panfrost/vulkan/panvk_cmd_pool.h
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_cmd_pool.c src/panfrost/vulkan/panvk_cmd_pool.h
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'RC4: trim idle command BOs with two-window hysteresis'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
@@ -408,28 +492,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory",
-            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM and command pool memory patches; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R2",
+            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim and RC4 hysteresis; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build21-heap-memory",
+            "packageVersion": "1.1.9-mc7-build21-heap-memory-r2",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R2
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip
           if-no-files-found: error
           retention-days: 14
