@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R18
+name: MC7 Mali Vendor HAL Bridge R19
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r18]
+    branches: [mali/mc7-vendor-wrapper-r19]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -51,6 +51,16 @@ jobs:
             spirv-dis "bc-upstream/src/compat/bc/mc7_${name}.spv" -o "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
             ! grep -q PhysicalStorageBuffer "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
           done
+      - name: Validate linear ETC2 EAC transcoder candidate (not runtime enabled)
+        run: |
+          set -euxo pipefail
+          mkdir -p dist/research
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp -o dist/research/mc7_bc_etc2_linear.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_bc_etc2_linear.spv
+          spirv-dis dist/research/mc7_bc_etc2_linear.spv -o dist/research/mc7_bc_etc2_linear.spvasm
+          ! grep -q PhysicalStorageBuffer dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 0' dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -77,20 +87,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R18",
-                      description="R15 rendering baseline; bounded NXNative prewarm and compatible persistent native pipeline cache; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="18",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R19",
+                      description="R15 rendering baseline; retry prewarm and stamped native cache at real device creation; ETC2/EAC candidate validated separately and NOT enabled; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="19",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R18.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R18.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R18.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R18.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R19.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R19.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R19.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R19.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R18
+          name: MC7-Mali-Vendor-Bridge-R19
           path: dist/package/
           if-no-files-found: error
           retention-days: 14
