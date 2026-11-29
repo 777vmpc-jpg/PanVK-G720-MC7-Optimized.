@@ -21,9 +21,74 @@
 #include <sys/ioctl.h>
 #include <linux/dma-heap.h>
 #include <sys/stat.h>
+#include <stdarg.h>
+#include <time.h>
 
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MC7Vendor", __VA_ARGS__)
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MC7Vendor", __VA_ARGS__)
+/* Best-effort public diagnostic log; respect Android scoped storage.
+ * Never redirect the host's stdout/stderr or request storage privileges.
+ * Keep logcat intact, and bound disk writes per process. */
+static pthread_once_t log_once=PTHREAD_ONCE_INIT;
+static pthread_mutex_t log_lock=PTHREAD_MUTEX_INITIALIZER;
+static int log_fd=-1;
+static size_t log_bytes;
+static void open_public_log(void)
+{
+    const char *dir="/storage/emulated/0/Download/MC7-Logs";
+    if(mkdir(dir,0755)&&errno!=EEXIST){
+        __android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log directory unavailable: errno=%d",errno);
+        return;
+    }
+    int d=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(d<0){
+        __android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log directory open failed: errno=%d",errno);
+        return;
+    }
+    time_t now=time(NULL);
+    struct tm tm={0};
+    localtime_r(&now,&tm);
+    char date[32]={0},name[100]={0};
+    strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
+    for(unsigned n=0;n<8;n++){
+        snprintf(name,sizeof(name),"MC7-R8-%s-%ld-%u.log",date,(long)getpid(),n);
+        log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+        if(log_fd>=0||errno!=EEXIST)break;
+    }
+    int err=errno;
+    close(d);
+    if(log_fd<0)__android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log unavailable: errno=%d; logcat retained",err);
+    else __android_log_print(ANDROID_LOG_INFO,"MC7Vendor","Writing diagnostics to %s/%s",dir,name);
+}
+static void bridge_log(int priority,const char *fmt,...)
+    __attribute__((format(printf,2,3)));
+static void bridge_log(int priority,const char *fmt,...)
+{
+    int saved_errno=errno;
+    va_list ap;
+    va_start(ap,fmt);
+    char msg[768];
+    vsnprintf(msg,sizeof(msg),fmt,ap);
+    va_end(ap);
+    __android_log_print(priority,"MC7Vendor","%s",msg);
+    pthread_once(&log_once,open_public_log);
+    if(log_fd>=0){
+        char line[1024];
+        struct timespec ts={0};
+        clock_gettime(CLOCK_REALTIME,&ts);
+        int n=snprintf(line,sizeof(line),"%lld.%03ld %s %s\n",(long long)ts.tv_sec,ts.tv_nsec/1000000,
+                       priority==ANDROID_LOG_ERROR?"E":"I",msg);
+        size_t len=n>0?(size_t)n:0;
+        if(len>=sizeof(line))len=sizeof(line)-1;
+        pthread_mutex_lock(&log_lock);
+        if(len&&log_bytes<1024*1024&&len<=1024*1024-log_bytes){
+            ssize_t w=write(log_fd,line,len);
+            if(w>0)log_bytes+=(size_t)w;
+        }
+        pthread_mutex_unlock(&log_lock);
+    }
+    errno=saved_errno;
+}
+#define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
+#define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
 #define EXPORT __attribute__((visibility("default")))
 
 extern EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM;
@@ -848,6 +913,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
+    LOGI("R8 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
