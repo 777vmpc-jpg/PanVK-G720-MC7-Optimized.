@@ -1,267 +1,107 @@
-name: Build MC7 PanVK RC5 migration baseline
-
+name: Build 26 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-25-r3-compat]
+    branches: [panvk/mc7-build-26-mesa27]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
-      - SOURCES.lock.json
-      - PORTING/**
-      - patches/**
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 180
     steps:
-      - name: Checkout port repository
-        uses: actions/checkout@v5
-
-      - name: Install build dependencies
+      - uses: actions/checkout@v5
+      - name: Install tools and LLVM 21
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y git curl wget unzip zip xz-utils pkg-config \
-            python3 python3-pip python3-mako python3-yaml python3-setuptools \
-            meson ninja-build flex bison cmake build-essential clang llvm \
-            libexpat1-dev libzstd-dev zlib1g-dev libdrm-dev libelf-dev \
-            llvm-18-dev clang-18 libclang-18-dev libclang-cpp18-dev libdisplay-info-dev \
-            libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev libxcb1-dev \
-            libxcb-randr0-dev libxcb-shm0-dev libxcb-dri3-dev libxcb-dri2-0-dev \
-            libxcb-glx0-dev libxcb-xfixes0-dev libxcb-sync-dev \
-            libxcb-present-dev libxshmfence-dev libxml2-dev libllvmspirvlib-18-dev \
-            spirv-tools libudev-dev
-
-      - name: Upgrade Meson for pinned Mesa source
-        run: |
-          python3 -m pip install --user --break-system-packages "meson>=1.4.0"
+          sudo apt-get install -y curl wget gnupg lsb-release software-properties-common git zip unzip pkg-config ninja-build glslang-tools python3-pip python3-mako python3-packaging python3-yaml build-essential flex bison cmake
+          wget -q https://apt.llvm.org/llvm.sh -O "$RUNNER_TEMP/llvm.sh"
+          chmod +x "$RUNNER_TEMP/llvm.sh"
+          sudo "$RUNNER_TEMP/llvm.sh" 21
+          sudo apt-get install -y llvm-21-dev libclang-21-dev clang-21 libclc-21-dev libllvmspirvlib-21-dev
+          python3 -m pip install --user --break-system-packages "meson>=1.4"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install Android command-line tools
-        uses: android-actions/setup-android@v3
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
+      - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
           packages: platform-tools
-      - name: Install pinned Android NDK
+      - name: Install Android NDK r29
         run: |
-          sdkmanager "ndk;27.3.13750724"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
-
-      - name: Download and verify original Faux123 1.1.9 reference
-        run: |
-          set -euo pipefail
-          mkdir -p dist/reference-faux123-1.1.9
-          archive=dist/reference-faux123-1.1.9/panvk_faux123_v1.1.9.adpkg.zip
-          curl --fail --location --retry 3 \
-            https://github.com/faux123/panvk-faux123-driver-rp4pro/releases/download/v1.1.9/panvk_faux123_v1.1.9.adpkg.zip \
-            --output "$archive"
-          echo "b611ea3217b28b8e965cd6ecfc622f0fef59f00c19ea1b417092e13c23038630  $archive" | sha256sum -c -
-          unzip -p "$archive" meta.json > dist/reference-faux123-1.1.9/meta.json
-          unzip -p "$archive" libvulkan_panfrost.so > dist/reference-faux123-1.1.9/libvulkan_panfrost.so
-          echo "a9ac19b87640757fa17eb045a65a13326c9039fe2cc5a55e901b324fc2d75e61  dist/reference-faux123-1.1.9/libvulkan_panfrost.so" | sha256sum -c -
-
-      - name: Prepare complete upstream RC5 release tree
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Checkout Mesa 27 JimVulkan r10
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch panvk-kbase-v26.3.1 https://github.com/zenithblue-oss/panvk-kbase-android.git source
-          test "$(git -C source rev-parse HEAD)" = 3c82008657f3edd44cc5fbed4c2f80f8a29c90fc
-          git init source/work/mesa
-          git -C source/work/mesa fetch --depth 1 https://github.com/mesa/mesa.git 5a07217f034b3e50d8c7c7794f97a2df1742613b
-          git -C source/work/mesa checkout --detach FETCH_HEAD
-          git -C source/work/mesa config user.name 'PanVK CI'
-          git -C source/work/mesa config user.email 'panvk-ci@users.noreply.github.com'
-          # Recreate the known-good RC4 Android WSI source as a port reference.
-          git -C source/work/mesa worktree add --detach "$PWD/rc4-reference" HEAD
-          git -C rc4-reference config user.name 'PanVK CI'
-          git -C rc4-reference config user.email 'panvk-ci@users.noreply.github.com'
-          gzip -dc PORTING/patches/mc7-rc4-reconstruction.mbox.gz > "$RUNNER_TEMP/rc4-reference.mbox"
-          git -C rc4-reference am "$RUNNER_TEMP/rc4-reference.mbox"
-          test "$(git -C rc4-reference rev-parse 'HEAD^{tree}')" = 46c1678956a23ba0ed6b5db36bf6e29fbc260849
-          patch="$PWD/PORTING/patches/mc7-rc4-meta-descriptors.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-push-storage-and-release-log.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-android-kbase-sync.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-gralloc-and-log.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-display-diag.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-download-log.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          patch="$PWD/PORTING/patches/mc7-rc4-import-mapped-va.patch"
-          git -C rc4-reference apply --check "$patch"
-          git -C rc4-reference apply "$patch"
-          bash source/scripts/prepare-rc5-tree.sh --mesa "$PWD/source/work/mesa" --csf-max 233 --wip-max 0175
-          git -C source/work/mesa diff --check
-          git -C source/work/mesa log -1 --format='%H %T %s'
-          test "$(cat source/work/mesa/.panvk-patchlevel)" = p0175
-
-      - name: Apply isolated BOTW Recomp compatibility default
+          git clone --depth 1 --branch v1.6.0 https://github.com/JimVulkan/mali-panvk.git source
+          test "$(git -C source rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
+          test "$(cat source/VERSION)" = 27.0.0-devel
+          git -C source config user.name 'PanVK CI'
+          git -C source config user.email 'panvk-ci@users.noreply.github.com'
+      - name: Port Build 17 framebuffer clamp
         run: |
           set -euo pipefail
-          # Port only the known RC4 ANB layout/usage functions. Keep RC5 AHB probe.
           python3 - <<'PY'
           from pathlib import Path
-          import re
-          src = Path("source/work/mesa")
-          ref = Path("rc4-reference")
-          def function_span(s, name):
-              m = re.search(r"(?m)^" + re.escape(name) + r"\(", s)
-              if not m:
-                  raise SystemExit("Missing function: " + name)
-              start = m.start()
-              brace = s.index("{", m.end())
-              depth = 1
-              i = brace + 1
-              while depth and i < len(s):
-                  if s[i] == "{": depth += 1
-                  if s[i] == "}": depth -= 1
-                  i += 1
-              if depth:
-                  raise SystemExit("Unbalanced function: " + name)
-              return start, i
-          path = "src/vulkan/runtime/vk_android.c"
-          p = src / path
+          p = Path("source/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c")
           s = p.read_text()
-          o = (ref / path).read_text()
-          for name in ("vk_android_get_anb_layout", "setup_gralloc0_usage", "vk_common_GetSwapchainGrallocUsage2ANDROID"):
-              i, j = function_span(s, name)
-              k, l = function_span(o, name)
-              s = s[:i] + o[k:l] + s[j:]
-          # Restore the missing file-scope dependency and helper definition.
-          name = "vk_android_cpu_usable_swapchain_requested"
-          declaration = re.search(r"(?m)^[ \t]*static[ \t]+[^;\n]*\b" + name + r"\b[^;\n]*;", o)
-          if not declaration:
-              raise SystemExit("RC4 CPU swapchain state declaration not found")
-          k, l = function_span(o, "vk_android_swapchain_cpu_usage")
-          sig = re.search(r"(?m)^static[ \t]+[^\n;{}]+\n\Z", o[:k])
-          if not sig:
-              raise SystemExit("RC4 CPU swapchain helper signature not found")
-          i, j = function_span(s, "vk_android_get_anb_layout")
-          # Insert before its return-type line, not between type and name.
-          i = s.rfind("\n", 0, i - 1) + 1
-          s = s[:i] + declaration.group(0) + "\n\n" + o[sig.start():l] + "\n\n" + s[i:]
-          if "u_gralloc_fallback_has_mapper()" not in s:
-              raise SystemExit("RC4 ANB mapper guard missing")
-          if '#include "util/os_misc.h"' not in s:
-              s = '#include "util/os_misc.h"\n' + s
-          p.write_text(s)
-          p = src / "src/util/u_gralloc/u_gralloc.h"
-          s = p.read_text()
-          if "u_gralloc_fallback_has_mapper(" not in s:
-              anchor = "int u_gralloc_get_type(struct u_gralloc *gralloc);"
-              if s.count(anchor) != 1:
-                  raise SystemExit("Gralloc header anchor changed")
-              p.write_text(s.replace(anchor, anchor + "\nbool u_gralloc_fallback_has_mapper(void);", 1))
-          p = src / "src/util/u_gralloc/u_gralloc_fallback.c"
-          s = p.read_text()
-          if "u_gralloc_fallback_has_mapper(" not in s:
-              anchor = "static int32_t\npanvk_v19_import("
-              if s.count(anchor) != 1:
-                  raise SystemExit("Gralloc mapper anchor changed")
-              s = s.replace(anchor, "bool\nu_gralloc_fallback_has_mapper(void)\n{\n   return panvk_v19_init_mapper() == 0;\n}\n\n" + anchor, 1)
-              p.write_text(s)
+          old = """      const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+                cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MIN),""".replace("                cs_move", "      cs_move")
+          start = s.index("issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)")
+          tail = s[start:]
+          if tail.count(old) != 1:
+              raise SystemExit("Build 17 framebuffer anchor changed")
+          tail = tail.replace(old, """      const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+                const struct pan_fb_bbox fb_area_px =
+                   pan_fb_bbox_from_xywh(0, 0, fb->width_px, fb->height_px);
+                const struct pan_fb_bbox bbox_px =
+                   pan_fb_bbox_clamp(fb->tiling_area_px, fb_area_px);
+                cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MIN),""".replace("\n                ", "\n      ").replace("\n                   ", "\n         "), 1)
+          for field in ("min_x", "min_y", "max_x", "max_y"):
+              old_field = "fb->tiling_area_px." + field
+              if old_field not in tail:
+                  raise SystemExit("Missing framebuffer field " + field)
+              tail = tail.replace(old_field, "bbox_px." + field, 1)
+          p.write_text(s[:start] + tail)
           PY
-          git -C source/work/mesa diff --check
-          git -C source/work/mesa diff -- src/vulkan/runtime/vk_android.c src/util/u_gralloc
-          git -C source/work/mesa add src/vulkan/runtime/vk_android.c src/util/u_gralloc
-          git -C source/work/mesa commit -m 'Restore tested RC4 Android native-buffer layout compatibility on RC5'
-          # Reconcile independent RC4 fixes against RC5; never force a conflicting hunk.
-          mkdir -p dist
-          : > dist/compatibility-audit.txt
-          for name in mc7-rc4-meta-descriptors.patch mc7-rc4-push-storage-and-release-log.patch mc7-rc4-android-kbase-sync.patch android-anb-dmabuf-fallback.patch mc7-rc4-display-diag.patch mc7-rc4-download-log.patch; do
-            patch="$PWD/PORTING/patches/$name"
-            if git -C source/work/mesa apply --check "$patch"; then
-              git -C source/work/mesa apply "$patch"
-              git -C source/work/mesa diff --check
-              git -C source/work/mesa add -A src
-              git -C source/work/mesa commit -m "Port compatible RC4 fix $name"
-              echo "APPLIED $name" | tee -a dist/compatibility-audit.txt
-            elif git -C source/work/mesa apply --reverse --check "$patch"; then
-              echo "ALREADY PRESENT $name" | tee -a dist/compatibility-audit.txt
-            else
-              echo "::warning::Needs manual reconciliation: $name"
-              echo "PENDING $name" | tee -a dist/compatibility-audit.txt
-            fi
-          done
-          # Review the MediaTek import mapping separately: RC5 contains newer
-          # import code, so do not overwrite it with a whole RC4 implementation.
-          echo "PENDING manual Kbase import mapped-VA contract comparison" | tee -a dist/compatibility-audit.txt
-          echo "PENDING Build 17 CSF tile-bound reconciliation" | tee -a dist/compatibility-audit.txt
-          # BOTW sync shaders are app-controlled. Do not set a forced default
-          # after the two R3 startup hangs; explicit app values remain intact.
-          echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
-
-      - name: Build Android ARM64 Vulkan ICD
+          git -C source diff --check
+          git -C source diff -- src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+          git -C source add src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+          git -C source commit -m 'Clamp CSF fragment bounds to framebuffer as in MC7 Build 17'
+      - name: Build Android ARM64 driver
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-25-R3-RC5
-          PANVK_JOBS: 2
-          ANDROID_API: 29
+          LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
         run: |
           set -euo pipefail
-          test "$(git -C source rev-parse HEAD)" = 3c82008657f3edd44cc5fbed4c2f80f8a29c90fc
-          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf" \
-            bash source/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
-
-          git -C source/work/mesa diff --exit-code HEAD -- src
-          test "$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" = "$PANVK_MESA_TREE"
-
-      - name: Verify ELF and generate package
+          cd source
+          bash build.sh "$ANDROID_NDK_ROOT"
+      - name: Verify and stage installable driver
         run: |
           set -euo pipefail
           mkdir -p dist/package
-          cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
-          llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
-          llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
-          grep -Eq 'Class: +ELF64' dist/elf-header.txt
-          grep -Eq 'Type: +DYN' dist/elf-header.txt
-          grep -Eq 'Machine: +AArch64' dist/elf-header.txt
-          grep -F '(SONAME)' dist/elf-dynamic.txt | grep -F '[libvulkan_panfrost.so]'
-          cat > dist/package/meta.json <<'EOF'
-          {
-            "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 25 R3 RC5",
-            "description": "Experimental RC5 p0175 with RC4 Android native-buffer dependency repair and compatible patch audit; BOTW sync shader default removed after startup stalls.",
-            "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build25-r3-rc5",
-            "vendor": "Mesa",
-            "driverVersion": "26.3.1-kbase-rc5",
-            "minApi": 29,
-            "libraryName": "libvulkan_panfrost.so"
-          }
-          EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-25-R3-RC5.adpkg.zip
-          (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
-          unzip -tq "dist/$archive"
-          test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
-          unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-25-R3-RC5.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
-          git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
-
-      - name: Upload compatibility audit
-        if: always()
+          cp source/build-android/libvulkan_panfrost.so dist/package/
+          cp source/android/NOTICE.txt dist/package/
+          llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf.txt
+          grep -Eq 'Class: +ELF64' dist/elf.txt
+          grep -Eq 'Machine: +AArch64' dist/elf.txt
+          python3 - <<'PY'
+          import json, pathlib, re
+          h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
+          patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; placed-map compatibility not yet validated.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
+          PY
+          sha256sum dist/package/libvulkan_panfrost.so
+      - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 Build 25 R3 compatibility audit
-          path: dist/compatibility-audit.txt
-          if-no-files-found: ignore
-
-      - name: Upload installable driver files only
-        uses: actions/upload-artifact@v4
-        with:
-          name: MC7 PanVK Faux123 1.1.9 Build 25 R3 RC5
+          name: MC7-PanVK-Mesa27-Build-26
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
+            dist/package/NOTICE.txt
           if-no-files-found: error
           retention-days: 14
