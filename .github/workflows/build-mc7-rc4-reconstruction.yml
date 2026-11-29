@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-11-rc4-descriptors]
+    branches: [panvk/mc7-build-12-rc4-kbase-sync]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -84,14 +84,17 @@ jobs:
           patch="$PWD/PORTING/patches/mc7-rc4-push-storage-and-release-log.patch"
           git -C source/work/mesa apply --check "$patch"
           git -C source/work/mesa apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-android-kbase-sync.patch"
+          git -C source/work/mesa apply --check "$patch"
+          git -C source/work/mesa apply "$patch"
           git -C source/work/mesa diff --check
           git -C source/work/mesa add src/panfrost/vulkan src/vulkan/runtime/vk_android.c
-          test "$(git -C source/work/mesa write-tree)" = b4078f719a46eac107ce34ae5d654438c28b9f66
+          test "$(git -C source/work/mesa write-tree)" = 5d1a4eb34bb31ab046f8e496d780e0fdc03af8c8
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Apply descriptor save buffer fix'
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-11-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-12-RC4-Meta
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -103,7 +106,7 @@ jobs:
             bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
           git -C source/work/mesa diff --exit-code HEAD -- src
-          test "$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" = b4078f719a46eac107ce34ae5d654438c28b9f66
+          test "$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" = 5d1a4eb34bb31ab046f8e496d780e0fdc03af8c8
 
       - name: Verify ELF and generate package
         run: |
@@ -119,28 +122,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 11",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with expanded push descriptor storage, matching save buffers, and Android release fence diagnostics.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 12",
+            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with the descriptor fixes and queue-based Android Kbase synchronization.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build11",
+            "packageVersion": "1.1.9-mc7-build12",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-11.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-12.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-11.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-12.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 11
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-11.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 12
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-12.adpkg.zip
           if-no-files-found: error
           retention-days: 14
