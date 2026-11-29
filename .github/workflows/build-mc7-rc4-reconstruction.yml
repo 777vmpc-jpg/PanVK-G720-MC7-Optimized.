@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-17-csf-tile-range]
+    branches: [panvk/mc7-build-18-heap-profile]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -131,11 +131,57 @@ jobs:
           git -C source/work/mesa diff --check
           git -C source/work/mesa add src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Clamp CSF fragment bounds to framebuffer' -m 'Generated-by: LLM'
+          base64 -d > "$RUNNER_TEMP/heap-profile.patch" <<'PATCH'
+          LS0tIGEvc3JjL3BhbmZyb3N0L3Z1bGthbi9jc2YvcGFudmtfdlhfZ3B1X3F1ZXVlLmMKKysrIGIv
+          c3JjL3BhbmZyb3N0L3Z1bGthbi9jc2YvcGFudmtfdlhfZ3B1X3F1ZXVlLmMKQEAgLTI4NTMsNiAr
+          Mjg1Myw3IEBACiAgKiBTaWduYWwgdGFyZ2V0cyBjb3ZlciBldmVyeSBzdWJxdWV1ZSdzIGVtaXR0
+          ZWQgc2Vxbm8sIHdoaWNoIGFscmVhZHkKICAqIGluY2x1ZGVzIHRoZSB3YWl0ZWQtZm9yIHRhcmdl
+          dHMsIHNvIGFuIGVtcHR5IHN1Ym1pdCBzdGlsbCBzaWduYWxzIGFmdGVyCiAgKiBpdHMgd2FpdHMu
+          ICBQQU5WS19LQkFTRV9HUFVfU0VNQVBIT1JFX1dBSVRTPTAgcmVzdG9yZXMgdGhlIENQVSB3YWl0
+          cy4gKi8KK0RFQlVHX0dFVF9PTkNFX0JPT0xfT1BUSU9OKGtiYXNlX2hlYXBfcHJvZmlsZSwgIlBB
+          TlZLX0tCQVNFX0hFQVBfUFJPRklMRSIsIGZhbHNlKQogREVCVUdfR0VUX09OQ0VfQk9PTF9PUFRJ
+          T04oa2Jhc2VfZ3B1X3NlbWFwaG9yZV93YWl0cywKICAgICAgICAgICAgICAgICAgICAgICAgICAg
+          ICJQQU5WS19LQkFTRV9HUFVfU0VNQVBIT1JFX1dBSVRTIiwgdHJ1ZSkKIApAQCAtMzAwOCw3ICsz
+          MDA5LDE1IEBACiAgICAgICAvKiBObyBncmFwaGljcyBkcmFpbjogaW4tZmxpZ2h0IGVudHJpZXMg
+          a2VlcCB0aGUgcmV0aXJlZCBoZWFwIGFuZCBpdHMKICAgICAgICAqIGRlc2NyaXB0b3Igc2xvdCAo
+          c2VlIGtiYXNlX3N1YnF1ZXVlX2VtaXRfam9iKCkpLiAgRHJhaW5pbmcgaGVyZQogICAgICAgICog
+          c2VyaWFsaXplZCB0aGUgQ1BVIGFuZCBHUFUgb24gbmVhcmx5IGV2ZXJ5IE5GUyBNb3N0IFdhbnRl
+          ZCBmcmFtZS4gKi8KKyAgICAgIGNvbnN0IGJvb2wgcHJvZmlsZSA9IGRlYnVnX2dldF9vcHRpb25f
+          a2Jhc2VfaGVhcF9wcm9maWxlKCk7CisgICAgICBjb25zdCBpbnQ2NF90IHJlbmV3X3N0YXJ0ID0g
+          cHJvZmlsZSA/IG9zX3RpbWVfZ2V0X25hbm8oKSA6IDA7CiAgICAgICByZXN1bHQgPSBrYmFzZV9y
+          ZW5ld190aWxlcl9oZWFwKHF1ZXVlKTsKKyAgICAgIGlmIChwcm9maWxlKSB7CisgICAgICAgICBj
+          b25zdCBpbnQ2NF90IGVsYXBzZWQgPSBvc190aW1lX2dldF9uYW5vKCkgLSByZW5ld19zdGFydDsK
+          KyAgICAgICAgIGlmIChlbGFwc2VkID49IDEwMDAwMDApCisgICAgICAgICAgICBtZXNhX2xvZ2ko
+          ImtiYXNlOiB0aWxlciBoZWFwIHJlbmV3YWwgdG9vayAlLjJmIG1zIChyZXN1bHQgJWQsIHJldGly
+          ZWQgJXUpIiwKKyAgICAgICAgICAgICAgICAgICAgICBlbGFwc2VkIC8gMWU2LCByZXN1bHQsIHF1
+          ZXVlLT5rYmFzZV9yZXRpcmVkX2hlYXBfY291bnQpOworICAgICAgfQogCiAgICAgICAvKiBCYWNr
+          cHJlc3N1cmU6IHRoZSBoZWFwIGRvZXMgbm90IHJlY3ljbGUgY2h1bmtzIGJldHdlZW4gcmVuZXdh
+          bHMsIHNvCiAgICAgICAgKiBpZiB0aGUgcmV0aXJlZCBoZWFwIHN0YXlzIGJ1c3kgZm9yIDR4IHRo
+          ZSByZW5ld2FsIGJ1ZGdldCwgZHJhaW4gdGhlCkBAIC0zMDI3LDcgKzMwMzYsMTQgQEAKICAgICAg
+          ICAgIHRhcmdldHNbUEFOVktfU1VCUVVFVUVfRlJBR01FTlRdID0gTUlOMigKICAgICAgICAgICAg
+          IHF1ZXVlLT5rYmFzZV9yZXRpcmVkX2hlYXBzWzBdLmZyYWdfam9icyArIDEsCiAgICAgICAgICAg
+          ICBxdWV1ZS0+c3VicXVldWVzW1BBTlZLX1NVQlFVRVVFX0ZSQUdNRU5UXS5rYmFzZS5lbWl0dGVk
+          X2pvYnMpOworICAgICAgICAgY29uc3QgaW50NjRfdCB3YWl0X3N0YXJ0ID0gcHJvZmlsZSA/IG9z
+          X3RpbWVfZ2V0X25hbm8oKSA6IDA7CiAgICAgICAgICByZXN1bHQgPSBrYmFzZV93YWl0X3N5bmNf
+          dGFyZ2V0cyhxdWV1ZSwgdGFyZ2V0cywgVUlOVDY0X01BWCk7CisgICAgICAgICBpZiAocHJvZmls
+          ZSkgeworICAgICAgICAgICAgY29uc3QgaW50NjRfdCBlbGFwc2VkID0gb3NfdGltZV9nZXRfbmFu
+          bygpIC0gd2FpdF9zdGFydDsKKyAgICAgICAgICAgIGlmIChlbGFwc2VkID49IDEwMDAwMDApCisg
+          ICAgICAgICAgICAgICBtZXNhX2xvZ2koImtiYXNlOiB0aWxlciBoZWFwIGJhY2twcmVzc3VyZSB3
+          YWl0ZWQgJS4yZiBtcyAocmVzdWx0ICVkKSIsCisgICAgICAgICAgICAgICAgICAgICAgICAgZWxh
+          cHNlZCAvIDFlNiwgcmVzdWx0KTsKKyAgICAgICAgIH0KICAgICAgICAgIGlmIChyZXN1bHQgIT0g
+          VktfU1VDQ0VTUykKICAgICAgICAgICAgIHJldHVybiByZXN1bHQ7CiAgICAgICAgICByZXN1bHQg
+          PSBrYmFzZV9yZW5ld190aWxlcl9oZWFwKHF1ZXVlKTsK
+          PATCH
+          git -C source/work/mesa apply --check "$RUNNER_TEMP/heap-profile.patch"
+          git -C source/work/mesa apply "$RUNNER_TEMP/heap-profile.patch"
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Measure CSF tiler heap renewal stalls' -m 'Generated-by: LLM'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-17-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-18-RC4-Meta
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -163,28 +209,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 17",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with framebuffer bounds enforced for CSF fragment jobs.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 18",
+            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with CSF framebuffer bounds and optional tiler heap timing.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build17",
+            "packageVersion": "1.1.9-mc7-build18",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-17.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-17.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 17
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-17.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 18
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-18.adpkg.zip
           if-no-files-found: error
           retention-days: 14
