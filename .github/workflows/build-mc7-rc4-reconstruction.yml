@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-24-r2-render-fps]
+    branches: [panvk/mc7-build-24-r3-sync-shaders]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -254,11 +254,57 @@ jobs:
           git -C source/work/mesa diff --check
           git -C source/work/mesa add src/panfrost/lib/kmod/kbase_kmod.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Suppress repetitive successful import logs'
+          # Android-only process-scoped BOTW Recomp environment default.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_instance.c")
+          s = p.read_text()
+          marker = 'static const struct debug_control panvk_debug_options[] = {'
+          if s.count(marker) != 1:
+              raise SystemExit("PanVK instance anchor changed")
+          code = r'''
+          #ifdef __ANDROID__
+          #include <fcntl.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistd.h>
+
+          /* The app, not Vulkan, consumes this option. Set it at ICD load
+           * time, only in known BOTW Recomp packages, without overriding
+           * explicit configuration. Too late if the app already read it. */
+          static void __attribute__((constructor))
+          panvk_botw_sync_shaders_default(void)
+          {
+             char process[256];
+             const int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+             if (fd < 0)
+                return;
+
+             const ssize_t n = read(fd, process, sizeof(process));
+             close(fd);
+             if (n <= 0 || !memchr(process, '\0', (size_t)n))
+                return;
+
+             if (strcmp(process, "com.botwrecomp.android") != 0 &&
+                 strcmp(process, "com.botwrecomp.perftst") != 0)
+                return;
+
+             if (!getenv("LARECOMP_SYNC_SHADERS"))
+                setenv("LARECOMP_SYNC_SHADERS", "1", 0);
+          }
+          #endif
+
+          '''
+          p.write_text(s.replace(marker, code + marker, 1))
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_instance.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Android: default BOTW Recomp synchronous shader option at ICD load'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-24-R2-RC4
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-24-R3-RC4
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -277,6 +323,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/package
           cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
+          grep -aqF LARECOMP_SYNC_SHADERS dist/package/libvulkan_panfrost.so
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
           grep -Eq 'Class: +ELF64' dist/elf-header.txt
@@ -286,28 +333,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 24 R2",
-            "description": "Build 17 render baseline with private shader cache, transient pool range flush and reduced successful import logging; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 24 R3",
+            "description": "Build 17 render baseline with private shader cache, transient pool range flush and reduced successful import logging and BOTW-only synchronous shader environment default at ICD load; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build24-r2",
+            "packageVersion": "1.1.9-mc7-build24-r3",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-24-R2.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-24-R3.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-24-R2.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-24-R3.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 24 R2
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-24-R2.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 24 R3
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-24-R3.adpkg.zip
           if-no-files-found: error
           retention-days: 14
