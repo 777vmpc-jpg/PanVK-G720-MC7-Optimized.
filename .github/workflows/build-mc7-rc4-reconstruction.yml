@@ -1,8 +1,8 @@
-name: Build 26 R12 Mesa 27 MC7
+name: Build 26 R13 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r12-memory-shaders]
+    branches: [panvk/mc7-build-26-r13-feedback-layout]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -408,7 +408,7 @@ jobs:
                             roots[i], pkg, getpid());
                 mc7_display_fp = fopen(path, "a");
                 if (mc7_display_fp) {
-                   fprintf(mc7_display_fp, "MC7 Mesa27 R12 display diagnostics, pid=%d, package=%s\n",
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R13 display diagnostics, pid=%d, package=%s\n",
                            getpid(), pkg);
                    fflush(mc7_display_fp);
                    __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
@@ -451,7 +451,7 @@ jobs:
           once("panfrost/vulkan/panvk_physical_device.c",
                "   /* pipeline binary props rely on disk cache init state */",
                """   if (device->vk.android_ahb_linear_rgba_render)
-                mesa_logw("MC7-WSI: R12 physical device initialized, modern linear AHB enabled");
+                mesa_logw("MC7-WSI: R13 physical device initialized, modern linear AHB enabled");
 
              /* pipeline binary props rely on disk cache init state */""")
           PY
@@ -896,6 +896,25 @@ jobs:
           git -C source diff --check
           git -C source add src/panfrost/vulkan
           git -C source commit -m 'MC7 R12 restore compact BC7 default, leave BOTW shader policy to app and best-fit idle BO reuse'
+      - name: MC7 R13 isolate feedback attachment layout
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/src/panfrost/vulkan/panvk_image.c")
+          s = p.read_text()
+          def once(s, old, new):
+              if s.count(old) != 1:
+                  raise SystemExit("R13 image anchor mismatch: " + old[:100])
+              return s.replace(old, new, 1)
+          s = once(s, "#include \"util/u_drm.h\"", "#include \"util/u_drm.h\"\n#include \"util/log.h\"\n#include \"kmod/kbase_kmod.h\"")
+          s = once(s, "      /* The application asked for an uncompressed image. */\n      if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT)", "      /* MC7: isolate feedback attachments from the AFBC path. Keep native\n       * compressed textures, explicit modifiers and scanout unchanged. */\n      if (arch == 12 && pan_kmod_dev_is_kbase(phys_dev->kmod.dev) &&\n          __builtin_popcountll(phys_dev->kmod.dev->props.shader_present) == 7 &&\n          image->vk.tiling == VK_IMAGE_TILING_OPTIMAL && !iusage->wsi &&\n          !iusage->legacy_scanout &&\n          ((image->vk.usage | image->vk.stencil_usage) &\n           VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT))\n         return false;\n\n      /* The application asked for an uncompressed image. */\n      if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT)")
+          s = once(s, "   return panvk_image_get_mod_from_list(image, &iusage, NULL, 0);", "   const uint64_t mod = panvk_image_get_mod_from_list(image, &iusage, NULL, 0);\n   struct panvk_physical_device *pdev =\n      to_panvk_physical_device(image->vk.base.device->physical);\n   if (pan_arch(pdev->kmod.dev->props.gpu_id) == 12 &&\n       pan_kmod_dev_is_kbase(pdev->kmod.dev) &&\n       __builtin_popcountll(pdev->kmod.dev->props.shader_present) == 7 &&\n       (pCreateInfo->usage & VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT)) {\n      static unsigned reports;\n      if (__atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) < 16)\n         mesa_logw(\"MC7-WSI: feedback image fmt=%u %ux%u usage=0x%x afbc=%u\",\n                   (unsigned)pCreateInfo->format, pCreateInfo->extent.width,\n                   pCreateInfo->extent.height, (unsigned)pCreateInfo->usage,\n                   (unsigned)drm_is_afbc(mod));\n   }\n   return mod;")
+          p.write_text(s)
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan/panvk_image.c
+          git -C source commit -m 'MC7 R13 isolate AFBC feedback attachments and log selected layout'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -916,7 +935,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R12", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, compact BC7 default with optional RGBA8, checked texture refresh, application shader policy and best-fit idle BO reuse.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r12", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R13", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, compact BC7 default with optional RGBA8, checked texture refresh, application shader policy, best-fit idle BO reuse and isolated AFBC feedback attachment layouts.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r13", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -932,13 +951,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R12-debug
+          name: MC7-Mesa27-Build-26-R13-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R12
+          name: MC7-PanVK-Mesa27-Build-26-R13
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
