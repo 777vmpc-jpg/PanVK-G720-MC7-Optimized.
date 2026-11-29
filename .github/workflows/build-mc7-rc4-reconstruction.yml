@@ -177,6 +177,27 @@ jobs:
           git -C source/work/mesa diff --check
           git -C source/work/mesa add src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Measure CSF tiler heap renewal stalls' -m 'Generated-by: LLM'
+          # Public G720 fix: never truncate a SAME_VA shader helper address.
+          # RC4 may already contain the equivalent correction; do not reapply.
+          patch="$PWD/patches/0002-fix-provoking-vertex-fn-address-truncation.patch"
+          if git -C source/work/mesa apply --check "$patch"; then
+            git -C source/work/mesa apply "$patch"
+            git -C source/work/mesa diff --check
+            git -C source/work/mesa add src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+            git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Keep provoking-vertex helper GPU address 64-bit'
+            echo "G720 64-bit helper address correction applied"
+          elif git -C source/work/mesa apply --reverse --check "$patch"; then
+            echo "G720 64-bit helper address correction already present"
+          else
+            python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("source/work/mesa/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c")
+          s = p.read_text()
+          if not re.search(r"uint64_t\s+fn_addr\s*=\s*dev->draw_ctx->fns_bo->addr.dev\s*\+\s*\(uint64_t\)\s*fn_idx\s*\*\s*fn_stride",s):
+              raise SystemExit("G720 helper address fix needs manual source reconciliation")
+          print("G720 64-bit helper address equivalent expression verified")
+          PY
+          fi
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
@@ -210,7 +231,7 @@ jobs:
           {
             "schemaVersion": 1,
             "name": "MC7 PanVK Faux123 1.1.9 Build 19",
-            "description": "Build 18 baseline rebuild for Mali-G720 MC7; CI trigger repair, no new performance patches.",
+            "description": "Mali-G720 MC7 RC4 reconstruction; guarded 64-bit GPU helper address correction; private overlay not fully recovered.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "1.1.9-mc7-build19",
             "vendor": "Mesa",
