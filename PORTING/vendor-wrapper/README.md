@@ -1,0 +1,20 @@
+# MC7 vendor Vulkan wrapper — source audit
+
+Target: Mali-G720 MC7, MT6899, Android ARM64; retain the phone's installed ARM driver. No APK, root, system modification or redistribution of vendor binaries.
+
+## Pinned reference
+- https://github.com/leegao/bionic-vulkan-wrapper/tree/3abf48704a4d9303967a0811c0dc8ff8567d613b
+- src/vulkan/wrapper/wrapper_instance.c opens /system/lib64/libvulkan.so by default and exports vk_icdGetInstanceProcAddr.
+- src/vulkan/wrapper/wrapper_device_memory.c implements placed mapping via DMA-BUF/AHardwareBuffer, including MAP_FIXED and reserve-unmap; audit offset, length, alignment, coherency and allocation lifetime before enabling.
+- src/vulkan/wrapper/meson.build builds BCn compute shaders and links SPIRV-Tools.
+- https://github.com/igawa6/peanuts-native/tree/main/dm/third_party/libadrenotools : custom driver loading uses an isolated Android Vulkan loader and replaces the HAL library.
+- https://github.com/zolotvok/blobferry : reference for a vendor HAL bridge, but designed for Linux/glibc/libhybris, not a drop-in Android HAL.
+
+## Acceptance gates
+1. Build wrapper for Android AArch64 and verify HMI Android HAL export, SONAME and dynamic dependencies.
+2. Ensure the downstream Vulkan loader resolves the actual vendor driver, not this wrapper; detect recursion and fail closed.
+3. Verify Android WSI and dispatchable handles end-to-end with NXNative and BOTW Recomp.
+4. Verify placed allocation, map/unmap/reserve/remap, CPU/GPU visibility and BC formats in real device tests before claiming support.
+5. Generate custom-driver ZIP with meta.json only after compilation and ELF validation. Do not report a fabricated Vulkan version or extension.
+
+Status: source audit only; HAL integration and runtime validation not complete. R16 is preserved on its own branch.
