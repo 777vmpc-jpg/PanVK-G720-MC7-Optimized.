@@ -1,0 +1,121 @@
+diff --git a/src/util/log.c b/src/util/log.c
+index b594a8f..89ca67d 100644
+--- a/src/util/log.c
++++ b/src/util/log.c
+@@ -21,6 +21,7 @@
+  * IN THE SOFTWARE.
+  */
+ 
++#include <errno.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -157,8 +158,19 @@ mesa_log_init_once(void)
+             fp = fdopen(fd, "w");
+       } else {
+          const char *log_file = os_get_option("MESA_LOG_FILE");
+-         if (log_file)
++         if (log_file) {
+             fp = fopen(log_file, "w");
++            if (!fp) {
++               const int open_error = errno;
++#if DETECT_OS_ANDROID
++               __android_log_print(ANDROID_LOG_ERROR, "MESA",
++                                   "Cannot open MESA_LOG_FILE %s: errno=%d",
++                                   log_file, open_error);
++#endif
++               fprintf(stderr, "MESA: Cannot open MESA_LOG_FILE %s: errno=%d\n",
++                       log_file, open_error);
++            }
++         }
+       }
+ 
+       if (fp) {
+diff --git a/src/util/u_gralloc/u_gralloc.h b/src/util/u_gralloc/u_gralloc.h
+index 2b93db1..763f357 100644
+--- a/src/util/u_gralloc/u_gralloc.h
++++ b/src/util/u_gralloc/u_gralloc.h
+@@ -79,6 +79,7 @@ int u_gralloc_get_front_rendering_usage(struct u_gralloc *gralloc,
+                                         uint64_t *out_usage);
+ 
+ int u_gralloc_get_type(struct u_gralloc *gralloc);
++bool u_gralloc_fallback_has_mapper(void);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 0437db4..a823d89 100644
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -293,6 +293,12 @@ panvk_v19_init_mapper(void)
+    return panvk_v19_backend ? 0 : -ENOTSUP;
+ }
+ 
++bool
++u_gralloc_fallback_has_mapper(void)
++{
++   return panvk_v19_init_mapper() == 0;
++}
++
+ static int32_t
+ panvk_v19_import(const native_handle_t *raw, panvk_v19_buffer_handle_t *out)
+ {
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index fadf52f..19ca5a2 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -406,10 +406,18 @@ vk_android_get_anb_layout(
+ 
+    VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+                                                         out_layouts, max_planes);
+-   if (result != VK_SUCCESS ||
++   if (result == VK_SUCCESS &&
+        out->drmFormatModifier != DRM_FORMAT_MOD_INVALID)
+       return result;
+ 
++   struct u_gralloc *gralloc = vk_android_get_ugralloc();
++   const bool missing_mapper =
++      result == VK_ERROR_INVALID_EXTERNAL_HANDLE &&
++      u_gralloc_get_type(gralloc) == U_GRALLOC_TYPE_FALLBACK &&
++      !u_gralloc_fallback_has_mapper();
++   if (result != VK_SUCCESS && !missing_mapper)
++      return result;
++
+    const char *no_linear_fix = os_get_option("PANVK_ANB_NO_LINEAR_FIX");
+    const uint64_t cpu_usage =
+       AHARDWAREBUFFER_USAGE_CPU_READ_RARELY |
+@@ -433,16 +441,32 @@ vk_android_get_anb_layout(
+        native_buffer->stride <= 0 ||
+        (uint32_t)native_buffer->stride < pCreateInfo->extent.width ||
+        !out_layouts || max_planes < 1 ||
+-       out->drmFormatModifierPlaneCount != 1 || out_layouts[0].offset != 0)
++       (!missing_mapper &&
++        (out->drmFormatModifierPlaneCount != 1 || out_layouts[0].offset != 0)))
+       return result;
+ 
+    const uint64_t row_pitch = (uint64_t)native_buffer->stride * 4;
+-   if (out_layouts[0].rowPitch != row_pitch ||
++   if ((!missing_mapper && out_layouts[0].rowPitch != row_pitch) ||
+        (pCreateInfo->extent.height &&
+         row_pitch > UINT64_MAX / pCreateInfo->extent.height))
+       return result;
+ 
+    const uint64_t size = row_pitch * pCreateInfo->extent.height;
++   if (missing_mapper) {
++      if (size == 0 || !native_buffer->handle ||
++          native_buffer->handle->numFds != 1 ||
++          native_buffer->handle->data[0] < 0)
++         return result;
++
++      const int fd = native_buffer->handle->data[0];
++      const off_t capacity = lseek(fd, 0, SEEK_END);
++      if (capacity < 0 || lseek(fd, 0, SEEK_SET) < 0 ||
++          (uint64_t)capacity < size)
++         return result;
++
++      mesa_logw("android-wsi: no Gralloc mapper; using CPU-linear RGBA swapchain");
++   }
++
+    out->drmFormatModifier = DRM_FORMAT_MOD_LINEAR;
+    out->drmFormatModifierPlaneCount = 1;
+    out->pPlaneLayouts = out_layouts;
