@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R21
+name: MC7 Mali Vendor HAL Bridge R22
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r21]
+    branches: [mali/mc7-vendor-wrapper-r22]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -87,20 +87,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R21",
-                      description="R20 baseline; hashed memory and command tracking; preserve native cache; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="21",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R22",
+                      description="R21 baseline; kernel VMA fast lookup with fallback; bounded BC scratch recycling; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="22",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R21.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R21.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R21.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R21.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R22.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R22.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R22.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R22.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R21
+          name: MC7-Mali-Vendor-Bridge-R22
           path: dist/package/
           if-no-files-found: error
           retention-days: 14
