@@ -281,7 +281,7 @@ jobs:
              }
              return result;""")
           # Gralloc1 enums are declared by this header in the common Android runtime.
-          s = once(s, '#include <errno.h>', '#include <errno.h>\n#include <hardware/gralloc1.h>')
+          s = once(s, '#include <errno.h>', '#include <errno.h>\n#include <hardware/gralloc.h>\n#include <hardware/gralloc1.h>')
           s = once(s, "   mod_info.pNext = create_info->pNext;",
                       """   mesa_logi("MC7-WSI: ANB format=%u extent=%ux%u modifier=0x%llx planes=%u pitch=%llu offset=%llu",
                          (unsigned)create_info->format, create_info->extent.width,
