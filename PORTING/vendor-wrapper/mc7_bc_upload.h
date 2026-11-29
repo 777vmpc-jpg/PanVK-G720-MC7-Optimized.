@@ -8,17 +8,19 @@
 #define BC_MAX_BYTES (128ull*1024*1024)
 #define BC_LIVE_BYTES (384ull*1024*1024)
 struct bc_image { VkDevice dev; VkImage image; VkFormat format; struct bc_image *next; };
-struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes; struct bc_temp *next; };
+struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; VkDeviceAddress addr; struct bc_temp *next; };
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_cmd { VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
     struct bc_push pushes[64]; uint32_t np; bool overflow;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next; };
 struct bc_device { VkDevice dev; VkPipelineLayout layout; VkPipeline pipe[4]; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
-static struct bc_image *bc_images;
+#define BC_IMAGE_BUCKETS 1024
+static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
+static unsigned bc_image_bucket(VkImage img){uint64_t h=(uint64_t)(uintptr_t)img;return (unsigned)((h^(h>>12)^(h>>24))&(BC_IMAGE_BUCKETS-1));}
 static struct bc_cmd *bc_cmds;
 static struct bc_device *bc_devices;
-static atomic_uint_fast64_t bc_bytes,bc_uploads;
+static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse;
 static atomic_uint bc_errors;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
@@ -33,7 +35,7 @@ static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image(VkImage img){
-    pthread_mutex_lock(&bc_mu);struct bc_image *i=bc_images;
+    pthread_mutex_lock(&bc_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
     while(i&&i->image!=img)i=i->next;
     VkFormat fmt=i?i->format:VK_FORMAT_UNDEFINED;
     pthread_mutex_unlock(&bc_mu);return fmt;
@@ -62,8 +64,10 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
 static void bc_destroy_device(VkDevice dev){
     bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true);
     pthread_mutex_lock(&bc_mu);
-    struct bc_image **i=&bc_images;
-    while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);}else i=&(*i)->next;}
+    for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
+        struct bc_image **i=&bc_images[k];
+        while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);}else i=&(*i)->next;}
+    }
     struct bc_device **p=&bc_devices;while(*p&&(*p)->dev!=dev)p=&(*p)->next;
     struct bc_device *d=*p;if(d)*p=d->next;
     pthread_mutex_unlock(&bc_mu);
@@ -103,7 +107,7 @@ static struct bc_device *bc_init(VkDevice dev){
     }
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R11 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R12 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -151,11 +155,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkResult r=fn(dev,&mod,a,out);if(r){free(i);return r;}
     i->dev=dev;i->image=*out;i->format=ci->format;
-    pthread_mutex_lock(&bc_mu);i->next=bc_images;bc_images=i;pthread_mutex_unlock(&bc_mu);
+    unsigned bucket=bc_image_bucket(*out);
+    pthread_mutex_lock(&bc_mu);i->next=bc_images[bucket];bc_images[bucket]=i;pthread_mutex_unlock(&bc_mu);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
-    pthread_mutex_lock(&bc_mu);struct bc_image **p=&bc_images;
+    pthread_mutex_lock(&bc_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
     if(*p){struct bc_image *i=*p;*p=i->next;free(i);}pthread_mutex_unlock(&bc_mu);
     BC_FN(PFN_vkDestroyImage,fn,"vkDestroyImage",dev);if(fn)fn(dev,img,a);
@@ -226,6 +231,16 @@ static VKAPI_ATTR void VKAPI_CALL bc_push(VkCommandBuffer cb,VkPipelineLayout l,
     struct bc_push *p=&c->pushes[c->np++];p->layout=l;p->stages=st;p->off=off;p->size=size;memcpy(p->data,data,size);
 }
 static VkResult bc_temp_alloc(struct bc_cmd *c,uint64_t size,struct bc_temp **out,VkDeviceAddress *addr){
+    /* Each scratch allocation is private to one recorded command buffer.
+     * Sequential decodes can safely reuse it with a transfer/compute barrier.
+     * Keep old allocations until reset because earlier commands reference them. */
+    struct bc_temp *best=NULL;
+    for(struct bc_temp *t=c->temps;t;t=t->next)
+        if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
+    if(best){*out=best;*addr=best->addr;atomic_fetch_add(&bc_reuse,1);return VK_SUCCESS;}
+    uint64_t capacity=65536;
+    while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
+    if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
     BC_FN(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements",dev);
@@ -234,7 +249,7 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,uint64_t size,struct bc_temp **ou
     if(!bda)bda=(PFN_vkGetBufferDeviceAddress)vendor_device_proc(dev,"vkGetBufferDeviceAddressKHR");
     if(!cb||!db||!req||!al||!fr||!bind||!bda)return VK_ERROR_FEATURE_NOT_PRESENT;
     struct bc_temp *t=calloc(1,sizeof(*t));if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=size,.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
+    VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=capacity,.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
     VkResult r=cb(dev,&bi,NULL,&t->buf);if(r)goto fail;
     VkMemoryRequirements mr;req(dev,t->buf,&mr);if(mr.size>BC_MAX_BYTES){r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
     uint64_t old=atomic_fetch_add(&bc_bytes,mr.size);
@@ -250,7 +265,8 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,uint64_t size,struct bc_temp **ou
     if((r=al(dev,&ai,NULL,&t->mem))||(r=bind(dev,t->buf,t->mem,0)))goto fail;
     VkBufferDeviceAddressInfo di={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=t->buf};*addr=bda(dev,&di);
     if(!*addr){r=VK_ERROR_FEATURE_NOT_PRESENT;goto fail;}
-    t->next=c->temps;c->temps=t;*out=t;return VK_SUCCESS;
+    t->capacity=capacity;t->addr=*addr;
+    t->next=c->temps;c->temps=t;*out=t;atomic_fetch_add(&bc_new,1);return VK_SUCCESS;
 fail:
     if(t->buf)db(dev,t->buf,NULL);
     if(t->mem)fr(dev,t->mem,NULL);
@@ -260,7 +276,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R11 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R12 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -298,6 +314,17 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     if(r){bc_record_error(c,r,fmt);return;}
     VkMemoryBarrier b={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&b,0,NULL,0,NULL);
+    /* Previous copy-to-image reads the decoded region; previous compute
+     * reads the compressed region and writes the decoded one. Complete all
+     * those accesses before either region is overwritten in this upload.
+     * The source buffer's own producer dependency above is unchanged. */
+    VkBufferMemoryBarrier reuse={.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+        .srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+        .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+        .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
+    bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,NULL,1,&reuse,0,NULL);
     copy(cb,src,t->buf,n,copies);
     b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&b,0,NULL,0,NULL);
@@ -314,6 +341,6 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     if(c->compute)bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,c->compute);
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R11 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20));
+    if(done<=8||done%128==0)LOGI("R12 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors));
 }
 #undef BC_FN
