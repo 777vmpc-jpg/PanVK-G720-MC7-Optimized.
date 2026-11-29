@@ -1,8 +1,8 @@
-name: Build 26 R15 Mesa 27 MC7
+name: Build 26 R16 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r15-vktest]
+    branches: [panvk/mc7-build-26-r16-memory-budget]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -408,7 +408,7 @@ jobs:
                             roots[i], pkg, getpid());
                 mc7_display_fp = fopen(path, "a");
                 if (mc7_display_fp) {
-                   fprintf(mc7_display_fp, "MC7 Mesa27 R15 display diagnostics, pid=%d, package=%s\n",
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R16 display diagnostics, pid=%d, package=%s\n",
                            getpid(), pkg);
                    fflush(mc7_display_fp);
                    __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
@@ -451,7 +451,7 @@ jobs:
           once("panfrost/vulkan/panvk_physical_device.c",
                "   /* pipeline binary props rely on disk cache init state */",
                """   if (device->vk.android_ahb_linear_rgba_render)
-                mesa_logw("MC7-WSI: R15 physical device initialized, modern linear AHB enabled");
+                mesa_logw("MC7-WSI: R16 physical device initialized, modern linear AHB enabled");
 
              /* pipeline binary props rely on disk cache init state */""")
           PY
@@ -988,6 +988,27 @@ jobs:
           git -C source diff --check
           git -C source add src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
           git -C source commit -m 'Fix R14 CSF init caller for prior_waits argument'
+      - name: MC7 R16 account private GPU memory and conservative UMA budget
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/src/panfrost/vulkan")
+          def once(path, old, new):
+              p = root / path
+              s = p.read_text()
+              if s.count(old) != 1:
+                  raise SystemExit("R16 anchor mismatch: " + path + ": " + old[:100])
+              p.write_text(s.replace(old, new, 1))
+          once("panvk_priv_bo.c", "#include \"panvk_priv_bo.h\"", "#include \"panvk_priv_bo.h\"\n#include \"panvk_physical_device.h\"\n#include \"kmod/kbase_kmod.h\"")
+          once("panvk_priv_bo.c", "VkResult\npanvk_priv_bo_create(", "/* Private shader/descriptor/command BOs also consume the shared UMA heap.\n * Count each BO once, at successful creation and final release. */\nstatic void\nmc7_account_private_bo(struct panvk_device *dev, struct pan_kmod_bo *bo,\n                       bool allocate)\n{\n   if (!pan_kmod_dev_is_kbase(dev->kmod.dev) ||\n       pan_arch(dev->kmod.dev->props.gpu_id) != 12 ||\n       __builtin_popcountll(dev->kmod.dev->props.shader_present) != 7)\n      return;\n   struct panvk_physical_device *pdev =\n      to_panvk_physical_device(dev->vk.physical);\n   const int64_t bytes = (int64_t)pan_kmod_bo_size(bo);\n   p_atomic_add(&pdev->memory.heap_used, allocate ? bytes : -bytes);\n}\n\nVkResult\npanvk_priv_bo_create(")
+          once("panvk_priv_bo.c", "   p_atomic_set(&priv_bo->refcnt, 1);\n\n   *out = priv_bo;", "   p_atomic_set(&priv_bo->refcnt, 1);\n   mc7_account_private_bo(dev, bo, true);\n\n   *out = priv_bo;")
+          once("panvk_priv_bo.c", "   pan_kmod_bo_put(priv_bo->bo);\n   vk_free(&dev->vk.alloc, priv_bo);", "   mc7_account_private_bo(dev, priv_bo->bo, false);\n   pan_kmod_bo_put(priv_bo->bo);\n   vk_free(&dev->vk.alloc, priv_bo);")
+          once("panvk_physical_device.c", "         /* Set the budget at 90% of available to avoid thrashing */\n         p->heapBudget[0] = vk_physical_device_heap_budget_from_system(\n            &physical_device->vk, 0.9f, heap_size, used);", "         /* Android MC7 shares RAM with the guest and shader compiler.\n          * Report a conservative dynamic budget, not an allocation cap. */\n         const bool mc7 = pan_kmod_dev_is_kbase(physical_device->kmod.dev) &&\n            pan_arch(physical_device->kmod.dev->props.gpu_id) == 12 &&\n            __builtin_popcountll(physical_device->kmod.dev->props.shader_present) == 7;\n         p->heapBudget[0] = vk_physical_device_heap_budget_from_system(\n            &physical_device->vk, mc7 ? 0.75f : 0.9f, heap_size, used);")
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan/panvk_priv_bo.c src/panfrost/vulkan/panvk_physical_device.c
+          git -C source commit -m 'MC7 R16 account private BOs in UMA heap budget'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -1008,7 +1029,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R15", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, compact BC7 default with optional RGBA8, checked texture refresh, application shader policy, best-fit idle BO reuse and isolated AFBC feedback attachment layouts, prior-compute to vertex/tiler ordering, direct BC3 decode, conservative MRT FPK and legacy nested map compatibility.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r15", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R16", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, compact BC7 default with optional RGBA8, checked texture refresh, application shader policy, best-fit idle BO reuse and isolated AFBC feedback attachment layouts, prior-compute to vertex/tiler ordering, direct BC3 decode, conservative MRT FPK and legacy nested map compatibility, private BO heap accounting and conservative UMA budget.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r16", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -1024,13 +1045,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R15-debug
+          name: MC7-Mesa27-Build-26-R16-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R15
+          name: MC7-PanVK-Mesa27-Build-26-R16
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
