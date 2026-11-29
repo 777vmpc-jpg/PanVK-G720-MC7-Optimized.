@@ -1,8 +1,8 @@
-name: Build 26 R5 Mesa 27 MC7
+name: Build 26 R6 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r5-ahb-linear]
+    branches: [panvk/mc7-build-26-r6-display-log]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -360,26 +360,92 @@ jobs:
              }""")
           once("panfrost/vulkan/panvk_android.c",
                'mesa_logi("MC7-WSI: ANB format=', 'mesa_logw("MC7-WSI: ANB format=')
-          # Restore an app-private log, no user environment variables required.
-          once("util/log.c", "      if (fp) {\n         mesa_log_file = fp;",
-               """#if DETECT_OS_ANDROID
-                if (!fp && !(mesa_log_control & MESA_LOG_CONTROL_NULL)) {
-                   const char *proc = util_get_process_name();
-                   if (proc && (!strcmp(proc, "com.botwrecomp.android") ||
-                                !strcmp(proc, "com.botwrecomp.perftst") ||
-                                !strcmp(proc, "dev.nxnative.android.peanuts_game"))) {
-                      char path[512];
-                      snprintf(path, sizeof(path),
-                               "/storage/emulated/0/Android/data/%s/files/panvk_display_%d.log",
-                               proc, getpid());
-                      fp = fopen(path, "w");
-                      if (fp)
-                         setvbuf(fp, NULL, _IOLBF, 0);
-                   }
+          # Dedicated WSI diagnostics: independent from MESA_LOG_FILE and release log level.
+          once("util/log.c", "#include <android/log.h>",
+               "#include <android/log.h>\n#include <errno.h>\n#include <unistd.h>")
+          helper = r'''#if DETECT_OS_ANDROID
+          static FILE *mc7_display_fp;
+
+          static void
+          mc7_display_open(void)
+          {
+             char pkg[256] = {0};
+             FILE *cmd = fopen("/proc/self/cmdline", "rb");
+             if (cmd) {
+                size_t n = fread(pkg, 1, sizeof(pkg) - 1, cmd);
+                fclose(cmd);
+                pkg[n] = 0;
+             }
+             if (!pkg[0]) {
+                const char *name = util_get_process_name();
+                if (name)
+                   snprintf(pkg, sizeof(pkg), "%s", name);
+             }
+             char *suffix = strchr(pkg, ':');
+             if (suffix)
+                *suffix = 0;
+             size_t len = strlen(pkg);
+             if (!len || pkg[0] == '.' || strstr(pkg, "..") ||
+                 !strchr(pkg, '.') ||
+                 strspn(pkg, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.") != len) {
+                __android_log_print(ANDROID_LOG_WARN, "MC7-WSI",
+                                    "Cannot identify app package for display log");
+                return;
+             }
+             const char *roots[] = {"/storage/emulated/0/Android/data",
+                                    "/sdcard/Android/data", "/data/user/0"};
+             char path[512];
+             for (unsigned i = 0; i < ARRAY_SIZE(roots); i++) {
+                snprintf(path, sizeof(path), "%s/%s/files/panvk_display_%d.log",
+                         roots[i], pkg, getpid());
+                mc7_display_fp = fopen(path, "a");
+                if (mc7_display_fp) {
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R6 display diagnostics, pid=%d, package=%s\n",
+                           getpid(), pkg);
+                   fflush(mc7_display_fp);
+                   __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
+                   return;
                 }
+                __android_log_print(ANDROID_LOG_WARN, "MC7-WSI",
+                                    "Cannot open %s: errno=%d", path, errno);
+             }
+          }
+
+          static void
+          mc7_display_write(const char *format, va_list args)
+          {
+             static once_flag once = ONCE_FLAG_INIT;
+             call_once(&once, mc7_display_open);
+             if (!mc7_display_fp)
+                return;
+             va_list copy;
+             va_copy(copy, args);
+             flockfile(mc7_display_fp);
+             vfprintf(mc7_display_fp, format, copy);
+             fputc('\n', mc7_display_fp);
+             fflush(mc7_display_fp);
+             funlockfile(mc7_display_fp);
+             va_end(copy);
+          }
           #endif
-                if (fp) {
-                   mesa_log_file = fp;""")
+
+          '''
+          once("util/log.c", "void\nmesa_log_v(enum mesa_log_level level,",
+               helper + "void\nmesa_log_v(enum mesa_log_level level,")
+          once("util/log.c", "   mesa_log_init();\n\n   if (unlikely(mesa_max_log_level",
+               """#if DETECT_OS_ANDROID
+             if (!strncmp(format, "MC7-WSI:", 8))
+                mc7_display_write(format, va);
+          #endif
+             mesa_log_init();
+
+             if (unlikely(mesa_max_log_level""")
+          once("panfrost/vulkan/panvk_physical_device.c",
+               "   /* pipeline binary props rely on disk cache init state */",
+               """   if (device->vk.android_ahb_linear_rgba_render)
+                mesa_logw("MC7-WSI: R6 physical device initialized, modern linear AHB enabled");
+
+             /* pipeline binary props rely on disk cache init state */""")
           PY
           git -C source diff --check
           git -C source add src
@@ -404,7 +470,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R5", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request and display diagnostics.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r5", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R6", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request and display diagnostics.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r6", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -420,13 +486,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R5-debug
+          name: MC7-Mesa27-Build-26-R6-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R5
+          name: MC7-PanVK-Mesa27-Build-26-R6
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
