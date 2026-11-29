@@ -169,7 +169,7 @@ static struct bc_device *bc_init(VkDevice dev){
     }
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R16 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R17 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -363,7 +363,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R16 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R17 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -422,7 +422,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc[i]),&pc[i]);
         uint32_t x=(uint32_t)pc[i].width;
-        if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
+        if(fmt>=VK_FORMAT_BC1_RGB_UNORM_BLOCK&&fmt<=VK_FORMAT_BC3_SRGB_BLOCK)x=(x+3)/4;
+        else if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
         dispatch(cb,(x+7)/8,((uint32_t)pc[i].height+7)/8,(uint32_t)pc[i].depth);
     }
     reuse.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -432,7 +433,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R16 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu cache_hits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split),(unsigned long long)atomic_load(&bc_cache_hits));
+    if(done<=8||done%128==0)LOGI("R17 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu cache_hits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split),(unsigned long long)atomic_load(&bc_cache_hits));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
