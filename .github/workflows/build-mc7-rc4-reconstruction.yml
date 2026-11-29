@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-21-heap-memory]
+    branches: [panvk/mc7-build-22-render]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -492,11 +492,35 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_vX_device.c
           git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_device.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: pack shader binaries into 128 KiB executable slabs'
+          # Fix invalid internal depth-bounds shader robustness state.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_vX_shader.c")
+          s = p.read_text()
+          start = s.index("panvk_per_arch(create_depth_bounds_fs)(")
+          old = "const struct vk_pipeline_robustness_state rs = {0};"
+          pos = s.find(old, start)
+          if pos < 0 or pos - start > 12000:
+              raise SystemExit("Depth bounds shader robustness source needs reconciliation")
+          new = """const struct vk_pipeline_robustness_state rs = {
+                .images = VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DISABLED_EXT,
+                .storage_buffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+                .uniform_buffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+                .vertex_inputs = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+             };"""
+          p.write_text(s[:pos] + new + s[pos + len(old):])
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_shader.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Fix internal depth bounds shader robustness state'
+          # Record all actual binding limits and timestamp paths for further review.
+          git -C source/work/mesa grep -n -E 'MAX_VBS|maxVertexInputBindings|PANVK_KBASE_TS_CALIBRATE|timestampValidBits|timestamp_frequency' -- src/panfrost > dist/mc7-render-audit.txt
+          cat dist/mc7-render-audit.txt
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-21-RC4-Heap
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-22-RC4-Render
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -524,28 +548,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3",
-            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 22 Render",
+            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs and internal depth-bounds shader robustness fix; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build21-heap-memory-r3",
+            "packageVersion": "1.1.9-mc7-build22-render",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-22-Render.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-22-Render.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 22 Render
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-22-Render.adpkg.zip
           if-no-files-found: error
           retention-days: 14
