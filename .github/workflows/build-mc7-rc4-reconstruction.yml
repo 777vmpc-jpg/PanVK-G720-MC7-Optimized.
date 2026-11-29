@@ -88,8 +88,9 @@ jobs:
           p.write_text(s)
           p = root / "vulkan/panvk_device_memory.c"
           s = p.read_text()
+          s = once(s, '#include "panvk_device_memory.h"', '#include "panvk_device_memory.h"\n#include "kmod/kbase_kmod.h"')
           old = "      bo_flags = panvk_device_adjust_bo_flags(device, bo_flags);"
-          new = """      if (physical_device->kbase_node_path[0] &&
+          new = """      if (pan_kmod_dev_is_kbase(device->kmod.dev) &&
                     pan_arch(device->kmod.dev->props.gpu_id) == 12 &&
                     __builtin_popcountll(device->kmod.dev->props.shader_present) == 7 &&
                     (can_be_exported ||
