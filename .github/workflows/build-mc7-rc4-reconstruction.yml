@@ -3,7 +3,7 @@ name: Build MC7 PanVK RC5 migration baseline
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-25-r2-android-wsi]
+    branches: [panvk/mc7-build-25-r3-compat]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -138,6 +138,19 @@ jobs:
               i, j = function_span(s, name)
               k, l = function_span(o, name)
               s = s[:i] + o[k:l] + s[j:]
+          # Restore the missing file-scope dependency and helper definition.
+          name = "vk_android_cpu_usable_swapchain_requested"
+          declaration = re.search(r"(?m)^[ \t]*static[ \t]+[^;\n]*\b" + name + r"\b[^;\n]*;", o)
+          if not declaration:
+              raise SystemExit("RC4 CPU swapchain state declaration not found")
+          k, l = function_span(o, "vk_android_swapchain_cpu_usage")
+          sig = re.search(r"(?m)^static[ \t]+[^\n;{}]+\n\Z", o[:k])
+          if not sig:
+              raise SystemExit("RC4 CPU swapchain helper signature not found")
+          i, j = function_span(s, "vk_android_get_anb_layout")
+          # Insert before its return-type line, not between type and name.
+          i = s.rfind("\n", 0, i - 1) + 1
+          s = s[:i] + declaration.group(0) + "\n\n" + o[sig.start():l] + "\n\n" + s[i:]
           if "u_gralloc_fallback_has_mapper()" not in s:
               raise SystemExit("RC4 ANB mapper guard missing")
           if '#include "util/os_misc.h"' not in s:
@@ -163,57 +176,35 @@ jobs:
           git -C source/work/mesa diff -- src/vulkan/runtime/vk_android.c src/util/u_gralloc
           git -C source/work/mesa add src/vulkan/runtime/vk_android.c src/util/u_gralloc
           git -C source/work/mesa commit -m 'Restore tested RC4 Android native-buffer layout compatibility on RC5'
-          # Android-only process-scoped BOTW Recomp environment default.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_instance.c")
-          s = p.read_text()
-          marker = 'static const struct debug_control panvk_debug_options[] = {'
-          if s.count(marker) != 1:
-              raise SystemExit("PanVK instance anchor changed")
-          code = r'''
-          #ifdef __ANDROID__
-          #include <fcntl.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include <unistd.h>
-
-          /* The app, not Vulkan, consumes this option. Set it at ICD load
-           * time, only in known BOTW Recomp packages, without overriding
-           * explicit configuration. Too late if the app already read it. */
-          static void __attribute__((constructor))
-          panvk_botw_sync_shaders_default(void)
-          {
-             char process[256];
-             const int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
-             if (fd < 0)
-                return;
-
-             const ssize_t n = read(fd, process, sizeof(process));
-             close(fd);
-             if (n <= 0 || !memchr(process, '\0', (size_t)n))
-                return;
-
-             if (strcmp(process, "com.botwrecomp.android") != 0 &&
-                 strcmp(process, "com.botwrecomp.perftst") != 0)
-                return;
-
-             if (!getenv("LARECOMP_SYNC_SHADERS"))
-                setenv("LARECOMP_SYNC_SHADERS", "1", 0);
-          }
-          #endif
-
-          '''
-          p.write_text(s.replace(marker, code + marker, 1))
-          PY
-          git -C source/work/mesa diff --check
-          git -C source/work/mesa add src/panfrost/vulkan/panvk_instance.c
-          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Android: default BOTW Recomp synchronous shader option at ICD load'
+          # Reconcile independent RC4 fixes against RC5; never force a conflicting hunk.
+          mkdir -p dist
+          : > dist/compatibility-audit.txt
+          for name in mc7-rc4-meta-descriptors.patch mc7-rc4-push-storage-and-release-log.patch mc7-rc4-android-kbase-sync.patch android-anb-dmabuf-fallback.patch mc7-rc4-display-diag.patch mc7-rc4-download-log.patch; do
+            patch="$PWD/PORTING/patches/$name"
+            if git -C source/work/mesa apply --check "$patch"; then
+              git -C source/work/mesa apply "$patch"
+              git -C source/work/mesa diff --check
+              git -C source/work/mesa add -A src
+              git -C source/work/mesa commit -m "Port compatible RC4 fix $name"
+              echo "APPLIED $name" | tee -a dist/compatibility-audit.txt
+            elif git -C source/work/mesa apply --reverse --check "$patch"; then
+              echo "ALREADY PRESENT $name" | tee -a dist/compatibility-audit.txt
+            else
+              echo "::warning::Needs manual reconciliation: $name"
+              echo "PENDING $name" | tee -a dist/compatibility-audit.txt
+            fi
+          done
+          # Review the MediaTek import mapping separately: RC5 contains newer
+          # import code, so do not overwrite it with a whole RC4 implementation.
+          echo "PENDING manual Kbase import mapped-VA contract comparison" | tee -a dist/compatibility-audit.txt
+          echo "PENDING Build 17 CSF tile-bound reconciliation" | tee -a dist/compatibility-audit.txt
+          # BOTW sync shaders are app-controlled. Do not set a forced default
+          # after the two R3 startup hangs; explicit app values remain intact.
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-25-R2-RC5
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-25-R3-RC5
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -230,7 +221,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist/package
           cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
-          grep -aqF LARECOMP_SYNC_SHADERS dist/package/libvulkan_panfrost.so
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
           grep -Eq 'Class: +ELF64' dist/elf-header.txt
@@ -240,28 +230,36 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 25 R2 RC5",
-            "description": "Experimental RC5 p0175 baseline with RC4 native-buffer layout compatibility port; runtime testing required.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 25 R3 RC5",
+            "description": "Experimental RC5 p0175 with RC4 Android native-buffer dependency repair and compatible patch audit; BOTW sync shader default removed after startup stalls.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build25-r2-rc5",
+            "packageVersion": "1.1.9-mc7-build25-r3-rc5",
             "vendor": "Mesa",
             "driverVersion": "26.3.1-kbase-rc5",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-25-R2-RC5.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-25-R3-RC5.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-25-R2-RC5.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-25-R3-RC5.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
+
+      - name: Upload compatibility audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MC7 Build 25 R3 compatibility audit
+          path: dist/compatibility-audit.txt
+          if-no-files-found: ignore
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 25 R2 RC5
+          name: MC7 PanVK Faux123 1.1.9 Build 25 R3 RC5
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
