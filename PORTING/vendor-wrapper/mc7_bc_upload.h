@@ -34,7 +34,8 @@ static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 #define BC_IMAGE_BUCKETS 1024
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
 static unsigned bc_image_bucket(VkImage img){uint64_t h=(uint64_t)(uintptr_t)img;return (unsigned)((h^(h>>12)^(h>>24))&(BC_IMAGE_BUCKETS-1));}
-static struct bc_cmd *bc_cmds;
+static struct bc_cmd *bc_cmds[1024];
+static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_t)cb;return (unsigned)((h^(h>>11)^(h>>22))&1023u);}
 static struct bc_device *bc_devices;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
@@ -47,7 +48,7 @@ static _Atomic(PFN_vkCmdPushConstants) bc_native_push;
 static _Atomic(PFN_vkEndCommandBuffer) bc_native_end;
 #define BC_FN(type,var,name,dev) type var=(type)vendor_device_proc(dev,name)
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
-    pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds;
+    pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
     while(c&&c->cb!=cb)c=c->next;
     pthread_mutex_unlock(&bc_mu);return c;
 }
@@ -71,11 +72,13 @@ static void bc_release_temps(struct bc_cmd *c){
 static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove){
     struct bc_cmd *list=NULL;
     pthread_mutex_lock(&bc_mu);
-    struct bc_cmd **p=&bc_cmds;
+    for(unsigned k=0;k<1024;k++){
+    struct bc_cmd **p=&bc_cmds[k];
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
         if(remove){*p=c->next;c->next=list;list=c;}
         else{bc_release_temps(c);p=&c->next;}
+    }
     }
     pthread_mutex_unlock(&bc_mu);
     while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);free(c);}
@@ -132,7 +135,7 @@ static struct bc_device *bc_init(VkDevice dev){
     }
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R20 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R21 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -209,13 +212,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     VkResult r=fn(dev,ai,out);
     if(r){while(list){struct bc_cmd *c=list;list=c->next;free(c);}return r;}
     pthread_mutex_lock(&bc_mu);
-    for(uint32_t i=0;i<ai->commandBufferCount;i++){struct bc_cmd *c=list;list=c->next;c->cb=out[i];c->next=bc_cmds;bc_cmds=c;}
+    for(uint32_t i=0;i<ai->commandBufferCount;i++){struct bc_cmd *c=list;list=c->next;c->cb=out[i];unsigned k=bc_cmd_bucket(c->cb);c->next=bc_cmds[k];bc_cmds[k]=c;}
     pthread_mutex_unlock(&bc_mu);return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,uint32_t n,const VkCommandBuffer *cmds){
     BC_FN(PFN_vkFreeCommandBuffers,fn,"vkFreeCommandBuffers",dev);if(fn)fn(dev,pool,n,cmds);
     for(uint32_t i=0;i<n;i++){
-        pthread_mutex_lock(&bc_mu);struct bc_cmd **p=&bc_cmds;while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
+        pthread_mutex_lock(&bc_mu);struct bc_cmd **p=&bc_cmds[bc_cmd_bucket(cmds[i])];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
         struct bc_cmd *c=*p;if(c)*p=c->next;pthread_mutex_unlock(&bc_mu);
         if(c){bc_release_temps(c);free(c);}
     }
@@ -324,7 +327,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R20 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R21 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -396,7 +399,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R20 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8||done%128==0)LOGI("R21 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
