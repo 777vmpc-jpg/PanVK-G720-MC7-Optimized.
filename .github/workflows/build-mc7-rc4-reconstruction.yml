@@ -460,6 +460,38 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_cmd_pool.c src/panfrost/vulkan/panvk_cmd_pool.h
           git -C source/work/mesa add src/panfrost/vulkan/panvk_cmd_pool.c src/panfrost/vulkan/panvk_cmd_pool.h
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'RC4: trim idle command BOs with two-window hysteresis'
+          # Independent shader-packing experiment. Do not claim equivalence
+          # to the private Faux123 mapping optimization.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_vX_device.c")
+          s = p.read_text()
+          marker = "struct panvk_pool_properties exec_pool_props = {"
+          if s.count(marker) != 1:
+              raise SystemExit("Executable pool initializer changed")
+          start = s.index(marker)
+          end = s.index("};", start)
+          block = s[start:end]
+          pattern = r"(\.slab_size\s*=\s*)([^,\n]+),"
+          matches = list(re.finditer(pattern, block))
+          if len(matches) != 1:
+              raise SystemExit("Executable slab initializer changed")
+          m = matches[0]
+          old = m.group(2).strip()
+          replacement = (m.group(1) + "(PAN_ARCH == 12 && "
+                         "dev->kmod.dev->props.gpu_id == 0xc8700010 && "
+                         "util_bitcount(dev->kmod.dev->props.shader_present) == 7) "
+                         "? 128 * 1024 : (" + old + "),")
+          block = block[:m.start()] + replacement + block[m.end():]
+          s = s[:start] + block + s[end:]
+          p.write_text(s)
+          print("MC7 executable slab: previous", old, "; test 128 KiB")
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_vX_device.c
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_device.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: pack shader binaries into 128 KiB executable slabs'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
@@ -492,28 +524,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R2",
-            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim and RC4 hysteresis; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3",
+            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build21-heap-memory-r2",
+            "packageVersion": "1.1.9-mc7-build21-heap-memory-r3",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R2
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R2.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory R3
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory-R3.adpkg.zip
           if-no-files-found: error
           retention-days: 14
