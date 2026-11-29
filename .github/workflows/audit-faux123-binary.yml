@@ -1,0 +1,83 @@
+name: Compare original Faux123 1.1.9 and MC7 Build 18
+on:
+  workflow_dispatch:
+  push:
+    branches: [panvk/mc7-build-19-performance]
+    paths: ['.github/workflows/audit-faux123-binary.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download and verify original
+        run: |
+          set -euo pipefail
+          mkdir -p input/original input/build18 report
+          curl -fL --retry 3 https://github.com/faux123/panvk-faux123-driver-rp4pro/releases/download/v1.1.9/panvk_faux123_v1.1.9.adpkg.zip -o input/original.zip
+          echo 'b611ea3217b28b8e965cd6ecfc622f0fef59f00c19ea1b417092e13c23038630  input/original.zip' | sha256sum -c -
+          unzip -p input/original.zip libvulkan_panfrost.so > input/original/libvulkan_panfrost.so
+          echo 'a9ac19b87640757fa17eb045a65a13326c9039fe2cc5a55e901b324fc2d75e61  input/original/libvulkan_panfrost.so' | sha256sum -c -
+          unzip -p input/original.zip meta.json > report/original-meta.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: MC7 PanVK Faux123 1.1.9 Build 18
+          run-id: 46255707094
+          github-token: ${{ github.token }}
+          path: input/build18
+      - name: Compare ELF, symbols, strings and AArch64 disassembly
+        run: |
+          set -euo pipefail
+          mapfile -t archives < <(find input/build18 -type f -name '*.zip')
+          test "${#archives[@]}" -eq 1
+          unzip -p "${archives[0]}" libvulkan_panfrost.so > input/build18/libvulkan_panfrost.so
+          unzip -p "${archives[0]}" meta.json > report/build18-meta.json
+          for label in original build18; do
+            f="input/$label/libvulkan_panfrost.so"
+            readelf -h "$f" | grep AArch64
+            sha256sum "$f" | tee -a report/checksums.txt
+            readelf -W -h -S -d -n "$f" > "report/$label.elf.txt"
+            readelf -W --dyn-syms "$f" > "report/$label.symbols.txt"
+            awk '$1 ~ /:$/ && NF >= 8 {print $4,$5,$6,$7=="UND"?"UND":"DEF",$8}' "report/$label.symbols.txt" | LC_ALL=C sort -u > "report/$label.symbol-names.txt"
+            strings -a -n 6 "$f" | LC_ALL=C sort -u > "report/$label.strings.txt"
+            llvm-objdump -d --no-show-raw-insn "$f" | gzip -c > "report/$label.disassembly.txt.gz"
+          done
+          for kind in strings symbol-names; do
+            LC_ALL=C comm -23 "report/original.$kind.txt" "report/build18.$kind.txt" > "report/original-only.$kind.txt"
+            LC_ALL=C comm -13 "report/original.$kind.txt" "report/build18.$kind.txt" > "report/build18-only.$kind.txt"
+          done
+          python3 - <<'PY' | tee report/summary.txt
+          import gzip, json, pathlib, re
+          root = pathlib.Path('report')
+          orig = set((root/'original.strings.txt').read_text(errors='replace').splitlines())
+          port = set((root/'build18.strings.txt').read_text(errors='replace').splitlines())
+          patterns = {'placed-memory':r'placed.memory|mapmemory2|same.va|placed map','heap-queue':r'tiler.heap|heap.renew|backpressure|semaphore|subqueue|overlap|event.wait|wait.event','wsi':r'gralloc|swapchain|native.buffer|dma.buf|present.fence','pipeline-memory':r'shader.pool|pipeline.cache|shader.bo|memtrack|memory.track|mapping limit','textures':r'bc.decode|bc.emul|bc[1-7]|astc|texture.cache','draw-shader':r'indirect.draw|tessellat|provoking.vertex|scratch|spill|blend|vertex.output','options':r'PANVK_[A-Z0-9_]+|panvk_faux123|MESA_LOG_FILE'}
+          sources = {}
+          for f in pathlib.Path('PORTING/patches').iterdir():
+              if f.suffix == '.patch':
+                  sources[f.name] = f.read_text(errors='replace')
+              elif f.name.endswith('.mbox.gz'):
+                  with gzip.open(f, 'rt', errors='replace') as z:
+                      sources[f.name] = z.read()
+          result = {'warning':'Static evidence only, not proof of missing functions or recovered patches.', 'families':{}}
+          for name, pat in patterns.items():
+              def matches(items):
+                  return sorted(s for s in items if len(s)<=350 and re.search(pat,s,re.I))
+              only = matches(orig-port)
+              shared = matches(orig&port)
+              result['families'][name] = {'original_only':only,'shared':shared,'build18_only':matches(port-orig),'patch_literal_matches':{s:[n for n,t in sources.items() if s in t] for s in only}}
+              print(name, 'original-only:', len(only), 'shared:',len(shared))
+              for s in only[:12]:
+                  print('  '+s.encode('unicode_escape').decode('ascii'))
+          (root/'comparison.json').write_text(json.dumps(result,indent=2))
+          PY
+          cat report/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: faux123-v1.1.9-vs-build18-evidence
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
