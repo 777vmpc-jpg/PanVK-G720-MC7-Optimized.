@@ -1,0 +1,92 @@
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 37d1fc5..349f3ef 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -3427,6 +3427,9 @@ panvk_per_arch(gpu_queue_check_status)(struct vk_queue *vk_queue)
+     * every Vulkan status query. */
+    if (gpu_queue_uses_kbase(dev)) {
+       if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++         mesa_loge("kbase: reporting device lost after CSF queue-group error");
++         for (unsigned i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
++            kbase_log_subqueue_state(queue, i, "device lost");
+          u_printf_with_ctx(stdout, &dev->printf.ctx);
+          return vk_queue_set_lost(&queue->vk,
+                                   "kbase: CSF queue-group error");
+diff --git a/src/util/log.c b/src/util/log.c
+index 89ca67d..b98b82f 100644
+--- a/src/util/log.c
++++ b/src/util/log.c
+@@ -39,6 +39,7 @@
+ 
+ #if DETECT_OS_ANDROID
+ #include <android/log.h>
++#include <unistd.h>
+ #endif
+ 
+ #if DETECT_OS_WINDOWS
+@@ -111,6 +112,53 @@ static const struct debug_named_value log_prefix_options[] = {
+    DEBUG_NAMED_VALUE_END
+ };
+ 
++#if DETECT_OS_ANDROID && defined(HAVE_PAN_KMOD_KBASE)
++static FILE *
++panvk_open_display_log(void)
++{
++   if (!debug_get_bool_option("PANVK_DISPLAY_DIAG", true))
++      return NULL;
++
++   const char *process = util_get_process_name();
++   if (!process || process[0] == '.')
++      return NULL;
++
++   const size_t len = strcspn(process, ":");
++   if (len == 0 || len > 255 ||
++       strspn(process, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.") < len ||
++       !memchr(process, '.', len))
++      return NULL;
++
++   char path[512];
++   snprintf(path, sizeof(path),
++            "/storage/emulated/0/Android/data/%.*s/files/panvk_display_%d_XXXXXX.txt",
++            (int)len, process, getpid());
++
++   int fd = mkstemps(path, 4);
++   if (fd < 0) {
++      const int open_error = errno;
++      __android_log_print(ANDROID_LOG_ERROR, "MESA",
++                          "Cannot create %s: errno=%d", path, open_error);
++      return NULL;
++   }
++
++   FILE *fp = fdopen(fd, "w");
++   if (!fp) {
++      const int open_error = errno;
++      close(fd);
++      unlink(path);
++      __android_log_print(ANDROID_LOG_ERROR, "MESA",
++                          "Cannot open %s: errno=%d", path, open_error);
++      return NULL;
++   }
++
++   fprintf(fp, "PanVK Android diagnostics for %.*s (pid %d)\n",
++           (int)len, process, getpid());
++   fflush(fp);
++   return fp;
++}
++#endif
++
+ static void
+ mesa_log_init_once(void)
+ {
+@@ -173,6 +221,11 @@ mesa_log_init_once(void)
+          }
+       }
+ 
++#if DETECT_OS_ANDROID && defined(HAVE_PAN_KMOD_KBASE)
++      if (!fp && !(mesa_log_control & MESA_LOG_CONTROL_NULL))
++         fp = panvk_open_display_log();
++#endif
++
+       if (fp) {
+          mesa_log_file = fp;
+          mesa_log_control |= MESA_LOG_CONTROL_FILE;
