@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-20-performance]
+    branches: [panvk/mc7-build-21-heap-memory]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -315,11 +315,72 @@ jobs:
           git -C source/work/mesa diff -- src/util/disk_cache_os.c
           git -C source/work/mesa add src/util/disk_cache_os.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Android: use owned private app cache instead of unwritable /data/.cache'
+          # Public follow-up patches, independently pinned. Never label these
+          # as recovered Faux123 private patches. Strict application only.
+          public_base=https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/csf-v11
+          for name in \
+            192-destroy-retired-kbase-tiler-heaps-on-the-heap-thread.patch \
+            220-release-command-pool-bos-on-reset-and-trim.patch \
+            221-flush-the-transient-pool-bo-only-to-transient-offset.patch; do
+            file="$RUNNER_TEMP/$name"
+            curl -fL --retry 3 "$public_base/$name" -o "$file"
+            if git -C source/work/mesa apply --check "$file"; then
+              git -C source/work/mesa apply "$file"
+              git -C source/work/mesa diff --check
+              git -C source/work/mesa add src/panfrost/vulkan
+              git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "Port public CSF patch $name"
+            elif git -C source/work/mesa apply --reverse --check "$file"; then
+              echo "$name already integrated"
+            else
+              echo "::error::Public patch $name needs source reconciliation"
+              exit 1
+            fi
+          done
+          # Bound pending heap term contexts for a device with 8 GB RAM.
+          # This does not lower max tiler heap size or change GPU seqno checks.
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/work/mesa/src/panfrost/vulkan")
+          p = root / "csf/panvk_queue.h"
+          s = p.read_text()
+          old = "#define PANVK_KBASE_HEAP_TERM_MAX 16"
+          if s.count(old) != 1:
+              raise SystemExit("Heap TERM backlog anchor changed")
+          p.write_text(s.replace(old, "#define PANVK_KBASE_HEAP_TERM_MAX 2", 1))
+          # Avoid introducing the upstream unsynchronized static option caches.
+          p = root / "panvk_cmd_pool.c"
+          s = p.read_text()
+          old = """   static int v = -1;
+             if (v < 0) {
+                const char *e = getenv("PANVK_CMD_POOL_TRIM");
+                v = !(e && e[0] == '0');
+             }
+             return v;"""
+          if s.count(old) != 1:
+              raise SystemExit("Command pool trim option anchor changed")
+          p.write_text(s.replace(old, """   const char *e = getenv("PANVK_CMD_POOL_TRIM");
+             return !(e && e[0] == '0');""", 1))
+          p = root / "panvk_mempool.c"
+          s = p.read_text()
+          old = """   static int full = -1;
+             if (full < 0) {
+                const char *e = getenv("PANVK_POOL_FLUSH_FULL");
+                full = e && e[0] == '1';
+             }"""
+          if s.count(old) != 1:
+              raise SystemExit("Pool flush option anchor changed")
+          p.write_text(s.replace(old, """   const char *e = getenv("PANVK_POOL_FLUSH_FULL");
+             const bool full = e && e[0] == '1';""", 1))
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/panfrost/vulkan
+          git -C source/work/mesa add src/panfrost/vulkan
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Bound heap TERM backlog to two and avoid unsynchronized option caches'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-20-RC4-Cache
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-21-RC4-Heap
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -347,28 +408,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 20 Storage64 Cache",
-            "description": "Mali-G720 MC7 RC4 reconstruction; 64-byte storage offset alignment on target MC7; Android private shader cache fallback; preserves previous fixes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory",
+            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM and command pool memory patches; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build20-storage64-cache",
+            "packageVersion": "1.1.9-mc7-build21-heap-memory",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 20 Storage64 Cache
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 21 Heap Memory
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-21-Heap-Memory.adpkg.zip
           if-no-files-found: error
           retention-days: 14
