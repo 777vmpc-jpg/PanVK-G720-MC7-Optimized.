@@ -220,8 +220,10 @@ jobs:
           change("panvk_cmd_meta.h", "desc_storage[MAX_PUSH_DESCS];",
                  "desc_storage[ARRAY_SIZE(((struct panvk_push_set *)0)->descs)];", 2)
           change("panvk_vX_cmd_desc_state.c", "uint32_t set_idx)\n{", "uint32_t set_idx, uint32_t desc_count)\n{")
-          change("panvk_vX_cmd_desc_state.c", "   assert(set_idx < MAX_SETS);",
-                 """   if (unlikely(set_idx >= MAX_SETS ||
+          change("panvk_vX_cmd_desc_state.c", "   struct panvk_push_set *push_set;\n\n   assert(set_idx < MAX_SETS);",
+                 """   struct panvk_push_set *push_set;
+
+             if (unlikely(set_idx >= MAX_SETS ||
                                desc_count > ARRAY_SIZE(push_set->descs))) {
                 vk_command_buffer_set_error(vk_cmdbuf, VK_ERROR_UNKNOWN);
                 return NULL;
