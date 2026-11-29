@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-19-performance]
+    branches: [panvk/mc7-build-22-botw-sync]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -198,11 +198,55 @@ jobs:
           print("G720 64-bit helper address equivalent expression verified")
           PY
           fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_instance.c")
+          s = p.read_text()
+          include = '#include "util/u_call_once.h"\n'
+          assert s.count(include) == 1
+          s = s.replace(include, include + '''#include "util/detect_os.h"
+          
+          #if DETECT_OS_ANDROID
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          
+          static void
+          panvk_botw_defaults(void)
+          {
+             FILE *cmdline = fopen("/proc/self/cmdline", "r");
+             if (!cmdline)
+                return;
+          
+             char process[64];
+             const size_t size = fread(process, 1, sizeof(process), cmdline);
+             fclose(cmdline);
+             if (!memchr(process, 0, size))
+                return;
+          
+             if (!strcmp(process, "com.botwrecomp.android") ||
+                 !strcmp(process, "com.botwrecomp.perftst"))
+                setenv("LARECOMP_SYNC_SHADERS", "1", 0);
+          }
+          #endif
+          ''', 1)
+          anchor = '   panvk_debug_init();\n   pan_trace_init();'
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, '''#if DETECT_OS_ANDROID
+             static once_flag botw_defaults_once = ONCE_FLAG_INIT;
+             call_once(&botw_defaults_once, panvk_botw_defaults);
+          #endif
+          ''' + anchor, 1)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_instance.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Default BOTW shader synchronization at driver initialization' -m 'Generated-by: LLM'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-19-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-22-RC4-Meta
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -230,28 +274,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 19",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 22",
             "description": "Mali-G720 MC7 RC4 reconstruction; guarded 64-bit GPU helper address correction; private overlay not fully recovered.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build19",
+            "packageVersion": "1.1.9-mc7-build22",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-22.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-22.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 19
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-19.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 22
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-22.adpkg.zip
           if-no-files-found: error
           retention-days: 14
