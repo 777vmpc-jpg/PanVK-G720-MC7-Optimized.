@@ -26,10 +26,11 @@ struct bc_image { VkDevice dev; VkImage image; VkFormat format; struct bc_image 
 struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
-struct bc_cmd { VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
+struct bc_device;
+struct bc_cmd { struct bc_device *decoder; VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
     struct bc_push *pushes; struct bc_set_bind *sets; uint32_t np,ns,pcap,scap; bool overflow,simultaneous;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next; };
-struct bc_device { VkDevice dev; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[4]; bool ready; struct bc_device *next; };
+struct bc_device { VkDevice dev; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[4]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 #define BC_IMAGE_BUCKETS 1024
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
@@ -158,6 +159,13 @@ static struct bc_device *bc_init(VkDevice dev){
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
         r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);if(r)goto done;
     }
+    d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
+    d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
+    d->bind=(PFN_vkCmdBindPipeline)vendor_device_proc(dev,"vkCmdBindPipeline");
+    d->push=(PFN_vkCmdPushConstants)vendor_device_proc(dev,"vkCmdPushConstants");
+    d->dispatch=(PFN_vkCmdDispatch)vendor_device_proc(dev,"vkCmdDispatch");
+    d->sets=(PFN_vkCmdBindDescriptorSets)vendor_device_proc(dev,"vkCmdBindDescriptorSets");
+    if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
     pthread_mutex_unlock(&bc_mu);LOGI("R24 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
@@ -357,14 +365,15 @@ static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
     if(!c||c->overflow||!n||n>256){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
-    VkDevice dev=c->dev;struct bc_device *d=bc_init(dev);
-    BC_FN(PFN_vkCmdCopyBuffer,copy,"vkCmdCopyBuffer",dev);
-    BC_FN(PFN_vkCmdPipelineBarrier,bar,"vkCmdPipelineBarrier",dev);
-    BC_FN(PFN_vkCmdBindPipeline,bind,"vkCmdBindPipeline",dev);
-    BC_FN(PFN_vkCmdPushConstants,push,"vkCmdPushConstants",dev);
-    BC_FN(PFN_vkCmdDispatch,dispatch,"vkCmdDispatch",dev);
-    BC_FN(PFN_vkCmdBindDescriptorSets,sets,"vkCmdBindDescriptorSets",dev);
-    if(!d||!copy||!bar||!bind||!push||!dispatch||!sets){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
+    struct bc_device *d=c->decoder;
+    if(!d)c->decoder=d=bc_init(c->dev);
+    if(!d){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
+    PFN_vkCmdCopyBuffer copy=d->copy;
+    PFN_vkCmdPipelineBarrier bar=d->bar;
+    PFN_vkCmdBindPipeline bind=d->bind;
+    PFN_vkCmdPushConstants push=d->push;
+    PFN_vkCmdDispatch dispatch=d->dispatch;
+    PFN_vkCmdBindDescriptorSets sets=d->sets;
     const uint32_t block=panvk_bc_block_size(fmt),texel=mc7_bc_texel(fmt);
     uint64_t total=0;VkBufferCopy copies[256];VkBufferImageCopy decoded[256];struct panvk_bc_decode_push pc[256];
     for(uint32_t i=0;i<n;i++){
@@ -443,7 +452,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     if(!c||!regions||!n||n>256||c->overflow||c->simultaneous){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     if(c->error)return;
     uint32_t blk=panvk_bc_block_size(fmt),tex=mc7_bc_texel(fmt);
-    uint64_t total=0;
+    uint64_t total=0,region_bytes[256];
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
         uint64_t w=r->imageExtent.width,h=r->imageExtent.height;
@@ -462,11 +471,19 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t input=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*blk;
         if(r->bufferOffset>UINT64_MAX-input){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t output=mc7_bc_row(w,tex)*h*z;
-        total+=((input+63)&~63ull)+((output+63)&~63ull);
+        region_bytes[i]=((input+63)&~63ull)+((output+63)&~63ull);
+        total+=region_bytes[i];
     }
     if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions,fmt,c);return;}
     atomic_fetch_add(&bc_split,1);
     for(uint32_t i=0;i<n;i++){
+        if(region_bytes[i]<=BC_MAX_BYTES-128){
+            uint64_t bytes=region_bytes[i];uint32_t j=i+1;
+            while(j<n&&region_bytes[j]<=BC_MAX_BYTES-128-bytes){bytes+=region_bytes[j];j++;}
+            bc_copy_batch(cb,src,img,layout,j-i,regions+i,fmt,c);
+            if(c->error)return;
+            i=j-1;continue;
+        }
         const VkBufferImageCopy *r=&regions[i];
         uint64_t w=r->imageExtent.width,h=r->imageExtent.height;
         uint64_t rp=r->bufferRowLength?r->bufferRowLength:w,ih=r->bufferImageHeight?r->bufferImageHeight:h;
