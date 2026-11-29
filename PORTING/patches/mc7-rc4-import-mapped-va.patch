@@ -1,0 +1,110 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 34f8b7f..7bad895 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2104,45 +2104,31 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       goto err_close_dmabuf;
+    }
+ 
+-   /* SAME_VA and NEED_MMAP are different contracts. SAME_VA returns a
+-    * cookie whose mmap address is also the GPU VA. NEED_MMAP returns a real
+-    * GPU VA and requires a separate CPU mapping. Keep the distinction: it
+-    * controls the GPU address passed to PanVK and whether MEM_FREE is needed. */
+-   const bool same_va = (req.out.flags & BASE_MEM_SAME_VA) != 0;
+-   const bool need_mmap = (req.out.flags & BASE_MEM_NEED_MMAP) != 0;
+-   if ((!same_va && !need_mmap) || req.out.va_pages == 0 ||
+-       req.out.va_pages > UINT64_MAX / page_size ||
++   const bool import_anchor =
++      (req.out.flags & (BASE_MEM_SAME_VA | BASE_MEM_NEED_MMAP)) != 0;
++   if (!import_anchor || req.out.va_pages == 0 ||
++       req.out.va_pages > SIZE_MAX / page_size ||
+        req.out.va_pages * page_size < size) {
+       mesa_loge("kbase: invalid MEM_IMPORT result: flags=0x%llx pages=%llu size=%llu",
+                 (unsigned long long)req.out.flags,
+                 (unsigned long long)req.out.va_pages,
+                 (unsigned long long)size);
+-      /* MEM_FREE is valid for NEED_MMAP regions, but SAME_VA regions are
+-       * released by unmapping their anchor. Never send MEM_FREE for SAME_VA.
+-       * If the returned page count is unusable, there is no safe anchor size;
+-       * leave cleanup to closing the kbase device fd rather than issuing a
+-       * mismatched ioctl. */
+-      if (need_mmap && !same_va && req.out.gpu_va) {
+-         struct kbase_ioctl_mem_free free_req = { .gpu_addr = req.out.gpu_va };
+-         if (ioctl(dev->fd, KBASE_IOCTL_MEM_FREE, &free_req))
+-            mesa_loge("kbase: MEM_FREE after invalid NEED_MMAP import failed: %s",
+-                      strerror(errno));
+-      } else if (same_va && !need_mmap && req.out.va_pages > 0 &&
+-                 req.out.va_pages <= SIZE_MAX / page_size) {
++      if (import_anchor && req.out.va_pages > 0 &&
++          req.out.va_pages <= SIZE_MAX / page_size) {
+          const size_t cleanup_size = req.out.va_pages * page_size;
+          void *anchor = mmap(NULL, cleanup_size, PROT_READ | PROT_WRITE,
+                              MAP_SHARED, dev->fd, req.out.gpu_va);
+          if (anchor != MAP_FAILED)
+             munmap(anchor, cleanup_size);
+          else
+-            mesa_loge("kbase: could not map invalid SAME_VA import for cleanup: %s",
++            mesa_loge("kbase: could not map invalid import for cleanup: %s",
+                       strerror(errno));
+       }
+       goto err_close_dmabuf;
+    }
+ 
+-   const uint64_t bo_size = req.out.va_pages * page_size;
+-   kbase_bo->same_va = same_va;
++   const size_t bo_size = req.out.va_pages * page_size;
++   kbase_bo->same_va = true;
+    kbase_bo->cpu_gpu_coherent =
+       (req.out.flags & BASE_MEM_COHERENT_SYSTEM) != 0;
+ 
+@@ -2153,16 +2139,6 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       mesa_loge("kbase: mmap of imported dma-buf failed: %s",
+                 strerror(errno));
+       kbase_bo->gpu_mapping = NULL;
+-      if (!same_va) {
+-         struct kbase_ioctl_mem_free free_req = { .gpu_addr = req.out.gpu_va };
+-         if (ioctl(dev->fd, KBASE_IOCTL_MEM_FREE, &free_req))
+-            mesa_loge("kbase: MEM_FREE after NEED_MMAP map failure failed: %s",
+-                      strerror(errno));
+-      } else {
+-         /* SAME_VA has free-on-unmap semantics; MEM_FREE is rejected by kbase. */
+-         mesa_loge("kbase: SAME_VA import anchor could not be mapped; region remains "
+-                   "owned by the kbase file until it is closed");
+-      }
+       goto err_close_dmabuf;
+    }
+ 
+@@ -2179,10 +2155,7 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       kbase_bo->owns_cpu_mapping = true;
+    }
+ 
+-   /* For NEED_MMAP, gpu_mapping is only the CPU view; the kernel-returned
+-    * req.out.gpu_va remains the address used by GPU submissions and MEM_SYNC. */
+-   kbase_bo->gpu_va = same_va ? (uintptr_t)kbase_bo->gpu_mapping
+-                              : req.out.gpu_va;
++   kbase_bo->gpu_va = (uintptr_t)kbase_bo->gpu_mapping;
+    uint32_t handle = p_atomic_inc_return(&kbase_dev->next_handle);
+    uint32_t flags = kmod_flags;
+    if (external_import)
+@@ -2209,19 +2182,16 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       simple_mtx_unlock(&kbase_dev->nc_lock);
+    }
+    mesa_logi("kbase_kmod_bo_alloc_dmabuf: succeeded for %d, bo_size=%lu, handle=%u", kbase_bo->dmabuf_fd, bo_size, handle);
+-   mesa_logi("kbase: import flags=0x%llx -> va=0x%llx pages=%llu outflags=0x%llx",
++   mesa_logi("kbase: import flags=0x%llx cookie=0x%llx gpu_va=0x%llx pages=%llu outflags=0x%llx",
+              (unsigned long long)import_flags,
+              (unsigned long long)req.out.gpu_va,
++             (unsigned long long)kbase_bo->gpu_va,
+              (unsigned long long)req.out.va_pages,
+              (unsigned long long)req.out.flags);
+    return &kbase_bo->base;
+ 
+ err_unmap_gpu:
+    munmap(kbase_bo->gpu_mapping, bo_size);
+-   if (!kbase_bo->same_va) {
+-      struct kbase_ioctl_mem_free free_req = { .gpu_addr = req.out.gpu_va };
+-      ioctl(dev->fd, KBASE_IOCTL_MEM_FREE, &free_req);
+-   }
+ err_close_dmabuf:
+    close(kbase_bo->dmabuf_fd);
+ err_free_bo:
