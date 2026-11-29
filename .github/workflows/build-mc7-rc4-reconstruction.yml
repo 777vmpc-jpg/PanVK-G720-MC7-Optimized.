@@ -198,29 +198,30 @@ jobs:
           print("G720 64-bit helper address equivalent expression verified")
           PY
           fi
-          # Experimental storage-buffer offset limit, only on the target MC7.
+          # Experimental storage limit on the exact MC7 device.
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_physical_device.c")
+          import re
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_vX_physical_device.c")
           s = p.read_text()
-          anchor = "&device->vk.properties);"
-          if s.count(anchor) != 1:
-              raise SystemExit("Physical device property dispatch anchor changed")
-          pos = s.index(anchor) + len(anchor)
-          s = s[:pos] + """
-
-             /* MC7 A/B experiment: advertise stricter storage-buffer offsets.
-              * Do not alter shader alignment assumptions or placed mappings. */
-             if (arch == 12 && core_count == 7 &&
-                 device->kmod.dev->props.gpu_id == 0xc8700010)
-                device->vk.properties.minStorageBufferOffsetAlignment = 64;
-          """ + s[pos:]
+          pattern = r"(\.minStorageBufferOffsetAlignment\s*=\s*)([^,\n]+),"
+          matches = list(re.finditer(pattern, s))
+          if len(matches) != 1:
+              raise SystemExit("Expected one storage alignment initializer, got " + str(len(matches)))
+          m = matches[0]
+          old = m.group(2).strip()
+          replacement = (m.group(1) + "(PAN_ARCH == 12 && "
+                         "device->kmod.dev->props.gpu_id == 0xc8700010 && "
+                         "util_bitcount(device->kmod.dev->props.shader_present) == 7) "
+                         "? 64 : (" + old + "),")
+          s = s[:m.start()] + replacement + s[m.end():]
           p.write_text(s)
+          print("Storage offset alignment: previous expression", old, "; MC7 override 64")
           PY
           git -C source/work/mesa diff --check
-          git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_physical_device.c
-          git -C source/work/mesa add src/panfrost/vulkan/panvk_physical_device.c
-          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 experiment: advertise 64-byte storage buffer alignment'
+          git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_vX_physical_device.c
+          git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_physical_device.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: advertise 64-byte storage buffer offset alignment'
           # Android app-private shader cache: preserve explicit cache paths and opt-outs.
           python3 - <<'PY'
           from pathlib import Path
