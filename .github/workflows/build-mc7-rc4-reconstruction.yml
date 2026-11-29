@@ -1,8 +1,8 @@
-name: Build 26 R11 Mesa 27 MC7
+name: Build 26 R12 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r11-bc7-render]
+    branches: [panvk/mc7-build-26-r12-memory-shaders]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -408,7 +408,7 @@ jobs:
                             roots[i], pkg, getpid());
                 mc7_display_fp = fopen(path, "a");
                 if (mc7_display_fp) {
-                   fprintf(mc7_display_fp, "MC7 Mesa27 R11 display diagnostics, pid=%d, package=%s\n",
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R12 display diagnostics, pid=%d, package=%s\n",
                            getpid(), pkg);
                    fflush(mc7_display_fp);
                    __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
@@ -451,7 +451,7 @@ jobs:
           once("panfrost/vulkan/panvk_physical_device.c",
                "   /* pipeline binary props rely on disk cache init state */",
                """   if (device->vk.android_ahb_linear_rgba_render)
-                mesa_logw("MC7-WSI: R11 physical device initialized, modern linear AHB enabled");
+                mesa_logw("MC7-WSI: R12 physical device initialized, modern linear AHB enabled");
 
              /* pipeline binary props rely on disk cache init state */""")
           PY
@@ -877,6 +877,25 @@ jobs:
           git -C source diff --check
           git -C source add src/panfrost/vulkan
           git -C source commit -m 'MC7 R11 decode BC7 into RGBA8 with sRGB views and check refresh recording'
+      - name: MC7 R12 memory-first texture policy and idle BO reuse
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/src/panfrost/vulkan")
+          def once(path, old, new):
+              p = root / path
+              s = p.read_text()
+              if s.count(old) != 1:
+                  raise SystemExit("R12 anchor mismatch: " + path + ": " + old[:100])
+              p.write_text(s.replace(old, new, 1))
+          once("panvk_physical_device.c", "   if (strstr(dir, \"/com.botwrecomp.android/cache\") &&\n       !getenv(\"LARECOMP_SYNC_SHADERS\")) {\n      if (setenv(\"LARECOMP_SYNC_SHADERS\", \"1\", 0) == 0)\n         mesa_logw(\"MC7-WSI: BOTW synchronous shader policy requested\");\n   }", "   if (strstr(dir, \"/com.botwrecomp.android/cache\"))\n      mesa_logw(\"MC7-WSI: BOTW shader policy left to application (explicit environment preserved)\");")
+          once("panvk_bc_emu.c", "DEBUG_GET_ONCE_BOOL_OPTION(mc7_bc7_rgba8, \"PANVK_MC7_BC7_RGBA8\", true)", "DEBUG_GET_ONCE_BOOL_OPTION(mc7_bc7_rgba8, \"PANVK_MC7_BC7_RGBA8\", false)")
+          once("panvk_mempool.c", "         list_for_each_entry_safe(struct panvk_priv_bo, pooled_bo,\n                                  &pool->big_bo_pool->free_bos, node) {\n            const size_t picked_bo_sz = pan_kmod_bo_size(pooled_bo->bo);\n            /* check if we have any sufficient match */\n            if (picked_bo_sz >= bo_sz) {\n               bo = pooled_bo;\n               list_del(&bo->node);\n               break;\n            }\n         }", "         /* Reuse the smallest adequate idle allocation rather than pinning\n          * a much larger allocation for a small request. Exact matches exit early. */\n         size_t best_size = SIZE_MAX;\n         list_for_each_entry(struct panvk_priv_bo, pooled_bo,\n                             &pool->big_bo_pool->free_bos, node) {\n            const size_t picked_bo_sz = pan_kmod_bo_size(pooled_bo->bo);\n            if (picked_bo_sz >= bo_sz && picked_bo_sz < best_size) {\n               bo = pooled_bo;\n               best_size = picked_bo_sz;\n               if (best_size == bo_sz)\n                  break;\n            }\n         }\n         if (bo)\n            list_del(&bo->node);")
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/vulkan
+          git -C source commit -m 'MC7 R12 restore compact BC7 default, leave BOTW shader policy to app and best-fit idle BO reuse'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -897,7 +916,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R11", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, BC7 RGBA8 and checked texture refresh.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r11", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R12", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics, compact BC7 default with optional RGBA8, checked texture refresh, application shader policy and best-fit idle BO reuse.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r12", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -913,13 +932,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R11-debug
+          name: MC7-Mesa27-Build-26-R12-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R11
+          name: MC7-PanVK-Mesa27-Build-26-R12
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
