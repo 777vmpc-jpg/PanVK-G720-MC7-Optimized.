@@ -3,7 +3,7 @@ name: Build MC7 PanVK RC5 migration baseline
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-25-rc5-new-mesa]
+    branches: [panvk/mc7-build-25-r2-android-wsi]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -73,6 +73,34 @@ jobs:
           git -C source/work/mesa checkout --detach FETCH_HEAD
           git -C source/work/mesa config user.name 'PanVK CI'
           git -C source/work/mesa config user.email 'panvk-ci@users.noreply.github.com'
+          # Recreate the known-good RC4 Android WSI source as a port reference.
+          git -C source/work/mesa worktree add --detach "$PWD/rc4-reference" HEAD
+          git -C rc4-reference config user.name 'PanVK CI'
+          git -C rc4-reference config user.email 'panvk-ci@users.noreply.github.com'
+          gzip -dc PORTING/patches/mc7-rc4-reconstruction.mbox.gz > "$RUNNER_TEMP/rc4-reference.mbox"
+          git -C rc4-reference am "$RUNNER_TEMP/rc4-reference.mbox"
+          test "$(git -C rc4-reference rev-parse 'HEAD^{tree}')" = 46c1678956a23ba0ed6b5db36bf6e29fbc260849
+          patch="$PWD/PORTING/patches/mc7-rc4-meta-descriptors.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-push-storage-and-release-log.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-android-kbase-sync.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-gralloc-and-log.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-display-diag.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-download-log.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
+          patch="$PWD/PORTING/patches/mc7-rc4-import-mapped-va.patch"
+          git -C rc4-reference apply --check "$patch"
+          git -C rc4-reference apply "$patch"
           bash source/scripts/prepare-rc5-tree.sh --mesa "$PWD/source/work/mesa" --csf-max 233 --wip-max 0175
           git -C source/work/mesa diff --check
           git -C source/work/mesa log -1 --format='%H %T %s'
@@ -81,6 +109,60 @@ jobs:
       - name: Apply isolated BOTW Recomp compatibility default
         run: |
           set -euo pipefail
+          # Port only the known RC4 ANB layout/usage functions. Keep RC5 AHB probe.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          src = Path("source/work/mesa")
+          ref = Path("rc4-reference")
+          def function_span(s, name):
+              m = re.search(r"(?m)^" + re.escape(name) + r"\(", s)
+              if not m:
+                  raise SystemExit("Missing function: " + name)
+              start = m.start()
+              brace = s.index("{", m.end())
+              depth = 1
+              i = brace + 1
+              while depth and i < len(s):
+                  if s[i] == "{": depth += 1
+                  if s[i] == "}": depth -= 1
+                  i += 1
+              if depth:
+                  raise SystemExit("Unbalanced function: " + name)
+              return start, i
+          path = "src/vulkan/runtime/vk_android.c"
+          p = src / path
+          s = p.read_text()
+          o = (ref / path).read_text()
+          for name in ("vk_android_get_anb_layout", "setup_gralloc0_usage", "vk_common_GetSwapchainGrallocUsage2ANDROID"):
+              i, j = function_span(s, name)
+              k, l = function_span(o, name)
+              s = s[:i] + o[k:l] + s[j:]
+          if "u_gralloc_fallback_has_mapper()" not in s:
+              raise SystemExit("RC4 ANB mapper guard missing")
+          if '#include "util/os_misc.h"' not in s:
+              s = '#include "util/os_misc.h"\n' + s
+          p.write_text(s)
+          p = src / "src/util/u_gralloc/u_gralloc.h"
+          s = p.read_text()
+          if "u_gralloc_fallback_has_mapper(" not in s:
+              anchor = "int u_gralloc_get_type(struct u_gralloc *gralloc);"
+              if s.count(anchor) != 1:
+                  raise SystemExit("Gralloc header anchor changed")
+              p.write_text(s.replace(anchor, anchor + "\nbool u_gralloc_fallback_has_mapper(void);", 1))
+          p = src / "src/util/u_gralloc/u_gralloc_fallback.c"
+          s = p.read_text()
+          if "u_gralloc_fallback_has_mapper(" not in s:
+              anchor = "static int32_t\npanvk_v19_import("
+              if s.count(anchor) != 1:
+                  raise SystemExit("Gralloc mapper anchor changed")
+              s = s.replace(anchor, "bool\nu_gralloc_fallback_has_mapper(void)\n{\n   return panvk_v19_init_mapper() == 0;\n}\n\n" + anchor, 1)
+              p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/vulkan/runtime/vk_android.c src/util/u_gralloc
+          git -C source/work/mesa add src/vulkan/runtime/vk_android.c src/util/u_gralloc
+          git -C source/work/mesa commit -m 'Restore tested RC4 Android native-buffer layout compatibility on RC5'
           # Android-only process-scoped BOTW Recomp environment default.
           python3 - <<'PY'
           from pathlib import Path
@@ -131,7 +213,7 @@ jobs:
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-25-RC5
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-25-R2-RC5
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -158,28 +240,30 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 25 RC5",
-            "description": "Experimental MC7 migration baseline: upstream Kbase 26.3.1 full RC5 patch series p0175 plus isolated BOTW shader environment default. Faux123 private fixes and Build 17 render patch not yet reconciled.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 25 R2 RC5",
+            "description": "Experimental RC5 p0175 baseline with RC4 native-buffer layout compatibility port; runtime testing required.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build25-rc5",
+            "packageVersion": "1.1.9-mc7-build25-r2-rc5",
             "vendor": "Mesa",
             "driverVersion": "26.3.1-kbase-rc5",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-25-RC5.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-25-R2-RC5.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-25-RC5.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-25-R2-RC5.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 25 RC5
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-25-RC5.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 25 R2 RC5
+          path: |
+            dist/package/libvulkan_panfrost.so
+            dist/package/meta.json
           if-no-files-found: error
           retention-days: 14
