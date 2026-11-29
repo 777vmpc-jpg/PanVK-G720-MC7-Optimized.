@@ -28,6 +28,10 @@ jobs:
           run-id: 46255707094
           github-token: ${{ github.token }}
           path: input/build18
+      - name: Install AArch64 disassembler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-aarch64-linux-gnu
       - name: Compare ELF, symbols, strings and AArch64 disassembly
         run: |
           set -euo pipefail
@@ -43,7 +47,6 @@ jobs:
             readelf -W --dyn-syms "$f" > "report/$label.symbols.txt"
             awk '$1 ~ /:$/ && NF >= 8 {print $4,$5,$6,$7=="UND"?"UND":"DEF",$8}' "report/$label.symbols.txt" | LC_ALL=C sort -u > "report/$label.symbol-names.txt"
             strings -a -n 6 "$f" | LC_ALL=C sort -u > "report/$label.strings.txt"
-            llvm-objdump -d --no-show-raw-insn "$f" | gzip -c > "report/$label.disassembly.txt.gz"
           done
           for kind in strings symbol-names; do
             LC_ALL=C comm -23 "report/original.$kind.txt" "report/build18.$kind.txt" > "report/original-only.$kind.txt"
@@ -75,7 +78,14 @@ jobs:
           (root/'comparison.json').write_text(json.dumps(result,indent=2))
           PY
           cat report/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Disassemble both AArch64 binaries
+        run: |
+          set -euo pipefail
+          for label in original build18; do
+            aarch64-linux-gnu-objdump -d --no-show-raw-insn "input/$label/libvulkan_panfrost.so" | gzip -c > "report/$label.disassembly.txt.gz"
+          done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: faux123-v1.1.9-vs-build18-evidence
           path: report/
