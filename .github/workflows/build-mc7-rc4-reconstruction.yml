@@ -1,8 +1,8 @@
-name: Build 26 R9 Mesa 27 MC7
+name: Build 26 R10 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-r9-render-sync]
+    branches: [panvk/mc7-build-26-r10-nx-stability]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -408,7 +408,7 @@ jobs:
                             roots[i], pkg, getpid());
                 mc7_display_fp = fopen(path, "a");
                 if (mc7_display_fp) {
-                   fprintf(mc7_display_fp, "MC7 Mesa27 R9 display diagnostics, pid=%d, package=%s\n",
+                   fprintf(mc7_display_fp, "MC7 Mesa27 R10 display diagnostics, pid=%d, package=%s\n",
                            getpid(), pkg);
                    fflush(mc7_display_fp);
                    __android_log_print(ANDROID_LOG_INFO, "MC7-WSI", "Display log: %s", path);
@@ -451,7 +451,7 @@ jobs:
           once("panfrost/vulkan/panvk_physical_device.c",
                "   /* pipeline binary props rely on disk cache init state */",
                """   if (device->vk.android_ahb_linear_rgba_render)
-                mesa_logw("MC7-WSI: R9 physical device initialized, modern linear AHB enabled");
+                mesa_logw("MC7-WSI: R10 physical device initialized, modern linear AHB enabled");
 
              /* pipeline binary props rely on disk cache init state */""")
           PY
@@ -817,6 +817,32 @@ jobs:
           git -C source diff --check
           git -C source add src
           git -C source commit -m 'MC7 R9 validate CSF handoff and release ordering; request BOTW synchronous shaders'
+      - name: MC7 R10 CSF fault visibility and KCPU fence ordering
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/src/panfrost/lib/kmod/kbase_kmod.c")
+          s = p.read_text()
+          def once(s, old, new):
+              if s.count(old) != 1:
+                  raise SystemExit("R10 Kbase anchor mismatch: " + old[:100])
+              return s.replace(old, new, 1)
+          s = once(s, "   bool faulted;\n};\n\nstruct kbase_csf_dev", "   _Atomic bool faulted;\n};\n\nstruct kbase_csf_dev")
+          s = once(s, "   pthread_mutex_t lock;\n   pthread_cond_t cond;\n   struct list_head groups;", "   pthread_mutex_t lock;\n   pthread_mutex_t kcpu_enqueue_lock;\n   pthread_cond_t cond;\n   struct list_head groups;")
+          s = once(s, "   pthread_mutex_init(&c->lock, NULL);\n   pthread_condattr_t attr;", "   pthread_mutex_init(&c->lock, NULL);\n   if (pthread_mutex_init(&c->kcpu_enqueue_lock, NULL)) {\n      pthread_mutex_destroy(&c->lock);\n      free(c);\n      return false;\n   }\n   pthread_condattr_t attr;")
+          s = once(s, "   pthread_cond_destroy(&c->cond);\n   pthread_mutex_destroy(&c->lock);", "   pthread_cond_destroy(&c->cond);\n   pthread_mutex_destroy(&c->kcpu_enqueue_lock);\n   pthread_mutex_destroy(&c->lock);")
+          s = once(s, "   g->kdev = kdev;\n   g->nr_queues = nr_queues;", "   g->faulted = false;\n   g->kdev = kdev;\n   g->nr_queues = nr_queues;")
+          s = once(s, "            mesa_loge(\"kbase: queue group %u: %s (type %u), status 0x%08x (exception 0x%02x), \"", "            mesa_loge(\"MC7-WSI: kbase queue group %u: %s (type %u), status 0x%08x (exception 0x%02x), \"")
+          s = once(s, "         mesa_loge(\"kbase: a ring stayed full for 10 s (insert %\" PRIu64 \", extract %\" PRIu64 \")\",", "         mesa_loge(\"MC7-WSI: kbase ring stayed full (insert %\" PRIu64 \", extract %\" PRIu64 \")\",")
+          s = once(s, "         mesa_loge(\"kbase: CS_QUEUE_KICK of queue %u failed (err=%d)\", q, errno);", "         mesa_loge(\"MC7-WSI: kbase CS_QUEUE_KICK of queue %u failed (err=%d)\", q, errno);")
+          s = once(s, "   /* One command per enqueue: this kernel refuses more (EINVAL). */\n   for (unsigned i = 0; i < 2; i++) {", "   /* Keep wait+signal adjacent on the shared KCPU queue even when several\n    * Vulkan queues export fences concurrently. Do not hold the CSF event lock. */\n   pthread_mutex_lock(&c->kcpu_enqueue_lock);\n   for (unsigned i = 0; i < 2; i++) {")
+          s = once(s, "         mesa_loge(\"kbase: KCPU_QUEUE_ENQUEUE failed (err=%d)\", errno);\n         return -1;\n      }\n   }\n   if (getenv(\"KBASE_FENCE_DEBUG\"))", "         mesa_loge(\"MC7-WSI: KCPU_QUEUE_ENQUEUE failed step=%u err=%d\", i, errno);\n         pthread_mutex_unlock(&c->kcpu_enqueue_lock);\n         return -1;\n      }\n   }\n   pthread_mutex_unlock(&c->kcpu_enqueue_lock);\n   if (getenv(\"KBASE_FENCE_DEBUG\"))")
+          p.write_text(s)
+          PY
+          git -C source diff --check
+          git -C source add src/panfrost/lib/kmod/kbase_kmod.c
+          git -C source commit -m 'MC7 R10 serialize KCPU fence pairs, atomic CSF fault flag and persistent fault logs'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -837,7 +863,7 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R9", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation and BOTW shader policy.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r9", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R10", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; DMA-heap placed maps, bounded descriptors, modern Android AHB linear color request, release ordering fallback, CSF semaphore validation, KCPU fence ordering, persistent fault diagnostics and BOTW shader policy.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r10", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
@@ -853,13 +879,13 @@ jobs:
       - name: Upload debug symbols separately
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mesa27-Build-26-R9-debug
+          name: MC7-Mesa27-Build-26-R10-debug
           path: dist/debug/
           retention-days: 14
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26-R9
+          name: MC7-PanVK-Mesa27-Build-26-R10
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
