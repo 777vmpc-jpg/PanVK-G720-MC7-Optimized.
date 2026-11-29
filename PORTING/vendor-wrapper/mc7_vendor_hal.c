@@ -230,7 +230,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
  * allocation or advertise placed maps until shared memory is verified. */
 static void probe_ahb(VkDevice dev)
 {
-    if (atomic_exchange(&ahb_stage, 1) != 0) return;
+    int expected = 0;
+    if (!atomic_compare_exchange_strong(&ahb_stage, &expected, 1)) return;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d = devices;
     while (d && d->device != dev) d = d->next;
@@ -278,11 +279,11 @@ static void probe_ahb(VkDevice dev)
     AHardwareBuffer *ahb = NULL;
     void *original = NULL, *alias = MAP_FAILED;
     VkResult r = VK_SUCCESS;
+    VkMemoryRequirements mr = {0};
     VkExternalMemoryBufferCreateInfo eb = { .sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes=ht };
     VkBufferCreateInfo bi = { .sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext=&eb, .size=65536, .usage=usage, .sharingMode=VK_SHARING_MODE_EXCLUSIVE };
     atomic_store(&ahb_stage, 5);
     if ((r=cb(dev,&bi,NULL,&buf)) != VK_SUCCESS) goto done;
-    VkMemoryRequirements mr;
     req(dev,buf,&mr);
     uint32_t type=UINT32_MAX;
     const VkMemoryPropertyFlags need=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
