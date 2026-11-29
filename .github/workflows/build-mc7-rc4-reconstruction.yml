@@ -1,8 +1,8 @@
-name: Build 26 Mesa 27 MC7
+name: Build 26 R2 Mesa 27 MC7
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-26-mesa27]
+    branches: [panvk/mc7-build-26-r2-memory]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
 permissions:
@@ -71,6 +71,124 @@ jobs:
           git -C source diff -- src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
           git -C source add src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
           git -C source commit -m 'Clamp CSF fragment bounds to framebuffer as in MC7 Build 17'
+      - name: Port MC7 DMA-heap backed placed maps
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("source/src/panfrost")
+          def once(s, old, new):
+              if s.count(old) != 1:
+                  raise SystemExit("Memory port anchor mismatch: " + old[:100])
+              return s.replace(old, new, 1)
+          p = root / "lib/kmod/pan_kmod.h"
+          s = p.read_text()
+          s = once(s, "   PAN_KMOD_BO_FLAG_IO_COHERENT = BITFIELD_BIT(7),",
+                      "   PAN_KMOD_BO_FLAG_IO_COHERENT = BITFIELD_BIT(7),\n   PAN_KMOD_BO_FLAG_MC7_PLACEABLE = BITFIELD_BIT(8),")
+          p.write_text(s)
+          p = root / "vulkan/panvk_device_memory.c"
+          s = p.read_text()
+          old = "      bo_flags = panvk_device_adjust_bo_flags(device, bo_flags);"
+          new = """      if (physical_device->kbase_node_path[0] &&
+                    pan_arch(device->kmod.dev->props.gpu_id) == 12 &&
+                    __builtin_popcountll(device->kmod.dev->props.shader_present) == 7 &&
+                    (can_be_exported ||
+                     (device->vk.enabled_features.memoryMapPlaced &&
+                      (type->propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)))) {
+                   bo_flags |= PAN_KMOD_BO_FLAG_MC7_PLACEABLE;
+                }
+          """ + old
+          s = once(s, old, new)
+          s = once(s, "can_be_exported ? NULL : device->kmod.vm,",
+                      "(can_be_exported || (bo_flags & PAN_KMOD_BO_FLAG_MC7_PLACEABLE)) ? NULL : device->kmod.vm,")
+          s = once(s, "   assert(!host_addr || addr == host_addr);",
+                      """   if (host_addr && addr != host_addr) {
+                os_munmap(addr, pan_kmod_bo_size(mem->bo));
+                return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+                                    "Placed map did not return the requested address.");
+             }""")
+          p.write_text(s)
+          p = root / "lib/kmod/kbase_kmod.c"
+          s = p.read_text()
+          s = once(s, "#include <sys/ioctl.h>", """#include <sys/ioctl.h>
+          #ifdef __ANDROID__
+          #include <linux/dma-heap.h>
+          #endif""")
+          s = once(s, "   bool exec;\n};", "   bool exec;\n   int placeable_fd;\n};")
+          anchor = "static struct pan_kmod_bo *\nkbase_kmod_bo_alloc("
+          helper = """static struct pan_kmod_bo *
+          kbase_import_dmabuf(struct pan_kmod_dev *dev, int fd, uint32_t flags,
+                             bool register_bo);
+
+          #ifdef __ANDROID__
+          static struct pan_kmod_bo *
+          mc7_alloc_placeable(struct pan_kmod_dev *dev, uint64_t size, uint32_t flags)
+          {
+             const char *path = (flags & PAN_KMOD_BO_FLAG_WB_MMAP)
+                               ? "/dev/dma_heap/system" : "/dev/dma_heap/system-uncached";
+             int heap = open(path, O_RDONLY | O_CLOEXEC);
+             if (heap < 0)
+                return NULL;
+             struct dma_heap_allocation_data data = {
+                .len = size, .fd_flags = O_RDWR | O_CLOEXEC,
+             };
+             int ret = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &data);
+             close(heap);
+             if (ret)
+                return NULL;
+             struct pan_kmod_bo *bo = kbase_import_dmabuf(dev, data.fd, flags, false);
+             if (!bo) {
+                close(data.fd);
+                return NULL;
+             }
+             container_of(bo, struct kbase_kmod_bo, base)->placeable_fd = data.fd;
+             return bo;
+          }
+          #endif
+
+          """
+          s = once(s, anchor, helper + anchor)
+          anchor = "   /* Nothing in the captured traffic shows how to ask"
+          s = once(s, anchor, """#ifdef __ANDROID__
+             if (flags & PAN_KMOD_BO_FLAG_MC7_PLACEABLE)
+                return mc7_alloc_placeable(dev, size, flags);
+          #endif
+
+          """ + anchor)
+          s = once(s, "   bo->exec = exec;\n   bo->anchor = NULL;", "   bo->exec = exec;\n   bo->anchor = NULL;\n   bo->placeable_fd = -1;")
+          s = once(s, "   pan_kmod_dev_free(bo->dev, kbase_bo);", "   if (kbase_bo->placeable_fd >= 0)\n      close(kbase_bo->placeable_fd);\n   pan_kmod_dev_free(bo->dev, kbase_bo);")
+          s = once(s, "   const off_t offset = container_of(bo, struct kbase_kmod_bo, base)->gpu_va;",
+                      """   struct kbase_kmod_bo *kbo = container_of(bo, struct kbase_kmod_bo, base);
+             if (kbo->placeable_fd >= 0)
+                return os_mmap(host_addr, bo->size, prot, flags, kbo->placeable_fd, 0);
+             const off_t offset = kbo->gpu_va;""")
+          s = once(s, "   /* kbase memory has no dma-buf of its own to hand out. */",
+                      """   struct kbase_kmod_bo *kbo = container_of(bo, struct kbase_kmod_bo, base);
+             if (kbo->placeable_fd >= 0)
+                return fcntl(kbo->placeable_fd, F_DUPFD_CLOEXEC, 0);
+          """ + "   /* kbase memory has no dma-buf of its own to hand out. */")
+          s = once(s, "kbase_kmod_bo_import(struct pan_kmod_dev *dev, int fd)\n{",
+                      "kbase_import_dmabuf(struct pan_kmod_dev *dev, int fd, uint32_t flags, bool register_bo)\n{")
+          s = once(s, "   bo->exec = false;\n   bo->anchor = anchor;", "   bo->exec = false;\n   bo->anchor = anchor;\n   bo->placeable_fd = -1;")
+          s = once(s, "pages * 4096, PAN_KMOD_BO_FLAG_IMPORTED,",
+                      "pages * 4096, flags,")
+          s = once(s, "   struct pan_kmod_bo **slot = util_sparse_array_get(&dev->handle_to_bo.array, bo->base.handle);",
+                      "   if (!register_bo)\n      return &bo->base;\n\n   struct pan_kmod_bo **slot = util_sparse_array_get(&dev->handle_to_bo.array, bo->base.handle);")
+          anchor = "/* ---- address space"
+          i = s.index(anchor)
+          s = s[:i] + """static struct pan_kmod_bo *
+          kbase_kmod_bo_import(struct pan_kmod_dev *dev, int fd)
+          {
+             return kbase_import_dmabuf(dev, fd, PAN_KMOD_BO_FLAG_IMPORTED, true);
+          }
+
+          """ + s[i:]
+          p.write_text(s)
+          PY
+          git -C source diff --check
+          git -C source diff --stat
+          git -C source add src/panfrost
+          git -C source commit -m 'Experimental MC7 DMA heap allocation, export and exact placed mapping'
       - name: Build Android ARM64 driver
         env:
           LLVM_CONFIG: /usr/lib/llvm-21/bin/llvm-config
@@ -91,14 +209,14 @@ jobs:
           import json, pathlib, re
           h = pathlib.Path("source/include/vulkan/vulkan_core.h").read_text()
           patch = re.search(r'#define VK_HEADER_VERSION (\d+)', h).group(1)
-          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; placed-map compatibility not yet validated.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
+          meta = dict(schemaVersion=1, name="MC7 PanVK Mesa 27 Build 26 R2", description="JimVulkan r10 Mesa 27 migration; Build 17 CSF framebuffer clamp; experimental DMA-heap placed mapping and export; runtime validation required.", author="JimVulkan and Mesa contributors; MC7 experimental port", packageVersion="26-r2", vendor="Mesa", driverVersion="1.4."+patch, minApi=31, libraryName="libvulkan_panfrost.so")
           pathlib.Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           sha256sum dist/package/libvulkan_panfrost.so
       - name: Upload single installable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-PanVK-Mesa27-Build-26
+          name: MC7-PanVK-Mesa27-Build-26-R2
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
