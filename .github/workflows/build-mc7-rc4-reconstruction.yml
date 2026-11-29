@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-19-performance]
+    branches: [panvk/mc7-build-20-performance]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -221,11 +221,104 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_physical_device.c
           git -C source/work/mesa add src/panfrost/vulkan/panvk_physical_device.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 experiment: advertise 64-byte storage buffer alignment'
+          # Android app-private shader cache: preserve explicit cache paths and opt-outs.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/util/disk_cache_os.c")
+          s = p.read_text()
+          marker = "/* Determine path for cache based on the first defined name"
+          if s.count(marker) != 1:
+              raise SystemExit("disk cache function anchor changed")
+          helper = r"""
+          #if DETECT_OS_ANDROID
+          /* Android's passwd/home can be /data, which is not writable by apps.
+           * Only select an existing cache directory belonging to this UID.
+           * Process names with a :service suffix share the package directory. */
+          static bool
+          panvk_android_private_cache(char *out, size_t out_size)
+          {
+             const uid_t uid = getuid();
+             const unsigned app_id = (unsigned)uid % 100000u;
+             if (app_id < 10000u || app_id > 19999u)
+                return false;
+
+             char package[256];
+             int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+             if (fd < 0)
+                return false;
+             ssize_t n = read(fd, package, sizeof(package));
+             close(fd);
+             if (n <= 0 || !memchr(package, '\0', (size_t)n))
+                return false;
+             char *suffix = strchr(package, ':');
+             if (suffix)
+                *suffix = '\0';
+
+             if (!package[0] || !strchr(package, '.') ||
+                 package[0] == '.' || strstr(package, "..") ||
+                 package[strlen(package) - 1] == '.')
+                return false;
+             for (const char *q = package; *q; q++) {
+                if (!((*q >= 'a' && *q <= 'z') ||
+                      (*q >= 'A' && *q <= 'Z') ||
+                      (*q >= '0' && *q <= '9') ||
+                      *q == '_' || *q == '.'))
+                   return false;
+             }
+
+             const int len = snprintf(out, out_size, "/data/user/%u/%s/cache",
+                                      (unsigned)uid / 100000u, package);
+             if (len <= 0 || (size_t)len >= out_size)
+                return false;
+             struct stat st;
+             return stat(out, &st) == 0 && S_ISDIR(st.st_mode) &&
+                    st.st_uid == uid && access(out, W_OK | X_OK) == 0;
+          }
+          #endif
+
+          """
+          s = s.replace(marker, helper + marker, 1)
+          home = '   if (!path) {\n      const char *home = os_get_option("HOME");'
+          if s.count(home) != 1:
+              raise SystemExit("disk cache HOME anchor changed")
+          fallback = r"""
+          #if DETECT_OS_ANDROID
+             if (!path) {
+                char app_cache[512];
+                if (panvk_android_private_cache(app_cache, sizeof(app_cache))) {
+                   path = concatenate_and_mkdir(mem_ctx, app_cache, cache_dir_name,
+                                                mkdir);
+                   if (!path)
+                      return NULL;
+                   if (mkdir)
+                      fprintf(stderr, "MESA: Android private shader cache: %s\n", path);
+                }
+             }
+          #endif
+
+          """
+          s = s.replace(home, fallback + home, 1)
+          default = "   bool disable_by_default = true;"
+          if s.count(default) != 1:
+              raise SystemExit("disk cache default anchor changed")
+          s = s.replace(default, default + r"""
+          #if DETECT_OS_ANDROID
+             char app_cache[512];
+             if (panvk_android_private_cache(app_cache, sizeof(app_cache)))
+                disable_by_default = false;
+          #endif
+          """, 1)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/util/disk_cache_os.c
+          git -C source/work/mesa add src/util/disk_cache_os.c
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Android: use owned private app cache instead of unwritable /data/.cache'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-19-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-20-RC4-Cache
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -253,28 +346,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 19 Storage64",
-            "description": "Mali-G720 MC7 RC4 reconstruction; experimental 64-byte minStorageBufferOffsetAlignment on target MC7; preserves previous fixes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 20 Storage64 Cache",
+            "description": "Mali-G720 MC7 RC4 reconstruction; 64-byte storage offset alignment on target MC7; Android private shader cache fallback; preserves previous fixes.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build19-storage64",
+            "packageVersion": "1.1.9-mc7-build20-storage64-cache",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 19 Storage64
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 20 Storage64 Cache
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-20-Storage64-Cache.adpkg.zip
           if-no-files-found: error
           retention-days: 14
