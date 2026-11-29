@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Original bridge portions MIT; BC module and combined R16 GPL-3.0-or-later.
+ * Original bridge portions MIT; BC module and combined R17 GPL-3.0-or-later.
  * Experimental Android HAL forwarding bridge; no vendor binary included.
  */
 #include <hardware/hwvulkan.h>
@@ -50,7 +50,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R16-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R17-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -273,12 +273,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R16 native robustness enable failed %d; retry original feature chain",r);
+        LOGE("R17 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R16 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
+    LOGI("R17 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
     if (names && r!=VK_SUCCESS) {
-        LOGE("R16 external-memory extension enable failed: %d",r);
+        LOGE("R17 external-memory extension enable failed: %d",r);
         r=create(pd,info,alloc,out);
     } else if (names) {
         ahb |= add_ahb;
@@ -286,7 +286,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         fd |= add_fd;
     }
     free(names);
-    LOGI("R16 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    LOGI("R17 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -663,7 +663,7 @@ done:
 close_libs:
     if (nativewindow) dlclose(nativewindow);
     if (android) dlclose(android);
-    LOGI("R16 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+    LOGI("R17 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
 }
 
 /* Independent DMA-BUF export and DMA-HEAP import probes, using real
@@ -789,7 +789,7 @@ done:
     if(mem)fr(dev,mem,NULL);
     if(import_fd>=0)close(import_fd);
     if(fd>=0)close(fd);
-    LOGI("R16 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
+    LOGI("R17 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
@@ -807,7 +807,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    if (!m) LOGE("R16 placed MapMemory2: untracked allocation");
+    if (!m) LOGE("R17 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
@@ -894,7 +894,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_fetch_add(&validation_ns,elapsed);
     atomic_store(&placed_stage,!source_ok?7:!target_ok?8:9);
     if(!source_ok||!target_ok){
-        LOGE("R16 VMA validation failed: source=%d target=%d",source_ok,target_ok);
+        LOGE("R17 VMA validation failed: source=%d target=%d",source_ok,target_ok);
         unmap(dev,info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -906,7 +906,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         int err = errno;
         atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R16 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R17 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -920,7 +920,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0)
-        LOGI("R16 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
+        LOGI("R17 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
     return VK_SUCCESS;
 }
@@ -1005,7 +1005,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R16 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R17 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -1013,19 +1013,19 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R16 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    LOGI("R17 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R17 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R17 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -1154,7 +1154,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R16 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R17 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1165,7 +1165,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R16",
+        .name = "MC7 Vendor HAL Bridge R17",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
