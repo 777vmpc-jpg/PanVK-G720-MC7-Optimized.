@@ -103,29 +103,28 @@ jobs:
           git -C source/work/mesa add src/panfrost/lib/kmod/kbase_kmod.c src/panfrost/vulkan src/vulkan/runtime/vk_android.c src/util/log.c src/util/u_gralloc
           test "$(git -C source/work/mesa write-tree)" = 61e78df02f6472c021275723e8e758d6d7c50405
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Apply descriptor save buffer fix'
-          cat > "$RUNNER_TEMP/csf-tile-range.patch" <<'PATCH'
-          diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-          index 9191745..7457218 100644
-          --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-          +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-          @@ -7006,12 +7006,14 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
-                 cs_emit_static_fragment_state(b, cmdbuf);
-           #else
-                 const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
-          +      const struct pan_fb_bbox fb_area_px =
-          +         pan_fb_bbox_from_xywh(0, 0, fb->width_px, fb->height_px);
-          +      const struct pan_fb_bbox bbox_px =
-          +         pan_fb_bbox_clamp(fb->tiling_area_px, fb_area_px);
-                 cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MIN),
-          -                   pack_32_2x16(fb->tiling_area_px.min_x,
-          -                                fb->tiling_area_px.min_y));
-          +                   pack_32_2x16(bbox_px.min_x, bbox_px.min_y));
-                 cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MAX),
-          -                   pack_32_2x16(fb->tiling_area_px.max_x,
-          -                                fb->tiling_area_px.max_y));
-          +                   pack_32_2x16(bbox_px.max_x, bbox_px.max_y));
-           #endif
-              }
+          base64 -d > "$RUNNER_TEMP/csf-tile-range.patch" <<'PATCH'
+          ZGlmZiAtLWdpdCBhL3NyYy9wYW5mcm9zdC92dWxrYW4vY3NmL3BhbnZrX3ZYX2NtZF9kcmF3LmMg
+          Yi9zcmMvcGFuZnJvc3QvdnVsa2FuL2NzZi9wYW52a192WF9jbWRfZHJhdy5jCmluZGV4IDkxOTE3
+          NDUuLjc0NTcyMTggMTAwNjQ0Ci0tLSBhL3NyYy9wYW5mcm9zdC92dWxrYW4vY3NmL3BhbnZrX3ZY
+          X2NtZF9kcmF3LmMKKysrIGIvc3JjL3BhbmZyb3N0L3Z1bGthbi9jc2YvcGFudmtfdlhfY21kX2Ry
+          YXcuYwpAQCAtNzAwNiwxMiArNzAwNiwxNCBAQCBpc3N1ZV9mcmFnbWVudF9qb2JzKHN0cnVjdCBw
+          YW52a19jbWRfYnVmZmVyICpjbWRidWYpCiAgICAgICBjc19lbWl0X3N0YXRpY19mcmFnbWVudF9z
+          dGF0ZShiLCBjbWRidWYpOwogI2Vsc2UKICAgICAgIGNvbnN0IHN0cnVjdCBwYW5fZmJfbGF5b3V0
+          ICpmYiA9ICZjbWRidWYtPnN0YXRlLmdmeC5yZW5kZXIuZmIubGF5b3V0OworICAgICAgY29uc3Qg
+          c3RydWN0IHBhbl9mYl9iYm94IGZiX2FyZWFfcHggPQorICAgICAgICAgcGFuX2ZiX2Jib3hfZnJv
+          bV94eXdoKDAsIDAsIGZiLT53aWR0aF9weCwgZmItPmhlaWdodF9weCk7CisgICAgICBjb25zdCBz
+          dHJ1Y3QgcGFuX2ZiX2Jib3ggYmJveF9weCA9CisgICAgICAgICBwYW5fZmJfYmJveF9jbGFtcChm
+          Yi0+dGlsaW5nX2FyZWFfcHgsIGZiX2FyZWFfcHgpOwogICAgICAgY3NfbW92ZTMyX3RvKGIsIGNz
+          X3NyX3JlZzMyKGIsIEZSQUdNRU5ULCBCQk9YX01JTiksCi0gICAgICAgICAgICAgICAgICAgcGFj
+          a18zMl8yeDE2KGZiLT50aWxpbmdfYXJlYV9weC5taW5feCwKLSAgICAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAgZmItPnRpbGluZ19hcmVhX3B4Lm1pbl95KSk7CisgICAgICAgICAgICAgICAg
+          ICAgcGFja18zMl8yeDE2KGJib3hfcHgubWluX3gsIGJib3hfcHgubWluX3kpKTsKICAgICAgIGNz
+          X21vdmUzMl90byhiLCBjc19zcl9yZWczMihiLCBGUkFHTUVOVCwgQkJPWF9NQVgpLAotICAgICAg
+          ICAgICAgICAgICAgIHBhY2tfMzJfMngxNihmYi0+dGlsaW5nX2FyZWFfcHgubWF4X3gsCi0gICAg
+          ICAgICAgICAgICAgICAgICAgICAgICAgICAgIGZiLT50aWxpbmdfYXJlYV9weC5tYXhfeSkpOwor
+          ICAgICAgICAgICAgICAgICAgIHBhY2tfMzJfMngxNihiYm94X3B4Lm1heF94LCBiYm94X3B4Lm1h
+          eF95KSk7CiAjZW5kaWYKICAgIH0KIAo=
           PATCH
           git -C source/work/mesa apply --check "$RUNNER_TEMP/csf-tile-range.patch"
           git -C source/work/mesa apply "$RUNNER_TEMP/csf-tile-range.patch"
