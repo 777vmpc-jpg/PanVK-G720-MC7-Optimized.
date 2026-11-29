@@ -15,6 +15,8 @@
 #include <stdbool.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <android/hardware_buffer.h>
+#include <cutils/native_handle.h>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "MC7Vendor", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MC7Vendor", __VA_ARGS__)
@@ -75,11 +77,16 @@ static _Atomic(PFN_vkGetPhysicalDeviceMemoryProperties) native_memory_props;
 static _Atomic(PFN_vkGetInstanceProcAddr) native_gipa;
 static _Atomic(PFN_vkGetDeviceProcAddr) native_gdpa;
 static _Atomic(PFN_vkGetPhysicalDeviceProperties2) native_props2;
+static _Atomic(PFN_vkEnumerateDeviceExtensionProperties) native_enum_ext;
+static _Atomic(PFN_vkGetPhysicalDeviceExternalBufferProperties) native_extbuf;
+static atomic_int placed_stage, placed_errno, ahb_stage, ahb_result;
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name);
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 struct tracked_device {
     VkDevice device;
     VkPhysicalDeviceMemoryProperties memory;
+    VkPhysicalDevice physical;
+    bool ahb_enabled;
     struct tracked_device *next;
 };
 struct tracked_memory {
@@ -113,12 +120,45 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)atomic_load(&native_create_device);
     PFN_vkGetPhysicalDeviceMemoryProperties props = atomic_load(&native_memory_props);
     if (!create) return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r = create(pd, info, alloc, out);
-    LOGI("R3 CreateDevice intercepted: %d", r);
+    bool ahb = false, available = false, map2 = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
+        const char *n = info->ppEnabledExtensionNames[i];
+        if (!strcmp(n, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) ahb = true;
+        if (!strcmp(n, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2 = true;
+    }
+    PFN_vkEnumerateDeviceExtensionProperties en = atomic_load(&native_enum_ext);
+    uint32_t count = 0;
+    if (map2 && !ahb && en && en(pd, NULL, &count, NULL) == VK_SUCCESS && count && count < 4096) {
+        VkExtensionProperties *ex = calloc(count, sizeof(*ex));
+        if (ex && en(pd, NULL, &count, ex) == VK_SUCCESS)
+            for (uint32_t i = 0; i < count; i++)
+                if (!strcmp(ex[i].extensionName, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) available = true;
+        free(ex);
+    }
+    VkDeviceCreateInfo ci = *info;
+    const char **names = NULL;
+    if (available && info->enabledExtensionCount < 4096) {
+        names = calloc(info->enabledExtensionCount + 1, sizeof(*names));
+        if (names) {
+            for (uint32_t i = 0; i < info->enabledExtensionCount; i++) names[i] = info->ppEnabledExtensionNames[i];
+            names[info->enabledExtensionCount] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
+            ci.enabledExtensionCount++;
+            ci.ppEnabledExtensionNames = names;
+        }
+    }
+    VkResult r = create(pd, &ci, alloc, out);
+    if (names && r != VK_SUCCESS) {
+        atomic_store(&ahb_result, r);
+        r = create(pd, info, alloc, out);
+    } else if (names) ahb = true;
+    free(names);
+    LOGI("R4 CreateDevice intercepted: %d AHB=%d", r, ahb);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
     d->device = *out;
+    d->physical = pd;
+    d->ahb_enabled = ahb;
     props(pd, &d->memory);
     pthread_mutex_lock(&memory_lock);
     d->next = devices;
@@ -186,6 +226,110 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
     if (fn) fn(dev, mem, alloc);
 }
 
+/* Independent external-buffer probe. Do not change the application's
+ * allocation or advertise placed maps until shared memory is verified. */
+static void probe_ahb(VkDevice dev)
+{
+    if (atomic_exchange(&ahb_stage, 1) != 0) return;
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_device *d = devices;
+    while (d && d->device != dev) d = d->next;
+    bool enabled = d && d->ahb_enabled;
+    VkPhysicalDevice pd = d ? d->physical : VK_NULL_HANDLE;
+    VkPhysicalDeviceMemoryProperties mp = {0};
+    if (d) mp = d->memory;
+    pthread_mutex_unlock(&memory_lock);
+    if (!enabled) { atomic_store(&ahb_stage, 2); return; }
+    PFN_vkGetPhysicalDeviceExternalBufferProperties ext = atomic_load(&native_extbuf);
+    PFN_vkCreateBuffer cb = (PFN_vkCreateBuffer)vendor_device_proc(dev, "vkCreateBuffer");
+    PFN_vkDestroyBuffer db = (PFN_vkDestroyBuffer)vendor_device_proc(dev, "vkDestroyBuffer");
+    PFN_vkGetBufferMemoryRequirements req = (PFN_vkGetBufferMemoryRequirements)vendor_device_proc(dev, "vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory al = (PFN_vkAllocateMemory)vendor_device_proc(dev, "vkAllocateMemory");
+    PFN_vkFreeMemory fr = (PFN_vkFreeMemory)vendor_device_proc(dev, "vkFreeMemory");
+    PFN_vkBindBufferMemory bind = (PFN_vkBindBufferMemory)vendor_device_proc(dev, "vkBindBufferMemory");
+    PFN_vkMapMemory map = (PFN_vkMapMemory)vendor_device_proc(dev, "vkMapMemory");
+    PFN_vkUnmapMemory unmap = (PFN_vkUnmapMemory)vendor_device_proc(dev, "vkUnmapMemory");
+    PFN_vkGetMemoryAndroidHardwareBufferANDROID get = (PFN_vkGetMemoryAndroidHardwareBufferANDROID)vendor_device_proc(dev, "vkGetMemoryAndroidHardwareBufferANDROID");
+    void *android = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    void *nativewindow = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
+    typedef const native_handle_t *(*get_handle_t)(const AHardwareBuffer *);
+    typedef void (*release_t)(AHardwareBuffer *);
+    get_handle_t handle = android ? (get_handle_t)dlsym(android, "AHardwareBuffer_getNativeHandle") : NULL;
+    if (!handle && nativewindow) handle = (get_handle_t)dlsym(nativewindow, "AHardwareBuffer_getNativeHandle");
+    release_t release = android ? (release_t)dlsym(android, "AHardwareBuffer_release") : NULL;
+    if (!release && nativewindow) release = (release_t)dlsym(nativewindow, "AHardwareBuffer_release");
+    if (!ext || !cb || !db || !req || !al || !fr || !bind || !map || !unmap || !get || !handle || !release) {
+        atomic_store(&ahb_stage, 3); goto close_libs;
+    }
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+        VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const VkExternalMemoryHandleTypeFlagBits ht = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+    VkPhysicalDeviceExternalBufferInfo ei = { .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO, .usage=usage, .handleType=ht };
+    VkExternalBufferProperties ep = { .sType=VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES };
+    ext(pd, &ei, &ep);
+    if (!(ep.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)) {
+        atomic_store(&ahb_stage, 4); goto close_libs;
+    }
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    AHardwareBuffer *ahb = NULL;
+    void *original = NULL, *alias = MAP_FAILED;
+    VkResult r = VK_SUCCESS;
+    VkExternalMemoryBufferCreateInfo eb = { .sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes=ht };
+    VkBufferCreateInfo bi = { .sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext=&eb, .size=65536, .usage=usage, .sharingMode=VK_SHARING_MODE_EXCLUSIVE };
+    atomic_store(&ahb_stage, 5);
+    if ((r=cb(dev,&bi,NULL,&buf)) != VK_SUCCESS) goto done;
+    VkMemoryRequirements mr;
+    req(dev,buf,&mr);
+    uint32_t type=UINT32_MAX;
+    const VkMemoryPropertyFlags need=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t i=0;i<mp.memoryTypeCount;i++)
+        if ((mr.memoryTypeBits & (1u<<i)) && (mp.memoryTypes[i].propertyFlags & need)==need) {type=i;break;}
+    atomic_store(&ahb_stage, 6);
+    if (type==UINT32_MAX || mr.size<65536 || mr.size>16*1024*1024) goto done;
+    VkMemoryAllocateFlagsInfo flags={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+    VkMemoryDedicatedAllocateInfo ded={.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,.pNext=&flags,.buffer=buf};
+    VkExportMemoryAllocateInfo ex={.sType=VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,.pNext=&ded,.handleTypes=ht};
+    VkMemoryAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.pNext=&ex,.allocationSize=mr.size,.memoryTypeIndex=type};
+    atomic_store(&ahb_stage, 7);
+    if ((r=al(dev,&ai,NULL,&mem))!=VK_SUCCESS) goto done;
+    atomic_store(&ahb_stage, 8);
+    if ((r=bind(dev,buf,mem,0))!=VK_SUCCESS) goto done;
+    VkMemoryGetAndroidHardwareBufferInfoANDROID gi={.sType=VK_STRUCTURE_TYPE_MEMORY_GET_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,.memory=mem};
+    atomic_store(&ahb_stage, 9);
+    if ((r=get(dev,&gi,&ahb))!=VK_SUCCESS || !ahb) goto done;
+    atomic_store(&ahb_stage, 10);
+    const native_handle_t *h=handle(ahb);
+    if (!h || h->numFds!=1 || lseek(h->data[0],0,SEEK_END)<(off_t)mr.size) goto done;
+    atomic_store(&ahb_stage, 11);
+    if ((r=map(dev,mem,0,VK_WHOLE_SIZE,0,&original))!=VK_SUCCESS || !original) goto done;
+    atomic_store(&ahb_stage, 12);
+    alias=mmap(NULL,(size_t)mr.size,PROT_READ|PROT_WRITE,MAP_SHARED,h->data[0],0);
+    if (alias==MAP_FAILED) {r=VK_ERROR_MEMORY_MAP_FAILED;goto done;}
+    volatile uint32_t *a=alias,*b=original;
+    size_t last=(size_t)mr.size/4-1;
+    b[0]=0x5eed1234;b[last]=0xc0ffee00;
+    atomic_store(&ahb_stage, 13);
+    if (a[0]!=0x5eed1234 || a[last]!=0xc0ffee00) goto done;
+    a[0]=0xc0ffee00;a[last]=0x5eed1234;
+    if (b[0]!=0xc0ffee00 || b[last]!=0x5eed1234) goto done;
+    atomic_store(&ahb_stage, 14);
+done:
+    atomic_store(&ahb_result,r);
+    if (alias!=MAP_FAILED) munmap(alias,(size_t)mr.size);
+    if (original) unmap(dev,mem);
+    if (ahb) release(ahb);
+    if (buf) db(dev,buf,NULL);
+    if (mem) fr(dev,mem,NULL);
+close_libs:
+    if (nativewindow) dlclose(nativewindow);
+    if (android) dlclose(android);
+    LOGI("R4 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     VkDevice dev, const VkMemoryMapInfoKHR *info, void **out)
 {
@@ -193,10 +337,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!normal) normal = (PFN_vkMapMemory2KHR)vendor_device_proc(dev, "vkMapMemory2");
     if (!(info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT))
         return normal ? normal(dev, info, out) : VK_ERROR_EXTENSION_NOT_PRESENT;
+    atomic_store(&placed_stage, 1);
+    atomic_store(&placed_errno, 0);
+    probe_ahb(dev);
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    LOGI("R3 placed MapMemory2 intercepted: tracked=%d", m != NULL);
+    LOGI("R4 placed MapMemory2 intercepted: tracked=%d", m != NULL);
+    atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
         !m->size || m->size > SIZE_MAX) return VK_ERROR_MEMORY_MAP_FAILED;
@@ -205,6 +353,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     for (; next; next = next->pNext)
         if (next->sType == VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT)
             placed = (const VkMemoryMapPlacedInfoEXT *)next;
+    atomic_store(&placed_stage, 4);
     long page = sysconf(_SC_PAGESIZE);
     if (!placed || !placed->pPlacedAddress || page <= 0 ||
         (uintptr_t)placed->pPlacedAddress % (size_t)page ||
@@ -213,10 +362,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     PFN_vkUnmapMemory unmap = (PFN_vkUnmapMemory)vendor_device_proc(dev, "vkUnmapMemory");
     if (!map || !unmap) return VK_ERROR_MEMORY_MAP_FAILED;
     void *native = NULL;
+    atomic_store(&placed_stage, 5);
     VkResult r = map(dev, info->memory, 0, VK_WHOLE_SIZE, 0, &native);
     if (r != VK_SUCCESS) return r;
     size_t len = (size_t)m->size;
     uintptr_t src = (uintptr_t)native, dst = (uintptr_t)placed->pPlacedAddress;
+    atomic_store(&placed_stage, 6);
     if (!native || src % (size_t)page || src > UINTPTR_MAX - len ||
         dst > UINTPTR_MAX - len || (src < dst + len && dst < src + len)) {
         unmap(dev, info->memory);
@@ -238,8 +389,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         }
         fclose(maps);
     }
+    atomic_store(&placed_stage, !source_ok ? 7 : !target_ok ? 8 : 9);
     if (!source_ok || !target_ok) {
-        LOGE("R3 shared VMA validation failed: source=%d target=%d", source_ok, target_ok);
+        LOGE("R4 shared VMA validation failed: source=%d target=%d", source_ok, target_ok);
         unmap(dev, info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -248,8 +400,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
                          placed->pPlacedAddress);
     if (alias == MAP_FAILED) {
         int err = errno;
+        atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R3 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R4 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -257,10 +410,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         unmap(dev, info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
+    atomic_store(&placed_stage, 10);
     m->alias = alias;
     m->alias_size = len;
     *out = alias;
-    LOGI("R3 shared VMA alias created, size=%zu; original map retained", len);
+    LOGI("R4 shared VMA alias created, size=%zu; original map retained", len);
     return VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
@@ -318,7 +472,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R3 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R4 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -329,16 +483,18 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
-            const char suffix[] = " [MC7 Bridge R3 active]";
+            char suffix[100];
+            snprintf(suffix,sizeof(suffix)," [MC7 R4 P%d/E%d A%d/R%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&ahb_stage),atomic_load(&ahb_result));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
-            if (n + sizeof(suffix) <= sizeof(d->driverInfo))
-                memcpy(d->driverInfo + n, suffix, sizeof(suffix));
+            if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
+                memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
-            const char suffix[] = " [MC7 Bridge R3 active]";
+            char suffix[100];
+            snprintf(suffix,sizeof(suffix)," [MC7 R4 P%d/E%d A%d/R%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&ahb_stage),atomic_load(&ahb_result));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
-            if (n + sizeof(suffix) <= sizeof(d->driverInfo))
-                memcpy(d->driverInfo + n, suffix, sizeof(suffix));
+            if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
+                memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         }
     }
 }
@@ -363,6 +519,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         PFN_vkGetPhysicalDeviceMemoryProperties props =
             (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
         if (props) atomic_store(&native_memory_props, props);
+        atomic_store(&native_enum_ext,(PFN_vkEnumerateDeviceExtensionProperties)gipa(inst,"vkEnumerateDeviceExtensionProperties"));
+        atomic_store(&native_extbuf,(PFN_vkGetPhysicalDeviceExternalBufferProperties)gipa(inst,"vkGetPhysicalDeviceExternalBufferProperties"));
         return (PFN_vkVoidFunction)bridge_create_device;
     }
     return intercept_device(name, real);
@@ -419,7 +577,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R3 forwarding enabled; unadvertised placed alias probe");
+    LOGI("Vendor HAL R4 forwarding enabled; unadvertised placed alias probe");
     return 0;
 }
 
@@ -430,7 +588,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R3",
+        .name = "MC7 Vendor HAL Bridge R4",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
