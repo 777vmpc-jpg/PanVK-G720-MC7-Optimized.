@@ -11,7 +11,44 @@ for name in ("s3tc","rgtc","bc6","bc7"):
     pattern=r"layout\(buffer_reference, std430, buffer_reference_align = 4\) readonly buffer InBuf \{\s*uint data\[\];\s*\};\s*layout\(buffer_reference, std430, buffer_reference_align = 4\) writeonly buffer OutBuf \{\s*uint data\[\];\s*\};"
     s,n=re.subn(pattern,"layout(set=0,binding=0,std430) buffer Scratch { uint data[]; } scratch;",s)
     assert n==1, name
-    if name=="rgtc":
+    if name=="s3tc":
+        # A row of four texels belongs to the same BC block. Share its
+        # payload and endpoints, but use the identical R16 interpolation
+        # and alpha functions for every texel, including edge blocks.
+        s=s[:s.index("void main()")]+"""
+void main() {
+    uint x=gl_GlobalInvocationID.x*4u;
+    uint y=gl_GlobalInvocationID.y,z=gl_GlobalInvocationID.z;
+    if(x>=uint(registers.width)||y>=uint(registers.height)||z>=uint(registers.depth))return;
+    int format=registers.format;
+    uint bw=format<=VK_FORMAT_BC1_RGBA_SRGB_BLOCK?2u:4u;
+    uint w=(registers.src.x+z*registers.src_slice_B+(y/4u)*registers.src_row_B)/4u+(x/4u)*bw;
+    uint out_word=(registers.dst.x+z*registers.dst_slice_B+y*registers.dst_row_B)/4u+x;
+    uvec2 color_payload,alpha_payload=uvec2(0u);
+    if(bw==2u){
+        color_payload=uvec2(scratch.data[w],scratch.data[w+1u]);
+    } else {
+        alpha_payload=uvec2(scratch.data[w],scratch.data[w+1u]);
+        color_payload=uvec2(scratch.data[w+2u],scratch.data[w+3u]);
+    }
+    vec3 ep0,ep1;
+    bool opaque_mode=decode_endpoints_color(format,color_payload.x,ep0,ep1);
+    int pixel_base=int((y%4u)*4u);
+    for(uint i=0u;i<4u;i++){
+        if(x+i>=uint(registers.width))break;
+        int pixel=pixel_base+int(i);
+        vec4 decoded=interpolate_endpoint_color(ep0,ep1,int((color_payload.y>>(2*pixel))&3u),opaque_mode);
+        if(bw!=2u){
+            if(format<=VK_FORMAT_BC2_SRGB_BLOCK)
+                decoded.a=decode_alpha_4bit(alpha_payload,pixel);
+            else
+                decoded.a=decode_alpha_rgtc(alpha_payload,pixel);
+        }
+        scratch.data[out_word+i]=packUnorm4x8(decoded);
+    }
+}
+"""
+    elif name=="rgtc":
         # One invocation owns one whole output word. No overlapping byte stores.
         s=s[:s.index("void main()")]+"""
 void main() {
@@ -24,15 +61,16 @@ void main() {
     uint in_word=(registers.src.x+z*registers.src_slice_B+(y/4u)*registers.src_row_B)/4u;
     uint out_word=(registers.dst.x+z*registers.dst_slice_B+y*registers.dst_row_B)/4u;
     vec4 values=vec4(0.0);
+    uint w=in_word+(x/4u)*(bc5?4u:2u);
+    uvec2 a=uvec2(scratch.data[w],scratch.data[w+1u]);
+    uvec2 b=uvec2(0u);
+    if(bc5)b=uvec2(scratch.data[w+2u],scratch.data[w+3u]);
     for(uint i=0u;i<count;i++){
         uint px=x+i;
         if(px>=uint(registers.width))break;
-        uint w=in_word+(px/4u)*(bc5?4u:2u);
         int pixel=int((y%4u)*4u+px%4u);
-        uvec2 a=uvec2(scratch.data[w],scratch.data[w+1u]);
         values[bc5?i*2u:i]=sn?decode_alpha_rgtc_snorm(a,pixel):decode_alpha_rgtc(a,pixel);
         if(bc5){
-            uvec2 b=uvec2(scratch.data[w+2u],scratch.data[w+3u]);
             values[i*2u+1u]=sn?decode_alpha_rgtc_snorm(b,pixel):decode_alpha_rgtc(b,pixel);
         }
     }
