@@ -85,7 +85,7 @@ done:
     if(ptr)unmap(dev,mem);
     if(dst)db(dev,dst,NULL);
     if(mem)fr(dev,mem,NULL);
-    LOGI("R15 GPU AHB probe G%d/R%d",atomic_load(&gpu_probe_stage),r);
+    LOGI("R18 GPU AHB probe G%d/R%d",atomic_load(&gpu_probe_stage),r);
     return r==VK_SUCCESS&&atomic_load(&gpu_probe_stage)==9;
 }
 static VKAPI_ATTR VkDeviceAddress VKAPI_CALL bridge_bda(VkDevice dev,const VkBufferDeviceAddressInfo *info)
@@ -100,7 +100,7 @@ static VKAPI_ATTR VkDeviceAddress VKAPI_CALL bridge_bda(VkDevice dev,const VkBuf
         VkMemoryRequirements mr={0};if(req)req(dev,info->buffer,&mr);
         const uint64_t fault=0x60cdb8d000ull;
         bool near=addr&&addr<=fault&&fault-addr<mr.size;
-        if(n<=24||near||!addr)LOGI("R15 BDA query=%u buffer=%p address=0x%llx requirement=%llu historical_fault_inside=%d",n,(void *)(uintptr_t)info->buffer,(unsigned long long)addr,(unsigned long long)mr.size,near);
+        if(n<=24||near||!addr)LOGI("R18 BDA query=%u buffer=%p address=0x%llx requirement=%llu historical_fault_inside=%d",n,(void *)(uintptr_t)info->buffer,(unsigned long long)addr,(unsigned long long)mr.size,near);
     }
     return addr;
 }
