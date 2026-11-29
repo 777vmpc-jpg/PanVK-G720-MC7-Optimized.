@@ -3,7 +3,7 @@ name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-23-performance]
+    branches: [panvk/mc7-build-24-memory-fps]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -198,30 +198,6 @@ jobs:
           print("G720 64-bit helper address equivalent expression verified")
           PY
           fi
-          # Experimental storage limit on the exact MC7 device.
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_vX_physical_device.c")
-          s = p.read_text()
-          pattern = r"(\.minStorageBufferOffsetAlignment\s*=\s*)([^,\n]+),"
-          matches = list(re.finditer(pattern, s))
-          if len(matches) != 1:
-              raise SystemExit("Expected one storage alignment initializer, got " + str(len(matches)))
-          m = matches[0]
-          old = m.group(2).strip()
-          replacement = (m.group(1) + "(PAN_ARCH == 12 && "
-                         "device->kmod.dev->props.gpu_id == 0xc8700010 && "
-                         "util_bitcount(device->kmod.dev->props.shader_present) == 7) "
-                         "? 64 : (" + old + "),")
-          s = s[:m.start()] + replacement + s[m.end():]
-          p.write_text(s)
-          print("Storage offset alignment: previous expression", old, "; MC7 override 64")
-          PY
-          git -C source/work/mesa diff --check
-          git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_vX_physical_device.c
-          git -C source/work/mesa add src/panfrost/vulkan/panvk_vX_physical_device.c
-          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: advertise 64-byte storage buffer offset alignment'
           # Android app-private shader cache: preserve explicit cache paths and opt-outs.
           python3 - <<'PY'
           from pathlib import Path
@@ -399,9 +375,8 @@ jobs:
           helper = """/* Reclaim old free-list slabs without cycling allocations every frame.
            * Only free BOs returned by reset, never pending command buffers. */
           static void
-          mc7_trim_free_bos(struct panvk_bo_pool *pool, unsigned keep)
+          mc7_trim_free_bos(struct panvk_bo_pool *pool, unsigned have, unsigned keep)
           {
-             unsigned have = list_length(&pool->free_bos);
              while (have > keep && !list_is_empty(&pool->free_bos)) {
                 struct panvk_priv_bo *bo =
                    list_last_entry(&pool->free_bos, struct panvk_priv_bo, node);
@@ -441,7 +416,7 @@ jobs:
                    unsigned used = after > before[i] ? after - before[i] : 0;
                    pool->trim_current[i] = MAX2(pool->trim_current[i], used);
                    unsigned peak = MAX2(pool->trim_current[i], pool->trim_previous[i]);
-                   mc7_trim_free_bos(pools[i], peak + MAX2(peak / 4, 2));
+                   mc7_trim_free_bos(pools[i], after, peak + MAX2(peak / 4, 2));
                 }
                 if (++pool->trim_resets >= 64) {
                    pool->trim_resets = 0;
@@ -548,6 +523,32 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan
           git -C source/work/mesa add src/panfrost/vulkan
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7: expand vertex binding tracking to 32, retain existing attribute cap'
+          # RC4 port of public CSF patch 224's initial heap sizing.
+          # Keep the physical maximum and all retirement/sync checks unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("source/work/mesa/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c")
+          s = p.read_text()
+          old = "phys_dev->csf.tiler.initial_chunks"
+          if s.count(old) != 3:
+              raise SystemExit("Expected three Kbase heap initial chunk call sites; inspect RC4 source")
+          p.write_text(s.replace(old, "MIN2(phys_dev->csf.tiler.initial_chunks, 4)"))
+          # Remove successful DMA-BUF import chatter only. Keep failure logs,
+          # layout selection and device diagnostics intact.
+          p = Path("source/work/mesa/src/panfrost/lib/kmod/kbase_kmod.c")
+          s = p.read_text()
+          for prefix in ('kbase_kmod_bo_alloc_dmabuf: succeeded for ', 'kbase: import flags=0x%llx cookie='):
+              pattern = r'(?m)^[ \t]*mesa_logi\("' + re.escape(prefix) + r'[^"]*"[^;]*\);\n'
+              s, n = re.subn(pattern, '', s)
+              if n != 1:
+                  raise SystemExit("Expected one successful import log: " + prefix)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa diff -- src/panfrost
+          git -C source/work/mesa add src/panfrost
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'Reduce Kbase initial heap commits and remove hot-path success logging'
           # Record all actual binding limits and timestamp paths for further review.
           git -C source/work/mesa grep -n -E 'MAX_VBS|maxVertexInputBindings|PANVK_KBASE_TS_CALIBRATE|timestampValidBits|timestamp_frequency' -- src/panfrost > dist/mc7-render-audit.txt
           cat dist/mc7-render-audit.txt
@@ -555,7 +556,7 @@ jobs:
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-23-RC4-Performance
+          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-24-RC4-Memory-FPS
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -583,28 +584,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 23 Performance",
-            "description": "Mali-G720 MC7 RC4 reconstruction; Storage64, Android private shader cache, public CSF heap TERM, command pool trim, RC4 hysteresis and 128 KiB executable shader slabs internal depth-bounds shader robustness fix and 32 vertex bindings; experimental.",
+            "name": "MC7 PanVK Faux123 1.1.9 Build 24 Memory FPS",
+            "description": "Mali-G720 MC7 RC4 reconstruction; original storage alignment, 4 initial Kbase heap chunks, reduced hot-path logging, command pool reuse, private shader cache, vertex and depth-bounds fixes; experimental.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build23-performance",
+            "packageVersion": "1.1.9-mc7-build24-memory-fps",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-23-Performance.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Build-24-Memory-FPS.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-23-Performance.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-24-Memory-FPS.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 23 Performance
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-23-Performance.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Build 24 Memory FPS
+          path: dist/MC7-PanVK-Faux123-1.1.9-Build-24-Memory-FPS.adpkg.zip
           if-no-files-found: error
           retention-days: 14
