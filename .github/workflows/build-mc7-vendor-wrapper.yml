@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R10
+name: MC7 Mali Vendor HAL Bridge R11
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r10]
+    branches: [mali/mc7-vendor-wrapper-r11]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -30,6 +30,15 @@ jobs:
           git -C headers sparse-checkout set include
           test -f headers/include/vk_video/vulkan_video_codec_av1std.h
           test -f headers/include/android_stub/hardware/hwvulkan.h
+      - name: Fetch pinned BC shader sources and SPIR-V
+        run: |
+          set -euxo pipefail
+          git init bc-upstream
+          git -C bc-upstream remote add origin https://github.com/zolotvok/blobferry.git
+          git -C bc-upstream fetch --depth=1 origin 6fd54caffceef71d4c2824c828db860e73268418
+          git -C bc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C bc-upstream rev-parse HEAD)" = 6fd54caffceef71d4c2824c828db860e73268418
+          test -f bc-upstream/src/compat/bc/panvk_bc.h
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -37,7 +46,7 @@ jobs:
           mkdir -p dist/package
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O2 -fPIC -shared \
             -Wall -Wextra -Werror -fvisibility=hidden -Wl,--no-undefined \
-            -Iheaders/include/android_stub -Iheaders/include \
+            -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
             PORTING/vendor-wrapper/mc7_vendor_hal.c \
             -Wl,-soname,libvulkan_mc7_vendor.so -ldl -llog \
             -o dist/package/libvulkan_mc7_vendor.so
@@ -56,20 +65,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R10",
-                      description="Experimental ARM64 Mali vendor bridge; NXNative conventional descriptor fallback; R9 placed memory and Download logs retained; BC emulation not included; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="10",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R11",
+                      description="Experimental NXNative BC1-7 GPU sampled upload path; conventional descriptors, R9 memory and Download logs; GPL-3.0-or-later; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="11",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R10.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R10.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R10.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R10.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R11.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R11.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R11.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R11.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R10
+          name: MC7-Mali-Vendor-Bridge-R11
           path: dist/package/
           if-no-files-found: error
           retention-days: 14
