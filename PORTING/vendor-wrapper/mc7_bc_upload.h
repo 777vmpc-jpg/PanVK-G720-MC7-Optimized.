@@ -27,7 +27,7 @@ struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
 struct bc_cmd { VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
-    struct bc_push pushes[64]; struct bc_set_bind sets[64]; uint32_t np,ns; bool overflow,simultaneous;
+    struct bc_push *pushes; struct bc_set_bind *sets; uint32_t np,ns,pcap,scap; bool overflow,simultaneous;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next; };
 struct bc_device { VkDevice dev; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[4]; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -76,6 +76,24 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
+static void bc_free_tracking(struct bc_cmd *c){free(c->pushes);free(c->sets);free(c);}
+/* Allocate compute restoration history only when a command buffer uses it. */
+static bool bc_grow_pushes(struct bc_cmd *c){
+    if(c->np<c->pcap)return true;
+    if(c->pcap>=64)return false;
+    uint32_t cap=c->pcap?c->pcap*2:4;
+    struct bc_push *p=realloc(c->pushes,cap*sizeof(*p));
+    if(!p)return false;
+    c->pushes=p;c->pcap=cap;return true;
+}
+static bool bc_grow_sets(struct bc_cmd *c){
+    if(c->ns<c->scap)return true;
+    if(c->scap>=64)return false;
+    uint32_t cap=c->scap?c->scap*2:4;
+    struct bc_set_bind *p=realloc(c->sets,cap*sizeof(*p));
+    if(!p)return false;
+    c->sets=p;c->scap=cap;return true;
+}
 static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove){
     struct bc_cmd *list=NULL;
     pthread_mutex_lock(&bc_mu);
@@ -88,7 +106,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     }
     }
     pthread_mutex_unlock(&bc_mu);
-    while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);free(c);}
+    while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);bc_free_tracking(c);}
 }
 static void bc_destroy_device(VkDevice dev){
     bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true);
@@ -142,7 +160,7 @@ static struct bc_device *bc_init(VkDevice dev){
     }
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R23 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R24 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -227,7 +245,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,ui
     for(uint32_t i=0;i<n;i++){
         pthread_mutex_lock(&bc_mu);struct bc_cmd **p=&bc_cmds[bc_cmd_bucket(cmds[i])];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
         struct bc_cmd *c=*p;if(c)*p=c->next;pthread_mutex_unlock(&bc_mu);
-        if(c){bc_release_temps(c);free(c);}
+        if(c){bc_release_temps(c);bc_free_tracking(c);}
     }
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset_pool(VkDevice dev,VkCommandPool pool,VkCommandPoolResetFlags flags){
@@ -261,7 +279,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_push(VkCommandBuffer cb,VkPipelineLayout l,
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return;
     if(size>256||!data){c->overflow=true;return;}
     uint32_t i=0;while(i<c->np&&(c->pushes[i].layout!=l||c->pushes[i].stages!=st||c->pushes[i].off!=off||c->pushes[i].size!=size))i++;
-    if(i==c->np&&c->np==64){c->overflow=true;return;}
+    if(i==c->np&&!bc_grow_pushes(c)){c->overflow=true;return;}
     if(i<c->np){memmove(c->pushes+i,c->pushes+i+1,(c->np-i-1)*sizeof(c->pushes[0]));c->np--;}
     struct bc_push *p=&c->pushes[c->np++];p->layout=l;p->stages=st;p->off=off;p->size=size;memcpy(p->data,data,size);
 }
@@ -274,7 +292,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_sets(VkCommandBuffer cb,VkPipelineBindPoint
     if(n>16||ndyn>64||!sets||(ndyn&&!offsets)){c->overflow=true;return;}
     uint32_t i=0;
     while(i<c->ns&&(c->sets[i].layout!=l||c->sets[i].first!=first||c->sets[i].count!=n))i++;
-    if(i==c->ns&&c->ns==64){c->overflow=true;return;}
+    if(i==c->ns&&!bc_grow_sets(c)){c->overflow=true;return;}
     if(i<c->ns){memmove(c->sets+i,c->sets+i+1,(c->ns-i-1)*sizeof(c->sets[0]));c->ns--;}
     struct bc_set_bind *b=&c->sets[c->ns++];b->layout=l;b->first=first;b->count=n;b->ndyn=ndyn;
     memcpy(b->sets,sets,n*sizeof(*sets));if(ndyn)memcpy(b->offsets,offsets,ndyn*sizeof(*offsets));
@@ -334,13 +352,10 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R23 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R24 BC upload rejected fmt=%d result=%d",fmt,r);
 }
-static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
+static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
-    VkFormat fmt=bc_find_image(img);
-    if(!panvk_format_is_bc(fmt)){fn(cb,src,img,layout,n,regions);return;}
-    struct bc_cmd *c=bc_find_cmd(cb);
     if(!c||c->overflow||!n||n>256){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     VkDevice dev=c->dev;struct bc_device *d=bc_init(dev);
     BC_FN(PFN_vkCmdCopyBuffer,copy,"vkCmdCopyBuffer",dev);
@@ -411,7 +426,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R23 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8||done%128==0)LOGI("R24 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
@@ -449,7 +464,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t output=mc7_bc_row(w,tex)*h*z;
         total+=((input+63)&~63ull)+((output+63)&~63ull);
     }
-    if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions);return;}
+    if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions,fmt,c);return;}
     atomic_fetch_add(&bc_split,1);
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
@@ -472,7 +487,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
                     part.imageOffset.z+=(int32_t)z;
                     part.imageExtent.height=(uint32_t)((h-y)<stripe?h-y:stripe);
                     part.imageExtent.depth=1;
-                    bc_copy_batch(cb,src,img,layout,1,&part);
+                    bc_copy_batch(cb,src,img,layout,1,&part,fmt,c);
                     if(c->error)return;
                 }
             }
