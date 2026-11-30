@@ -416,51 +416,6 @@ static ahb_describe_fn ahb_describe;
 static ahb_handle_fn ahb_handle;
 static bool nx_process;
 static bool nx_compat_mode(void);
-#ifndef MC7_TEXTURE_MIP_BIAS_DEFAULT
-#define MC7_TEXTURE_MIP_BIAS_DEFAULT 0.0f
-#endif
-#ifndef MC7_TEXTURE_FILEBACK_DEFAULT
-#define MC7_TEXTURE_FILEBACK_DEFAULT 0
-#endif
-static _Atomic(PFN_vkCreateSampler) native_create_sampler;
-static atomic_uint r30_sampler_seen,r30_sampler_adjusted,r30_sampler_no_mips;
-/* Positive Vulkan sampler LOD bias selects a coarser mip when one exists.
- * Limit the experiment to +0.5 and only samplers with an actual mip range. */
-static float r30_texture_mip_bias(void){
-    const char *raw=getenv("MC7_TEXTURE_MIP_BIAS");
-    if(!raw||!*raw)return MC7_TEXTURE_MIP_BIAS_DEFAULT;
-    char *end=NULL;errno=0;float v=strtof(raw,&end);
-    if(errno||end==raw||*end||!(v>=0.0f))return 0.0f;
-    return v>0.5f?0.5f:v;
-}
-static VKAPI_ATTR VkResult VKAPI_CALL r30_create_sampler(
-    VkDevice dev,const VkSamplerCreateInfo *ci,const VkAllocationCallbacks *alloc,VkSampler *out){
-    PFN_vkCreateSampler fn=atomic_load(&native_create_sampler);
-    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!nx_compat_mode())return fn(dev,ci,alloc,out);
-    float add=r30_texture_mip_bias();
-    if(add<=0.0f)return fn(dev,ci,alloc,out);
-    VkSamplerCreateInfo mod=*ci;
-    bool mip_range=ci->maxLod>ci->minLod;
-    float old=ci->mipLodBias;
-    if(!mip_range){atomic_fetch_add(&r30_sampler_no_mips,1);return fn(dev,ci,alloc,out);}
-    /* Vulkan guarantees maxSamplerLodBias >= 2.0. Avoid altering an
-     * application's already-large positive/negative bias. */
-    if(old>1.5f||old< -1.5f)return fn(dev,ci,alloc,out);
-    float next=old+add;
-    if(next>2.0f)next=2.0f;
-    if(next<=old)return fn(dev,ci,alloc,out);
-    mod.mipLodBias=next;
-    VkResult r=fn(dev,&mod,alloc,out);
-    unsigned n=atomic_fetch_add(&r30_sampler_seen,1)+1;
-    if(r==VK_SUCCESS){
-        unsigned changed=atomic_fetch_add(&r30_sampler_adjusted,1)+1;
-        if(changed<=8)LOGI("R30 texture mip bias %.2f -> %.2f maxLod=%.2f",old,next,ci->maxLod);
-    }
-    if(n%256==0)LOGI("R30 sampler stats seen=%u adjusted=%u no_mip_range=%u",
-        n,atomic_load(&r30_sampler_adjusted),atomic_load(&r30_sampler_no_mips));
-    return r;
-}
 static void init_android(void)
 {
     void *a=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
@@ -1086,10 +1041,6 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
 {
     if (!real) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
-    if(nx_compat_mode()&&!strcmp(name,"vkCreateSampler")){
-        atomic_store(&native_create_sampler,(PFN_vkCreateSampler)real);
-        return (PFN_vkVoidFunction)r30_create_sampler;
-    }
     if (nx_compat_mode() && (!strcmp(name,"vkCmdPushDescriptorSetKHR") || !strcmp(name,"vkCmdPushDescriptorSet") || !strcmp(name,"vkCmdPushDescriptorSetWithTemplateKHR") || !strcmp(name,"vkCmdPushDescriptorSetWithTemplate"))) return NULL;
     if(nx_compat_mode()){
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
@@ -1259,19 +1210,6 @@ static void mc7_performance_defaults(void)
         LOGI("R30 defaults skipped: host commit differs");
         goto done;
     }
-    /* Diagnostics and memory-backed texture-pool A/B profile are pinned
-     * to the inspected NXNative 0.1.9 host. Never override user settings. */
-    if(build&&strcmp(build,"21d8242068b9")==0){
-        if(!getenv("DM_VK_IMG_DIAG"))setenv("DM_VK_IMG_DIAG","30",0);
-        if(!getenv("DM_VK_MEMLOG"))setenv("DM_VK_MEMLOG","512",0);
-#if MC7_TEXTURE_FILEBACK_DEFAULT
-        if(!getenv("DM_MEM_FILEBACK"))setenv("DM_MEM_FILEBACK","1",0);
-        if(!getenv("DM_MEM_FILEBACK_KINDS"))setenv("DM_MEM_FILEBACK_KINDS","shader,texture",0);
-        if(!getenv("DM_MEM_FILEBACK_MB"))setenv("DM_MEM_FILEBACK_MB","64",0);
-        LOGI("R30 texture fileback profile kinds=%s threshold=%s MiB",
-            getenv("DM_MEM_FILEBACK_KINDS"),getenv("DM_MEM_FILEBACK_MB"));
-#endif
-    }
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
         LOGI("R30 defaults deferred: DM_TEMP not available in native environment");
@@ -1285,7 +1223,7 @@ static void mc7_performance_defaults(void)
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         char chosen[1024]={0},keys[1024],cache[1024],stamp[1100];
         time_t newest=0;
-        const unsigned candidates[]={28,27,26,25,24,23,22,21,20,19,18,17,16,15};
+        const unsigned candidates[]={30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15};
         for(unsigned i=0;i<sizeof(candidates)/sizeof(candidates[0]);i++){
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R%u-fp0.bin",dir,candidates[i]);
             if(n<=0||(size_t)n>=sizeof(cache))continue;
@@ -1308,6 +1246,15 @@ static void mc7_performance_defaults(void)
      * Retain host/user overrides and limit to the inspected host revision. */
     if(build&&strcmp(build,"21d8242068b9")==0){
         if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","8192",0);
+        /* R30 A/B: use the inspected host's soft texture implementation.
+         * Only eligible file-backed BC textures lose their finest mips.
+         * Do not resize Vulkan images or change sampler bias in the HAL.
+         * Respect explicit host/user overrides, including soft=0. */
+        if(!getenv("DM_VK_TEX_SOFT"))setenv("DM_VK_TEX_SOFT","1",0);
+        if(!getenv("DM_VK_TEX_SOFT_LEVELS"))setenv("DM_VK_TEX_SOFT_LEVELS","2",0);
+        if(!getenv("DM_VK_IMG_DIAG"))setenv("DM_VK_IMG_DIAG","30",0);
+        const char *soft=getenv("DM_VK_TEX_SOFT"),*levels=getenv("DM_VK_TEX_SOFT_LEVELS");
+        LOGI("R30 NX soft textures=%s levels=%s (host-controlled A/B)",soft?soft:"host",levels?levels:"host");
         LOGI("R30 NX encoder batch=%s",getenv("DM_VK_ENC_BATCH")?getenv("DM_VK_ENC_BATCH"):"host");
     }
     if(!getenv("DM_VK_PREWARM_MAX"))setenv("DM_VK_PREWARM_MAX","768",0);
