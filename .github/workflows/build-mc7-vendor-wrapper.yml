@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R47
+name: MC7 Mali Vendor HAL Bridge R48
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r47]
+    branches: [mali/mc7-vendor-wrapper-r48]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -88,6 +88,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
           /tmp/test-copy-coalesce
+      - name: Test conservative graphics pool bind tracking
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_pool_bind.c -o /tmp/test-pool-bind
+          /tmp/test-pool-bind
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -114,20 +118,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R47",
-                      description="R47 BC1 ASTC, BC3/4/5 ETC2/EAC; selective ASTC initialization, independent image lock, safe upload-copy coalescing and restore bookkeeping; device validation pending",
-                      author="MC7 experimental port", packageVersion="47",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R48",
+                      description="R48 BC1 ASTC plus conservative redundant graphics texture-pool binds, fresh streaming VMA validation and counters; device validation pending",
+                      author="MC7 experimental port", packageVersion="48",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R47.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R47.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R47.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R47.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R48.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R48.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R48.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R48.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R47
+          name: MC7-Mali-Vendor-Bridge-R48
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
