@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R65
+name: MC7 Mali Vendor HAL Bridge R73 (R65 performance base)
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r65]
+    branches: [mali/mc7-vendor-wrapper-r73-r65-hybrid]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -123,6 +123,14 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_shader_cache.c -o /tmp/test-shader-cache
           /tmp/test-shader-cache
+      - name: Test value-only image metadata memo
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
+          /tmp/test-image-memo
+      - name: Test bounded fresh VMA prefix parser
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
+          /tmp/test-maps-prefix
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -191,20 +199,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R65",
-                      description="R65 compact release of R64; persistent shader cache, retained R63 pipeline cache, native resolution; Khronos SPIRV-Tools v2025.4 (Apache-2.0)",
-                      author="MC7 experimental port", packageVersion="65",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R73 (R65 performance base)",
+                      description="R73 hybrid based on best-performing R65 profile; retains bounded graphics SPIR-V optimization and persistent shader cache; adds R67-R72 image, decoder, VMA and descriptor optimizations; native resolution",
+                      author="MC7 experimental port", packageVersion="73",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R65.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R65.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R65.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R65.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R73.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R73.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R73.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R73.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R65
+          name: MC7-Mali-Vendor-Bridge-R73
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -212,7 +220,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R65-debug-symbols-NOT-INSTALL
+          name: MC7-R73-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
