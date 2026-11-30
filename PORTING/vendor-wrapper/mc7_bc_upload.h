@@ -941,10 +941,14 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
         0,etc?1:0,etc?&mb:NULL,ndeps,ndeps?deps:NULL,0,NULL);
     t->used=true;
-    /* pc/decoded already hold offsets for compressed mode. Merge only
-     * adjacent source AND scratch ranges, never copy across padding.
-     * Expanded decoders still consume the original copies[] below. */
-    uint32_t nc=etc?mc7_coalesce_copies(copies,n):n;
+    /* Save per-region decoder offsets before compacting the copy list.
+     * Merge only adjacent source AND scratch ranges, never across padding.
+     * Keep each original dispatch and decoded image region unchanged. */
+    if(!etc)for(uint32_t i=0;i<n;i++){
+        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
+        pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
+    }
+    uint32_t nc=mc7_coalesce_copies(copies,n);
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
@@ -960,8 +964,6 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
             continue;
         }
-        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
-        pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc[i]),&pc[i]);
         uint32_t x=(uint32_t)pc[i].width;
         if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
