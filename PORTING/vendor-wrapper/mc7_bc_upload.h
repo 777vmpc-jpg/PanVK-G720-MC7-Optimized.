@@ -61,6 +61,8 @@ static atomic_uint_fast64_t r51_image_epoch=1;
 static _Thread_local struct { VkImage img; VkFormat fmt,etc; uint64_t epoch; } r51_image_cache[32];
 static unsigned bc_image_bucket(VkImage img){uint64_t h=(uint64_t)(uintptr_t)img;return (unsigned)((h^(h>>12)^(h>>24))&(BC_IMAGE_BUCKETS-1));}
 static struct bc_cmd *bc_cmds[1024];
+/* Occupancy mask under bc_mu: pool resets need not walk empty buckets. */
+static uint64_t r56_cmd_occupied[16];
 static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_t)cb;return (unsigned)((h^(h>>11)^(h>>22))&1023u);}
 static struct bc_device *bc_devices;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
@@ -248,7 +250,11 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     struct bc_cmd *list=NULL;
     struct bc_temp *release=NULL;
     pthread_mutex_lock(&bc_mu);
-    for(unsigned k=0;k<1024;k++){
+    for(unsigned word=0;word<16;word++){
+    uint64_t bits=r56_cmd_occupied[word];
+    while(bits){
+    unsigned k=word*64u+(unsigned)__builtin_ctzll(bits);
+    bits&=bits-1;
     struct bc_cmd **p=&bc_cmds[k];
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
@@ -258,6 +264,8 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
             while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
             p=&c->next;
         }
+    }
+    if(!bc_cmds[k])r56_cmd_occupied[word]&=~(UINT64_C(1)<<(k&63u));
     }
     }
     if(list)atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);
@@ -555,15 +563,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     VkResult r=fn(dev,ai,out);
     if(r){while(list){struct bc_cmd *c=list;list=c->next;free(c);}return r;}
     pthread_mutex_lock(&bc_mu);
-    for(uint32_t i=0;i<ai->commandBufferCount;i++){struct bc_cmd *c=list;list=c->next;c->cb=out[i];unsigned k=bc_cmd_bucket(c->cb);c->next=bc_cmds[k];bc_cmds[k]=c;}
+    for(uint32_t i=0;i<ai->commandBufferCount;i++){struct bc_cmd *c=list;list=c->next;c->cb=out[i];unsigned k=bc_cmd_bucket(c->cb);c->next=bc_cmds[k];bc_cmds[k]=c;r56_cmd_occupied[k>>6]|=UINT64_C(1)<<(k&63u);}
     pthread_mutex_unlock(&bc_mu);return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,uint32_t n,const VkCommandBuffer *cmds){
     BC_FN(PFN_vkFreeCommandBuffers,fn,"vkFreeCommandBuffers",dev);if(fn)fn(dev,pool,n,cmds);
     for(uint32_t i=0;i<n;i++){
-        pthread_mutex_lock(&bc_mu);struct bc_cmd **p=&bc_cmds[bc_cmd_bucket(cmds[i])];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
+        pthread_mutex_lock(&bc_mu);unsigned k=bc_cmd_bucket(cmds[i]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
         struct bc_cmd *c=*p;
-        if(c){*p=c->next;atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);}
+        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);}
         pthread_mutex_unlock(&bc_mu);
         if(c){bc_release_temps(c);bc_free_tracking(c);}
     }
