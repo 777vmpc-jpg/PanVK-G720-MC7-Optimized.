@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R62
+name: MC7 Mali Vendor HAL Bridge R63
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r62]
+    branches: [mali/mc7-vendor-wrapper-r63]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: android-actions/setup-android@v3
@@ -22,6 +22,25 @@ jobs:
         run: |
           sdkmanager "ndk;29.0.14206865"
           echo "NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Build pinned Khronos SPIRV-Tools optimizer for Android ARM64
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v2025.4 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          test "$(git -C spirv-tools rev-parse HEAD)" = 7f2d9ee926f98fc77a3ed1e1e0f113b8c9c49458
+          git init spirv-tools/external/spirv-headers
+          git -C spirv-tools/external/spirv-headers remote add origin https://github.com/KhronosGroup/SPIRV-Headers.git
+          git -C spirv-tools/external/spirv-headers fetch --depth=1 origin 01e0577914a75a2569c846778c2f93aa8e6feddd
+          git -C spirv-tools/external/spirv-headers checkout --detach FETCH_HEAD
+          test "$(git -C spirv-tools/external/spirv-headers rev-parse HEAD)" = 01e0577914a75a2569c846778c2f93aa8e6feddd
+          cmake -S spirv-tools -B spirv-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF \
+            -DSPIRV_TOOLS_BUILD_STATIC=ON -DBUILD_SHARED_LIBS=OFF
+          cmake --build spirv-android --target SPIRV-Tools-opt SPIRV-Tools-static --parallel 4
+          test -s spirv-android/source/opt/libSPIRV-Tools-opt.a
+          test -s spirv-android/source/libSPIRV-Tools.a
       - name: Fetch pinned Android HAL headers
         run: |
           set -euxo pipefail
@@ -105,12 +124,18 @@ jobs:
           set -euxo pipefail
           tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p dist/package
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC -shared \
-            -Wall -Wextra -Werror -fvisibility=hidden -Wl,--no-undefined \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC \
+            -Wall -Wextra -Werror -fvisibility=hidden \
             -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
-            PORTING/vendor-wrapper/mc7_vendor_hal.c \
-            -Wl,-soname,libvulkan_mc7_vendor.so -ldl -llog \
-            -o dist/package/libvulkan_mc7_vendor.so
+            -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
+          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O2 -fPIC -fvisibility=hidden \
+            -Wall -Wextra -Werror -Ispirv-tools/include -Ispirv-tools/external/spirv-headers/include \
+            -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
+          "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
+            -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
+            /tmp/mc7-hal.o /tmp/mc7-opt.o \
+            spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
+            -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
           "$tool/llvm-readelf" -h dist/package/libvulkan_mc7_vendor.so | tee dist/elf-header.txt
           "$tool/llvm-readelf" -d dist/package/libvulkan_mc7_vendor.so | tee dist/elf-dynamic.txt
           "$tool/llvm-readelf" --dyn-syms --wide dist/package/libvulkan_mc7_vendor.so | tee dist/elf-symbols.txt
@@ -126,20 +151,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R62",
-                      description="R62 optimized ETC runtime SPIR-V, sampled GPU and replay profiling, boundary-only submission tuning, native resolution",
-                      author="MC7 experimental port", packageVersion="62",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R63",
+                      description="R63 experimental validated vertex/fragment SPIR-V optimization, R61 boundary policy, native resolution; Khronos SPIRV-Tools v2025.4 (Apache-2.0)",
+                      author="MC7 experimental port", packageVersion="63",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R62.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R62.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R62.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R62.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R63.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R63.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R63.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R63.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R62
+          name: MC7-Mali-Vendor-Bridge-R63
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
