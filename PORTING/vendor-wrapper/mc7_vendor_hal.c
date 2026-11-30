@@ -581,11 +581,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
     memset(&pending_guest,0,sizeof(pending_guest));
     /* Ordinary buffers cannot enter the placed-memory export path. Avoid
      * taking the tracking lock or querying Android for those allocations. */
-    if(!nx_process||info->pNext||info->flags||info->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
+    if(info->pNext||info->flags||info->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
        info->size<4096||info->size>UINT32_MAX||
        (info->usage!=guest_usage&&info->usage!=(guest_usage|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)))
         return fn(dev,info,alloc,out);
-    pthread_once(&android_once,init_android);
+    if(!nx_compat_mode())return fn(dev,info,alloc,out);
     bool eligible=false;VkPhysicalDevice pd=VK_NULL_HANDLE;
     unsigned bit=(info->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)?2u:1u;
     bool known=false,exportable=false;
