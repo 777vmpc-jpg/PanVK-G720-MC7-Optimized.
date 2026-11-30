@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R34
+name: MC7 Mali Vendor HAL Bridge R35
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r34]
+    branches: [mali/mc7-vendor-wrapper-r35]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -92,20 +92,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R34",
-                      description="R34 baseline; bounded scratch retention, combined image lookup and lower CPU mapping overhead; ETC2 and synchronization preserved; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="34",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R35",
+                      description="R35 baseline; GPU-probed in-place BC1 to ETC2 scratch reuse; matched host early upload batches; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="35",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R34.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R34.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R34.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R34.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R35.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R35.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R35.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R35.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R34
+          name: MC7-Mali-Vendor-Bridge-R35
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

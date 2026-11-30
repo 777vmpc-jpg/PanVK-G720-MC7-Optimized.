@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Original bridge portions MIT; BC module and combined R34 GPL-3.0-or-later.
+ * Original bridge portions MIT; BC module and combined R35 GPL-3.0-or-later.
  * Experimental Android HAL forwarding bridge; no vendor binary included.
  */
 #include <hardware/hwvulkan.h>
@@ -51,7 +51,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R34-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R35-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -173,7 +173,7 @@ static atomic_bool mc7_vma_unavailable;
 static atomic_uint mc7_vma_reports;
 static void mc7_vma_report(const char *stage,int err,uint64_t flags){
     if(atomic_fetch_add(&mc7_vma_reports,1)<4)
-        LOGI("R34 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
+        LOGI("R35 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
 }
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
@@ -249,6 +249,7 @@ struct tracked_memory {
 static void bc_destroy_device(VkDevice dev);
 static void mc7_performance_defaults(void);
 static _Atomic(VkDevice) r32_etc_passed_device;
+static _Atomic(VkDevice) r35_etc_inplace_device;
 static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
 static struct tracked_device *devices;
 static struct tracked_memory *memories[4096];
@@ -346,12 +347,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R34 native robustness enable failed %d; retry original feature chain",r);
+        LOGE("R35 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R34 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
+    LOGI("R35 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
     if (names && r!=VK_SUCCESS) {
-        LOGE("R34 external-memory extension enable failed: %d",r);
+        LOGE("R35 external-memory extension enable failed: %d",r);
         r=create(pd,info,alloc,out);
     } else if (names) {
         ahb |= add_ahb;
@@ -359,7 +360,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         fd |= add_fd;
     }
     free(names);
-    LOGI("R34 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    LOGI("R35 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -369,7 +370,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->dma_enabled = dma && fd;
     d->map2_enabled = map2;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
-    if(robust)LOGI("R34 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
+    if(robust)LOGI("R35 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
@@ -400,6 +401,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
+    if(atomic_load(&r35_etc_inplace_device)==dev)atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);
     bc_destroy_device(dev);
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
@@ -751,7 +753,7 @@ done:
 close_libs:
     if (nativewindow) dlclose(nativewindow);
     if (android) dlclose(android);
-    LOGI("R34 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+    LOGI("R35 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
 }
 
 /* Independent DMA-BUF export and DMA-HEAP import probes, using real
@@ -877,7 +879,7 @@ done:
     if(mem)fr(dev,mem,NULL);
     if(import_fd>=0)close(import_fd);
     if(fd>=0)close(fd);
-    LOGI("R34 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
+    LOGI("R35 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
@@ -896,7 +898,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    if (!m) LOGE("R34 placed MapMemory2: untracked allocation");
+    if (!m) LOGE("R35 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
@@ -989,7 +991,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_fetch_add(&validation_ns,elapsed);
     atomic_store(&placed_stage,!source_ok?7:!target_ok?8:9);
     if(!source_ok||!target_ok){
-        LOGE("R34 VMA validation failed: source=%d target=%d",source_ok,target_ok);
+        LOGE("R35 VMA validation failed: source=%d target=%d",source_ok,target_ok);
         unmap(dev,info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -1001,7 +1003,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         int err = errno;
         atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R34 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R35 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -1015,9 +1017,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0){
-        LOGI("R34 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
+        LOGI("R35 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
-        LOGI("R34 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
+        LOGI("R35 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
     }
     return VK_SUCCESS;
 }
@@ -1122,7 +1124,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R34 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R35 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -1130,19 +1132,19 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R34 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    LOGI("R35 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R34 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R35 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R34 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R35 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -1248,12 +1250,12 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R34 defaults skipped: host commit differs");
+        LOGI("R35 defaults skipped: host commit differs");
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
-        LOGI("R34 defaults deferred: DM_TEMP not available in native environment");
+        LOGI("R35 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
     char dir[800];
@@ -1264,7 +1266,7 @@ static void mc7_performance_defaults(void)
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         char chosen[1024]={0},keys[1024],cache[1024],stamp[1100];
         time_t newest=0;
-        const unsigned candidates[]={33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15};
+        const unsigned candidates[]={34,33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15};
         for(unsigned i=0;i<sizeof(candidates)/sizeof(candidates[0]);i++){
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R%u-fp0.bin",dir,candidates[i]);
             if(n<=0||(size_t)n>=sizeof(cache))continue;
@@ -1280,22 +1282,28 @@ static void mc7_performance_defaults(void)
         int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
             if(setenv("DM_VK_PCACHE",chosen,0))unsetenv("DM_VK_PREWARM_FILE");
-            else LOGI("R34 native cache selected: %s",chosen);
+            else LOGI("R35 native cache selected: %s",chosen);
         }
     }
     /* R27 candidate: encoder batching, not the lower upload limits.
      * Retain host/user overrides and limit to the inspected host revision. */
     if(build&&strcmp(build,"21d8242068b9")==0){
-        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","8192",0);
-        LOGI("R34 NX encoder batch=%s",getenv("DM_VK_ENC_BATCH")?getenv("DM_VK_ENC_BATCH"):"host");
+        /* Smaller first-content batches start GPU uploads earlier and cap
+         * staging during the map-entry burst. Host preserves queue order. */
+        if(!getenv("DM_VK_UPLOAD_BATCH_MB"))setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
+        if(!getenv("DM_VK_UPLOAD_INFLIGHT_MB"))setenv("DM_VK_UPLOAD_INFLIGHT_MB","192",0);
+        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","4096",0);
+        LOGI("R35 NX upload batch=%s MiB in-flight=%s MiB",
+             getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
+        LOGI("R35 NX encoder batch=%s",getenv("DM_VK_ENC_BATCH")?getenv("DM_VK_ENC_BATCH"):"host");
     }
-    /* R34: the R34 run used 768 of 2548 saved keys in 0.6s.
+    /* R35: the R35 run used 768 of 2548 saved keys in 0.6s.
      * Modestly expand coverage only for the verified host; keep its
      * memory/long-compile throttles, thread count and user overrides. */
     if(!getenv("DM_VK_PREWARM_MAX"))setenv("DM_VK_PREWARM_MAX",
         build&&!strcmp(build,"21d8242068b9")?"1536":"768",0);
     if(!getenv("DM_VK_PREWARM"))setenv("DM_VK_PREWARM","2",0);
-    LOGI("R34 NXNative prewarm defaults: max=%s threads=%s commit=%s",
+    LOGI("R35 NXNative prewarm defaults: max=%s threads=%s commit=%s",
         getenv("DM_VK_PREWARM_MAX")?getenv("DM_VK_PREWARM_MAX"):"host",
         getenv("DM_VK_PREWARM")?getenv("DM_VK_PREWARM"):"host",
         build&&*build?"matched":"not exported");
@@ -1341,7 +1349,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R34 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R35 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1352,7 +1360,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R34",
+        .name = "MC7 Vendor HAL Bridge R35",
         .author = "MC7 experimental port",
         .methods = &methods,
     },

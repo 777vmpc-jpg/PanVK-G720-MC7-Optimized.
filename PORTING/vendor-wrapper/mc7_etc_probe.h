@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * R34 isolated real-device BC1-5 -> ETC2/EAC compute test.
+ * R35 isolated real-device BC1-5 -> ETC2/EAC compute test.
  * No game image remapping, no Vulkan feature overrides.
  * Runs once before host use of a single compute-capable queue.
  */
@@ -17,12 +17,12 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     PFN_vkGetPhysicalDeviceFormatProperties fp=atomic_load(&bc_native_format);
     PFN_vkGetPhysicalDeviceImageFormatProperties ip=atomic_load(&bc_native_image_format);
-    if(!qp){LOGI("R34 ETC probe skipped: no queue family query");return;}
+    if(!qp){LOGI("R35 ETC probe skipped: no queue family query");return;}
     uint32_t nq=0;qp(pd,&nq,NULL);
     if(!nq||nq>256||family>=nq)return;
     VkQueueFamilyProperties qprops[256];qp(pd,&nq,qprops);
     if(family>=nq||!(qprops[family].queueFlags&VK_QUEUE_COMPUTE_BIT)){
-        LOGI("R34 ETC probe skipped: queue lacks compute");return;
+        LOGI("R35 ETC probe skipped: queue lacks compute");return;
     }
     if(atomic_exchange(&r31_etc_tested,true))return;
     const VkFormat formats[]={VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,
@@ -36,7 +36,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
         VkFormatProperties f={0};VkImageFormatProperties p={0};fp(pd,formats[i],&f);
         VkResult rr=ip(pd,formats[i],VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
             VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,0,&p);
-        LOGI("R34 native texture format=%d optimal=0x%x image_result=%d max=%ux%u",
+        LOGI("R35 native texture format=%d optimal=0x%x image_result=%d max=%ux%u",
           formats[i],f.optimalTilingFeatures,rr,p.maxExtent.width,p.maxExtent.height);
     }
 #define EGET(type,var,name) type var=(type)vendor_device_proc(dev,name)
@@ -77,14 +77,14 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     if(!gq||!cb||!db||!req||!al||!fr||!bm||!map||!unmap||!sl||!dsl||
       !dp||!ddp||!ads||!uds||!pl||!dpl||!sm||!dsm||!cp||!dcp||!pc||
       !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
-        LOGI("R34 ETC probe skipped: missing native entry points");return;
+        LOGI("R35 ETC probe skipped: missing native entry points");return;
     }
     enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=8*STRIDE,TOTAL=2*HALF };
     VkQueue q=VK_NULL_HANDLE;gq(dev,family,0,&q);if(!q)return;
     VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory mem=VK_NULL_HANDLE;
     VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
     VkDescriptorSet ds=VK_NULL_HANDLE;VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;
-    VkShaderModule shader=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE;
+    VkShaderModule shader=VK_NULL_HANDLE, runtime_shader=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE, runtime_pipeline=VK_NULL_HANDLE;
     VkCommandPool commands=VK_NULL_HANDLE;VkCommandBuffer cmd=VK_NULL_HANDLE;
     void *ptr=NULL;VkResult result=VK_SUCCESS;unsigned stage=1,mismatches=0,checked=0;
     struct timespec t0={0},t1={0},t2={0};clock_gettime(CLOCK_MONOTONIC,&t0);
@@ -170,16 +170,57 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
         }
         for(unsigned j=BLOCKS*nw;j<STRIDE/4;j++)if(out[j]!=0xcdcdcdcdu)guard++;
         mismatches+=wrong+guard;
-        LOGI("R34 ETC probe mode=%u blocks=%u mismatches=%u guard=%u",m,BLOCKS,wrong,guard);
+        LOGI("R35 ETC probe mode=%u blocks=%u mismatches=%u guard=%u",m,BLOCKS,wrong,guard);
     }
-    LOGI("R34 ETC probe setup_ms=%.2f dispatch_wall_ms=%.2f",
+    LOGI("R35 ETC probe setup_ms=%.2f dispatch_wall_ms=%.2f",
       (t1.tv_sec-t0.tv_sec)*1000.0+(t1.tv_nsec-t0.tv_nsec)/1000000.0,
       (t2.tv_sec-t1.tv_sec)*1000.0+(t2.tv_nsec-t1.tv_nsec)/1000000.0);
+    /* Test the actual runtime single-SSBO binary, in place, using BC1 RGBA.
+     * Different workgroups address disjoint 8-byte blocks. Guard both sides. */
+    if(!mismatches&&checked==8*BLOCKS){
+        const char *enable=getenv("MC7_ETC_INPLACE");
+        if(!enable||strcmp(enable,"0")){
+            const uint32_t offset=STRIDE;
+            VkCommandBuffer rt=VK_NULL_HANDLE;
+            VkResult ir=VK_SUCCESS;
+            unsigned bad=0,guard=0;
+            uint32_t *input=(uint32_t *)((char *)ptr+offset);
+            memset(ptr,0xcd,TOTAL);
+            for(unsigned j=0;j<BLOCKS;j++)memcpy(input+2*j,r31_etc_input[1][j&1],8);
+            VkShaderModuleCreateInfo rm={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_etc_runtime_spv),.pCode=mc7_etc_runtime_spv};
+            if((ir=sm(dev,&rm,NULL,&runtime_shader)))goto inplace_done;
+            ci.stage.module=runtime_shader;
+            if((ir=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&runtime_pipeline)))goto inplace_done;
+            if((ir=ac(dev,&ca,&rt))||(ir=begin(rt,&cbeg)))goto inplace_done;
+            bar(rt,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+            bind(rt,VK_PIPELINE_BIND_POINT_COMPUTE,runtime_pipeline);
+            sets(rt,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
+            struct r31_etc_push inplace={.src={offset,0},.dst={offset,0},
+                .src_row_B=SIDE*8,.src_slice_B=BLOCKS*8,.dst_row_B=SIDE*8,.dst_slice_B=BLOCKS*8,
+                .bw=SIDE,.bh=SIDE,.mode=1,.opts=0x30000u};
+            push(rt,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(inplace),&inplace);
+            dispatch(rt,SIDE/8,SIDE/8,1);
+            bar(rt,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+            if((ir=end(rt)))goto inplace_done;
+            VkSubmitInfo isub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&rt};
+            if((ir=submit(q,1,&isub,VK_NULL_HANDLE))||(ir=idle(q)))goto inplace_done;
+            atomic_thread_fence(memory_order_seq_cst);
+            for(unsigned j=0;j<BLOCKS;j++)if(memcmp(input+2*j,r31_etc_expected[1][j&1],8))bad++;
+            for(unsigned j=0;j<TOTAL/4;j++)
+                if((j<offset/4||j>=offset/4+2*BLOCKS)&&((const uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+            if(!bad&&!guard)atomic_store(&r35_etc_inplace_device,dev);
+inplace_done:
+            LOGI("R35 ETC in-place probe result=%d blocks=%u mismatches=%u guard=%u enabled=%d",
+                ir,BLOCKS,bad,guard,atomic_load(&r35_etc_inplace_device)==dev);
+        }
+    }
 done:
     if(stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
         atomic_store(&r32_etc_passed_device,dev);
-    LOGI("R34 ETC probe stage=%u result=%d checked=%u mismatches=%u",stage,result,checked,mismatches);
+    LOGI("R35 ETC probe stage=%u result=%d checked=%u mismatches=%u",stage,result,checked,mismatches);
     if(commands)dpc(dev,commands,NULL);
+    if(runtime_pipeline)dcp(dev,runtime_pipeline,NULL);
+    if(runtime_shader)dsm(dev,runtime_shader,NULL);
     if(pipeline)dcp(dev,pipeline,NULL);
     if(shader)dsm(dev,shader,NULL);
     if(pipeline_layout)dpl(dev,pipeline_layout,NULL);
