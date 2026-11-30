@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R31
+name: MC7 Mali Vendor HAL Bridge R32
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r31]
+    branches: [mali/mc7-vendor-wrapper-r32]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -63,6 +63,9 @@ jobs:
           grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
           python3 PORTING/vendor-wrapper/build_etc_probe.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp dist/research/mc7_bc_etc2_linear.spv bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
           test -s bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
+          test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
+          spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -89,20 +92,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R31",
-                      description="R28 baseline; isolated ETC2/EAC GPU probe with 8192 reference blocks and native format queries; game texture path unchanged; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="31",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R32",
+                      description="R31 baseline; experimental BC1 RGBA to native ETC2 RGB8A1; device probe gate and copy guards; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="32",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R31.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R31.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R31.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R31.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R32.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R32.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R32.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R32.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R31
+          name: MC7-Mali-Vendor-Bridge-R32
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
