@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R28
+name: MC7 Mali Vendor HAL Bridge R31
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r28]
+    branches: [mali/mc7-vendor-wrapper-r31]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -51,7 +51,7 @@ jobs:
             spirv-dis "bc-upstream/src/compat/bc/mc7_${name}.spv" -o "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
             ! grep -q PhysicalStorageBuffer "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
           done
-      - name: Validate linear ETC2 EAC transcoder candidate (not runtime enabled)
+      - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
         run: |
           set -euxo pipefail
           mkdir -p dist/research
@@ -61,6 +61,8 @@ jobs:
           ! grep -q PhysicalStorageBuffer dist/research/mc7_bc_etc2_linear.spvasm
           grep -q 'Binding 0' dist/research/mc7_bc_etc2_linear.spvasm
           grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
+          python3 PORTING/vendor-wrapper/build_etc_probe.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp dist/research/mc7_bc_etc2_linear.spv bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          test -s bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -87,20 +89,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R28",
-                      description="R24 baseline; optimized BC SPIR-V; cached memory types; GPU-only scratch preference; NX encoder batching; ARM64 ThinLTO; runtime unvalidated",
-                      author="MC7 experimental port", packageVersion="28",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R31",
+                      description="R28 baseline; isolated ETC2/EAC GPU probe with 8192 reference blocks and native format queries; game texture path unchanged; runtime unvalidated",
+                      author="MC7 experimental port", packageVersion="31",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R28.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R28.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R28.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R28.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R31.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R31.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R31.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R31.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R28
-          path: dist/MC7-Mali-Vendor-Bridge-R28.zip
+          name: MC7-Mali-Vendor-Bridge-R31
+          path: dist/MC7-Mali-Vendor-Bridge-R31.zip
           if-no-files-found: error
           retention-days: 14
