@@ -1,0 +1,52 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Adapted from TOTKDroid PR #112 (Peiikai / contributors), pinned
+// 235d8096d9f2e64338707322a15406bacc23bd5f runtime/nvn/bc1_astc.c.
+// The original encoder uses 64-bit packing; here only 32-bit words.
+layout(local_size_x=16,local_size_y=4,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Scratch {uint data[];} scratch;
+layout(push_constant) uniform Push {uvec2 src;uvec2 dst;uint sr;uint ss;uint dr;uint ds;uint bx;uint by;uint bw;uint bh;uint mode;uint opts;} pc;
+const uint trit[243]=uint[243](0u,1u,2u,4u,5u,6u,8u,9u,10u,16u,17u,18u,20u,21u,22u,24u,25u,26u,3u,7u,11u,19u,23u,27u,12u,13u,14u,32u,33u,34u,36u,37u,38u,40u,41u,42u,48u,49u,50u,52u,53u,54u,56u,57u,58u,35u,39u,43u,51u,55u,59u,44u,45u,46u,64u,65u,66u,68u,69u,70u,72u,73u,74u,80u,81u,82u,84u,85u,86u,88u,89u,90u,67u,71u,75u,83u,87u,91u,76u,77u,78u,128u,129u,130u,132u,133u,134u,136u,137u,138u,144u,145u,146u,148u,149u,150u,152u,153u,154u,131u,135u,139u,147u,151u,155u,140u,141u,142u,160u,161u,162u,164u,165u,166u,168u,169u,170u,176u,177u,178u,180u,181u,182u,184u,185u,186u,163u,167u,171u,179u,183u,187u,172u,173u,174u,192u,193u,194u,196u,197u,198u,200u,201u,202u,208u,209u,210u,212u,213u,214u,216u,217u,218u,195u,199u,203u,211u,215u,219u,204u,205u,206u,96u,97u,98u,100u,101u,102u,104u,105u,106u,112u,113u,114u,116u,117u,118u,120u,121u,122u,99u,103u,107u,115u,119u,123u,108u,109u,110u,224u,225u,226u,228u,229u,230u,232u,233u,234u,240u,241u,242u,244u,245u,246u,248u,249u,250u,227u,231u,235u,243u,247u,251u,236u,237u,238u,28u,29u,30u,60u,61u,62u,92u,93u,94u,156u,157u,158u,188u,189u,190u,220u,221u,222u,31u,63u,95u,159u,191u,223u,124u,125u,126u);
+void put(inout uvec4 b,uint pos,uint n,uint v){
+    uint i=pos>>5,shift=pos&31u;
+    v &= (1u<<n)-1u;
+    b[i] |= v<<shift;
+    if(shift+n>32u)b[i+1u]|=v>>(32u-shift);
+}
+uvec3 rgb(uint c){return uvec3((((c>>11u)&31u)*527u+23u)>>6u,(((c>>5u)&63u)*259u+33u)>>6u,((c&31u)*527u+23u)>>6u);}
+uint uq(uint q){return (q<<1u)|(q>>6u);}
+uint q7(uint e){uint q=e>>1u;return q<127u&&int(uq(q+1u))-int(e)<int(e)-int(uq(q))?q+1u:q;}
+uint sum3(uvec3 x){return x.x+x.y+x.z;}
+uint wt(uint k){return k==1u?2u:k==2u?1u:0u;}
+void main(){
+    uvec3 g=gl_GlobalInvocationID;
+    if(g.x>=pc.bw||g.y>=pc.bh)return;
+    uint s=(pc.src.x+g.z*pc.ss+g.y*pc.sr+g.x*8u)>>2u;
+    uint d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
+    uint c=scratch.data[s],idx=scratch.data[s+1u],c0=c&65535u,c1=c>>16u;
+    uvec3 e0=rgb(c0),e1=rgb(c1);bool four=c0>c1;
+    bool clear=!four&&((idx&(idx>>1u)&0x55555555u)!=0u);
+    uvec4 b=uvec4(0);
+    if(clear){
+        uvec3 q0=uvec3(q7(e0.x),q7(e0.y),q7(e0.z)),q1=uvec3(q7(e1.x),q7(e1.y),q7(e1.z));
+        uint u0=uq(q0.x)+uq(q0.y)+uq(q0.z),u1=uq(q1.x)+uq(q1.y)+uq(q1.z);
+        bool sw=u1<u0;uvec3 a=sw?q1:q0,z=sw?q0:q1;
+        b.x=0x451u|(12u<<13u);
+        for(uint j=0u;j<3u;j++){put(b,17u+14u*j,7u,a[j]);put(b,24u+14u*j,7u,z[j]);}
+        put(b,66u,7u,127u);put(b,74u,2u,3u);
+        uint w[32];
+        for(uint j=0u;j<16u;j++){uint k=(idx>>(2u*j))&3u,q=k==3u?(u0<=u1?0u:2u):wt(k);w[2u*j]=sw?2u-q:q;w[2u*j+1u]=k==3u?0u:2u;}
+        for(uint j=0u;j<6u;j++){uint k=j*5u;uint t=trit[w[k]+3u*w[k+1u]+9u*w[k+2u]+27u*w[k+3u]+81u*w[k+4u]];put(b,120u-8u*j,8u,bitfieldReverse(t)>>24u);}
+        put(b,76u,4u,bitfieldReverse(trit[w[30]+3u*w[31]]&15u)>>28u);
+    }else{
+        bool sw=sum3(e1)<sum3(e0);uvec3 a=sw?e1:e0,z=sw?e0:e1;
+        b.x=(four?0x42u:0x51u)|(8u<<13u);
+        for(uint j=0u;j<3u;j++){put(b,17u+16u*j,8u,a[j]);put(b,25u+16u*j,8u,z[j]);}
+        if(four){uint q=((idx^(idx>>1u))&0x55555555u)|((idx&0x55555555u)<<1u);b.w=bitfieldReverse(sw?~q:q);}
+        else{uint w[16];for(uint j=0u;j<16u;j++){uint q=wt((idx>>(2u*j))&3u);w[j]=sw?2u-q:q;}
+            for(uint j=0u;j<3u;j++){uint k=j*5u;uint t=trit[w[k]+3u*w[k+1u]+9u*w[k+2u]+27u*w[k+3u]+81u*w[k+4u]];put(b,120u-8u*j,8u,bitfieldReverse(t)>>24u);}
+            put(b,102u,2u,bitfieldReverse(trit[w[15]]&3u)>>30u);
+        }
+    }
+    scratch.data[d]=b.x;scratch.data[d+1u]=b.y;scratch.data[d+2u]=b.z;scratch.data[d+3u]=b.w;
+}

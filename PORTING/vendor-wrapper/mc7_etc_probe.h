@@ -85,6 +85,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
     VkDescriptorSet ds=VK_NULL_HANDLE;VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;
     VkShaderModule shader=VK_NULL_HANDLE, runtime_shader=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE, runtime_pipeline=VK_NULL_HANDLE;
+    VkShaderModule astc_shader=VK_NULL_HANDLE;VkPipeline astc_pipeline=VK_NULL_HANDLE;
     VkCommandPool commands=VK_NULL_HANDLE;VkCommandBuffer cmd=VK_NULL_HANDLE;
     void *ptr=NULL;VkResult result=VK_SUCCESS;unsigned stage=1,mismatches=0,checked=0;
     struct timespec t0={0},t1={0},t2={0};clock_gettime(CLOCK_MONOTONIC,&t0);
@@ -225,11 +226,51 @@ inplace_done:
             LOGI("R42 ETC runtime probe result=%d mode_mask=0x%x",ir,passed);
         }
     }
+    /* PR112 reference-generated vectors: compare actual GPU output byte for
+     * byte, including opaque, three-color and alpha blocks. Separate input
+     * and output because ASTC has twice the BC1 block size. */
+    if(stage==5&&result==VK_SUCCESS&&!mismatches){
+        bool want=false;pthread_mutex_lock(&memory_lock);
+        for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;break;}
+        pthread_mutex_unlock(&memory_lock);
+        if(want){
+            VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0;
+            VkCommandBuffer at=VK_NULL_HANDLE;
+            memset(ptr,0xcd,TOTAL);
+            memcpy(ptr,mc7_astc_input,sizeof(mc7_astc_input));
+            VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_astc_spv),.pCode=mc7_astc_spv};
+            if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
+            ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
+            if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
+            if((ar=ac(dev,&ca,&at))||(ar=begin(at,&cbeg)))goto astc_done;
+            bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+            bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
+            sets(at,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
+            struct r31_etc_push ap={.src={0,0},.dst={STRIDE,0},.src_row_B=SIDE*8,.src_slice_B=BLOCKS*8,
+                .dst_row_B=SIDE*16,.dst_slice_B=BLOCKS*16,.bw=SIDE,.bh=SIDE,.mode=1};
+            push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);
+            dispatch(at,SIDE/16,SIDE/4,1);
+            bar(at,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+            if((ar=end(at)))goto astc_done;
+            VkSubmitInfo asub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&at};
+            if((ar=submit(q,1,&asub,VK_NULL_HANDLE))||(ar=idle(q)))goto astc_done;
+            atomic_thread_fence(memory_order_seq_cst);
+            for(unsigned j=0;j<BLOCKS;j++)if(memcmp((char *)ptr+STRIDE+j*16,mc7_astc_expected+j*4,16))bad++;
+            if(memcmp(ptr,mc7_astc_input,sizeof(mc7_astc_input)))guard++;
+            for(unsigned j=BLOCKS*2;j<STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+            for(unsigned j=2*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+            if(!bad&&!guard)atomic_store(&r44_astc_device,dev);
+astc_done:
+            LOGI("R44 PR112 ASTC probe result=%d blocks=%u mismatches=%u guard=%u enabled=%d",ar,BLOCKS,bad,guard,atomic_load(&r44_astc_device)==dev);
+        }
+    }
 done:
     if(stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
         atomic_store(&r32_etc_passed_device,dev);
     LOGI("R42 ETC probe stage=%u result=%d checked=%u mismatches=%u",stage,result,checked,mismatches);
     if(commands)dpc(dev,commands,NULL);
+    if(astc_pipeline)dcp(dev,astc_pipeline,NULL);
+    if(astc_shader)dsm(dev,astc_shader,NULL);
     if(runtime_pipeline)dcp(dev,runtime_pipeline,NULL);
     if(runtime_shader)dsm(dev,runtime_shader,NULL);
     if(pipeline)dcp(dev,pipeline,NULL);

@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R43
+name: MC7 Mali Vendor HAL Bridge R44
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r43]
+    branches: [mali/mc7-vendor-wrapper-r44]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -66,6 +66,20 @@ jobs:
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
+      - name: Build pinned PR112 BC1 reference and GPU ASTC shader
+        run: |
+          set -euxo pipefail
+          git init astc-upstream
+          git -C astc-upstream remote add origin https://github.com/mamcjr/TOTKDroid.git
+          git -C astc-upstream fetch --depth=1 origin 235d8096d9f2e64338707322a15406bacc23bd5f
+          git -C astc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C astc-upstream rev-parse HEAD)" = 235d8096d9f2e64338707322a15406bacc23bd5f
+          cc -O2 -pthread -Iastc-upstream/runtime/nvn astc-upstream/tests/test_bc1_astc_fast.c astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/test-pr112
+          /tmp/test-pr112
+          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/pr112.so
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -92,20 +106,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R43",
-                      description="R43: native render targets, host-default render passes, GPU-probed BC1/BC3/BC4/BC5 ETC2/EAC and Mali pass-boundary chunking (150 draws; no in-pass splits); device A/B validation pending",
-                      author="MC7 experimental port", packageVersion="43",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R44",
+                      description="R44 PR112 BC1 ASTC GPU transcode with reference gate and LDR UNORM8 decode; BC3/4/5 ETC2/EAC retained; device validation pending",
+                      author="MC7 experimental port", packageVersion="44",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R43.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R43.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R43.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R43.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R44.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R44.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R44.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R44.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R43
+          name: MC7-Mali-Vendor-Bridge-R44
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
