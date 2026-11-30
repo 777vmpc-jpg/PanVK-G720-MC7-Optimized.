@@ -55,7 +55,7 @@ int main(void){
     assert(calls==2&&atomic_load(&r60_desc_saved)==3);
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
     l=H(VkDescriptorSetLayout,3);assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
-    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);assert(r60_desc_pools->count==0&&r60_desc_pools->abandoned);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);r71_layout_refresh(r60_desc_pools);assert(r60_desc_pools->count==0&&r60_desc_pools->abandoned);
     assert(!r60_reset_desc_pool(d,pool,0));assert(!r60_desc_pools->last&&!r60_desc_pools->abandoned);
     remaining=2;unsigned c=calls;
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(!r60_alloc_desc(d,&ai,&seen[1]));
@@ -89,12 +89,14 @@ int main(void){
     for(unsigned k=0;k<4;k++){l=H(VkDescriptorSetLayout,2+k%2);assert(!r60_alloc_desc(d,&ai,&seen[0]));}
     assert(r60_desc_pools->count==3&&r60_desc_pools->other_count==3);
     r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,3),NULL);
+    r71_layout_refresh(r60_desc_pools);
     assert(r60_desc_pools->other_count==0&&r60_desc_pools->abandoned);
     assert(!r60_reset_desc_pool(d,pool,0)&&!r60_desc_pools->other_count);
     r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
     /* The native mock reuses the pool handle: the old TLS pointer must not survive. */
     assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
