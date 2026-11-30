@@ -56,18 +56,20 @@ struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDe
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 /* Image metadata never needs the decoder/command allocation mutex. */
 static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
-#define BC_IMAGE_BUCKETS 1024
+#include "mc7_image_memo.h"
+#define BC_IMAGE_BUCKETS MC7_IMAGE_MEMO_BUCKETS
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
-/* Value-only TLS memo: mutation invalidates every thread's entries; never
- * retain a metadata pointer. Image lifetime is host-synchronized. */
-static atomic_uint_fast64_t r51_image_epoch=1;
-static _Thread_local struct { VkImage img; VkFormat fmt,etc; uint64_t epoch; } r51_image_cache[32];
-static unsigned bc_image_bucket(VkImage img){uint64_t h=(uint64_t)(uintptr_t)img;return (unsigned)((h^(h>>12)^(h>>24))&(BC_IMAGE_BUCKETS-1));}
+static atomic_uint_fast64_t r67_image_epochs[BC_IMAGE_BUCKETS];
+static _Thread_local struct mc7_image_memo_entry r67_image_cache[MC7_IMAGE_MEMO_SLOTS];
+static _Thread_local uint64_t r67_img_hits,r67_img_misses;
+static unsigned bc_image_bucket(VkImage img){return mc7_image_memo_bucket((uint64_t)(uintptr_t)img);}
 static struct bc_cmd *bc_cmds[1024];
 /* Occupancy mask under bc_mu: pool resets need not walk empty buckets. */
 static uint64_t r56_cmd_occupied[16];
 static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_t)cb;return (unsigned)((h^(h>>11)^(h>>22))&1023u);}
 static struct bc_device *bc_devices;
+static atomic_uint_fast64_t r69_decoder_epoch=1;
+static _Thread_local struct {VkDevice dev;struct bc_device *d;uint64_t epoch;} r69_decoder_memo;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
 static atomic_uint_fast64_t r52_scratch_retained;
@@ -90,41 +92,43 @@ static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
 #define BC_FN(type,var,name,dev) type var=(type)r56_cached_proc(dev,name)
 /* Command buffers are externally synchronized by Vulkan. Cache only a
  * positive lookup on the calling thread; a generation change invalidates
- * all TLS entries before any tracked command is freed. Never cache misses.
+ * only entries in the affected bucket before a tracked command is freed. Never cache misses.
  * This removes the global mutex from repeated compute state recording. */
-static atomic_uint_fast64_t r46_cmd_epoch=1;
-/* Keep eight recent live command buffers instead of just one. Upload and
+static atomic_uint_fast64_t r69_cmd_epoch[1024];
+/* Keep 64 recent live command buffers instead of eight. Upload and
  * replay recording can alternate buffers on the same thread. The existing
  * deletion epoch and Vulkan external synchronization still govern lifetime. */
-static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[8];
+static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[64];
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
-    uint64_t epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_acquire);
-    unsigned slot=bc_cmd_bucket(cb)&7u;
+    unsigned bucket=bc_cmd_bucket(cb),slot=bucket&63u;
+    uint64_t epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_acquire);
     if(r56_cmd_cache[slot].c&&r56_cmd_cache[slot].cb==cb&&r56_cmd_cache[slot].epoch==epoch)
         return r56_cmd_cache[slot].c;
     pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
     while(c&&c->cb!=cb)c=c->next;
     r56_cmd_cache[slot].cb=cb;r56_cmd_cache[slot].c=c;
-    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_relaxed);
+    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed);
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
-    unsigned slot=bc_image_bucket(img)&31u;
-    uint64_t epoch=atomic_load_explicit(&r51_image_epoch,memory_order_acquire);
-    if(r51_image_cache[slot].epoch==epoch&&r51_image_cache[slot].img==img){
-        if(etc)*etc=r51_image_cache[slot].etc;
-        return r51_image_cache[slot].fmt;
+    uint64_t key=(uint64_t)(uintptr_t)img;
+    uint32_t fmt,ef;
+    if(mc7_image_memo_get(r67_image_cache,r67_image_epochs,key,&fmt,&ef)){
+        ++r67_img_hits;
+    }else{
+        ++r67_img_misses;
+        pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
+        while(i&&i->image!=img)i=i->next;
+        fmt=i?i->format:VK_FORMAT_UNDEFINED;
+        ef=i?i->etc_format:VK_FORMAT_UNDEFINED;
+        mc7_image_memo_put(r67_image_cache,r67_image_epochs,key,fmt,ef);
+        pthread_mutex_unlock(&r47_image_mu);
     }
-    pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
-    while(i&&i->image!=img)i=i->next;
-    VkFormat fmt=i?i->format:VK_FORMAT_UNDEFINED;
-    VkFormat ef=i?i->etc_format:VK_FORMAT_UNDEFINED;
-    /* Misses are safe to memoize as values: insertion, removal and device
-     * teardown invalidate the generation before subsequent legal use. */
-    r51_image_cache[slot].img=img;r51_image_cache[slot].fmt=fmt;r51_image_cache[slot].etc=ef;
-    r51_image_cache[slot].epoch=atomic_load_explicit(&r51_image_epoch,memory_order_relaxed);
-    if(etc)*etc=ef;
-    pthread_mutex_unlock(&r47_image_mu);return fmt;
+    uint64_t total=r67_img_hits+r67_img_misses;
+    if(total==256||!(total&4095u))LOGI("R68 image metadata TLS hits=%llu misses=%llu (per thread)",
+        (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
+    if(etc)*etc=(VkFormat)ef;
+    return (VkFormat)fmt;
 }
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
 /* Same-size compressed alternatives, not an ASTC encoder. Only unsigned
@@ -265,7 +269,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     struct bc_cmd **p=&bc_cmds[k];
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
-        if(remove){*p=c->next;c->next=list;list=c;}
+        if(remove){*p=c->next;c->next=list;list=c;atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         else{
             struct bc_temp *t=bc_detach_temps(c,retain);
             while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
@@ -275,7 +279,6 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     if(!bc_cmds[k])r56_cmd_occupied[word]&=~(UINT64_C(1)<<(k&63u));
     }
     }
-    if(list)atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);
     pthread_mutex_unlock(&bc_mu);
     /* Reset has already completed in the native driver. These scratch
      * objects are detached, private and no longer referenced by commands.
@@ -288,13 +291,14 @@ static void bc_destroy_device(VkDevice dev){
     pthread_mutex_lock(&r47_image_mu);
     for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
         struct bc_image **i=&bc_images[k];
-        while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);}else i=&(*i)->next;}
+        bool changed=false;
+        while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);changed=true;}else i=&(*i)->next;}
+        if(changed)mc7_image_memo_invalidate(r67_image_epochs,k);
     }
-    atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);
     pthread_mutex_unlock(&r47_image_mu);
     pthread_mutex_lock(&bc_mu);
     struct bc_device **p=&bc_devices;while(*p&&(*p)->dev!=dev)p=&(*p)->next;
-    struct bc_device *d=*p;if(d)*p=d->next;
+    struct bc_device *d=*p;if(d){*p=d->next;atomic_fetch_add_explicit(&r69_decoder_epoch,1,memory_order_release);}
     pthread_mutex_unlock(&bc_mu);
     if(d){
         BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
@@ -307,15 +311,19 @@ static void bc_destroy_device(VkDevice dev){
     }
 }
 static struct bc_device *bc_init(VkDevice dev){
+    uint64_t epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_acquire);
+    if(r69_decoder_memo.d&&r69_decoder_memo.dev==dev&&r69_decoder_memo.epoch==epoch)return r69_decoder_memo.d;
     pthread_mutex_lock(&bc_mu);
     struct bc_device *d=bc_devices;while(d&&d->dev!=dev)d=d->next;
-    if(d){pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
+    if(d){if(d->ready){r69_decoder_memo.dev=dev;r69_decoder_memo.d=d;r69_decoder_memo.epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);}pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
     d=calloc(1,sizeof(*d));if(!d){pthread_mutex_unlock(&bc_mu);return NULL;}
     d->dev=dev;d->next=bc_devices;bc_devices=d;
+    struct r68_decode_cache cache={.dir=-1};
+    VkPhysicalDevice physical=VK_NULL_HANDLE;
     /* Physical memory types are immutable for the lifetime of this device. */
     pthread_mutex_lock(&memory_lock);
     for(struct tracked_device *td=devices;td;td=td->next)
-        if(td->device==dev){d->memory=td->memory;break;}
+        if(td->device==dev){d->memory=td->memory;physical=td->physical;break;}
     pthread_mutex_unlock(&memory_lock);
     BC_FN(PFN_vkCreatePipelineLayout,pl,"vkCreatePipelineLayout",dev);
     BC_FN(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule",dev);
@@ -337,8 +345,11 @@ static struct bc_device *bc_init(VkDevice dev){
         {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)},
         {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)}};
     unsigned count=r32_etc_device(dev,NULL)?(atomic_load(&r44_astc_device)==dev?9:5):4;
+    cache=r68_decode_cache_open(dev,physical);
     const unsigned astc_modes[]={1,3,4,6};
     for(unsigned i=0;i<count;i++){
+        /* BC6H/BC7 are expensive and unnecessary in many titles. */
+        if(i==2||i==3)continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
@@ -349,7 +360,7 @@ static struct bc_device *bc_init(VkDevice dev){
         VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
         VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
         if(i==4)ci.stage.pSpecializationInfo=&spec;
-        r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
+        r=cp(dev,cache.cache,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
             LOGI("R62 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
@@ -364,8 +375,47 @@ static struct bc_device *bc_init(VkDevice dev){
     d->sets=(PFN_vkCmdBindDescriptorSets)r56_cached_proc(dev,"vkCmdBindDescriptorSets");
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
+    r69_decoder_memo.dev=dev;r69_decoder_memo.d=d;r69_decoder_memo.epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
 done:
+    r68_decode_cache_close(dev,&cache,d->ready);
     pthread_mutex_unlock(&bc_mu);LOGI("R42 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+}
+/* Called before creating a BC6H/BC7 image, so failure is reported at
+ * image creation, never after accepting an unsupported upload. Other
+ * pipelines and command-buffer state remain unchanged. */
+static VkResult r69_require_rare_pipeline(struct bc_device *d,unsigned i){
+    if(i!=2&&i!=3)return VK_SUCCESS;
+    pthread_mutex_lock(&bc_mu);
+    if(d->pipe[i]){pthread_mutex_unlock(&bc_mu);return VK_SUCCESS;}
+    VkDevice dev=d->dev;
+    BC_FN(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule",dev);
+    BC_FN(PFN_vkDestroyShaderModule,ds,"vkDestroyShaderModule",dev);
+    BC_FN(PFN_vkCreateComputePipelines,cp,"vkCreateComputePipelines",dev);
+    BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
+    if(!sm||!ds||!cp||!dp){pthread_mutex_unlock(&bc_mu);return VK_ERROR_FEATURE_NOT_PRESENT;}
+    VkPhysicalDevice pd=VK_NULL_HANDLE;
+    pthread_mutex_lock(&memory_lock);
+    for(struct tracked_device *td=devices;td;td=td->next)if(td->device==dev){pd=td->physical;break;}
+    pthread_mutex_unlock(&memory_lock);
+    struct r68_decode_cache cache=r68_decode_cache_open(dev,pd);
+    VkShaderModule module=VK_NULL_HANDLE;
+    VkPipeline pipe=VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize=i==2?sizeof(panvk_bc_bc6_spv):sizeof(panvk_bc_bc7_spv),
+        .pCode=i==2?panvk_bc_bc6_spv:panvk_bc_bc7_spv};
+    VkResult r=sm(dev,&mi,NULL,&module);
+    if(r==VK_SUCCESS){
+        VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+          .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"},.layout=d->layout};
+        r=cp(dev,cache.cache,1,&ci,NULL,&pipe);
+        ds(dev,module,NULL);
+        if(r==VK_SUCCESS)d->pipe[i]=pipe;
+        else if(pipe)dp(dev,pipe,NULL);
+    }
+    r68_decode_cache_close(dev,&cache,r==VK_SUCCESS);
+    pthread_mutex_unlock(&bc_mu);
+    LOGI("R69 lazy BC%u pipeline result=%d",i==2?6u:7u,r);
+    return r;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -397,14 +447,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
 static atomic_uint_fast64_t r45_astc_per_mode[8],r47_copy_regions_saved;
+static _Thread_local struct {
+    VkDevice dev;uint64_t epoch;struct bc_etc_caps caps;
+} r69_caps_memo[8];
+static inline bool r69_caps_match(const struct bc_etc_caps *e,VkPhysicalDevice pd,VkFormat fmt,const VkImageCreateInfo *ci){
+    return e->valid&&e->pd==pd&&e->format==fmt&&e->type==ci->imageType&&
+           e->tiling==ci->tiling&&e->usage==ci->usage&&e->flags==ci->flags;
+}
 static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat fmt,
                              const VkImageCreateInfo *ci,VkImageFormatProperties *out){
+    unsigned slot=((unsigned)fmt^ci->usage^(ci->flags<<1)^((unsigned)ci->imageType<<2))&7u;
+    uint64_t epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_acquire);
+    if(r69_caps_memo[slot].dev==d->dev&&r69_caps_memo[slot].epoch==epoch&&
+       r69_caps_match(&r69_caps_memo[slot].caps,pd,fmt,ci)){
+        *out=r69_caps_memo[slot].caps.props;
+        atomic_fetch_add_explicit(&bc_caps_hits,1,memory_order_relaxed);return true;
+    }
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<16;k++){
         const struct bc_etc_caps *e=&d->etc_caps[k];
-        if(e->valid&&e->pd==pd&&e->format==fmt&&e->type==ci->imageType&&
-           e->tiling==ci->tiling&&e->usage==ci->usage&&e->flags==ci->flags){
-            *out=e->props;pthread_mutex_unlock(&bc_mu);
+        if(r69_caps_match(e,pd,fmt,ci)){
+            *out=e->props;
+            r69_caps_memo[slot].dev=d->dev;r69_caps_memo[slot].epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
+            r69_caps_memo[slot].caps=*e;pthread_mutex_unlock(&bc_mu);
             atomic_fetch_add_explicit(&bc_caps_hits,1,memory_order_relaxed);return true;
         }
     }
@@ -413,9 +478,11 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     PFN_vkGetPhysicalDeviceImageFormatProperties ip=atomic_load(&bc_native_image_format);
     if(!ip||ip(pd,fmt,ci->imageType,ci->tiling,ci->usage,ci->flags,out)!=VK_SUCCESS)return false;
     pthread_mutex_lock(&bc_mu);
-    d->etc_caps[d->etc_caps_next++%16]=(struct bc_etc_caps){
-        .pd=pd,.format=fmt,.type=ci->imageType,.tiling=ci->tiling,
+    struct bc_etc_caps e={.pd=pd,.format=fmt,.type=ci->imageType,.tiling=ci->tiling,
         .usage=ci->usage,.flags=ci->flags,.props=*out,.valid=true};
+    d->etc_caps[d->etc_caps_next++%16]=e;
+    r69_caps_memo[slot].dev=d->dev;r69_caps_memo[slot].epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
+    r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
@@ -424,6 +491,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     struct bc_device *decoder=bc_init(dev);
     if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    VkResult rare=r69_require_rare_pipeline(decoder,panvk_bc_shader_index(ci->format));
+    if(rare!=VK_SUCCESS)return rare;
     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
     VkFormat etc=r32_etc_format(ci->format);
     VkPhysicalDevice pd=VK_NULL_HANDLE;
@@ -522,13 +591,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
     unsigned bucket=bc_image_bucket(*out);
-    pthread_mutex_lock(&r47_image_mu);i->next=bc_images[bucket];bc_images[bucket]=i;atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);pthread_mutex_unlock(&r47_image_mu);
+    pthread_mutex_lock(&r47_image_mu);i->next=bc_images[bucket];bc_images[bucket]=i;mc7_image_memo_invalidate(r67_image_epochs,bucket);pthread_mutex_unlock(&r47_image_mu);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
-    if(*p){struct bc_image *i=*p;*p=i->next;free(i);atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);}pthread_mutex_unlock(&r47_image_mu);
+    if(*p){struct bc_image *i=*p;*p=i->next;free(i);mc7_image_memo_invalidate(r67_image_epochs,bc_image_bucket(img));}pthread_mutex_unlock(&r47_image_mu);
     BC_FN(PFN_vkDestroyImage,fn,"vkDestroyImage",dev);if(fn)fn(dev,img,a);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
@@ -591,7 +660,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,ui
     for(uint32_t i=0;i<n;i++){
         pthread_mutex_lock(&bc_mu);unsigned k=bc_cmd_bucket(cmds[i]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
         struct bc_cmd *c=*p;
-        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);}
+        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         pthread_mutex_unlock(&bc_mu);
         if(c){bc_release_temps(c);bc_free_tracking(c);}
     }
