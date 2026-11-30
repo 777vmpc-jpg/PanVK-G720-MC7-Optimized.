@@ -45,7 +45,7 @@ struct bc_etc_caps {
     VkImageFormatProperties props;
     bool valid;
 };
-struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[6]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
+struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[9]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 #define BC_IMAGE_BUCKETS 1024
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
@@ -97,9 +97,34 @@ static bool r44_is_astc(VkFormat fmt){
     return fmt==VK_FORMAT_ASTC_4x4_UNORM_BLOCK||fmt==VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
 }
 static VkFormat r44_astc_format(VkFormat fmt){
-    if(fmt==VK_FORMAT_BC1_RGBA_UNORM_BLOCK)return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
-    if(fmt==VK_FORMAT_BC1_RGBA_SRGB_BLOCK)return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
-    return VK_FORMAT_UNDEFINED;
+    switch(fmt){
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC4_UNORM_BLOCK:case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
+    default:return VK_FORMAT_UNDEFINED;
+    }
+}
+static unsigned r45_astc_pipe(VkFormat fmt){
+    switch(r42_etc_mode(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;default:return 0;}
+}
+static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
+    unsigned m=r42_etc_mode(fmt);
+    return m<8&&atomic_load(&r44_astc_device)==dev&&
+      ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
+}
+static bool r45_astc_prefer(VkFormat fmt){
+    unsigned m=r42_etc_mode(fmt);
+    const char *v=getenv("MC7_ASTC_MASK");
+    /* ASTC doubles BC1/4 relative to ETC2/EAC; default only BC3/5. */
+    unsigned mask=v?(unsigned)strtoul(v,NULL,0):((1u<<3)|(1u<<6));
+    return m<8&&(mask&(1u<<m));
+}
+static VkComponentSwizzle r45_bc_component(VkComponentSwizzle s,unsigned channel,bool bc5){
+    if(s==VK_COMPONENT_SWIZZLE_IDENTITY)s=(VkComponentSwizzle)(VK_COMPONENT_SWIZZLE_R+channel);
+    if(s==VK_COMPONENT_SWIZZLE_G)return bc5?VK_COMPONENT_SWIZZLE_A:VK_COMPONENT_SWIZZLE_ZERO;
+    if(s==VK_COMPONENT_SWIZZLE_B)return VK_COMPONENT_SWIZZLE_ZERO;
+    if(s==VK_COMPONENT_SWIZZLE_A)return VK_COMPONENT_SWIZZLE_ONE;
+    return s;
 }
 static bool r44_decode_mode(VkDevice dev){
     bool ok=false;pthread_mutex_lock(&memory_lock);
@@ -193,7 +218,7 @@ static void bc_destroy_device(VkDevice dev){
         BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
         BC_FN(PFN_vkDestroyPipelineLayout,dl,"vkDestroyPipelineLayout",dev);
         BC_FN(PFN_vkDestroyDescriptorSetLayout,ds,"vkDestroyDescriptorSetLayout",dev);
-        for(unsigned j=0;j<6;j++)if(d->pipe[j]&&dp)dp(dev,d->pipe[j],NULL);
+        for(unsigned j=0;j<9;j++)if(d->pipe[j]&&dp)dp(dev,d->pipe[j],NULL);
         if(d->layout&&dl)dl(dev,d->layout,NULL);
         if(d->set_layout&&ds)ds(dev,d->set_layout,NULL);
         free(d);
@@ -227,12 +252,15 @@ static struct bc_device *bc_init(VkDevice dev){
     const struct {const uint32_t *code;size_t size;} shaders[]={
         {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
         {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)},
-        {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)}};
-    unsigned count=r32_etc_device(dev,NULL)?(atomic_load(&r44_astc_device)==dev?6:5):4;
+        {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)},
+        {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)}};
+    unsigned count=r32_etc_device(dev,NULL)?(atomic_load(&r44_astc_device)==dev?9:5):4;
+    const unsigned astc_modes[]={1,3,4,6};
     for(unsigned i=0;i<count;i++){
+        if(i>=5&&!(atomic_load(&r45_astc_modes)&(1u<<astc_modes[i-5])))continue;
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
-        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R42 ETC shader unavailable=%d",r);r=VK_SUCCESS;break;}
+        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R45 compressed shader unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
         VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
         const uint32_t local[2]={16,4};
@@ -242,9 +270,9 @@ static struct bc_device *bc_init(VkDevice dev){
         r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
-            LOGI("R42 ETC pipeline unavailable=%d",r);r=VK_SUCCESS;break;}
-        if(i==4)LOGI("R44 ETC runtime pipeline initialized local=16x4 subgroup=16");
-        if(i==5)LOGI("R44 PR112 BC1 ASTC pipeline initialized local=16x4");
+            LOGI("R45 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
+        if(i==4)LOGI("R45 ETC runtime pipeline initialized local=16x4 subgroup=16");
+        if(i>=5)LOGI("R45 PR112 ASTC pipeline mode=%u local=16x4",astc_modes[i-5]);
     }
     d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
     d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
@@ -286,6 +314,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
     return fn(pd,f,type,tiling,use,flags,out);
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
+static atomic_uint_fast64_t r45_astc_per_mode[8];
 static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat fmt,
                              const VkImageCreateInfo *ci,VkImageFormatProperties *out){
     pthread_mutex_lock(&bc_mu);
@@ -344,7 +373,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     /* PR112: prefer tested GPU BC1->ASTC only for the already eligible
      * images, with format-list compatibility and native caps checked below.
      * BC3/4/5 retain the R43 ETC2/EAC implementation. */
-    if(etc&&decoder->pipe[5]&&atomic_load(&r44_astc_device)==dev&&r44_astc_format(ci->format)){
+    if(etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
+       decoder->pipe[r45_astc_pipe(ci->format)]&&r44_astc_format(ci->format)){
         bool compatible=true;
         if(ci->pNext){
             const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)ci->pNext;
@@ -411,6 +441,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
     VkImageViewCreateInfo mod=*ci;
     mod.format=r44_is_astc(etc)?r44_astc_format(ci->format):etc?r32_etc_format(ci->format):mc7_bc_format(ci->format);
     if(mod.format==VK_FORMAT_UNDEFINED)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(r44_is_astc(etc)&&(base==VK_FORMAT_BC4_UNORM_BLOCK||base==VK_FORMAT_BC5_UNORM_BLOCK)){
+        bool bc5=base==VK_FORMAT_BC5_UNORM_BLOCK;
+        mod.components=(VkComponentMapping){
+            r45_bc_component(ci->components.r,0,bc5),r45_bc_component(ci->components.g,1,bc5),
+            r45_bc_component(ci->components.b,2,bc5),r45_bc_component(ci->components.a,3,bc5)};
+    }
     /* UNORM8 only for known LDR blocks produced by our shader, never HDR
      * or arbitrary native ASTC images. Preserve caller extension chains. */
     VkImageViewASTCDecodeModeEXT mode={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT,.decodeMode=VK_FORMAT_R8G8B8A8_UNORM};
@@ -569,7 +605,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     PFN_vkCmdBindDescriptorSets sets=d->sets;
     const uint32_t block=panvk_bc_block_size(fmt),texel=mc7_bc_texel(fmt);
     uint64_t total=0,inplace_regions=0,inplace_bytes=0;
-    const bool can_inplace=etc&&!astc&&r42_runtime_mode(c->dev,fmt);
+    const bool can_inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
     const uint32_t dst_block=astc?16:block;
     VkBufferCopy copies[256];VkBufferImageCopy decoded[256];struct panvk_bc_decode_push pc[256];
     uint32_t etcpc[256][14];
@@ -632,7 +668,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
     reuse.size=total;
     bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,NULL,1,&reuse,0,NULL);
-    bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->pipe[astc?5:etc?4:panvk_bc_shader_index(fmt)]);
+    bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->pipe[astc?r45_astc_pipe(fmt):etc?4:panvk_bc_shader_index(fmt)]);
     sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->layout,0,1,&t->descriptor_set,0,NULL);
     uint64_t etc_blocks=0;
     for(uint32_t i=0;i<n;i++){
@@ -657,7 +693,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     if(astc){
         uint64_t a=atomic_fetch_add(&r44_astc_uploads,1)+1;
-        if(a<=8||a%128==0)LOGI("R44 PR112 ASTC uploads=%llu blocks_this_batch=%llu",(unsigned long long)a,(unsigned long long)etc_blocks);
+        unsigned m=r42_etc_mode(fmt);
+        uint64_t per=atomic_fetch_add(&r45_astc_per_mode[m],1)+1;
+        if(per<=4||per%128==0)LOGI("R45 PR112 ASTC mode=%u uploads=%llu mode_uploads=%llu blocks_this_batch=%llu inplace_regions=%llu",m,(unsigned long long)a,(unsigned long long)per,(unsigned long long)etc_blocks,(unsigned long long)inplace_regions);
     }
     if(etc){
         atomic_fetch_add_explicit(&r32_etc_blocks,etc_blocks,memory_order_relaxed);
@@ -710,8 +748,8 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t input=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*blk;
         if(r->bufferOffset>UINT64_MAX-input){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t output=etc?((w+3)/4)*dst_blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
-        bool inplace=etc&&!astc&&r42_runtime_mode(c->dev,fmt)&&
-            row==((w+3)/4)*blk&&slice==row*((h+3)/4)&&input==output;
+        bool inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt))&&
+            row==((w+3)/4)*dst_blk&&slice==row*((h+3)/4)&&input==output;
         region_bytes[i]=((input+63)&~63ull)+(inplace?0:((output+63)&~63ull));
         total+=region_bytes[i];
     }

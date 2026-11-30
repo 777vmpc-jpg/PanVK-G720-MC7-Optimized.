@@ -16,7 +16,10 @@ static void r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage dst
     bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
-    return r32_image_etc(src)==r32_image_etc(dst);
+    VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
+    if(a!=b)return false;
+    if(r44_is_astc(a))return r42_etc_mode(bc_find_image(src))==r42_etc_mode(bc_find_image(dst));
+    return true;
 }
 static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,VkImageLayout layout,VkBuffer dst,uint32_t n,const VkBufferImageCopy *regions){
     if(r32_image_etc(src)){r32_reject(cb,"readback",src,VK_NULL_HANDLE);return;}

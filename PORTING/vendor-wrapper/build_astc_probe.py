@@ -25,5 +25,34 @@ assert out.raw==ref.raw
 def arr(name,data):
     words=struct.unpack("<"+"I"*(len(data)//4),data)
     return "static const uint32_t "+name+"[] = {\n"+",\n".join(",".join(f"0x{x:08x}u" for x in words[i:i+8]) for i in range(0,len(words),8))+"\n};\n"
-Path(sys.argv[3]).write_text("#pragma once\n#include <stdint.h>\n"+arr("mc7_astc_input",bytes(raw))+arr("mc7_astc_expected",out.raw)+arr("mc7_astc_spv",Path(sys.argv[2]).read_bytes()))
-print("PR112 CPU fast/reference: 1024 golden blocks matched")
+# Include random, constant, endpoint order, narrow range and extreme cases.
+def channel(i):
+    a,b=rng.randrange(256),rng.randrange(256)
+    ix=rng.getrandbits(48)
+    if i%8==0: a,b=max(a,b),min(a,b)
+    elif i%8==1: a,b=min(a,b),max(a,b)
+    elif i%8==2: b=a; ix=0
+    elif i%8==3: b=min(255,a+5)
+    elif i%8==4: a,b=0,255
+    elif i%8==5: a,b=255,0
+    elif i%8==6: ix=0
+    return bytes((a,b))+ix.to_bytes(6,"little")
+def golden(name,data):
+    a=ctypes.create_string_buffer(data);b=ctypes.create_string_buffer(16384)
+    fn=getattr(lib,name);fn.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint64];fn.restype=None
+    fn(a,b,1024);return b.raw
+header="#pragma once\n#include <stdint.h>\n"+arr("mc7_astc_input",bytes(raw))+arr("mc7_astc_expected",out.raw)+arr("mc7_astc_spv",Path(sys.argv[2]).read_bytes())
+for mode,func in ((3,"bc3_to_astc"),(4,"bc4_to_astc"),(6,"bc5_to_astc")):
+    data=bytearray()
+    for i in range(1024):
+        data.extend(channel(i))
+        if mode==3:
+            a,b=rng.randrange(65536),rng.randrange(65536);ix=rng.getrandbits(32)
+            if i%7==0: b=a
+            elif i%7==1: ix=(i%4)*0x55555555
+            data.extend(struct.pack("<HHI",a,b,ix))
+        elif mode==6: data.extend(channel(i+3))
+    prefix="mc7_astc"+str(mode)
+    header+=arr(prefix+"_input",bytes(data))+arr(prefix+"_expected",golden(func,bytes(data)))+arr(prefix+"_spv",Path(sys.argv[3]+str(mode)+".spv").read_bytes())
+Path(sys.argv[4]).write_text(header)
+print("PR112 reference vectors: 4096 blocks across BC1, BC3, BC4, BC5")

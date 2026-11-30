@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R44
+name: MC7 Mali Vendor HAL Bridge R45
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r44]
+    branches: [mali/mc7-vendor-wrapper-r45]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -79,7 +79,11 @@ jobs:
           cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/pr112.so
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
           spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
-          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv bc-upstream/src/compat/bc/mc7_astc_spv.h
+          for mode in 3 4 6; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode PORTING/vendor-wrapper/mc7_bcn_astc.comp -o dist/research/mc7_astc$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
+          done
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -106,20 +110,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R44",
-                      description="R44 PR112 BC1 ASTC GPU transcode with reference gate and LDR UNORM8 decode; BC3/4/5 ETC2/EAC retained; device validation pending",
-                      author="MC7 experimental port", packageVersion="44",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R45",
+                      description="R45 PR112 hybrid: four GPU ASTC encoders and per-mode reference gates; BC3/5 ASTC by default with tested in-place scratch; BC1/4 ETC2/EAC; device validation pending",
+                      author="MC7 experimental port", packageVersion="45",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R44.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R44.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R44.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R44.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R45.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R45.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R45.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R45.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R44
+          name: MC7-Mali-Vendor-Bridge-R45
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

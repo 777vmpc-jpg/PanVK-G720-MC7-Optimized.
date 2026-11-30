@@ -226,42 +226,64 @@ inplace_done:
             LOGI("R42 ETC runtime probe result=%d mode_mask=0x%x",ir,passed);
         }
     }
-    /* PR112 reference-generated vectors: compare actual GPU output byte for
-     * byte, including opaque, three-color and alpha blocks. Separate input
-     * and output because ASTC has twice the BC1 block size. */
+    /* Each production shader is tested independently against PR112 CPU
+     * golden output. For 16-byte BC3/5 test the actual in-place alias too.
+     * On mismatch retain the corresponding ETC2/EAC path. */
     if(stage==5&&result==VK_SUCCESS&&!mismatches){
         bool want=false;pthread_mutex_lock(&memory_lock);
         for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
         if(want){
-            VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0;
-            VkCommandBuffer at=VK_NULL_HANDLE;
-            memset(ptr,0xcd,TOTAL);
-            memcpy(ptr,mc7_astc_input,sizeof(mc7_astc_input));
-            VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_astc_spv),.pCode=mc7_astc_spv};
-            if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
-            ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
-            if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
-            if((ar=ac(dev,&ca,&at))||(ar=begin(at,&cbeg)))goto astc_done;
-            bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
-            bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
-            sets(at,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
-            struct r31_etc_push ap={.src={0,0},.dst={STRIDE,0},.src_row_B=SIDE*8,.src_slice_B=BLOCKS*8,
-                .dst_row_B=SIDE*16,.dst_slice_B=BLOCKS*16,.bw=SIDE,.bh=SIDE,.mode=1};
-            push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);
-            dispatch(at,SIDE/16,SIDE/4,1);
-            bar(at,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
-            if((ar=end(at)))goto astc_done;
-            VkSubmitInfo asub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&at};
-            if((ar=submit(q,1,&asub,VK_NULL_HANDLE))||(ar=idle(q)))goto astc_done;
-            atomic_thread_fence(memory_order_seq_cst);
-            for(unsigned j=0;j<BLOCKS;j++)if(memcmp((char *)ptr+STRIDE+j*16,mc7_astc_expected+j*4,16))bad++;
-            if(memcmp(ptr,mc7_astc_input,sizeof(mc7_astc_input)))guard++;
-            for(unsigned j=BLOCKS*2;j<STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
-            for(unsigned j=2*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
-            if(!bad&&!guard)atomic_store(&r44_astc_device,dev);
+            const unsigned modes[]={1,3,4,6};
+            const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv};
+            const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv)};
+            const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input};
+            const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected};
+            unsigned passed=0,ipassed=0;
+            for(unsigned k=0;k<4;k++){
+                unsigned mode=modes[k],block=(mode==1||mode==4)?8:16;
+                VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0,ibad=0;
+                VkCommandBuffer at=VK_NULL_HANDLE;
+                memset(ptr,0xcd,TOTAL);
+                memcpy(ptr,inputs[k],BLOCKS*block);
+                if(block==16)memcpy((char *)ptr+2*STRIDE,inputs[k],BLOCKS*block);
+                VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizes[k],.pCode=codes[k]};
+                if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
+                ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
+                if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
+                if((ar=ac(dev,&ca,&at))||(ar=begin(at,&cbeg)))goto astc_done;
+                bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+                bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
+                sets(at,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
+                struct r31_etc_push ap={.src={0,0},.dst={STRIDE,0},.src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,
+                    .dst_row_B=SIDE*16,.dst_slice_B=BLOCKS*16,.bw=SIDE,.bh=SIDE,.mode=mode};
+                push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);dispatch(at,SIDE/16,SIDE/4,1);
+                if(block==16){
+                    ap.src[0]=ap.dst[0]=2*STRIDE;
+                    push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);dispatch(at,SIDE/16,SIDE/4,1);
+                }
+                bar(at,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+                if((ar=end(at)))goto astc_done;
+                VkSubmitInfo asub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&at};
+                if((ar=submit(q,1,&asub,VK_NULL_HANDLE))||(ar=idle(q)))goto astc_done;
+                atomic_thread_fence(memory_order_seq_cst);
+                for(unsigned j=0;j<BLOCKS;j++){
+                    if(memcmp((char *)ptr+STRIDE+j*16,gold[k]+j*4,16))bad++;
+                    if(block==16&&memcmp((char *)ptr+2*STRIDE+j*16,gold[k]+j*4,16))ibad++;
+                }
+                if(memcmp(ptr,inputs[k],BLOCKS*block))guard++;
+                for(unsigned j=BLOCKS*block/4;j<STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+                for(unsigned j=(block==16?3:2)*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+                if(!bad&&!guard){passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
 astc_done:
-            LOGI("R44 PR112 ASTC probe result=%d blocks=%u mismatches=%u guard=%u enabled=%d",ar,BLOCKS,bad,guard,atomic_load(&r44_astc_device)==dev);
+                LOGI("R45 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",
+                     mode,ar,BLOCKS,bad,guard,ibad,(passed&(1u<<mode))!=0);
+                if(astc_pipeline){dcp(dev,astc_pipeline,NULL);astc_pipeline=VK_NULL_HANDLE;}
+                if(astc_shader){dsm(dev,astc_shader,NULL);astc_shader=VK_NULL_HANDLE;}
+                if(ar==VK_ERROR_DEVICE_LOST){passed=ipassed=0;break;}
+            }
+            if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
+            LOGI("R45 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x default_mask=0x48",passed,ipassed);
         }
     }
 done:

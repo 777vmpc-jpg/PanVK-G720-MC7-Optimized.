@@ -1,0 +1,170 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Port of TOTKDroid PR112 bc1_astc.c (235d8096d9f2e64338707322a15406bacc23bd5f).
+// 32-bit integer bit packing, no guest CPU reads. Per-format compilation.
+layout(local_size_x=16,local_size_y=4,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Scratch {uint data[];} scratch;
+layout(push_constant) uniform Push {uvec2 src;uvec2 dst;uint sr;uint ss;uint dr;uint ds;uint bx;uint by;uint bw;uint bh;uint mode;uint opts;} pc;
+const uint tr[61]=uint[61](67240192u,151520773u,303108106u,404100372u,117643801u,454497035u,537791756u,623125025u,707340326u,875704624u,959985205u,723985210u,742078259u,1094725165u,1178944578u,1347045704u,1431589457u,1515804758u,1397442371u,1296849751u,2189525070u,2290517380u,2442168969u,2526385298u,2207947160u,2543029127u,2391641243u,2762121632u,2846402213u,2997989546u,3098981812u,2812525241u,3149378475u,3232673196u,3318006465u,3402221766u,3570586064u,3654866645u,3418866650u,3436959699u,1633734349u,1717920866u,1886021992u,1970565745u,2054781046u,1936418659u,1835826039u,3806453870u,3907446244u,4059097833u,4143314162u,3824876024u,4159957991u,4008570107u,1008606492u,1566326333u,2661129310u,3703487932u,1059053277u,3753877343u,8289660u);
+const uint qu[32]=uint[32](50462976u,168364036u,286264331u,403968786u,471538201u,487918853u,572596230u,690496547u,808201002u,875770417u,993671480u,892151100u,1094716989u,1212433218u,1280002633u,1397903696u,1515804756u,1296391259u,1612078421u,1684234849u,1802135912u,1920036972u,2037937267u,1702656890u,511538541u,1195796326u,1315925542u,2004233807u,2117490518u,1046437503u,1060581159u,7u);
+const uint qbits[21]=uint[21](1u,0u,2u,0u,1u,3u,1u,2u,4u,2u,3u,5u,3u,4u,6u,4u,5u,7u,5u,6u,8u);
+const uint qtr[21]=uint[21](0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u);
+const uint qqu[21]=uint[21](0u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u,1u,0u,0u);
+const uint wo[12]=uint[12](0u,2u,5u,9u,14u,20u,28u,38u,50u,66u,86u,110u);
+const uint co[16]=uint[16](0u,6u,14u,24u,36u,52u,72u,96u,128u,168u,216u,280u,360u,456u,584u,744u);
+const uint wu[36]=uint[36](536887296u,722796608u,537919552u,1073758256u,655963148u,454166784u,1077358117u,956776448u,722809358u,1073751068u,990195473u,889923863u,67118108u,353438728u,656612633u,942944043u,1073758268u,1023619088u,973483283u,923347223u,856499738u,1073750813u,806369288u,1040328728u,756233483u,990192923u,706097933u,33563166u,168297988u,303042060u,437786132u,606215708u,740960294u,875704366u,1010448438u,16446u);
+const uint cu[234]=uint[234](3425959680u,604019046u,3063049545u,4278255579u,3342394140u,2389814100u,3125149440u,2740774935u,2339688750u,857870592u,2003195204u,3148519816u,4293844428u,3158572800u,2941317645u,2707350555u,2490095400u,2256128310u,3726769920u,2623782210u,3542938635u,2439950925u,3359107350u,2256119640u,403703808u,959523105u,1515342402u,2071161699u,2626980996u,3182800293u,3738619590u,4294438887u,3743481600u,2657205825u,3626498310u,2540222535u,3526226445u,2439950670u,3409243155u,2322967380u,3308971290u,2222695515u,4010868480u,3476086560u,2924592705u,2389810785u,3927308805u,3375814950u,2841033030u,2289539175u,3827037195u,3292255275u,2740761420u,2205979500u,201851904u,471340048u,740828192u,1010316336u,1296647489u,1566135633u,1835623777u,2105111921u,2391443074u,2660931218u,2930419362u,3199907506u,3486238659u,3755726803u,4025214947u,4294703091u,4010868480u,3476086560u,2941304640u,2406522720u,3960732675u,3425950755u,2891168835u,2339674980u,3910596870u,3375814950u,2824321095u,2289539175u,3860461065u,3308967210u,2774185290u,2239403370u,3793613325u,3258831405u,2724049485u,2189267565u,4144561920u,3877170960u,3609780000u,3342389040u,3074998080u,2807607120u,2540216160u,2272825200u,4111138050u,3843747090u,3559644195u,3292253235u,3024862275u,2757471315u,2490080355u,2222689395u,4061002245u,3793611285u,3526220325u,3258829365u,2974726470u,2707335510u,2439944550u,2172553590u,100925952u,235670024u,370414096u,505158168u,639902240u,774646312u,909390384u,1044134456u,1178878528u,1313622600u,1448366672u,1583110744u,1717854816u,1852598888u,1987342960u,2122087032u,2273674113u,2408418185u,2543162257u,2677906329u,2812650401u,2947394473u,3082138545u,3216882617u,3351626689u,3486370761u,3621114833u,3755858905u,3890602977u,4025347049u,4160091121u,4294835193u,4144561920u,3877170960u,3609780000u,3342389040u,3074998080u,2807607120u,2540216160u,2272825200u,4127849985u,3860459025u,3593068065u,3325677105u,3058286145u,2790895185u,2523504225u,2256113265u,4094426115u,3827035155u,3559644195u,3292253235u,3024862275u,2757471315u,2490080355u,2222689395u,4077714180u,3810323220u,3542932260u,3275541300u,3008150340u,2740759380u,2473368420u,2205977460u,4044290310u,3776899350u,3509508390u,3242117430u,2974726470u,2707335510u,2439944550u,2172553590u,4211408640u,4077713160u,3944017680u,3810322200u,3676626720u,3542931240u,3409235760u,3275540280u,3141844800u,3008149320u,2874453840u,2740758360u,2607062880u,2473367400u,2339671920u,2205976440u,4194696705u,4061001225u,3927305745u,3793610265u,3659914785u,3526219305u,3392523825u,3258828345u,3125132865u,2991437385u,2857741905u,2724046425u,2590350945u,2456655465u,2322959985u,2189264505u,4177984770u,4044289290u,3910593810u,3776898330u,3643202850u,3509507370u,3375811890u,3242116410u,3108420930u,2974725450u,2841029970u,2707334490u,2573639010u,2439943530u,2306248050u,2172552570u);
+const uint wlookup[98]=uint[98](0u,0u,16777216u,16843009u,16843009u,16843009u,16843009u,16843009u,33686017u,33686018u,33686018u,33686018u,33686018u,50528770u,50529027u,50529027u,3u,0u,16842752u,16843009u,16843009u,16843009u,33685761u,33686018u,33686018u,33686018u,50528770u,50529027u,50529027u,50529027u,67371779u,67372036u,1028u,0u,33686016u,33686018u,33686018u,67372034u,67372036u,67372036u,84149252u,84215045u,84215045u,84215045u,50529027u,50529027u,50529027u,16843009u,65793u,0u,16843009u,16843009u,33686017u,33686018u,50528770u,50529027u,50529027u,67372036u,67372036u,84215044u,84215045u,101057797u,101058054u,117835270u,117901063u,67371008u,134744068u,202116108u,34607120u,101057026u,168429062u,235802122u,303174162u,320017170u,252645139u,118164235u,50792199u,286327555u,218959121u,151587085u,17106181u,16777217u,50463233u,84149251u,117835269u,151521287u,185207305u,218893323u,252579341u,269487887u,303108368u,336794386u,370480404u,404166422u,437852440u,471538458u,505224476u,7966u);
+const uint clookup[320]=uint[320](0u,0u,0u,0u,16777216u,16843009u,16843009u,16843009u,16843009u,16843009u,16843009u,16843009u,16843009u,33620225u,33686018u,33686018u,33686018u,33686018u,33686018u,33686018u,33686018u,33686018u,33686018u,50529027u,50529027u,50529027u,50529027u,50529027u,50529027u,50529027u,50529027u,50529027u,67372036u,67372036u,67372036u,67372036u,67372036u,67372036u,67372036u,67372036u,67372036u,84215044u,84215045u,84215045u,84215045u,84215045u,84215045u,84215045u,84215045u,84215045u,101058053u,101058054u,101058054u,101058054u,101058054u,101058054u,101058054u,101058054u,101058054u,117900806u,117901063u,117901063u,117901063u,117901063u,268435456u,269488144u,538976272u,33693728u,302121474u,303174162u,572662290u,67379746u,67372036u,336860180u,606348308u,101065764u,101058054u,370546198u,640034326u,134751782u,134744072u,404232216u,673716248u,170403880u,168430090u,437918234u,707402266u,204089898u,202116108u,471604236u,741088284u,237775916u,235802126u,505290254u,774774302u,774778414u,791621423u,522137391u,253697823u,252645135u,757935375u,488451373u,220011805u,218959117u,724249357u,454765355u,454761243u,185273099u,690563339u,421079337u,421075225u,151587081u,656869641u,388441895u,387389207u,117901063u,623183623u,354755877u,353703189u,84215045u,589497605u,321069859u,320017171u,50529043u,555811587u,287383841u,286331153u,16843025u,16777216u,33620225u,50463234u,67306243u,84149252u,100992261u,117835270u,134678279u,151521288u,168364297u,185207306u,202050315u,218893324u,235736333u,252579342u,269422351u,269488144u,286331153u,303174162u,320017171u,336860180u,353703189u,370546198u,387389207u,404232216u,421075225u,437918234u,454761243u,471604252u,488447261u,505290270u,522133279u,538976288u,555819296u,572662305u,589505314u,606348323u,623191332u,640034341u,656877350u,673720359u,690563368u,707406377u,724249386u,741092395u,757935404u,774778413u,791621422u,808464431u,825307184u,842150193u,858993202u,875836211u,892679220u,909522229u,926365238u,943208247u,960051256u,976894265u,993737274u,1010580283u,1027423292u,1044266301u,1061109310u,538968064u,37765184u,572654082u,71451202u,606340100u,105137220u,640026118u,138823238u,673712136u,172509224u,707398154u,206195242u,741084172u,239881260u,774770190u,273567278u,808456208u,307253296u,842142226u,340939314u,875828244u,374625332u,909514262u,408311350u,943200280u,441997368u,976886298u,475683386u,1010572316u,509369404u,1044258334u,1583242814u,1063214943u,522141503u,1029528863u,488455485u,995842845u,454769467u,962156827u,421083449u,928470809u,387397431u,894784791u,353711413u,861098773u,320025395u,827412755u,286339377u,793726737u,252653359u,760040719u,218967341u,726354701u,185281323u,692668683u,151595305u,1195853577u,117909287u,1162167559u,84223269u,1128481541u,50537251u,1094795523u,16851233u,41959424u,75645442u,109331460u,143017478u,176703496u,210389514u,244075532u,277761550u,311447568u,345133586u,378819604u,412505622u,446191640u,479877658u,513563676u,547249694u,580935712u,614621730u,648307748u,681993766u,715679784u,749365802u,783051820u,816737838u,850423856u,884109874u,917795892u,951481910u,985167928u,1018853946u,1052539964u,3200155198u,1065336767u,1031650623u,997964605u,964278587u,930592569u,896906551u,863220533u,829534515u,795848497u,762162479u,728476461u,694790443u,661104425u,627418407u,593732389u,560046371u,526360353u,492674335u,458988317u,425302299u,391616281u,357930263u,324244245u,290558227u,256872209u,223186191u,189500173u,155814155u,122128137u,88442119u,54756101u,21070083u);
+
+const int W4=2,W5=3,W6=4,W8=5,W20=9,W32=11,C8=5,C48=13,C64=14,C96=16,C192=19,C256=20;
+#define BYTE(a,i) int((a[uint(i)>>2u]>>((uint(i)&3u)*8u))&255u)
+void put(inout uvec4 b,int pos,int n,uint v){
+    if(n==0)return;
+    uint i=uint(pos)>>5u,s=uint(pos)&31u; v&=(1u<<uint(n))-1u;
+    b[i]|=v<<s;if(s+uint(n)>32u)b[i+1u]|=v>>(32u-s);
+}
+int ise(inout uvec4 b,int pos,int vals[32],int cnt,int q){
+    int nb=int(qbits[q]);
+    int group=qtr[q]!=0u?5:qqu[q]!=0u?3:1;
+    const int tb[5]=int[5](2,2,1,2,1),ts[5]=int[5](0,2,4,5,7);
+    const int qb[3]=int[3](3,2,2),qs[3]=int[3](0,3,5);
+    for(int i=0;i<cnt;i+=group){
+        int k=min(cnt-i,group),idx=0,code=0;
+        if(group!=1){for(int j=k-1;j>=0;j--)idx=idx*(group==5?3:5)+(vals[i+j]>>nb);
+          code=group==5?BYTE(tr,idx):BYTE(qu,idx);}
+        for(int j=0;j<k;j++){
+            if(nb!=0){put(b,pos,nb,uint(vals[i+j]));pos+=nb;}
+            if(group==5){put(b,pos,tb[j],uint(code>>ts[j]));pos+=tb[j];}
+            if(group==3){put(b,pos,qb[j],uint(code>>qs[j]));pos+=qb[j];}
+        }
+    }
+    return pos;
+}
+int weights(inout uvec4 b,int w[32],int n,int q){
+    uvec4 s=uvec4(0);int len=ise(s,0,w,n,q);
+    b|=uvec4(bitfieldReverse(s.w),bitfieldReverse(s.z),bitfieldReverse(s.y),bitfieldReverse(s.x));return len;
+}
+int wslot(int q){return q==W4?0:q==W5?1:q==W6?2:q==W8?3:q==W20?4:5;}
+int cslot(int q){return q==C8?0:q==C48?1:q==C64?2:q==C96?3:4;}
+int qc(int q,int v){return q==C256?v:BYTE(clookup,cslot(q)*256+v);}
+int uc(int q,int v){return q==C256?v:BYTE(cu,int(co[q-4])+v);}
+int uw(int q,int v){return BYTE(wu,int(wo[q])+v);}
+int bestw(int v,int e0,int e1,int q){
+    int span=e1-e0;if(span<=0)return 0;
+    int t=clamp(((v-e0)*64+span/2)/span,0,64);return BYTE(wlookup,wslot(q)*65+t);
+}
+int lerp8(int a,int b,int w){return (a*257*(64-w)+b*257*w+32)>>14;}
+uint mode4(int q,bool dual){int h=q>=6?1:0,r=q+2-6*h;return uint((r>>1)|((r&1)<<4)|64|(h<<9)|(dual?1024:0));}
+uvec4 solid(int r,int g,int b,int a){return uvec4(0xfffffdfcu,0xffffffffu,uint(r*257)|(uint(g*257)<<16u),uint(b*257)|(uint(a*257)<<16u));}
+int idx3(uvec2 v,int i){uint n=uint(16+3*i);if(n>=32u)return int((v.y>>(n-32u))&7u);uint k=v.x>>n;if(n>29u)k|=v.y<<(32u-n);return int(k&7u);}
+void decode(uvec2 v,bool exact_palette,out int pal[8],out int tex[16],out int mn,out int mx){
+    int a0=int(v.x&255u),a1=int((v.x>>8u)&255u);pal[0]=a0;pal[1]=a1;
+    const int w6[6]=int[6](9363,18724,28086,37450,46812,56173);
+    const int w4[4]=int[4](13107,26215,39321,52429);
+    if(a0>a1){for(int k=0;k<6;k++)pal[k+2]=exact_palette?(w6[5-k]*a0+w6[k]*a1+32768)>>16:((6-k)*a0+(k+1)*a1)/7;}
+    else{for(int k=0;k<4;k++)pal[k+2]=exact_palette?(w4[3-k]*a0+w4[k]*a1+32768)>>16:((4-k)*a0+(k+1)*a1)/5;pal[6]=0;pal[7]=255;}
+    mn=255;mx=0;for(int i=0;i<16;i++){tex[i]=pal[idx3(v,i)];mn=min(mn,tex[i]);mx=max(mx,tex[i]);}
+}
+uvec4 encode(int cem,int cq,int wq,int ep[32],int en,int w[32],int wn,bool dual){
+    uvec4 b=uvec4(0);put(b,0,11,mode4(wq,dual));put(b,13,4,uint(cem));
+    ise(b,17,ep,en,cq);int len=weights(b,w,wn,wq);if(dual)put(b,126-len,2,3u);return b;
+}
+ivec3 rgb565(uint c){return ivec3((((c>>11u)&31u)*527u+23u)>>6u,(((c>>5u)&63u)*259u+33u)>>6u,((c&31u)*527u+23u)>>6u);}
+int sum3(ivec3 v){return v.x+v.y+v.z;}
+int map4(uint i){return i==1u?3:i==2u?1:i==3u?2:0;}
+#if MC7_ASTC_MODE == 4
+uvec4 convert(uvec4 v){
+    int a0=int(v.x&255u),a1=int((v.x>>8u)&255u);
+    int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+    if(a0>a1){const int m[8]=int[8](7,0,6,5,4,3,2,1);ep[0]=a1;ep[1]=a0;for(int i=0;i<16;i++)w[i]=m[idx3(v.xy,i)];return encode(8,C256,W8,ep,6,w,16,false);}
+    int pal[8],tex[16],mn,mx;decode(v.xy,true,pal,tex,mn,mx);
+    if(mn==mx)return solid(mn,0,0,255);
+    if(mn>=a0&&mx<=a1){const int m[8]=int[8](0,1,16,14,15,17,0,1);ep[0]=a1;ep[3]=min(255,(a0*256+a1-1)/a1);for(int i=0;i<16;i++)w[i]=m[idx3(v.xy,i)];return encode(6,C256,W20,ep,4,w,16,false);}
+    const int wqs[3]=int[3](W32,W20,W5),cems[3]=int[3](6,6,8),cqs[3]=int[3](C192,C256,C256);
+    int best=999;uvec4 outb=uvec4(0);
+    for(int k=0;k<3;k++){int q=wqs[k],cq=cqs[k],cem=cems[k],e0,e1;for(int i=0;i<6;i++)ep[i]=0;
+        if(cem==6){ep[0]=qc(cq,mx);e1=max(1,uc(cq,ep[0]));ep[3]=qc(cq,min(255,(mn*256+e1/2)/e1));e0=(e1*uc(cq,ep[3]))>>8;}
+        else{ep[0]=qc(cq,mn);ep[1]=qc(cq,mx);e0=uc(cq,ep[0]);e1=uc(cq,ep[1]);}
+        int err=0;for(int i=0;i<16;i++){w[i]=bestw(tex[i],e0,e1,q);err=max(err,abs(lerp8(e0,e1,uw(q,w[i]))-tex[i]));}
+        if(err<best){best=err;outb=encode(cem,cq,q,ep,cem==6?4:6,w,16,false);}
+    }return outb;
+}
+#elif MC7_ASTC_MODE == 6
+uvec4 onech(int tex[16],int mn,int mx,int cv,bool cr){
+    const int wqs[3]=int[3](W8,W20,W32),cqs[3]=int[3](C256,C256,C192);
+    int best=999;uvec4 outb=uvec4(0);
+    for(int k=0;k<3;k++){int q=wqs[k],cq=cqs[k];int ep[32],w[32];
+        for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+        ep[0]=qc(cq,cr?cv:mn);ep[1]=qc(cq,cr?cv:mx);ep[2]=qc(cq,cr?mn:cv);ep[3]=qc(cq,cr?mx:cv);
+        int e0=uc(cq,ep[cr?2:0]),e1=uc(cq,ep[cr?3:1]),err=abs(uc(cq,ep[cr?0:2])-cv);
+        for(int i=0;i<16;i++){w[i]=bestw(tex[i],e0,e1,q);err=max(err,abs(lerp8(e0,e1,uw(q,w[i]))-tex[i]));}
+        if(err<best){best=err;outb=encode(4,cq,q,ep,4,w,16,false);if(err<=1)break;}
+    }return outb;
+}
+int fit2(uvec4 v,int pr[8],int pg[8],int ru,int gu,int er0,int er1,int eg0,int eg1,int q,out int w[32]){
+    int wr[8],wg[8],err=0;for(int k=0;k<8;k++){wr[k]=0;wg[k]=0;
+        if((ru&(1<<k))!=0){wr[k]=bestw(pr[k],er0,er1,q);err=max(err,abs(lerp8(er0,er1,uw(q,wr[k]))-pr[k]));}
+        if((gu&(1<<k))!=0){wg[k]=bestw(pg[k],eg0,eg1,q);err=max(err,abs(lerp8(eg0,eg1,uw(q,wg[k]))-pg[k]));}}
+    for(int i=0;i<16;i++){w[2*i]=wr[idx3(v.xy,i)];w[2*i+1]=wg[idx3(v.zw,i)];}return err;
+}
+uvec4 convert(uvec4 v){
+    int pr[8],pg[8],r[16],g[16],rm,rx,gm,gx;decode(v.xy,true,pr,r,rm,rx);decode(v.zw,true,pg,g,gm,gx);
+    if(rm==rx&&gm==gx)return solid(rm,0,0,gm);
+    if(rm==rx)return onech(g,gm,gx,rm,true);
+    if(gm==gx)return onech(r,rm,rx,gm,false);
+    int ru=0,gu=0;for(int i=0;i<16;i++){ru|=1<<idx3(v.xy,i);gu|=1<<idx3(v.zw,i);}
+    int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+    int best=999;uvec4 outb=uvec4(0);
+    if(rx-rm<=30&&gx-gm<=30){
+        ep[0]=qc(C64,(rm&127)<<1);ep[1]=qc(C64,(rm>=128?128:0)|((rx-rm)<<1));
+        ep[2]=qc(C64,(gm&127)<<1);ep[3]=qc(C64,(gm>=128?128:0)|((gx-gm)<<1));
+        int vr0=uc(C64,ep[0]),vr1=uc(C64,ep[1]),vg0=uc(C64,ep[2]),vg1=uc(C64,ep[3]);
+        if((vr1&64)==0&&(vg1&64)==0){int er0=(vr0|((vr1&128)<<1))>>1,er1=er0+((vr1&127)>>1),eg0=(vg0|((vg1&128)<<1))>>1,eg1=eg0+((vg1&127)>>1);
+            if(er1<=255&&eg1<=255){best=fit2(v,pr,pg,ru,gu,er0,er1,eg0,eg1,W6,w);outb=encode(5,C64,W6,ep,4,w,32,true);}}
+    }
+    if(best>2){const int wqs[3]=int[3](W8,W6,W5),cqs[3]=int[3](C8,C64,C256);
+        for(int k=0;k<3;k++){int q=wqs[k],cq=cqs[k];ep[0]=qc(cq,rm);ep[1]=qc(cq,rx);ep[2]=qc(cq,gm);ep[3]=qc(cq,gx);
+            int err=fit2(v,pr,pg,ru,gu,uc(cq,ep[0]),uc(cq,ep[1]),uc(cq,ep[2]),uc(cq,ep[3]),q,w);
+            if(err<best){best=err;outb=encode(4,cq,q,ep,4,w,32,true);if(err<=2)break;}}}
+    return outb;
+}
+#else
+uvec4 convert(uvec4 v){
+    int pal[8],a[16],mn,mx;decode(v.xy,false,pal,a,mn,mx);
+    uint c0=v.z&65535u,c1=v.z>>16u,idx=v.w;
+    ivec3 e0=rgb565(c0),e1=rgb565(c1);
+    int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+    if(mn==mx){bool sw=sum3(e1)<sum3(e0);ivec3 p0=sw?e1:e0,p1=sw?e0:e1;
+        for(int i=0;i<3;i++){ep[2*i]=p0[i];ep[2*i+1]=p1[i];}ep[6]=mn;ep[7]=mn;
+        for(int i=0;i<16;i++){int k=map4((idx>>uint(2*i))&3u);w[i]=sw?3-k:k;}
+        return encode(12,C256,W4,ep,8,w,16,false);}
+    uint k0=idx&3u;
+    if(c0==c1||(idx^(k0*0x55555555u))==0u){
+        const int cw[4]=int[4](0,64,21,43);int w0=cw[k0];ivec3 col=(e0*(64-w0)+e1*w0+32)>>6;
+        int best=999;uvec4 outb=uvec4(0);
+        for(int k=0;k<2;k++){int q=k==0?W8:W20,cq=k==0?C192:C96,cem=k==0?12:10,err=0,ea0,ea1;
+            if(cem==12){for(int j=0;j<3;j++){ep[2*j]=qc(cq,col[j]);ep[2*j+1]=ep[2*j];err=max(err,abs(uc(cq,ep[2*j])-col[j]));}
+                ep[6]=qc(cq,mn);ep[7]=qc(cq,mx);ea0=uc(cq,ep[6]);ea1=uc(cq,ep[7]);}
+            else{for(int j=0;j<3;j++){ep[j]=qc(cq,col[j]);err=max(err,abs(uc(cq,ep[j])-col[j]));}
+                ep[3]=qc(cq,255);ep[4]=qc(cq,mn);ep[5]=qc(cq,mx);ea0=uc(cq,ep[4]);ea1=uc(cq,ep[5]);}
+            for(int i=0;i<16;i++){w[i]=bestw(a[i],ea0,ea1,q);err=max(err,abs(lerp8(ea0,ea1,uw(q,w[i]))-a[i]));}
+            if(err<best){best=err;outb=encode(cem,cq,q,ep,cem==12?8:6,w,16,false);if(err<=2)break;}
+        }return outb;
+    }
+    ivec3 q0,q1,u0,u1;for(int i=0;i<3;i++){q0[i]=qc(C48,e0[i]);q1[i]=qc(C48,e1[i]);u0[i]=uc(C48,q0[i]);u1[i]=uc(C48,q1[i]);}
+    bool sw=sum3(u1)<sum3(u0);for(int i=0;i<3;i++){ep[2*i]=sw?q1[i]:q0[i];ep[2*i+1]=sw?q0[i]:q1[i];}
+    ep[6]=qc(C48,mn);ep[7]=qc(C48,mx);int a0=uc(C48,ep[6]),a1=uc(C48,ep[7]),wa[8];
+    for(int k=0;k<8;k++)wa[k]=bestw(pal[k],a0,a1,W4);
+    for(int i=0;i<16;i++){int k=map4((idx>>uint(2*i))&3u);w[2*i]=sw?3-k:k;w[2*i+1]=wa[idx3(v.xy,i)];}
+    return encode(12,C48,W4,ep,8,w,32,true);
+}
+#endif
+void main(){
+    uvec3 g=gl_GlobalInvocationID;if(g.x>=pc.bw||g.y>=pc.bh)return;
+    const uint blk=MC7_ASTC_MODE==4?8u:16u;
+    uint s=(pc.src.x+g.z*pc.ss+g.y*pc.sr+g.x*blk)>>2u,d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
+    uvec4 v=uvec4(scratch.data[s],scratch.data[s+1u],0,0);
+    if(blk==16u){v.z=scratch.data[s+2u];v.w=scratch.data[s+3u];}
+    uvec4 b=convert(v);scratch.data[d]=b.x;scratch.data[d+1u]=b.y;scratch.data[d+2u]=b.z;scratch.data[d+3u]=b.w;
+}
