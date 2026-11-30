@@ -39,11 +39,19 @@ static inline uint64_t r78_desc_flush_count(atomic_uint_fast64_t *total,unsigned
 static inline uint64_t r78_desc_count(atomic_uint_fast64_t *total,unsigned *pending){
     return ++*pending>=128?r78_desc_flush_count(total,pending):0;
 }
+static atomic_uint_fast64_t r78_report_epoch;
+static inline void r78_desc_report(uint64_t k){
+    if(!k)return;
+    uint_fast64_t epoch=1+(k>>16),old=atomic_load_explicit(&r78_report_epoch,memory_order_relaxed);
+    if(epoch<=old||!atomic_compare_exchange_strong_explicit(&r78_report_epoch,&old,epoch,memory_order_relaxed,memory_order_relaxed))return;
+    LOGI("R78 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast=%llu pool_slow=%llu extra_hits=%llu extra_batches=%llu small_batches=%llu",
+            (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks),(unsigned long long)atomic_load(&r61_large_batches),(unsigned long long)atomic_load(&r70_other_hits),(unsigned long long)atomic_load(&r70_other_batches),(unsigned long long)atomic_load(&r71_pool_fast),(unsigned long long)atomic_load(&r71_pool_slow),(unsigned long long)atomic_load(&r72_extra_hits),(unsigned long long)atomic_load(&r72_extra_batches),(unsigned long long)atomic_load(&r72_small_batches));
+}
 static inline void r78_desc_flush(void){
     r78_desc_flush_count(&r71_pool_fast,&r78_fast_pending);
-    r78_desc_flush_count(&r60_desc_saved,&r78_saved_pending);
     r78_desc_flush_count(&r70_other_hits,&r78_other_pending);
     r78_desc_flush_count(&r72_extra_hits,&r78_extra_pending);
+    r78_desc_report(r78_desc_flush_count(&r60_desc_saved,&r78_saved_pending));
 }
 
 static bool r60_desc_enabled(void){
@@ -134,8 +142,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
         else if(second){*out=p->other[--p->other_count];r78_desc_count(&r70_other_hits,&r78_other_pending);}
         else {*out=p->extra[extra_hit].pending[--p->extra[extra_hit].count];r78_desc_count(&r72_extra_hits,&r78_extra_pending);}
         uint64_t k=r78_desc_count(&r60_desc_saved,&r78_saved_pending);
-        if(k&&(k<=128||(k>>16)!=((k-128)>>16)))LOGI("R61 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast=%llu pool_slow=%llu extra_hits=%llu extra_batches=%llu small_batches=%llu",
-            (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks),(unsigned long long)atomic_load(&r61_large_batches),(unsigned long long)atomic_load(&r70_other_hits),(unsigned long long)atomic_load(&r70_other_batches),(unsigned long long)atomic_load(&r71_pool_fast),(unsigned long long)atomic_load(&r71_pool_slow),(unsigned long long)atomic_load(&r72_extra_hits),(unsigned long long)atomic_load(&r72_extra_batches),(unsigned long long)atomic_load(&r72_small_batches));
+        r78_desc_report(k);
         return VK_SUCCESS;
     }
     unsigned reserved=p->count+p->other_count+p->extra[0].count+p->extra[1].count;
