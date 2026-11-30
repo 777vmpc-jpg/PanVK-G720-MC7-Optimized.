@@ -13,6 +13,14 @@ spv=out/"mc7_etc_runtime.spv"
 glsl.write_text(s)
 subprocess.run(["glslangValidator","-V","--target-env","vulkan1.1","-S","comp","-o",str(spv),str(glsl)],check=True)
 subprocess.run(["spirv-val","--target-env","vulkan1.1",str(spv)],check=True)
+# Optimize at build time, never on the game's replay thread. Preserve the
+# descriptor interface and specialization constants; runtime GPU probe
+# still validates the resulting same-buffer conversion on the actual Mali.
+original=spv.with_suffix(".raw.spv")
+spv.rename(original)
+subprocess.run(["spirv-opt","--target-env=vulkan1.1","-O","--preserve-bindings","--preserve-spec-constants",str(original),"-o",str(spv)],check=True)
+subprocess.run(["spirv-val","--target-env","vulkan1.1",str(spv)],check=True)
+print(f"ETC runtime: raw={original.stat().st_size} optimized={spv.stat().st_size} bytes")
 dis=subprocess.check_output(["spirv-dis",str(spv)],text=True)
 assert "PhysicalStorageBuffer" not in dis and "Binding 0" in dis and "Binding 1" not in dis
 raw=spv.read_bytes()
