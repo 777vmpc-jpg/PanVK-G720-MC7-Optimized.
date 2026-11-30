@@ -13,6 +13,8 @@ int main(void){
     assert(!mc7_pool_bind_repeat(&s,1,1,2,p,0));
     assert(!mc7_pool_bind_repeat(&s,1,0,1,&zero,0));
     assert(!mc7_pool_bind_repeat(&s,1,1,2,p,0));
+    assert(mc7_pool_bind_repeat(&s,1,0,1,&zero,0));
+    assert(mc7_pool_bind_repeat(&s,1,1,2,p,0));
     zero++;
     assert(!mc7_pool_bind_repeat(&s,1,0,1,&zero,0));
     assert(mc7_pool_bind_repeat(&s,1,1,2,p,0));
@@ -29,5 +31,13 @@ int main(void){
     assert(!mc7_pool_bind_repeat(&s,2,1,2,p,0));
     mc7_pool_bind_clear(&s);
     assert(!mc7_pool_bind_repeat(&s,2,1,2,p,0));
-    puts("R48 descriptor pool state cases passed");
+    assert(!mc7_pool_bind_repeat(&s,2,0,1,&zero,0));
+    assert(mc7_pool_bind_repeat(&s,2,0,1,&zero,0));
+    assert(!mc7_pool_bind_repeat(&s,2,0,1,&zero,1));
+    assert(!mc7_pool_bind_repeat(&s,2,0,1,&zero,0));
+    assert(mc7_pool_bind_repeat(&s,2,0,1,&zero,0));
+    assert(!mc7_pool_bind_repeat(&s,3,0,1,&zero,0));
+    assert(!mc7_pool_bind_repeat(&s,3,1,2,p,0));
+    assert(mc7_pool_bind_repeat(&s,3,0,1,&zero,0));
+    puts("R53 descriptor pool and set-zero state cases passed");
 }
