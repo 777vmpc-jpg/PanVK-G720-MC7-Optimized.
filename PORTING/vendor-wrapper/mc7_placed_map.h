@@ -7,49 +7,39 @@
 #include <vulkan/vulkan.h>
 
 struct mc7_pnext_detach {
-    VkBaseOutStructure **root;
-    VkBaseOutStructure *prev;
+    VkBaseOutStructure **link;
     VkBaseOutStructure *node;
-    VkBaseOutStructure *old_root;
     VkBaseOutStructure *old_next;
     bool detached;
 };
 
 /* Temporarily unlink one input/output structure while calling the native
  * implementation, which does not implement this bridge-owned extension.
- * The caller must restore it before returning to the application. */
+ * Keep the exact pointer-to-link so head and interior nodes are handled
+ * identically, without casting the const input-chain representation. */
 static inline bool mc7_pnext_detach_sType(
     VkBaseOutStructure **root, VkStructureType sType,
     struct mc7_pnext_detach *state)
 {
     if (!root || !state) return false;
     *state = (struct mc7_pnext_detach){0};
-    VkBaseInStructure *prev = NULL;
-    VkBaseInStructure *p = (VkBaseInStructure *)*root;
-    while (p && p->sType != sType) {
-        prev = p;
-        p = (VkBaseInStructure *)p->pNext;
-    }
-    if (!p) return false;
-    state->root = root;
-    state->node = (VkBaseOutStructure *)p;
-    state->prev = (VkBaseOutStructure *)prev;
-    if (prev) {
-        state->old_next = state->prev->pNext;
-        state->prev->pNext = (VkBaseOutStructure *)p->pNext;
-    } else {
-        state->old_root = *root;
-        *root = (VkBaseOutStructure *)p->pNext;
-    }
+    VkBaseOutStructure **link = root;
+    while (*link && (*link)->sType != sType)
+        link = &(*link)->pNext;
+    if (!*link) return false;
+    state->link = link;
+    state->node = *link;
+    state->old_next = state->node->pNext;
+    *link = state->old_next;
     state->detached = true;
     return true;
 }
 
 static inline void mc7_pnext_restore(struct mc7_pnext_detach *state)
 {
-    if (!state || !state->detached) return;
-    if (state->prev) state->prev->pNext = state->old_next;
-    else if (state->root) *state->root = state->old_root;
+    if (!state || !state->detached || !state->link || !state->node) return;
+    state->node->pNext = state->old_next;
+    *state->link = state->node;
     state->detached = false;
 }
 
