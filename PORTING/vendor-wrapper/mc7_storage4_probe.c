@@ -19,7 +19,7 @@ int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--experimental-offset4"))experimental=true;
     else if(argc!=1){fprintf(stderr,"usage: %s [--experimental-offset4]\n",argv[0]);return 1;}
     VkApplicationInfo app=INIT(VkApplicationInfo,APPLICATION_INFO);
-    app.pApplicationName="MC7 native storage alignment diagnostic";app.apiVersion=VK_API_VERSION_1_1;
+    app.pApplicationName="MC7 native storage alignment diagnostic";app.apiVersion=VK_API_VERSION_1_2;
     VkInstanceCreateInfo ic=INIT(VkInstanceCreateInfo,INSTANCE_CREATE_INFO);ic.pApplicationInfo=&app;
     VkInstance inst;CHECK(vkCreateInstance(&ic,NULL,&inst));
     uint32_t n=0;CHECK(vkEnumeratePhysicalDevices(inst,&n,NULL));
