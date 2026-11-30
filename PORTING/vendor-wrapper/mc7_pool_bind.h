@@ -5,6 +5,7 @@
 struct mc7_pool_bind_state {
     VkPipelineLayout layout;
     VkDescriptorSet pool[2];
+    VkDescriptorSet set0;
     uint32_t count;
     bool zero;
 };
@@ -18,9 +19,10 @@ static inline bool mc7_pool_bind_repeat(struct mc7_pool_bind_state *s,VkPipeline
     }
     if(first==0&&n==1){
         if(s->layout!=layout)mc7_pool_bind_clear(s);
-        s->layout=layout;s->zero=sets[0]!=VK_NULL_HANDLE;
+        bool same=s->zero&&s->layout==layout&&sets[0]!=VK_NULL_HANDLE&&s->set0==sets[0];
+        s->layout=layout;s->zero=sets[0]!=VK_NULL_HANDLE;s->set0=sets[0];
         if(!s->zero)s->count=0;
-        return false;
+        return same;
     }
     if(first!=1||n>2||!s->zero||s->layout!=layout||
        !sets[0]||(n==2&&!sets[1])){
