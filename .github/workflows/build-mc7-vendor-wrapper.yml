@@ -227,9 +227,9 @@ jobs:
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R83-Storage4.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R82.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R82.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R82.zip
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R83-Storage4.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R83-Storage4.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R83-Storage4.zip
       - uses: actions/upload-artifact@v4
         with:
           name: MC7-Mali-Vendor-Bridge-R83-Storage4
