@@ -18,3 +18,11 @@ Target: Mali-G720 MC7, MT6899, Android ARM64; retain the phone's installed ARM d
 5. Generate custom-driver ZIP with meta.json only after compilation and ELF validation. Do not report a fabricated Vulkan version or extension.
 
 Status: source audit only; HAL integration and runtime validation not complete. R16 is preserved on its own branch.
+
+## R40 — NXNative replay-affinity experiment
+
+R40 keeps the R39 ETC2/BC path, placed-memory validation, cache selection, upload batching, encoder batching, prewarm, chunking and 0.75 internal render-target scale unchanged. The only performance-profile change is a default `DM_VK_AFF_REPLAY=192` for NXNative commit `21d8242068b9`, allowing the replay worker to run on CPUs 6–7 on the MT6899 target. An explicit environment override is preserved.
+
+This is an A/B scheduling experiment, not a guaranteed FPS improvement or a CPU-frequency lock. Compare the same TOTK save/scene and settings against R39. Check the `thread placement` line, `pace` recording time, replay-thread wait/preemption, GPU busy time, frame p50/p95 and dropped frames. If affinity is ignored, worse, or unstable, set `DM_VK_AFF_REPLAY=0` to restore host scheduling.
+
+The R39 branch and package remain unchanged. R40 remains an experimental Vendor HAL bridge; it does not patch NXNative's internal image cache, PSO scheduler or replay implementation, and it is not the PanVK ICD.
