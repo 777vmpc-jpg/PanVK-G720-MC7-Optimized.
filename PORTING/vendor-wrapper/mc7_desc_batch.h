@@ -6,7 +6,7 @@
 #define R60_DESC_BATCH 4u
 struct r60_desc_pool {
     VkDevice dev; VkDescriptorPool pool; VkDescriptorSetLayout layout,last;
-    VkDescriptorSet pending[R60_DESC_BATCH-1]; unsigned count;
+    VkDescriptorSet pending[R60_DESC_BATCH-1]; unsigned count; bool abandoned;
     struct r60_desc_pool *next;
 };
 static pthread_mutex_t r60_desc_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -14,7 +14,7 @@ static struct r60_desc_pool *r60_desc_pools;
 static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks;
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
-    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
     if(!ci||ci->pNext||ci->flags||ci->maxSets!=1024||ci->poolSizeCount!=8||!ci->pPoolSizes)return false;
@@ -68,7 +68,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
             (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks));
         return VK_SUCCESS;
     }
-    bool batch=!p->count&&p->last==l;p->last=l;
+    bool batch=!p->abandoned&&!p->count&&p->last==l;p->last=l;
     pthread_mutex_unlock(&r60_desc_mu);
     /* Vulkan requires external synchronization of this pool. Layout is
      * live during allocation. No lock held over vendor allocation. */
@@ -86,7 +86,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
         /* Failed multi allocation allocates no sets (Vulkan contract).
          * The original one-set request still gets its chance. */
         atomic_fetch_add_explicit(&r60_desc_fallbacks,1,memory_order_relaxed);
-        if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL)return r;
+        if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL&&r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
     }
     return fn(dev,ai,out);
 }
@@ -95,7 +95,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_reset_desc_pool(VkDevice dev,VkDescrip
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,pool,flags);
     if(!r){pthread_mutex_lock(&r60_desc_mu);struct r60_desc_pool *p=r60_desc_find(dev,pool);
-        if(p){p->count=0;p->layout=p->last=VK_NULL_HANDLE;}pthread_mutex_unlock(&r60_desc_mu);}
+        if(p){p->count=0;p->abandoned=false;p->layout=p->last=VK_NULL_HANDLE;}pthread_mutex_unlock(&r60_desc_mu);}
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL r60_destroy_desc_pool(VkDevice dev,VkDescriptorPool pool,const VkAllocationCallbacks *a){
@@ -105,7 +105,7 @@ static VKAPI_ATTR void VKAPI_CALL r60_destroy_desc_pool(VkDevice dev,VkDescripto
 static VKAPI_ATTR void VKAPI_CALL r60_destroy_desc_layout(VkDevice dev,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&r60_desc_mu);
     for(struct r60_desc_pool *p=r60_desc_pools;p;p=p->next)if(p->dev==dev){
-        if(p->layout==l){p->count=0;p->layout=VK_NULL_HANDLE;}
+        if(p->layout==l){if(p->count)p->abandoned=true;p->count=0;p->layout=VK_NULL_HANDLE;}
         if(p->last==l)p->last=VK_NULL_HANDLE;
     }
     pthread_mutex_unlock(&r60_desc_mu);
