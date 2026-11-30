@@ -29,7 +29,7 @@
  *  - every search stops a candidate as soon as its partial error reaches the
  *    best one, and stops searching once the error is 0 (all comparisons are
  *    strict, so neither changes the winner);
- * The workgroup size is a specialization constant (default 8x8).
+ * The workgroup size is a specialization constant (default 8x8). R36 tests 16x4: 16 contiguous x-blocks per Mali G720 subgroup, still 64 invocations per workgroup.
  *
  * The encoder is written in the GLSL subset that is also valid C (I()/U()/F()
  * casts, CARR tables, no out parameters) so it can be unit tested on the
