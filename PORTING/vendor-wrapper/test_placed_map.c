@@ -37,11 +37,13 @@ int main(void)
     assert(chain == (VkBaseOutStructure *)&placed);
 
     /* Missing nodes must not mutate the input chain. */
+    f12.pNext = NULL;
     chain = (VkBaseOutStructure *)&f13;
     assert(!mc7_pnext_detach_sType(&chain,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT, &d));
     assert(chain == (VkBaseOutStructure *)&f13);
-    assert(f13.pNext == &f12 && f12.pNext == &placed);
+    assert(f13.pNext == &f12 && f12.pNext == NULL);
+    f12.pNext = &placed;
 
     mc7_placed_features_set(&placed, true, true);
     assert(placed.memoryMapPlaced == VK_TRUE);
