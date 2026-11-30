@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R59
+name: MC7 Mali Vendor HAL Bridge R60
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r59]
+    branches: [mali/mc7-vendor-wrapper-r60]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -96,6 +96,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_push_journal.c -o /tmp/test-push-journal
           /tmp/test-push-journal
+      - name: Test fresh descriptor allocation batching
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_desc_batch.c -o /tmp/test-desc-batch
+          /tmp/test-desc-batch
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -122,20 +126,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R59",
-                      description="R59 experimental native push isolation; canonical writes; inline recording; native resolution and full VMA validation",
-                      author="MC7 experimental port", packageVersion="59",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R60",
+                      description="R60 conventional descriptors, bounded fresh allocation batching, parallel encoder, full VMA validation and native resolution",
+                      author="MC7 experimental port", packageVersion="60",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R59.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R59.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R59.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R59.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R60.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R60.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R60.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R60.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R59
+          name: MC7-Mali-Vendor-Bridge-R60
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
