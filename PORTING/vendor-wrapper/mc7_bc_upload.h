@@ -123,7 +123,7 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
         pthread_mutex_unlock(&r47_image_mu);
     }
     uint64_t total=r67_img_hits+r67_img_misses;
-    if(!(total&65535u))LOGI("R67 image metadata TLS hits=%llu misses=%llu (per thread)",
+    if(total==256||!(total&4095u))LOGI("R68 image metadata TLS hits=%llu misses=%llu (per thread)",
         (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
     if(etc)*etc=(VkFormat)ef;
     return (VkFormat)fmt;
@@ -315,10 +315,12 @@ static struct bc_device *bc_init(VkDevice dev){
     if(d){pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
     d=calloc(1,sizeof(*d));if(!d){pthread_mutex_unlock(&bc_mu);return NULL;}
     d->dev=dev;d->next=bc_devices;bc_devices=d;
+    struct r68_decode_cache cache={.dir=-1};
+    VkPhysicalDevice physical=VK_NULL_HANDLE;
     /* Physical memory types are immutable for the lifetime of this device. */
     pthread_mutex_lock(&memory_lock);
     for(struct tracked_device *td=devices;td;td=td->next)
-        if(td->device==dev){d->memory=td->memory;break;}
+        if(td->device==dev){d->memory=td->memory;physical=td->physical;break;}
     pthread_mutex_unlock(&memory_lock);
     BC_FN(PFN_vkCreatePipelineLayout,pl,"vkCreatePipelineLayout",dev);
     BC_FN(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule",dev);
@@ -340,6 +342,7 @@ static struct bc_device *bc_init(VkDevice dev){
         {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)},
         {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)}};
     unsigned count=r32_etc_device(dev,NULL)?(atomic_load(&r44_astc_device)==dev?9:5):4;
+    cache=r68_decode_cache_open(dev,physical);
     const unsigned astc_modes[]={1,3,4,6};
     for(unsigned i=0;i<count;i++){
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
@@ -352,7 +355,7 @@ static struct bc_device *bc_init(VkDevice dev){
         VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
         VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
         if(i==4)ci.stage.pSpecializationInfo=&spec;
-        r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
+        r=cp(dev,cache.cache,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
             LOGI("R62 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
@@ -368,6 +371,7 @@ static struct bc_device *bc_init(VkDevice dev){
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
+    r68_decode_cache_close(dev,&cache,d->ready);
     pthread_mutex_unlock(&bc_mu);LOGI("R42 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
