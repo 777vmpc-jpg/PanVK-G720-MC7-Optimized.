@@ -161,3 +161,26 @@ R63 reported at least 768 optimized modules and 96,340 bytes removed, but cold-c
 ## R65 — compact release packaging, no runtime feature removal
 
 Measured R63 artifact 15391723520: ZIP 27,430,700 bytes, ELF 106,304,600 bytes. ELF non-allocated .debug_* and static symbol/string tables dominate the file; loaded file content ends near 0x514ca4 (5.33 MB). Preserve R64's exact compiler flags, all runtime features, shader transformations and cache formats. Keep a separate debug file outside the install ZIP for crash analysis and strip the final ARM64 shared library with the pinned Android NDK llvm-strip --strip-unneeded. Preserve dynamic exports, relocations, runtime unwind/exception sections and Android notes; validate ELF64/AArch64/DYN, HMI and dependencies after stripping, check allocated sections and load segments, report before/after file size. No nested ZIP or added runtime library. Do not use UPX or reduce rendering precision. Packaging savings are not GPU FPS gains. Hardware test pending.
+
+
+## R73 — R65 performance base with selected R67–R72 optimizations
+
+R73 is deliberately branched from the R65 source head (2d1ee20ec199c08866e85d860ab9b721be686924), not from R72. R65 is the best recorded performance candidate in the available comparison: its small capture reported about 14 FPS at frame 2475, GPU busy p50/p90 36.6/52.9 ms, replay recording 46.8 ms and 3919 draws. The prior comparison's 14.7 FPS median used only three windows. This is not a controlled same-scene A/B result.
+
+The supplied R72 capture is materially slower: 10.4 FPS, GPU busy p50/p90 43.2/75.6 ms, replay recording 55.2 ms and 4366 draws. Its pace ledger attributes 52.3 ms/frame to unclassified "other records". Draw recording, texture preparation and queue submission do not explain that entire cost; the bulk of the remaining replay work is in NXNative's host-side encoder/replay implementation, not the Vulkan HAL wrapper. The R72 capture also reports 1664 fresh placed-map validations, 5205 ms cumulative validation and procmap ioctl denial (errno 13); the VMA parser optimization cannot bypass those kernel checks. The image cache was 670 MiB with 674 MiB MemAvailable and the host reported no memory pressure under its RAM rule. The app backgrounded with graphics suspended; this is not classified as a crash.
+
+R73 preserves the R65 performance profile and graphics-shader optimizer rather than repeating R66's removal of the R63/R64 optimizer and cache. Retained R65 settings: native resolution, R63 bounded vertex/fragment SPIR-V validation/optimization, R64 private shader-output cache, two prewarm workers, two PSO slots, 24 MiB upload batches / 128 MiB in-flight cap, 16 KiB encoder batch/tail, 25 us spin and 512 KiB upload-helper minimum. MC7_SHADER_OPT=0 remains the explicit rollback. No fast-math, precision demotion, shader replacement, frame dropping or in-pass splitting.
+
+Selected later source improvements ported without replacing the R65 HAL or build lineage:
+
+- R67 value-only per-bucket image metadata memo (256 TLS slots) with bucket-generation invalidation.
+- R68 private native pipeline cache for the bridge's own decoder pipelines, limited to the MC7 device and validated against vendor/device IDs and pipelineCacheUUID; the GPU probes still execute.
+- R69 lazy BC6H/BC7 decoder-pipeline creation and per-thread live-device memoization.
+- R70 bounded parsing of fresh /proc/self/maps prefixes; all source identity, permissions, contiguous coverage and overflow checks remain. No stale VMA snapshot and no bypass of the denied ioctl.
+- R71 16-slot positive TLS descriptor-pool memo with atomic lifetime generation.
+- R72 adaptive reserves for up to four alternating layouts, with the same maximum of seven never-returned sets per pool, unique handles, native fallback and reset/destroy invalidation.
+- R66 Mali depth/stencil resend experiment: DM_VK_DS_PASS defaults to 0 only for the inspected NXNative commit; explicit DM_VK_DS_PASS=1 restores the host resend path. This is separately reversible and must be checked for visual correctness.
+
+CI adds image-memo, fresh VMA-prefix and four-layout descriptor regression tests while retaining the R65 SPIRV-Tools build, shader-cache tests, ELF verification and stripped ARM64 package. Native push descriptors and instanced draws remain disabled. The R65 shader optimizer and its separate pipeline cache are retained; R72's non-optimized game-pipeline cache is not selected for R73. No automatic resolution scaling.
+
+Acceptance requires a same-save/same-camera A/B against R65 with the same device thermal state and host settings. Compare FPS, GPU busy p50/p90, replay recording, "other records", memory availability, image first-content time, descriptor counters and visual output. The R72 data shows that descriptor and texture-side improvements alone do not remove the 52.3 ms host replay bucket; an NXNative-side replay/encoder optimization is still required. No FPS gain is claimed until the R73 device run confirms it.
