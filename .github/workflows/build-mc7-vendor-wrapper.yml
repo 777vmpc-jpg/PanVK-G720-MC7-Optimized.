@@ -208,7 +208,7 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R76 Performance Fusion (R65 base)",
-                      description="R76 R65 lineage: exact bridge-owned placed-map reservation reuse after RESERVE_BIT unmap; fresh source checks and full fallback retained; expanded caches and native resolution",
+                      description="R76 R65 lineage: trust the immediately returned native map source; validate the target VMA; reuse exact bridge-owned reservations after RESERVE_BIT unmap when kernel VMA queries are unavailable; expanded caches and native resolution",
                       author="MC7 experimental port", packageVersion="76",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
