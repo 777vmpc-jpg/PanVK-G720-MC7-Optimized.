@@ -34,7 +34,8 @@ int main(void){
     assert(strcmp(name,legacy)&&!renameat(fd,name,fd,legacy));
     assert(r64_cache_get(fd,input,256,&result,&n)&&n==128&&!memcmp(result,output,sizeof(output)));free(result);
     assert(!unlinkat(fd,legacy,0));close(fd);assert(!rmdir(dir));
-    int app=r64_open_cache();if(app>=0)close(app);
+    int app=r64_open_cache(false);if(app>=0)close(app);
+    app=r64_open_cache(true);if(app>=0)close(app);
     puts("R74 cache legacy compatibility, hit, exact-input collision rejection, corruption and symlink tests passed");
     return 0;
 }
