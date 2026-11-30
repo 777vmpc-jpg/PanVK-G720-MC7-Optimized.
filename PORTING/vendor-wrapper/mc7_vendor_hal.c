@@ -853,7 +853,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     }
     pthread_mutex_unlock(&memory_lock);
     struct tracked_memory *m=track?calloc(1,sizeof(*m)):NULL;
-    if(track&&placed_enabled&&!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if(track&&placed_enabled&&!m){memset(&pending_guest,0,sizeof(pending_guest));return VK_ERROR_OUT_OF_HOST_MEMORY;}
     int fd=-1;
     VkResult r=VK_SUCCESS;
     bool candidate=pending_guest.dev==dev&&pending_guest.buffer&&pending_guest.has_req&&
