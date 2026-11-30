@@ -173,7 +173,7 @@ static atomic_bool mc7_vma_unavailable;
 static atomic_uint mc7_vma_reports;
 static void mc7_vma_report(const char *stage,int err,uint64_t flags){
     if(atomic_fetch_add(&mc7_vma_reports,1)<4)
-        LOGI("R58 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
+        LOGI("R59 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
 }
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
@@ -430,12 +430,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R58 native robustness enable failed %d; retry original feature chain",r);
+        LOGE("R59 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R58 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
+    LOGI("R59 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
     if (names && r!=VK_SUCCESS) {
-        LOGE("R58 external-memory extension enable failed: %d",r);
+        LOGE("R59 external-memory extension enable failed: %d",r);
         r=create(pd,info,alloc,out);
     } else if (names) {
         ahb |= add_ahb;
@@ -444,7 +444,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         astc_ext |= add_astc;
     }
     free(names);
-    LOGI("R58 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    LOGI("R59 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -457,8 +457,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    LOGI("R58 PR112 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
-    if(robust)LOGI("R58 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
+    LOGI("R59 PR112 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
+    if(robust)LOGI("R59 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
@@ -861,7 +861,7 @@ done:
 close_libs:
     if (nativewindow) dlclose(nativewindow);
     if (android) dlclose(android);
-    LOGI("R58 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+    LOGI("R59 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
 }
 
 /* Independent DMA-BUF export and DMA-HEAP import probes, using real
@@ -987,7 +987,7 @@ done:
     if(mem)fr(dev,mem,NULL);
     if(import_fd>=0)close(import_fd);
     if(fd>=0)close(fd);
-    LOGI("R58 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
+    LOGI("R59 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
@@ -1006,7 +1006,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    if (!m) LOGE("R58 placed MapMemory2: untracked allocation");
+    if (!m) LOGE("R59 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
@@ -1068,7 +1068,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_fetch_add(&validation_ns,elapsed);
     atomic_store(&placed_stage,!source_ok?7:!target_ok?8:9);
     if(!source_ok||!target_ok){
-        LOGE("R58 VMA validation failed: source=%d target=%d",source_ok,target_ok);
+        LOGE("R59 VMA validation failed: source=%d target=%d",source_ok,target_ok);
         unmap(dev,info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -1080,7 +1080,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         int err = errno;
         atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R58 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R59 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -1094,9 +1094,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0){
-        LOGI("R58 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
+        LOGI("R59 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
-        LOGI("R58 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
+        LOGI("R59 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
     }
     return VK_SUCCESS;
 }
@@ -1127,7 +1127,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
         int64_t native_us=(t2.tv_sec-t1.tv_sec)*1000000ll+(t2.tv_nsec-t1.tv_nsec)/1000;
         static atomic_uint r56_slow_unmaps;
         if(alias_us+native_us>=5000&&atomic_fetch_add(&r56_slow_unmaps,1)<32)
-            LOGI("R58 slow unmap size=%zu reserve=%d alias_us=%lld native_us=%lld",released,
+            LOGI("R59 slow unmap size=%zu reserve=%d alias_us=%lld native_us=%lld",released,
                 !!(info->flags&VK_MEMORY_UNMAP_RESERVE_BIT_EXT),(long long)alias_us,(long long)native_us);
         return VK_SUCCESS;
     }
@@ -1237,7 +1237,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R58 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R59 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -1245,19 +1245,19 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R58 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    LOGI("R59 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R58 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R59 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R58 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 R59 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -1291,7 +1291,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
     }
     static atomic_uint r58_push_reports;
     if(atomic_fetch_add(&r58_push_reports,1)<4)
-        LOGI("R58 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
+        LOGI("R59 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
     free(props);
     *count=out&&capacity<total?capacity:total;
     return out&&capacity<total?VK_INCOMPLETE:VK_SUCCESS;
@@ -1365,12 +1365,12 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R58 defaults skipped: host commit differs");
+        LOGI("R59 defaults skipped: host commit differs");
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
-        LOGI("R58 defaults deferred: DM_TEMP not available in native environment");
+        LOGI("R59 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
     char dir[800];
@@ -1381,7 +1381,7 @@ static void mc7_performance_defaults(void)
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         char chosen[1024]={0},keys[1024],cache[1024],stamp[1100];
         time_t newest=0;
-        const unsigned candidates[]={57,56,55,54,53,52,51,50,49,48,47,46,45,44,43,42,41,40,39,38,37,36,35,34,33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15};
+        const unsigned candidates[]={58,57,56,55,54,53,52,51,50,49,48,47,46,45,44,43,42,41,40,39,38,37,36,35,34,33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15};
         for(unsigned i=0;i<sizeof(candidates)/sizeof(candidates[0]);i++){
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R%u-fp0.bin",dir,candidates[i]);
             if(n<=0||(size_t)n>=sizeof(cache))continue;
@@ -1397,7 +1397,7 @@ static void mc7_performance_defaults(void)
         int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
             if(setenv("DM_VK_PCACHE",chosen,0))unsetenv("DM_VK_PREWARM_FILE");
-            else LOGI("R58 native cache selected: %s",chosen);
+            else LOGI("R59 native cache selected: %s",chosen);
         }
     }
     /* R27 candidate: encoder batching, not the lower upload limits.
@@ -1417,13 +1417,22 @@ static void mc7_performance_defaults(void)
         if(!getenv("DM_VK_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","3",0);
         if(!getenv("DM_VK_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","524288",0);
         if(!getenv("DM_VK_PSO_SLOTS"))setenv("DM_VK_PSO_SLOTS","1",0);
-        if(r58_push_requested()&&!getenv("DM_VK_INSTANCE"))setenv("DM_VK_INSTANCE","1",0);
-        LOGI("R58 native push requested=%d instanced draws=%s",r58_push_requested(),getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host");
-        LOGI("R58 NX upload helper minimum=%s bytes",getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
-        LOGI("R58 NX upload helpers=%s PSO slots=%s",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
-        LOGI("R58 NX upload batch=%s MiB in-flight=%s MiB",
+        /* R58 crashed during encoder record 50 (push descriptors).
+         * Diagnostic isolation: no concurrent encoder, no instanced runs.
+         * Preserve deliberate user overrides; these are host switches. */
+        if(r58_push_requested()){
+            if(!getenv("DM_VK_ENC"))setenv("DM_VK_ENC","0",0);
+            if(!getenv("DM_VK_INSTANCE"))setenv("DM_VK_INSTANCE","0",0);
+            if(!getenv("DM_VK_PUSH_DELTA"))setenv("DM_VK_PUSH_DELTA","0",0);
+        }
+        LOGI("R59 native push requested=%d encoder=%s instanced draws=%s delta=%s",r58_push_requested(),
+            getenv("DM_VK_ENC")?getenv("DM_VK_ENC"):"host",getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host",
+            getenv("DM_VK_PUSH_DELTA")?getenv("DM_VK_PUSH_DELTA"):"host");
+        LOGI("R59 NX upload helper minimum=%s bytes",getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
+        LOGI("R59 NX upload helpers=%s PSO slots=%s",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
+        LOGI("R59 NX upload batch=%s MiB in-flight=%s MiB",
              getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
-        LOGI("R58 NX encoder batch=%s tail=%s spin=%s",
+        LOGI("R59 NX encoder batch=%s tail=%s spin=%s",
              getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ENC_SPIN"));
     }
     /* R54 prewarmed 1536 of 2560 known keys in 1.5 seconds. Allow all
@@ -1439,13 +1448,13 @@ static void mc7_performance_defaults(void)
     if(build&&!strcmp(build,"21d8242068b9")){
         if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK","200",0);
         if(!getenv("DM_VK_CHUNK_PASS"))setenv("DM_VK_CHUNK_PASS","0",0);
-        LOGI("R58 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
+        LOGI("R59 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
              getenv("DM_VK_CHUNK"),getenv("DM_VK_CHUNK_PASS"));
     }
     /* R53 removes the forced classic-pass experiment after the R41 crash.
      * Preserve an explicit user setting; otherwise let NXNative use its default. */
     if(build&&!strcmp(build,"21d8242068b9"))
-        LOGI("R58 NX classic render passes=%s (host default unless explicitly configured)",
+        LOGI("R59 NX classic render passes=%s (host default unless explicitly configured)",
              getenv("DM_VK_CLASSIC_RP")?getenv("DM_VK_CLASSIC_RP"):"host default");
     /* Capture memory-pressure data to explain the repeated image-cache pruning. */
     if(build&&!strcmp(build,"21d8242068b9")){
@@ -1455,19 +1464,19 @@ static void mc7_performance_defaults(void)
         /* Coalesce normal full-cache saves; host still saves on suspend/end
          * and retains its slow-pipeline emergency-save policy. */
         if(!getenv("DM_VK_PCACHE_SAVE_S"))setenv("DM_VK_PCACHE_SAVE_S","60",0);
-        LOGI("R58 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
-        LOGI("R58 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
-        LOGI("R58 graphics pool bind dedup=%s (exact host, identical layouts only)",
+        LOGI("R59 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
+        LOGI("R59 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
+        LOGI("R59 graphics pool bind dedup=%s (exact host, identical layouts only)",
              getenv("MC7_POOL_BIND_DEDUP")?getenv("MC7_POOL_BIND_DEDUP"):"0");
-        LOGI("R58 NX pace draw profiling sample=%s ASTC requested mask=%s",
+        LOGI("R59 NX pace draw profiling sample=%s ASTC requested mask=%s",
              getenv("DM_VK_PACE_PROF")?getenv("DM_VK_PACE_PROF"):"host",
              getenv("MC7_ASTC_MASK")?getenv("MC7_ASTC_MASK"):"0x0");
     }
     /* Native render target size by default. Explicit host overrides remain
      * authoritative; no forced scaling or classic render passes. */
-    LOGI("R58 NX render target scale=%s (no automatic downscale)",
+    LOGI("R59 NX render target scale=%s (no automatic downscale)",
          getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off");
-    LOGI("R58 NXNative defaults: prewarm=%s/%s image-diag=%s scale=%s commit=%s",
+    LOGI("R59 NXNative defaults: prewarm=%s/%s image-diag=%s scale=%s commit=%s",
         getenv("DM_VK_PREWARM_MAX")?getenv("DM_VK_PREWARM_MAX"):"host",
         getenv("DM_VK_PREWARM")?getenv("DM_VK_PREWARM"):"host",
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
@@ -1515,7 +1524,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R58 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R59 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
