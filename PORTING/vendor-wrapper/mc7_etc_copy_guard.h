@@ -11,7 +11,7 @@ static _Atomic(PFN_vkCmdCopyImage2) r32_native_copy_image2;
 static _Atomic(PFN_vkCmdBlitImage2) r32_native_blit2;
 static void r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage dst){
     uint64_t n=atomic_fetch_add(&r32_etc_rejected,1)+1;
-    if(n<=32)LOGE("R41 ETC incompatible %s src=%p dst=%p rejected=%llu",op,
+    if(n<=32)LOGE("R42 ETC incompatible %s src=%p dst=%p rejected=%llu",op,
       (void *)(uintptr_t)src,(void *)(uintptr_t)dst,(unsigned long long)n);
     bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
 }

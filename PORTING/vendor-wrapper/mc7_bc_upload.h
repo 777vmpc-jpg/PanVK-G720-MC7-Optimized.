@@ -78,7 +78,7 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
 /* Same-size compressed alternatives, not an ASTC encoder. Only unsigned
  * BC3/4/5 are enabled in this experiment. Existing BC1 is unchanged. */
-static unsigned r41_etc_mode(VkFormat fmt){
+static unsigned r42_etc_mode(VkFormat fmt){
     switch(fmt){
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return 1;
     case VK_FORMAT_BC3_UNORM_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return 3;
@@ -87,10 +87,10 @@ static unsigned r41_etc_mode(VkFormat fmt){
     default:return 32;
     }
 }
-static bool r41_runtime_mode(VkDevice dev,VkFormat fmt){
-    unsigned m=r41_etc_mode(fmt);
+static bool r42_runtime_mode(VkDevice dev,VkFormat fmt){
+    unsigned m=r42_etc_mode(fmt);
     return m<8&&atomic_load(&r35_etc_inplace_device)==dev&&
-        (atomic_load(&r41_etc_runtime_modes)&(1u<<m));
+        (atomic_load(&r42_etc_runtime_modes)&(1u<<m));
 }
 static VkFormat r32_etc_format(VkFormat fmt){
     switch(fmt){
@@ -218,7 +218,7 @@ static struct bc_device *bc_init(VkDevice dev){
     for(unsigned i=0;i<count;i++){
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
-        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R41 ETC shader unavailable=%d",r);r=VK_SUCCESS;break;}
+        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R42 ETC shader unavailable=%d",r);r=VK_SUCCESS;break;}
         VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
         const uint32_t local[2]={16,4};
@@ -228,8 +228,8 @@ static struct bc_device *bc_init(VkDevice dev){
         r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
-            LOGI("R41 ETC pipeline unavailable=%d",r);r=VK_SUCCESS;break;}
-        if(i==4)LOGI("R41 ETC runtime pipeline initialized local=16x4 subgroup=16");
+            LOGI("R42 ETC pipeline unavailable=%d",r);r=VK_SUCCESS;break;}
+        if(i==4)LOGI("R42 ETC runtime pipeline initialized local=16x4 subgroup=16");
     }
     d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
     d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
@@ -240,7 +240,7 @@ static struct bc_device *bc_init(VkDevice dev){
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R41 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R42 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -301,9 +301,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
     VkFormat etc=r32_etc_format(ci->format);
     VkPhysicalDevice pd=VK_NULL_HANDLE;
-    unsigned xc=r41_etc_mode(ci->format);
+    unsigned xc=r42_etc_mode(ci->format);
     const char *extended=getenv("MC7_ETC_EXTENDED");
-    if(xc!=1&&(!r41_runtime_mode(dev,ci->format)||(extended&&!strcmp(extended,"0"))))
+    if(xc!=1&&(!r42_runtime_mode(dev,ci->format)||(extended&&!strcmp(extended,"0"))))
         etc=VK_FORMAT_UNDEFINED;
     /* Limit the experimental path to large, single-layer, 2D compressed
      * sampled images. Transfer-source usage is allowed for the matched
@@ -323,7 +323,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
             const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)p;
             if(list->viewFormatCount>32)etc=VK_FORMAT_UNDEFINED;
             for(uint32_t j=0;etc&&j<list->viewFormatCount;j++)
-                if(!r32_etc_format(list->pViewFormats[j])||r41_etc_mode(list->pViewFormats[j])!=xc)etc=VK_FORMAT_UNDEFINED;
+                if(!r32_etc_format(list->pViewFormats[j])||r42_etc_mode(list->pViewFormats[j])!=xc)etc=VK_FORMAT_UNDEFINED;
         }
     }
     if(etc){
@@ -347,7 +347,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkResult r=fn(dev,&mod,a,out);
     if(r&&etc){
-        LOGI("R41 ETC image allocation fallback fmt=%d result=%d",ci->format,r);
+        LOGI("R42 ETC image allocation fallback fmt=%d result=%d",ci->format,r);
         etc=VK_FORMAT_UNDEFINED;mod.format=mc7_bc_format(ci->format);
         if(ci->pNext)for(uint32_t j=0;j<fl.viewFormatCount;j++)
             formats[j]=mc7_bc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
@@ -357,7 +357,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     i->dev=dev;i->image=*out;i->format=ci->format;i->etc_format=etc;
     if(etc){
         uint64_t count=atomic_fetch_add(&r32_etc_images,1)+1;
-        if(count<=16||count%256==0)LOGI("R41 ETC image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
+        if(count<=16||count%256==0)LOGI("R42 ETC image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
           (unsigned long long)count,ci->format,etc,ci->extent.width,ci->extent.height,ci->mipLevels,
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
@@ -376,7 +376,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
     VkFormat etc=VK_FORMAT_UNDEFINED;
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(etc&&r41_etc_mode(base)!=r41_etc_mode(ci->format))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(etc&&r42_etc_mode(base)!=r42_etc_mode(ci->format))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     VkImageViewCreateInfo mod=*ci;
     mod.format=etc?r32_etc_format(ci->format):mc7_bc_format(ci->format);
     if(mod.format==VK_FORMAT_UNDEFINED)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -516,7 +516,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R41 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R42 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -532,7 +532,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     PFN_vkCmdBindDescriptorSets sets=d->sets;
     const uint32_t block=panvk_bc_block_size(fmt),texel=mc7_bc_texel(fmt);
     uint64_t total=0,inplace_regions=0,inplace_bytes=0;
-    const bool can_inplace=etc&&r41_runtime_mode(c->dev,fmt);
+    const bool can_inplace=etc&&r42_runtime_mode(c->dev,fmt);
     VkBufferCopy copies[256];VkBufferImageCopy decoded[256];struct panvk_bc_decode_push pc[256];
     uint32_t etcpc[256][14];
     for(uint32_t i=0;i<n;i++){
@@ -560,7 +560,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         if(etc){
             uint32_t p[14]={(uint32_t)copies[i].dstOffset,0,(uint32_t)decoded[i].bufferOffset,0,
                 (uint32_t)row,(uint32_t)slice,(uint32_t)dst_row,(uint32_t)(dst_row*rows),
-                0,0,(uint32_t)((w+3)/4),(uint32_t)rows,r41_etc_mode(fmt),0x30000u};
+                0,0,(uint32_t)((w+3)/4),(uint32_t)rows,r42_etc_mode(fmt),0x30000u};
             memcpy(etcpc[i],p,sizeof(p));
         }
     }
@@ -622,7 +622,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
         uint64_t done=atomic_fetch_add(&r32_etc_uploads,1)+1;
-        if(done<=8||done%128==0)LOGI("R41 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
+        if(done<=8||done%128==0)LOGI("R42 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
             (unsigned long long)done,(unsigned long long)atomic_load(&r32_etc_blocks),
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
             (unsigned long long)atomic_load(&r32_etc_rejected),
@@ -630,7 +630,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         return;
     }
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R41 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8||done%128==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
@@ -668,7 +668,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t input=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*blk;
         if(r->bufferOffset>UINT64_MAX-input){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t output=etc?((w+3)/4)*blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
-        bool inplace=etc&&r41_runtime_mode(c->dev,fmt)&&
+        bool inplace=etc&&r42_runtime_mode(c->dev,fmt)&&
             row==((w+3)/4)*blk&&slice==row*((h+3)/4)&&input==output;
         region_bytes[i]=((input+63)&~63ull)+(inplace?0:((output+63)&~63ull));
         total+=region_bytes[i];
