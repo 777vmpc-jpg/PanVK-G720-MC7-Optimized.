@@ -8,6 +8,36 @@
 #define R58_JOURNAL_LIMIT (4u*1024u*1024u)
 #define R58_JOURNAL_OPS 8192u
 union r58_value { VkDescriptorImageInfo image; VkDescriptorBufferInfo buffer; VkBufferView view; };
+/* R59: normalize the pinned host's single-descriptor writes. Vulkan
+ * ignores dstSet and irrelevant pointer fields for a push. Do not
+ * fabricate resource handles or dereference inactive union members. */
+static inline bool r59_clean_write(const VkWriteDescriptorSet *w,VkWriteDescriptorSet *out,union r58_value *v){
+    if(!w||w->sType!=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET||w->pNext||w->descriptorCount!=1)return false;
+    *out=*w;out->dstSet=VK_NULL_HANDLE;
+    out->pImageInfo=NULL;out->pBufferInfo=NULL;out->pTexelBufferView=NULL;
+    memset(v,0,sizeof(*v));
+    switch(w->descriptorType){
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+        if(!w->pImageInfo)return false;
+        if(w->descriptorType==VK_DESCRIPTOR_TYPE_SAMPLER||w->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+            v->image.sampler=w->pImageInfo->sampler;
+        if(w->descriptorType!=VK_DESCRIPTOR_TYPE_SAMPLER){
+            v->image.imageView=w->pImageInfo->imageView;v->image.imageLayout=w->pImageInfo->imageLayout;
+        }
+        out->pImageInfo=&v->image;return true;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        if(!w->pBufferInfo)return false;
+        v->buffer=*w->pBufferInfo;out->pBufferInfo=&v->buffer;return true;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+        if(!w->pTexelBufferView)return false;
+        v->view=*w->pTexelBufferView;out->pTexelBufferView=&v->view;return true;
+    default:return false;
+    }
+}
 struct r58_op {
     struct r58_op *next; VkPipelineLayout layout;
     uint32_t first,count,ndyn; bool push;
@@ -51,22 +81,7 @@ static inline bool r58_journal_push(struct r58_journal *j,VkPipelineLayout l,uin
     union r58_value *v=(union r58_value *)(p->writes+n);
     p->push=true;p->layout=l;p->first=set;p->count=n;
     for(uint32_t i=0;i<n;i++){
-        if(w[i].pNext||w[i].descriptorCount!=1||w[i].sType!=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)goto fail;
-        p->writes[i]=w[i];p->writes[i].dstSet=VK_NULL_HANDLE;
-        p->writes[i].pImageInfo=NULL;p->writes[i].pBufferInfo=NULL;p->writes[i].pTexelBufferView=NULL;
-        switch(w[i].descriptorType){
-        case VK_DESCRIPTOR_TYPE_SAMPLER:case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
-            if(!w[i].pImageInfo)goto fail;
-            v[i].image=*w[i].pImageInfo;p->writes[i].pImageInfo=&v[i].image;break;
-        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-            if(!w[i].pBufferInfo)goto fail;
-            v[i].buffer=*w[i].pBufferInfo;p->writes[i].pBufferInfo=&v[i].buffer;break;
-        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
-            if(!w[i].pTexelBufferView)goto fail;
-            v[i].view=*w[i].pTexelBufferView;p->writes[i].pTexelBufferView=&v[i].view;break;
-        default:goto fail;
-        }
+        if(!r59_clean_write(&w[i],&p->writes[i],&v[i]))goto fail;
     }
     r58_journal_append(j,p,extra);return true;
 fail:free(p);return false;
