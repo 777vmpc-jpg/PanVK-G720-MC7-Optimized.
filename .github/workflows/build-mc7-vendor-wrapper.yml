@@ -219,7 +219,7 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R81 Storage4 Diagnostic (R79 base)",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R81 Storage4 + Replay Tuning (R79 base)",
                       description="R81: isolated native storage descriptor offset 4 GPU diagnostic on readiness only; native alignment unchanged; 150-draw pass-boundary tuning and sparse replay-phase sampling; upload and memory caps preserved",
                       author="MC7 experimental port", packageVersion="81",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
