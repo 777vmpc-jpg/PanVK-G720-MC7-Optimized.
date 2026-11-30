@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R75 Performance Fusion (R65 base)
+name: MC7 Mali Vendor HAL Bridge R76 Performance Fusion (R65 base)
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r75-reserved-map-cache]
+    branches: [mali/mc7-vendor-wrapper-r76-reserved-map-cache]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -135,6 +135,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_map_reserve_cache.c -o /tmp/test-map-reserve-cache
           /tmp/test-map-reserve-cache
+      - name: Test placed-memory extension feature-chain helpers
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_placed_map.c -o /tmp/test-placed-map
+          /tmp/test-placed-map
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -203,20 +207,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R75 Performance Fusion (R65 base)",
-                      description="R75 R65 lineage: exact bridge-owned placed-map reservation reuse after RESERVE_BIT unmap; fresh source checks and full fallback retained; expanded caches and native resolution",
-                      author="MC7 experimental port", packageVersion="75",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R76 Performance Fusion (R65 base)",
+                      description="R76 R65 lineage: exact bridge-owned placed-map reservation reuse after RESERVE_BIT unmap; fresh source checks and full fallback retained; expanded caches and native resolution",
+                      author="MC7 experimental port", packageVersion="76",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R75.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R75.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R75.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R75.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R76.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R76.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R76.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R76.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R75
+          name: MC7-Mali-Vendor-Bridge-R76
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -224,7 +228,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R75-debug-symbols-NOT-INSTALL
+          name: MC7-R76-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
