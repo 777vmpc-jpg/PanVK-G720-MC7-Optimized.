@@ -1620,7 +1620,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
         VkExtensionProperties placed={0};
         snprintf(placed.extensionName,sizeof(placed.extensionName),"%s",
                  VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
-        placed.specVersion=1;
+        placed.specVersion=VK_EXT_MAP_MEMORY_PLACED_SPEC_VERSION;
         if(out&&total<capacity)out[total]=placed;
         total++;
     }
