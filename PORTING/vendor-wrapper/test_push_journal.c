@@ -32,6 +32,18 @@ int main(void){
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,.pImageInfo=&i},
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstBinding=2,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,.pTexelBufferView=&v}
     };
+    VkWriteDescriptorSet normalized;union r58_value value;
+    w[1].dstSet=H(VkDescriptorSet,17);
+    w[1].pBufferInfo=&b;w[1].pTexelBufferView=&v;
+    i.sampler=H(VkSampler,42);
+    assert(r59_clean_write(&w[1],&normalized,&value));
+    assert(!normalized.dstSet&&!normalized.pBufferInfo&&!normalized.pTexelBufferView);
+    assert(normalized.pImageInfo->imageView==H(VkImageView,6)&&!normalized.pImageInfo->sampler);
+    assert(r59_clean_write(&w[0],&normalized,&value));
+    assert(normalized.pBufferInfo->buffer==H(VkBuffer,5)&&!normalized.pImageInfo);
+    VkWriteDescriptorSet bad=w[0];bad.descriptorCount=2;
+    assert(!r59_clean_write(&bad,&normalized,&value));
+    bad=w[0];bad.pBufferInfo=NULL;assert(!r59_clean_write(&bad,&normalized,&value));
     VkDescriptorSet s=H(VkDescriptorSet,7);uint32_t off=128;
     assert(r58_journal_push(&j,l,0,3,w));
     assert(r58_journal_bind(&j,l,1,1,&s,1,&off));
