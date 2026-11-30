@@ -21,8 +21,13 @@ int main(void){
     assert(!mc7_image_memo_get(a,gen,x,&f,&n));
     mc7_image_memo_put(a,gen,x,137,151);
     mc7_image_memo_put(a,gen,z,139,153);
-    assert(!mc7_image_memo_get(a,gen,x,&f,&n));
+    assert(mc7_image_memo_get(a,gen,x,&f,&n)&&f==137&&n==151);
     assert(mc7_image_memo_get(a,gen,z,&f,&n)&&f==139&&n==153);
-    puts("R67 image memo: unrelated mutation, multi-cache invalidation, negative cache, handle reuse and slot collision passed");
+    uint64_t w=1025;
+    assert(mc7_image_memo_bucket(x)==mc7_image_memo_bucket(w));
+    mc7_image_memo_put(a,gen,w,133,149);
+    assert(!mc7_image_memo_get(a,gen,x,&f,&n));
+    assert(mc7_image_memo_get(a,gen,w,&f,&n)&&f==133&&n==149);
+    puts("R74 image memo: unrelated mutation, multi-cache invalidation, negative cache, handle reuse and slot collision passed");
     return 0;
 }
