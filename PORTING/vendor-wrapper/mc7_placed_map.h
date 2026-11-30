@@ -57,3 +57,33 @@ static inline VkDeviceSize mc7_placed_min_alignment(long pageSize)
 {
     return pageSize > 0 ? (VkDeviceSize)pageSize : (VkDeviceSize)4096;
 }
+
+/* NXNative readiness creates a temporary device with BDA -> placed,
+ * unlike its full Vulkan 1.1/1.2/1.3 launch chain. Never mutate the
+ * application's input structures or forward the synthetic feature. */
+struct mc7_probe_feature_chain {
+    VkPhysicalDeviceBufferDeviceAddressFeatures bda;
+    VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed;
+};
+static inline bool mc7_copy_probe_features(const VkBaseInStructure *src,
+                                           struct mc7_probe_feature_chain *dst)
+{
+    if (!src || !dst ||
+        src->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)
+        return false;
+    const VkPhysicalDeviceBufferDeviceAddressFeatures *bda =
+        (const VkPhysicalDeviceBufferDeviceAddressFeatures *)src;
+    const VkBaseInStructure *tail = (const VkBaseInStructure *)bda->pNext;
+    if (!tail || tail->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)
+        return false;
+    const VkPhysicalDeviceMapMemoryPlacedFeaturesEXT *placed =
+        (const VkPhysicalDeviceMapMemoryPlacedFeaturesEXT *)tail;
+    if (placed->pNext || placed->memoryMapRangePlaced ||
+        (placed->memoryUnmapReserve && !placed->memoryMapPlaced))
+        return false;
+    dst->bda = *bda;
+    dst->placed = *placed;
+    dst->bda.pNext = NULL;
+    dst->placed.pNext = NULL;
+    return true;
+}
