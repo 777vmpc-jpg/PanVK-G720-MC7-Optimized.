@@ -8,7 +8,7 @@
 #include <cstring>
 #include <vector>
 #include <new>
-extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n) {
+extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int strong) {
     *out=nullptr;*out_n=0;
     if(!words||n<256||n>16384||words[0]!=0x07230203u||words[3]>32768)return 0;
     unsigned entries=0,local_vars=0,loads=0,stores=0;
@@ -32,6 +32,13 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         opt.RegisterPass(spvtools::CreateLocalAccessChainConvertPass());
         opt.RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass());
         opt.RegisterPass(spvtools::CreateLocalSingleStoreElimPass());
+        if(strong){
+            // Preserve precision/decorations; operate on SSA/local values.
+            opt.RegisterPass(spvtools::CreateSSARewritePass());
+            opt.RegisterPass(spvtools::CreateCCPPass());
+            opt.RegisterPass(spvtools::CreateSimplificationPass());
+            opt.RegisterPass(spvtools::CreateLocalRedundancyEliminationPass());
+        }
         opt.RegisterPass(spvtools::CreateDeadBranchElimPass());
         opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));
         spvtools::OptimizerOptions options;
