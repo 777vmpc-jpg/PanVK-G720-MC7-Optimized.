@@ -186,7 +186,7 @@ static VkFormat r32_image_etc(VkImage img){
     VkFormat fmt=VK_FORMAT_UNDEFINED;
     bc_find_image_pair(img,&fmt);return fmt;
 }
-static void bc_reset_temps(struct bc_cmd *c,bool retain){
+static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
@@ -201,19 +201,25 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
         if(best){keep=*best;*best=keep->next;keep->next=NULL;
             atomic_fetch_add_explicit(&r52_scratch_retained,1,memory_order_relaxed);}
     }
-    if(c->temps){
-    BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",c->dev);
-    BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",c->dev);
-    BC_FN(PFN_vkDestroyDescriptorPool,dp,"vkDestroyDescriptorPool",c->dev);
-    while(c->temps){struct bc_temp *t=c->temps;c->temps=t->next;
-        if(t->descriptor_pool&&dp)dp(c->dev,t->descriptor_pool,NULL);
-        if(t->buf&&db)db(c->dev,t->buf,NULL);
-        if(t->mem&&fr)fr(c->dev,t->mem,NULL);
-        atomic_fetch_sub(&bc_bytes,t->bytes);free(t);}
-    }
-    if(keep){keep->used=false;c->temps=keep;}
+    struct bc_temp *release=c->temps;c->temps=keep;
+    if(keep)keep->used=false;
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
     mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
+    return release;
+}
+static void bc_free_temps(VkDevice dev,struct bc_temp *list){
+    if(!list)return;
+    BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
+    BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",dev);
+    BC_FN(PFN_vkDestroyDescriptorPool,dp,"vkDestroyDescriptorPool",dev);
+    while(list){struct bc_temp *t=list;list=t->next;
+        if(t->descriptor_pool&&dp)dp(dev,t->descriptor_pool,NULL);
+        if(t->buf&&db)db(dev,t->buf,NULL);
+        if(t->mem&&fr)fr(dev,t->mem,NULL);
+        atomic_fetch_sub(&bc_bytes,t->bytes);free(t);}
+}
+static void bc_reset_temps(struct bc_cmd *c,bool retain){
+    bc_free_temps(c->dev,bc_detach_temps(c,retain));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
 static void bc_free_tracking(struct bc_cmd *c){free(c->pushes);free(c->sets);free(c);}
@@ -236,17 +242,26 @@ static bool bc_grow_sets(struct bc_cmd *c){
 }
 static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove,bool retain){
     struct bc_cmd *list=NULL;
+    struct bc_temp *release=NULL;
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<1024;k++){
     struct bc_cmd **p=&bc_cmds[k];
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
         if(remove){*p=c->next;c->next=list;list=c;}
-        else{bc_reset_temps(c,retain);p=&c->next;}
+        else{
+            struct bc_temp *t=bc_detach_temps(c,retain);
+            while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
+            p=&c->next;
+        }
     }
     }
     if(list)atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);
     pthread_mutex_unlock(&bc_mu);
+    /* Reset has already completed in the native driver. These scratch
+     * objects are detached, private and no longer referenced by commands.
+     * Never hold the global tracking mutex across native resource frees. */
+    bc_free_temps(dev,release);
     while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);bc_free_tracking(c);}
 }
 static void bc_destroy_device(VkDevice dev){
