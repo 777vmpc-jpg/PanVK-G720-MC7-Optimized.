@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stdatomic.h>
 #define MC7_IMAGE_MEMO_BUCKETS 1024u
-#define MC7_IMAGE_MEMO_SLOTS 256u
+#define MC7_IMAGE_MEMO_SLOTS 1024u
 struct mc7_image_memo_entry { uint64_t key, generation; uint32_t format, native; };
 static inline unsigned mc7_image_memo_bucket(uint64_t key){
     return (unsigned)((key^(key>>12)^(key>>24))&(MC7_IMAGE_MEMO_BUCKETS-1));
