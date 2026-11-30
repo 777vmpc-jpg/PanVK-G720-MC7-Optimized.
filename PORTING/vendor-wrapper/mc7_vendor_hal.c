@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <stdarg.h>
 #include <time.h>
+#include "mc7_map_reserve_cache.h"
 
 /* Best-effort public diagnostic log; respect Android scoped storage.
  * Never redirect the host's stdout/stderr or request storage privileges.
@@ -51,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R74-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R75-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -173,9 +174,10 @@ static atomic_bool mc7_vma_unavailable;
 static atomic_uint mc7_vma_reports;
 static void mc7_vma_report(const char *stage,int err,uint64_t flags){
     if(atomic_fetch_add(&mc7_vma_reports,1)<4)
-        LOGI("R74 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
+        LOGI("R75 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
 }
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
+static atomic_uint_fast64_t mc7_target_reserve_hits,mc7_target_reserve_misses;
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
 {
     if(atomic_load(&mc7_vma_unavailable))return false;
@@ -267,6 +269,7 @@ struct tracked_memory {
     void *alias;
     size_t alias_size;
     int alias_fd; /* duplicate of validated AHB data fd; owned by bridge */
+    struct mc7_map_reservation reserved_target;
     bool ahb_export;
     struct tracked_memory *next;
 };
@@ -406,12 +409,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R74 native robustness enable failed %d; retry original feature chain",r);
+        LOGE("R75 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R74 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
+    LOGI("R75 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
     if (names && r!=VK_SUCCESS) {
-        LOGE("R74 external-memory extension enable failed: %d",r);
+        LOGE("R75 external-memory extension enable failed: %d",r);
         r=create(pd,info,alloc,out);
     } else if (names) {
         ahb |= add_ahb;
@@ -420,7 +423,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         astc_ext |= add_astc;
     }
     free(names);
-    LOGI("R74 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    LOGI("R75 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -433,8 +436,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    LOGI("R74 PR112 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
-    if(robust)LOGI("R74 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
+    LOGI("R75 PR112 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
+    if(robust)LOGI("R75 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
@@ -838,7 +841,7 @@ done:
 close_libs:
     if (nativewindow) dlclose(nativewindow);
     if (android) dlclose(android);
-    LOGI("R74 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
+    LOGI("R75 AHB probe stage=%d result=%d",atomic_load(&ahb_stage),atomic_load(&ahb_result));
 }
 
 /* Independent DMA-BUF export and DMA-HEAP import probes, using real
@@ -964,7 +967,7 @@ done:
     if(mem)fr(dev,mem,NULL);
     if(import_fd>=0)close(import_fd);
     if(fd>=0)close(fd);
-    LOGI("R74 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
+    LOGI("R75 %s stage=%d result=%d",import_heap?"DMA-HEAP":"DMA-BUF",atomic_load(stage),r);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
@@ -983,7 +986,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if (!out) return VK_ERROR_MEMORY_MAP_FAILED;
     *out = NULL;
     struct tracked_memory *m = lookup_memory(dev, info->memory);
-    if (!m) LOGE("R74 placed MapMemory2: untracked allocation");
+    if (!m) LOGE("R75 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
     if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
@@ -1035,9 +1038,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
      * of unrelated mappings above it. Preserve the original target policy. */
     struct timespec v0={0},v1={0};
     clock_gettime(CLOCK_MONOTONIC,&v0);
+    bool same_reserved=mc7_map_reservation_matches(&m->reserved_target,dst,len);
+    if(m->reserved_target.valid&&!same_reserved)
+        mc7_map_reservation_clear(&m->reserved_target);
     bool fast=mc7_fast_vma(src,dst,len,m->alias_fd>=0);
     if(fast)atomic_fetch_add(&mc7_fast_hits,1);else atomic_fetch_add(&mc7_fast_fallbacks,1);
-    bool source_ok=fast||m->alias_fd>=0,target_ok=fast;
+    /* Reuse only a PROT_NONE reservation that this bridge installed itself
+     * after a successful RESERVE_BIT unmap. The kernel query must have been
+     * unavailable; a real negative query is never overridden by the cache. */
+    bool target_cached=!fast&&same_reserved&&atomic_load(&mc7_vma_unavailable);
+    if(target_cached)atomic_fetch_add(&mc7_target_reserve_hits,1);
+    else atomic_fetch_add(&mc7_target_reserve_misses,1);
+    bool source_ok=fast||m->alias_fd>=0,target_ok=fast||target_cached;
     if(!fast)r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
     clock_gettime(CLOCK_MONOTONIC,&v1);
     uint64_t elapsed=(uint64_t)(v1.tv_sec-v0.tv_sec)*1000000000ull+
@@ -1045,11 +1057,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_fetch_add(&validation_ns,elapsed);
     atomic_store(&placed_stage,!source_ok?7:!target_ok?8:9);
     if(!source_ok||!target_ok){
-        LOGE("R74 VMA validation failed: source=%d target=%d",source_ok,target_ok);
+        LOGE("R75 VMA validation failed: source=%d target=%d",source_ok,target_ok);
         unmap(dev,info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     /* old_size=0 duplicates a shareable VMA; it must not move the source. */
+    /* The reservation is consumed by this fixed alias attempt. If the
+     * syscall fails, the next attempt must perform a fresh VMA validation. */
+    mc7_map_reservation_clear(&m->reserved_target);
     void *alias=m->alias_fd>=0?
         mmap(placed->pPlacedAddress,len,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_FIXED,m->alias_fd,0):
         mremap(native,0,len,MREMAP_MAYMOVE|MREMAP_FIXED,placed->pPlacedAddress);
@@ -1057,7 +1072,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         int err = errno;
         atomic_store(&placed_errno,err);
         unmap(dev, info->memory);
-        LOGE("R74 placed alias rejected by kernel: errno=%d size=%zu", err, len);
+        LOGE("R75 placed alias rejected by kernel: errno=%d size=%zu", err, len);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
     if (alias != placed->pPlacedAddress) {
@@ -1071,9 +1086,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0){
-        LOGI("R74 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
+        LOGI("R75 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
-        LOGI("R74 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
+        LOGI("R75 VMA fast hits=%llu fallback=%llu unsupported=%d target-reserve hits=%llu misses=%llu",
+            (unsigned long long)atomic_load(&mc7_fast_hits),
+            (unsigned long long)atomic_load(&mc7_fast_fallbacks),
+            atomic_load(&mc7_vma_unavailable),
+            (unsigned long long)atomic_load(&mc7_target_reserve_hits),
+            (unsigned long long)atomic_load(&mc7_target_reserve_misses));
     }
     return VK_SUCCESS;
 }
@@ -1090,11 +1110,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
         clock_gettime(CLOCK_MONOTONIC,&t0);
         size_t released=m->alias_size;
         if (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
-            if (mmap(m->alias, m->alias_size, PROT_NONE,
-                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+            void *reserved=mmap(m->alias, m->alias_size, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+            if(reserved==MAP_FAILED||reserved!=m->alias){
+                if(reserved!=MAP_FAILED)munmap(reserved,m->alias_size);
                 return VK_ERROR_MEMORY_MAP_FAILED;
-        } else if (munmap(m->alias, m->alias_size)) {
-            return VK_ERROR_MEMORY_MAP_FAILED;
+            }
+            mc7_map_reservation_set(&m->reserved_target,(uintptr_t)reserved,released);
+        } else {
+            if (munmap(m->alias, m->alias_size)) return VK_ERROR_MEMORY_MAP_FAILED;
+            mc7_map_reservation_clear(&m->reserved_target);
         }
         clock_gettime(CLOCK_MONOTONIC,&t1);
         m->alias = NULL; m->alias_size = 0;
@@ -1104,7 +1129,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
         int64_t native_us=(t2.tv_sec-t1.tv_sec)*1000000ll+(t2.tv_nsec-t1.tv_nsec)/1000;
         static atomic_uint r56_slow_unmaps;
         if(alias_us+native_us>=5000&&atomic_fetch_add(&r56_slow_unmaps,1)<32)
-            LOGI("R74 slow unmap size=%zu reserve=%d alias_us=%lld native_us=%lld",released,
+            LOGI("R75 slow unmap size=%zu reserve=%d alias_us=%lld native_us=%lld",released,
                 !!(info->flags&VK_MEMORY_UNMAP_RESERVE_BIT_EXT),(long long)alias_us,(long long)native_us);
         return VK_SUCCESS;
     }
@@ -1142,7 +1167,7 @@ static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
     if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_open_cache();
-    LOGI("R74 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
+    LOGI("R75 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n);
 static bool r63_opt_enabled(void){
@@ -1191,7 +1216,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
         r=fn(dev,ci,a,out);
     }
-    if(k<=8||!(k&127u))LOGI("R74 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
+    if(k<=8||!(k&127u))LOGI("R75 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
         (unsigned long long)k,(unsigned long long)atomic_load(&r63_shader_used),
         (unsigned long long)atomic_load(&r63_shader_fallback),(unsigned long long)atomic_load(&r63_shader_saved),
         ci->codeSize,tuned.codeSize,(unsigned long long)atomic_load(&r64_cache_hits),
@@ -1286,7 +1311,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
-        LOGI("R74 GDPA route %s native=%p", name, (void *)real);
+        LOGI("R75 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
@@ -1294,7 +1319,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R74 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    LOGI("R75 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
@@ -1340,7 +1365,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
     }
     static atomic_uint r58_push_reports;
     if(atomic_fetch_add(&r58_push_reports,1)<4)
-        LOGI("R74 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
+        LOGI("R75 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
     free(props);
     *count=out&&capacity<total?capacity:total;
     return out&&capacity<total?VK_INCOMPLETE:VK_SUCCESS;
@@ -1414,12 +1439,12 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R74 defaults skipped: host commit differs");
+        LOGI("R75 defaults skipped: host commit differs");
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
-        LOGI("R74 defaults deferred: DM_TEMP not available in native environment");
+        LOGI("R75 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
     char dir[800];
@@ -1447,7 +1472,7 @@ static void mc7_performance_defaults(void)
         int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
             if(setenv("DM_VK_PCACHE",chosen,0))unsetenv("DM_VK_PREWARM_FILE");
-            else LOGI("R74 native cache selected: %s",chosen);
+            else LOGI("R75 native cache selected: %s",chosen);
         }
     }
     /* R27 candidate: encoder batching, not the lower upload limits.
@@ -1478,15 +1503,15 @@ static void mc7_performance_defaults(void)
             if(!getenv("DM_VK_INSTANCE"))setenv("DM_VK_INSTANCE","0",0);
             if(!getenv("DM_VK_PUSH_DELTA"))setenv("DM_VK_PUSH_DELTA","0",0);
         }
-        LOGI("R74 native push requested=%d encoder=%s instanced draws=%s delta=%s",r58_push_requested(),
+        LOGI("R75 native push requested=%d encoder=%s instanced draws=%s delta=%s",r58_push_requested(),
             getenv("DM_VK_ENC")?getenv("DM_VK_ENC"):"host",getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host",
             getenv("DM_VK_PUSH_DELTA")?getenv("DM_VK_PUSH_DELTA"):"host");
-        LOGI("R74 conventional descriptor batch=%d (adaptive 4/8 fresh sets, max 7 reserved per pool)",r60_desc_enabled());
-        LOGI("R74 NX upload helper minimum=%s bytes",getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
-        LOGI("R74 NX upload helpers=%s PSO slots=%s",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
-        LOGI("R74 NX upload batch=%s MiB in-flight=%s MiB",
+        LOGI("R75 conventional descriptor batch=%d (adaptive 4/8 fresh sets, max 7 reserved per pool)",r60_desc_enabled());
+        LOGI("R75 NX upload helper minimum=%s bytes",getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
+        LOGI("R75 NX upload helpers=%s PSO slots=%s",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
+        LOGI("R75 NX upload batch=%s MiB in-flight=%s MiB",
              getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
-        LOGI("R74 NX encoder batch=%s tail=%s spin=%s",
+        LOGI("R75 NX encoder batch=%s tail=%s spin=%s",
              getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ENC_SPIN"));
     }
     /* R54 prewarmed 1536 of 2560 known keys in 1.5 seconds. Allow all
@@ -1505,14 +1530,14 @@ static void mc7_performance_defaults(void)
         /* Mali keeps dynamic depth/stencil state across passes; opt out of the
          * host Qualcomm resend workaround. Explicit 1 restores the host path. */
         if(!getenv("DM_VK_DS_PASS"))setenv("DM_VK_DS_PASS","0",0);
-        LOGI("R74 NX depth/stencil resend at each pass=%s (Mali experiment)",getenv("DM_VK_DS_PASS"));
-        LOGI("R74 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
+        LOGI("R75 NX depth/stencil resend at each pass=%s (Mali experiment)",getenv("DM_VK_DS_PASS"));
+        LOGI("R75 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
              getenv("DM_VK_CHUNK"),getenv("DM_VK_CHUNK_PASS"));
     }
     /* R53 removes the forced classic-pass experiment after the R41 crash.
      * Preserve an explicit user setting; otherwise let NXNative use its default. */
     if(build&&!strcmp(build,"21d8242068b9"))
-        LOGI("R74 NX classic render passes=%s (host default unless explicitly configured)",
+        LOGI("R75 NX classic render passes=%s (host default unless explicitly configured)",
              getenv("DM_VK_CLASSIC_RP")?getenv("DM_VK_CLASSIC_RP"):"host default");
     /* Capture memory-pressure data to explain the repeated image-cache pruning. */
     if(build&&!strcmp(build,"21d8242068b9")){
@@ -1524,25 +1549,25 @@ static void mc7_performance_defaults(void)
         bool profile_on=profile&&!strcmp(profile,"1");
         if(!getenv("DM_VK_PACE_PROF"))setenv("DM_VK_PACE_PROF",profile_on?"64":"0",0);
         if(profile_on&&!getenv("DM_VK_GPUPROF"))setenv("DM_VK_GPUPROF","600",0);
-        LOGI("R74 graphics SPIR-V optimizer=%d (bounded vertex/fragment, no fast math)",r63_opt_enabled());
-        LOGI("R74 profiling pace_sample=%s gpu_every=%s (profiled frames perturb timing; no forced pass splits)",
+        LOGI("R75 graphics SPIR-V optimizer=%d (bounded vertex/fragment, no fast math)",r63_opt_enabled());
+        LOGI("R75 profiling pace_sample=%s gpu_every=%s (profiled frames perturb timing; no forced pass splits)",
             getenv("DM_VK_PACE_PROF"),getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off");
         /* Coalesce normal full-cache saves; host still saves on suspend/end
          * and retains its slow-pipeline emergency-save policy. */
         if(!getenv("DM_VK_PCACHE_SAVE_S"))setenv("DM_VK_PCACHE_SAVE_S","60",0);
-        LOGI("R74 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
-        LOGI("R74 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
-        LOGI("R74 graphics pool bind dedup=%s (exact host, identical layouts only)",
+        LOGI("R75 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
+        LOGI("R75 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
+        LOGI("R75 graphics pool bind dedup=%s (exact host, identical layouts only)",
              getenv("MC7_POOL_BIND_DEDUP")?getenv("MC7_POOL_BIND_DEDUP"):"0");
-        LOGI("R74 NX pace draw profiling sample=%s ASTC requested mask=%s",
+        LOGI("R75 NX pace draw profiling sample=%s ASTC requested mask=%s",
              getenv("DM_VK_PACE_PROF")?getenv("DM_VK_PACE_PROF"):"host",
              getenv("MC7_ASTC_MASK")?getenv("MC7_ASTC_MASK"):"0x0");
     }
     /* Native render target size by default. Explicit host overrides remain
      * authoritative; no forced scaling or classic render passes. */
-    LOGI("R74 NX render target scale=%s (no automatic downscale)",
+    LOGI("R75 NX render target scale=%s (no automatic downscale)",
          getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off");
-    LOGI("R74 NXNative defaults: prewarm=%s/%s image-diag=%s scale=%s commit=%s",
+    LOGI("R75 NXNative defaults: prewarm=%s/%s image-diag=%s scale=%s commit=%s",
         getenv("DM_VK_PREWARM_MAX")?getenv("DM_VK_PREWARM_MAX"):"host",
         getenv("DM_VK_PREWARM")?getenv("DM_VK_PREWARM"):"host",
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
@@ -1590,7 +1615,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R74 (R65 base) forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R75 (R65 base) forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
