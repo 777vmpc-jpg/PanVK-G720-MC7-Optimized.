@@ -442,7 +442,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME))astc_ext=true;
         if(!strcmp(n,VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))placed_ext=true;
     }
-    if(placed_ext&&(!nx_compat_mode()||!map2||!mc7_native_has_map2(pd))){
+    bool bridge_placed_ext=placed_ext&&nx_compat_mode();
+    if(bridge_placed_ext&&(!map2||!mc7_native_has_map2(pd))){
         LOGE("R76 placed-map device request rejected: bridge dependency unavailable");
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     }
@@ -471,19 +472,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
     bool add_astc=can_add&&astc_requested&&have_astc&&!astc_ext&&
         (!decode_switch||strcmp(decode_switch,"0"));
-    bool need_names=placed_ext||add_ahb||add_dma||add_astc;
+    bool need_names=bridge_placed_ext||add_ahb||add_dma||add_astc;
     uint32_t base_ext_count=info->enabledExtensionCount;
     if(need_names){
         size_t cap=(size_t)info->enabledExtensionCount+4u;
         names=calloc(cap?cap:1u,sizeof(*names));
-        if(!names&&placed_ext)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        if(!names&&bridge_placed_ext)return VK_ERROR_OUT_OF_HOST_MEMORY;
         if(names){
             ci.enabledExtensionCount=0;
             for(uint32_t i=0;i<info->enabledExtensionCount;i++){
                 const char *n=info->ppEnabledExtensionNames[i];
                 /* This extension is implemented by the bridge, not the
                  * installed vendor ICD. Never forward its name to the ICD. */
-                if(placed_ext&&!strcmp(n,VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))continue;
+                if(bridge_placed_ext&&!strcmp(n,VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))continue;
                 names[ci.enabledExtensionCount++]=n;
             }
             base_ext_count=ci.enabledExtensionCount;
@@ -511,7 +512,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         h->pNext&&h->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES&&
         h->pNext->pNext&&h->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES&&
         h->pNext->pNext->pNext&&h->pNext->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    if(placed_ext&&mc7_chain_has_sType(h,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)&&!base_chain){
+    if(bridge_placed_ext&&mc7_chain_has_sType(h,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)&&!base_chain){
         free(names);
         LOGE("R76 placed-map feature chain shape is not supported by this host build");
         return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -522,7 +523,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         c12=*(const VkPhysicalDeviceVulkan12Features *)h->pNext->pNext;
         c13=*(const VkPhysicalDeviceVulkan13Features *)h->pNext->pNext->pNext;
         original_c2=c2;original_c11=c11;original_c12=c12;original_c13=c13;
-        if(placed_ext&&mc7_chain_has_sType((const VkBaseInStructure *)c13.pNext,
+        if(bridge_placed_ext&&mc7_chain_has_sType((const VkBaseInStructure *)c13.pNext,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)){
             if(!mc7_copy_feature_tail((const VkBaseInStructure *)c13.pNext,&feature_tail)){
                 free(names);
@@ -561,7 +562,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         }
     }
-    if(placed_ext&&!placed_feature_requested&&
+    if(bridge_placed_ext&&!placed_feature_requested&&
        mc7_chain_has_sType((const VkBaseInStructure *)ci.pNext,
            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)){
         /* A feature structure with every bit disabled is still bridge-owned;
@@ -620,7 +621,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->ahb_enabled=ahb;
     d->dma_enabled=dma&&fd;
     d->map2_enabled=map2;
-    d->placed_enabled=placed_ext&&placed_feature_requested;
+    d->placed_enabled=bridge_placed_ext&&placed_feature_requested;
     d->unmap_reserve_enabled=d->placed_enabled&&unmap_reserve_requested;
     d->r58_push_enabled=push_desc;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
@@ -1163,7 +1164,7 @@ done:
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     VkDevice dev, const VkMemoryMapInfoKHR *info, void **out)
 {
-    if (!(info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT)) {
+    if (!nx_compat_mode() || !(info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT)) {
         PFN_vkMapMemory2KHR normal = (PFN_vkMapMemory2KHR)r56_cached_proc(dev,"vkMapMemory2KHR");
         if (!normal) normal = (PFN_vkMapMemory2KHR)r56_cached_proc(dev,"vkMapMemory2");
         return normal ? normal(dev, info, out) : VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -1299,6 +1300,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
     VkDevice dev, const VkMemoryUnmapInfoKHR *info)
 {
+    if(!nx_compat_mode()){
+        PFN_vkUnmapMemory2KHR native=(PFN_vkUnmapMemory2KHR)r56_cached_proc(dev,"vkUnmapMemory2KHR");
+        if(!native)native=(PFN_vkUnmapMemory2KHR)r56_cached_proc(dev,"vkUnmapMemory2");
+        return native?native(dev,info):VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
     struct tracked_memory *m = lookup_memory(dev, info->memory);
     if (m && m->alias) {
         if ((info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) && !m->unmap_reserve_enabled)
@@ -1539,6 +1545,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_features2(VkPhysicalDevice pd, VkPhysic
 {
     PFN_vkGetPhysicalDeviceFeatures2 fn=atomic_load(&native_features2);
     if(!fn||!out)return;
+    if(!nx_compat_mode()){fn(pd,out);return;}
     VkBaseOutStructure *chain=(VkBaseOutStructure *)out->pNext;
     struct mc7_pnext_detach det={0};
     bool has=mc7_pnext_detach_sType(&chain,
@@ -1558,6 +1565,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
 {
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
+    if(!nx_compat_mode()){fn(pd,out);return;}
     VkBaseOutStructure *chain=(VkBaseOutStructure *)out->pNext;
     struct mc7_pnext_detach det={0};
     bool has_placed=mc7_pnext_detach_sType(&chain,
