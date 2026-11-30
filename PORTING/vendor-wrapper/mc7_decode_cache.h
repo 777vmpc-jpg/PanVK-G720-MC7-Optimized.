@@ -28,7 +28,7 @@ static struct r68_decode_cache r68_decode_cache_open(VkDevice dev,VkPhysicalDevi
     if(off&&!strcmp(off,"0"))return c;
     PFN_vkCreatePipelineCache create=(PFN_vkCreatePipelineCache)r56_cached_proc(dev,"vkCreatePipelineCache");
     PFN_vkGetPhysicalDeviceProperties2 props=atomic_load(&native_props2);
-    if(!create||!props||!pd)return c;
+    if(!create||!props||!pd||!r56_cached_proc(dev,"vkDestroyPipelineCache"))return c;
     VkPhysicalDeviceProperties2 p={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     props(pd,&p);c.props=p.properties;
     if(c.props.vendorID!=0x13b5u)return c;
@@ -64,6 +64,7 @@ static struct r68_decode_cache r68_decode_cache_open(VkDevice dev,VkPhysicalDevi
     free(data);return c;
 }
 static void r68_decode_cache_close(VkDevice dev,struct r68_decode_cache *c,bool save){
+    if(!c->cache){if(c->dir>=0)close(c->dir);c->dir=-1;return;}
     PFN_vkGetPipelineCacheData get=(PFN_vkGetPipelineCacheData)r56_cached_proc(dev,"vkGetPipelineCacheData");
     PFN_vkDestroyPipelineCache destroy=(PFN_vkDestroyPipelineCache)r56_cached_proc(dev,"vkDestroyPipelineCache");
     size_t n=0;
