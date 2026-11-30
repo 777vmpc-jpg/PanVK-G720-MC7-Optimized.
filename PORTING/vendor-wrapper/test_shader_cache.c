@@ -24,8 +24,17 @@ int main(void){
     assert(!r64_cache_get(fd,input,256,&result,&n));
     assert(r64_cache_put(fd,input,256,output,128));
     assert(r64_cache_get(fd,input,256,&result,&n));free(result);
-    assert(!unlinkat(fd,name,0));close(fd);assert(!rmdir(dir));
+    assert(!unlinkat(fd,name,0));
+    /* Verify old slot lookup after expanding from 2048 to 4096 slots. */
+    while(!(r64_hash(input,256)&R74_LEGACY_CACHE_SLOTS))input[255]++;
+    assert(r64_cache_put(fd,input,256,output,128));
+    r64_slot(name,r64_hash(input,256));
+    char legacy[24];
+    snprintf(legacy,sizeof(legacy),"s%04x.bin",(unsigned)(r64_hash(input,256)&(R74_LEGACY_CACHE_SLOTS-1)));
+    assert(strcmp(name,legacy)&&!renameat(fd,name,fd,legacy));
+    assert(r64_cache_get(fd,input,256,&result,&n)&&n==128&&!memcmp(result,output,sizeof(output)));free(result);
+    assert(!unlinkat(fd,legacy,0));close(fd);assert(!rmdir(dir));
     int app=r64_open_cache();if(app>=0)close(app);
-    puts("R64 cache hit, exact-input collision rejection, corruption and symlink tests passed");
+    puts("R74 cache legacy compatibility, hit, exact-input collision rejection, corruption and symlink tests passed");
     return 0;
 }
