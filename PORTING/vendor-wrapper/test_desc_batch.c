@@ -61,7 +61,23 @@ int main(void){
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(!r60_alloc_desc(d,&ai,&seen[1]));
     assert(calls==c+3&&atomic_load(&r60_desc_fallbacks)==1);
     assert(r60_alloc_desc(d,&ai,&seen[2])==VK_ERROR_OUT_OF_POOL_MEMORY);
+    assert(!r60_reset_desc_pool(d,pool,0));remaining=32;
+    VkDescriptorSet more[17];unsigned before=calls;
+    for(unsigned k=0;k<17;k++)assert(!r60_alloc_desc(d,&ai,&more[k]));
+    for(unsigned k=0;k<17;k++)for(unsigned j=0;j<k;j++)assert(more[k]!=more[j]);
+    /* 1 + 4 + 4 + 8, all fresh; the 10th request starts the large batch. */
+    assert(calls==before+4&&atomic_load(&r61_large_batches)==1);
+    remaining=5;
+    assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    assert(r60_desc_pools->small_only);
+    assert(!r60_alloc_desc(d,&ai,&seen[1]));
+    assert(r60_desc_pools->count==3);
+    assert(!r60_reset_desc_pool(d,pool,0)&&!r60_desc_pools->small_only);
     r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
-    puts("\nR60 fresh descriptor batching, uniqueness, fallback, layout and pool lifecycle tests passed");
+    /* The native mock reuses the pool handle: the old TLS pointer must not survive. */
+    assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
+    assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
+    puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
 }
