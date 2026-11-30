@@ -283,6 +283,96 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
+
+static bool mc7_native_has_map2(VkPhysicalDevice pd);
+struct mc7_queue_perf_hint_features { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; };
+union mc7_feature_chain_node {
+    VkPhysicalDeviceMaintenance5Features maintenance5;
+    VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vertex_input_dynamic;
+    VkPhysicalDeviceRobustness2FeaturesKHR robustness2;
+    VkPhysicalDeviceIndexTypeUint8Features index_type_uint8;
+    VkPhysicalDeviceVertexAttributeDivisorFeatures vertex_attribute_divisor;
+    struct mc7_queue_perf_hint_features queue_perf_hint;
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT graphics_pipeline_library;
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh_shader;
+    VkPhysicalDeviceFaultFeaturesEXT fault;
+    VkPhysicalDeviceTransformFeedbackFeaturesEXT transform_feedback;
+    VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT feedback_loop_layout;
+    VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT feedback_loop_dynamic;
+};
+struct mc7_feature_chain_copy {
+    union mc7_feature_chain_node nodes[16];
+    VkBaseOutStructure *head;
+    unsigned count;
+    bool placed_found;
+    VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed;
+};
+/* NXNative 0.1.9 appends the bridge-owned placed-map feature after its
+ * optional device features. Copy every recognized tail node so the native
+ * vkCreateDevice never receives an extension structure it does not own. */
+static bool mc7_copy_feature_tail(const VkBaseInStructure *src,
+                                  struct mc7_feature_chain_copy *dst)
+{
+    memset(dst,0,sizeof(*dst));
+    VkBaseOutStructure *prev=NULL;
+    while(src){
+        if(src->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT){
+            if(dst->placed_found)return false;
+            memcpy(&dst->placed,src,sizeof(dst->placed));
+            dst->placed.pNext=NULL;
+            dst->placed_found=true;
+            src=(const VkBaseInStructure *)src->pNext;
+            continue;
+        }
+        if(dst->count>=sizeof(dst->nodes)/sizeof(dst->nodes[0]))return false;
+        union mc7_feature_chain_node *node=&dst->nodes[dst->count];
+        size_t bytes=0;
+        switch(src->sType){
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES:
+            bytes=sizeof(VkPhysicalDeviceMaintenance5Features);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR:
+            bytes=sizeof(VkPhysicalDeviceRobustness2FeaturesKHR);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES:
+            bytes=sizeof(VkPhysicalDeviceIndexTypeUint8Features);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES:
+            bytes=sizeof(VkPhysicalDeviceVertexAttributeDivisorFeatures);break;
+        case (VkStructureType)1000302001:
+            bytes=sizeof(struct mc7_queue_perf_hint_features);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceMeshShaderFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceFaultFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceTransformFeedbackFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT);break;
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT:
+            bytes=sizeof(VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT);break;
+        default:
+            return false;
+        }
+        if(bytes>sizeof(*node))return false;
+        memcpy(node,src,bytes);
+        VkBaseOutStructure *copy=(VkBaseOutStructure *)node;
+        copy->pNext=NULL;
+        if(prev)prev->pNext=copy;else dst->head=copy;
+        prev=copy;
+        dst->count++;
+        src=(const VkBaseInStructure *)src->pNext;
+    }
+    return true;
+}
+static bool mc7_chain_has_sType(const VkBaseInStructure *src,VkStructureType sType)
+{
+    for(;src;src=(const VkBaseInStructure *)src->pNext)
+        if(src->sType==sType)return true;
+    return false;
+}
+
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -337,107 +427,194 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
 {
-    PFN_vkCreateDevice create = (PFN_vkCreateDevice)atomic_load(&native_create_device);
-    PFN_vkGetPhysicalDeviceMemoryProperties props = atomic_load(&native_memory_props);
-    if (!create) return VK_ERROR_INITIALIZATION_FAILED;
-    bool ahb=false, dma=false, fd=false, map2=false, push_desc=false;
-    bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false;
-    for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
+    PFN_vkCreateDevice create=(PFN_vkCreateDevice)atomic_load(&native_create_device);
+    PFN_vkGetPhysicalDeviceMemoryProperties props=atomic_load(&native_memory_props);
+    if(!create||!info||!out)return VK_ERROR_INITIALIZATION_FAILED;
+    bool ahb=false,dma=false,fd=false,map2=false,push_desc=false,placed_ext=false;
+    bool have_ahb=false,have_dma=false,have_fd=false,have_astc=false,astc_ext=false;
+    for(uint32_t i=0;i<info->enabledExtensionCount;i++){
         const char *n=info->ppEnabledExtensionNames[i];
-        if (!strcmp(n,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) ahb=true;
-        if (!strcmp(n,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) dma=true;
-        if (!strcmp(n,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd=true;
-        if (!strcmp(n,VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2=true;
-        if (!strcmp(n,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push_desc=true;
-        if (!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) astc_ext=true;
+        if(!strcmp(n,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME))ahb=true;
+        if(!strcmp(n,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME))dma=true;
+        if(!strcmp(n,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME))fd=true;
+        if(!strcmp(n,VK_KHR_MAP_MEMORY_2_EXTENSION_NAME))map2=true;
+        if(!strcmp(n,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME))push_desc=true;
+        if(!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME))astc_ext=true;
+        if(!strcmp(n,VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))placed_ext=true;
+    }
+    if(placed_ext&&(!nx_compat_mode()||!map2||!mc7_native_has_map2(pd))){
+        LOGE("R76 placed-map device request rejected: bridge dependency unavailable");
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
     }
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
     uint32_t count=0;
-    if (map2 && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
+    if(map2&&en&&en(pd,NULL,&count,NULL)==VK_SUCCESS&&count&&count<4096){
         VkExtensionProperties *ex=calloc(count,sizeof(*ex));
-        if (ex && en(pd,NULL,&count,ex)==VK_SUCCESS)
-            for (uint32_t i=0;i<count;i++) {
-                if (!strcmp(ex[i].extensionName,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) have_ahb=true;
-                if (!strcmp(ex[i].extensionName,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) have_dma=true;
-                if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
-                if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
+        if(ex&&en(pd,NULL,&count,ex)==VK_SUCCESS)
+            for(uint32_t i=0;i<count;i++){
+                if(!strcmp(ex[i].extensionName,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME))have_ahb=true;
+                if(!strcmp(ex[i].extensionName,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME))have_dma=true;
+                if(!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME))have_fd=true;
+                if(!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME))have_astc=true;
             }
         free(ex);
     }
     VkDeviceCreateInfo ci=*info;
     const char **names=NULL;
-    bool add_ahb=map2 && !ahb && have_ahb;
-    bool add_dma=map2 && !dma && have_dma && (fd || have_fd);
-    bool add_fd=add_dma && !fd;
+    bool can_add=info->enabledExtensionCount<4096;
+    bool add_ahb=can_add&&map2&&!ahb&&have_ahb;
+    bool add_dma=can_add&&map2&&!dma&&have_dma&&(fd||have_fd);
+    bool add_fd=add_dma&&!fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
-    bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    if ((add_ahb||add_dma||add_astc) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+4,sizeof(*names));
-        if (names) {
-            for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
-            if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-            if (add_dma) names[ci.enabledExtensionCount++]=VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
-            if (add_ahb) names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
-            if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
+    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&
+        (!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
+    bool add_astc=can_add&&astc_requested&&have_astc&&!astc_ext&&
+        (!decode_switch||strcmp(decode_switch,"0"));
+    bool need_names=placed_ext||add_ahb||add_dma||add_astc;
+    uint32_t base_ext_count=info->enabledExtensionCount;
+    if(need_names){
+        size_t cap=(size_t)info->enabledExtensionCount+4u;
+        names=calloc(cap?cap:1u,sizeof(*names));
+        if(!names&&placed_ext)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        if(names){
+            ci.enabledExtensionCount=0;
+            for(uint32_t i=0;i<info->enabledExtensionCount;i++){
+                const char *n=info->ppEnabledExtensionNames[i];
+                /* This extension is implemented by the bridge, not the
+                 * installed vendor ICD. Never forward its name to the ICD. */
+                if(placed_ext&&!strcmp(n,VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))continue;
+                names[ci.enabledExtensionCount++]=n;
+            }
+            base_ext_count=ci.enabledExtensionCount;
+            if(add_fd)names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+            if(add_dma)names[ci.enabledExtensionCount++]=VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+            if(add_ahb)names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
+            if(add_astc)names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             ci.ppEnabledExtensionNames=names;
         }
     }
-    /* NXNative explicitly disables these core robustness features. Clone
-     * its known feature-chain prefix and enable only native supported bits.
-     * Do not mutate the caller's const data or modify unrelated extensions. */
     const VkBaseInStructure *h=(const VkBaseInStructure *)ci.pNext;
     VkPhysicalDeviceFeatures2 c2={0},supported={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    VkPhysicalDeviceVulkan11Features c11={0};
-    VkPhysicalDeviceVulkan12Features c12={0};
-    VkPhysicalDeviceVulkan13Features c13={0},s13={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-    bool robust=false;
+    VkPhysicalDeviceVulkan11Features c11={0},original_c11={0};
+    VkPhysicalDeviceVulkan12Features c12={0},original_c12={0};
+    VkPhysicalDeviceVulkan13Features c13={0},original_c13={0},s13={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceFeatures2 original_c2={0};
+    bool robust=false,feature_chain_cloned=false;
+    bool placed_feature_requested=false,unmap_reserve_requested=false;
+    struct mc7_feature_chain_copy feature_tail={0};
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     bool etc_requested=host_build&&!strcmp(host_build,"21d8242068b9")&&(!etc_mode||strcmp(etc_mode,"0"));
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
     const void *original_chain=ci.pNext;
-    if(nx_compat_mode()&&query&&h&&h->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
-       h->pNext&&h->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES&&
-       h->pNext->pNext&&h->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES&&
-       h->pNext->pNext->pNext&&h->pNext->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES){
+    bool base_chain=nx_compat_mode()&&h&&h->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
+        h->pNext&&h->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES&&
+        h->pNext->pNext&&h->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES&&
+        h->pNext->pNext->pNext&&h->pNext->pNext->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    if(placed_ext&&mc7_chain_has_sType(h,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)&&!base_chain){
+        free(names);
+        LOGE("R76 placed-map feature chain shape is not supported by this host build");
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    if(base_chain){
         c2=*(const VkPhysicalDeviceFeatures2 *)h;
         c11=*(const VkPhysicalDeviceVulkan11Features *)h->pNext;
         c12=*(const VkPhysicalDeviceVulkan12Features *)h->pNext->pNext;
         c13=*(const VkPhysicalDeviceVulkan13Features *)h->pNext->pNext->pNext;
-        supported.pNext=&s13;query(pd,&supported);
-        c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
-        if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
-        if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
-        c13.robustImageAccess |= s13.robustImageAccess;
-        c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
-        robust=true;
+        original_c2=c2;original_c11=c11;original_c12=c12;original_c13=c13;
+        if(placed_ext&&mc7_chain_has_sType((const VkBaseInStructure *)c13.pNext,
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)){
+            if(!mc7_copy_feature_tail((const VkBaseInStructure *)c13.pNext,&feature_tail)){
+                free(names);
+                LOGE("R76 placed-map feature chain contains an unrecognized node");
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+            }
+            if(feature_tail.placed.memoryMapRangePlaced){
+                free(names);
+                LOGE("R76 range-placed maps were requested but are not implemented");
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+            }
+            placed_feature_requested=feature_tail.placed.memoryMapPlaced==VK_TRUE;
+            unmap_reserve_requested=feature_tail.placed.memoryUnmapReserve==VK_TRUE;
+            if(unmap_reserve_requested&&!placed_feature_requested){
+                free(names);
+                LOGE("R76 reserve-unmap requires the placed-map feature");
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+            }
+            c13.pNext=feature_tail.head;
+            feature_chain_cloned=true;
+        }
+        if(placed_feature_requested&&!query){
+            free(names);
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        if(query){
+            supported.pNext=&s13;
+            query(pd,&supported);
+            c2.features.robustBufferAccess|=supported.features.robustBufferAccess;
+            if(etc_requested)c2.features.textureCompressionETC2|=supported.features.textureCompressionETC2;
+            if(astc_requested)c2.features.textureCompressionASTC_LDR|=supported.features.textureCompressionASTC_LDR;
+            c13.robustImageAccess|=s13.robustImageAccess;
+            robust=true;
+        }
+        if(robust||feature_chain_cloned){
+            c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
+        }
+    }
+    if(placed_ext&&!placed_feature_requested&&
+       mc7_chain_has_sType((const VkBaseInStructure *)ci.pNext,
+           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT)){
+        /* A feature structure with every bit disabled is still bridge-owned;
+         * feature_chain_cloned must have removed it from the native chain. */
+        if(!feature_chain_cloned){
+            free(names);
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
+    if(placed_feature_requested&&!feature_chain_cloned){
+        free(names);
+        return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     VkResult r=create(pd,&ci,alloc,out);
     if(robust&&r!=VK_SUCCESS){
-        LOGE("R76 native robustness enable failed %d; retry original feature chain",r);
-        ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
+        LOGE("R76 native robustness enable failed %d; retry without optional robustness bits",r);
+        if(feature_chain_cloned){
+            c2=original_c2;c11=original_c11;c12=original_c12;c13=original_c13;
+            c13.pNext=feature_tail.head;
+            c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
+        }else{
+            ci.pNext=original_chain;
+        }
+        robust=false;
+        r=create(pd,&ci,alloc,out);
     }
-    LOGI("R76 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
-    if (names && r!=VK_SUCCESS) {
-        LOGE("R76 external-memory extension enable failed: %d",r);
-        r=create(pd,info,alloc,out);
-    } else if (names) {
-        ahb |= add_ahb;
-        dma |= add_dma;
-        fd |= add_fd;
-        astc_ext |= add_astc;
+    bool extras_added=names&&ci.enabledExtensionCount>base_ext_count;
+    if(extras_added&&r!=VK_SUCCESS){
+        LOGE("R76 optional external-memory/ASTC extensions rejected: %d; retry bridge-filtered original extensions",r);
+        ci.enabledExtensionCount=base_ext_count;
+        ci.ppEnabledExtensionNames=names;
+        r=create(pd,&ci,alloc,out);
+        add_ahb=add_dma=add_fd=add_astc=false;
+    }
+    if(r==VK_SUCCESS){
+        if(add_ahb)ahb=true;
+        if(add_dma)dma=true;
+        if(add_fd)fd=true;
+        if(add_astc)astc_ext=true;
     }
     free(names);
-    LOGI("R76 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
-    if (r != VK_SUCCESS || !props) return r;
-    struct tracked_device *d = calloc(1, sizeof(*d));
-    if (!d) return r;
-    d->device = *out;
-    d->physical = pd;
-    d->ahb_enabled = ahb;
-    d->dma_enabled = dma && fd;
-    d->map2_enabled = map2;
+    LOGI("R76 CreateDevice intercepted: %d AHB=%d DMA=%d map2=%d placed=%d reserve=%d",
+        r,ahb,dma&&fd,map2,placed_feature_requested,unmap_reserve_requested);
+    if(r!=VK_SUCCESS||!props)return r;
+    struct tracked_device *d=calloc(1,sizeof(*d));
+    if(!d)return r;
+    d->device=*out;
+    d->physical=pd;
+    d->ahb_enabled=ahb;
+    d->dma_enabled=dma&&fd;
+    d->map2_enabled=map2;
+    d->placed_enabled=placed_ext&&placed_feature_requested;
+    d->unmap_reserve_enabled=d->placed_enabled&&unmap_reserve_requested;
     d->r58_push_enabled=push_desc;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
@@ -446,22 +623,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(robust)LOGI("R76 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
-    for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
+    for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=(const VkBaseInStructure *)p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
     }
-    props(pd, &d->memory);
+    props(pd,&d->memory);
     pthread_mutex_lock(&memory_lock);
-    d->next = devices;
-    devices = d;
+    d->next=devices;
+    devices=d;
     pthread_mutex_unlock(&memory_lock);
     if(nx_compat_mode()&&d->ahb_enabled&&d->bc_enabled&&d->gpu_probe_allowed)probe_ahb(*out);
-    /* Launcher readiness may open the HAL before the real host environment
-     * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
-    /* Only the actual inspected NX host, not the launcher's readiness device. */
     const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
     if(robust&&nx_compat_mode()&&d->gpu_probe_allowed&&build&&
@@ -658,7 +832,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
 {
     PFN_vkAllocateMemory fn = (PFN_vkAllocateMemory)r56_cached_proc(dev,"vkAllocateMemory");
     if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
-    const VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     bool track=false, ahb=false, first=false, placed_enabled=false, unmap_reserve_enabled=false;
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     pthread_mutex_lock(&memory_lock);
@@ -667,7 +841,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     if(d){first=(d->allocation_calls++==0);pd=d->physical;placed_enabled=d->placed_enabled;unmap_reserve_enabled=d->unmap_reserve_enabled;}
     if(d&&info->memoryTypeIndex<d->memory.memoryTypeCount&&
        (d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags&required)==required){
-        track=true;ahb=d->ahb_enabled&&d->map2_enabled;
+        track=true;ahb=d->ahb_enabled&&d->map2_enabled&&
+            (d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     pthread_mutex_unlock(&memory_lock);
     struct tracked_memory *m=track?calloc(1,sizeof(*m)):NULL;
