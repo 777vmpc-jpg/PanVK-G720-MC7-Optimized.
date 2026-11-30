@@ -605,9 +605,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     free(names);
     LOGI("R76 CreateDevice intercepted: %d AHB=%d DMA=%d map2=%d placed=%d reserve=%d",
         r,ahb,dma&&fd,map2,placed_feature_requested,unmap_reserve_requested);
-    if(r!=VK_SUCCESS||!props)return r;
-    struct tracked_device *d=calloc(1,sizeof(*d));
-    if(!d)return r;
+    if(r!=VK_SUCCESS)return r;
+    struct tracked_device *d=props?calloc(1,sizeof(*d)):NULL;
+    if(!d){
+        if(placed_feature_requested){
+            PFN_vkDestroyDevice destroy=(PFN_vkDestroyDevice)vendor_device_proc(*out,"vkDestroyDevice");
+            if(destroy)destroy(*out,alloc);
+            return props?VK_ERROR_OUT_OF_HOST_MEMORY:VK_ERROR_INITIALIZATION_FAILED;
+        }
+        return r;
+    }
     d->device=*out;
     d->physical=pd;
     d->ahb_enabled=ahb;
@@ -846,6 +853,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     }
     pthread_mutex_unlock(&memory_lock);
     struct tracked_memory *m=track?calloc(1,sizeof(*m)):NULL;
+    if(track&&placed_enabled&&!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
     int fd=-1;
     VkResult r=VK_SUCCESS;
     bool candidate=pending_guest.dev==dev&&pending_guest.buffer&&pending_guest.has_req&&
