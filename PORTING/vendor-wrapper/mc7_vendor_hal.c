@@ -1224,10 +1224,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         unmap(dev, info->memory);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
-    /* A validated AHB fd does not need a second source-VMA search.
-     * /proc/self/maps is ordered by address. Stop immediately when the
-     * requested range is fully covered, rather than scanning the thousands
-     * of unrelated mappings above it. Preserve the original target policy. */
+    /* The source pointer was returned by a successful native vkMapMemory
+     * call immediately above. Trust that pointer and let mremap enforce
+     * shareability/range validity; a failed mremap leaves the source intact.
+     * Only the caller-supplied target needs a VMA proof. This avoids scanning
+     * /proc/self/maps up to the much-higher native source address on every map. */
     struct timespec v0={0},v1={0};
     clock_gettime(CLOCK_MONOTONIC,&v0);
     bool same_reserved=mc7_map_reservation_matches(&m->reserved_target,dst,len);
@@ -1243,7 +1244,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     bool target_cached=!fast&&same_reserved&&atomic_load(&mc7_vma_unavailable);
     if(target_cached)atomic_fetch_add(&mc7_target_reserve_hits,1);
     else atomic_fetch_add(&mc7_target_reserve_misses,1);
-    bool source_ok=fast||m->alias_fd>=0,target_ok=fast||target_cached;
+    bool source_ok=true,target_ok=fast||target_cached;
     /* If both proofs are already valid (native query or verified AHB fd
      * plus our exact reservation), do not open/read proc maps at all. */
     if(!fast&&(!source_ok||!target_ok))
