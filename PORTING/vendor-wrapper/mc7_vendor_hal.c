@@ -1053,7 +1053,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if(target_cached)atomic_fetch_add(&mc7_target_reserve_hits,1);
     else atomic_fetch_add(&mc7_target_reserve_misses,1);
     bool source_ok=fast||m->alias_fd>=0,target_ok=fast||target_cached;
-    if(!fast)r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
+    /* If both proofs are already valid (native query or verified AHB fd
+     * plus our exact reservation), do not open/read proc maps at all. */
+    if(!fast&&(!source_ok||!target_ok))
+        r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
     clock_gettime(CLOCK_MONOTONIC,&v1);
     uint64_t elapsed=(uint64_t)(v1.tv_sec-v0.tv_sec)*1000000000ull+
         (int64_t)v1.tv_nsec-(int64_t)v0.tv_nsec;
