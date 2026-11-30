@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R79 Performance Fusion (R65 base)
+name: MC7 Mali Vendor HAL Bridge R80 Storage4 Diagnostic (R79 base)
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r79-frame-pacing]
+    branches: [mali/mc7-vendor-wrapper-r80-storage4-probe]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -139,6 +139,18 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_placed_map.c -o /tmp/test-placed-map
           /tmp/test-placed-map
+      - name: Compile and validate storage4 diagnostic shader
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_storage4_driver_probe.comp -o /tmp/mc7_storage4.spv
+          spirv-val --target-env vulkan1.1 /tmp/mc7_storage4.spv
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+          b=Path('/tmp/mc7_storage4.spv').read_bytes()
+          words=struct.unpack('<'+'I'*(len(b)//4),b)
+          Path('bc-upstream/src/compat/bc/mc7_storage4_spv.h').write_text('static const uint32_t mc7_storage4_spv[]={'+','.join(hex(w)+'u' for w in words)+'};\n')
+          PY
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -207,20 +219,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R79 Performance Fusion (R65 base)",
-                      description="R79: frame pacing and memory-pressure profile, conservative shader cache, bounded upload staging and eviction time, earlier pass-boundary submissions; native resolution",
-                      author="MC7 experimental port", packageVersion="79",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R80 Storage4 Diagnostic (R79 base)",
+                      description="R80: isolated native storage descriptor offset 4 GPU diagnostic on readiness only; advertised alignment unchanged; preserves R79 frame pacing",
+                      author="MC7 experimental port", packageVersion="80",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R79.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R79.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R79.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R79.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R80.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R80.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R80.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R80.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R79
+          name: MC7-Mali-Vendor-Bridge-R80
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -228,7 +240,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R79-debug-symbols-NOT-INSTALL
+          name: MC7-R80-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
