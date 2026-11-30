@@ -12,6 +12,7 @@
 #define H(T,n) ((T)(uintptr_t)(n))
 #define LOGI(...) ((void)printf(__VA_ARGS__))
 static bool nx_compat_mode(void){return true;}
+static bool r58_push_requested(void){return false;}
 static unsigned calls,remaining=32,next_handle=10;
 static VKAPI_ATTR VkResult VKAPI_CALL mock_alloc(VkDevice d,const VkDescriptorSetAllocateInfo *a,VkDescriptorSet *out){
     (void)d;calls++;
@@ -54,8 +55,8 @@ int main(void){
     assert(calls==2&&atomic_load(&r60_desc_saved)==3);
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
     l=H(VkDescriptorSetLayout,3);assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
-    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);assert(r60_desc_pools->count==0);
-    assert(!r60_reset_desc_pool(d,pool,0));assert(!r60_desc_pools->last);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);assert(r60_desc_pools->count==0&&r60_desc_pools->abandoned);
+    assert(!r60_reset_desc_pool(d,pool,0));assert(!r60_desc_pools->last&&!r60_desc_pools->abandoned);
     remaining=2;unsigned c=calls;
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(!r60_alloc_desc(d,&ai,&seen[1]));
     assert(calls==c+3&&atomic_load(&r60_desc_fallbacks)==1);
