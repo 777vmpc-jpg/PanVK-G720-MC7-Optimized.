@@ -89,6 +89,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     VkCommandPool commands=VK_NULL_HANDLE;VkCommandBuffer cmd=VK_NULL_HANDLE;
     void *ptr=NULL;VkResult result=VK_SUCCESS;unsigned stage=1,mismatches=0,checked=0;
     struct timespec t0={0},t1={0},t2={0};clock_gettime(CLOCK_MONOTONIC,&t0);
+    struct r68_decode_cache cache=r68_decode_cache_open(dev,pd);
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=TOTAL,
       .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
     if((result=cb(dev,&bi,NULL,&buffer)))goto done;
@@ -135,7 +136,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
       .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=shader,.pName="main",.pSpecializationInfo=&spec},.layout=pipeline_layout};
-    stage=3;if((result=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipeline)))goto done;
+    stage=3;if((result=cp(dev,cache.cache,1,&ci,NULL,&pipeline)))goto done;
     clock_gettime(CLOCK_MONOTONIC,&t1);
     VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
     if((result=pc(dev,&cpi,NULL,&commands)))goto done;
@@ -194,7 +195,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
             VkShaderModuleCreateInfo rm={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_etc_runtime_spv),.pCode=mc7_etc_runtime_spv};
             if((ir=sm(dev,&rm,NULL,&runtime_shader)))goto inplace_done;
             ci.stage.module=runtime_shader;
-            if((ir=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&runtime_pipeline)))goto inplace_done;
+            if((ir=cp(dev,cache.cache,1,&ci,NULL,&runtime_pipeline)))goto inplace_done;
             if((ir=ac(dev,&ca,&rt))||(ir=begin(rt,&cbeg)))goto inplace_done;
             bar(rt,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
             bind(rt,VK_PIPELINE_BIND_POINT_COMPUTE,runtime_pipeline);
@@ -251,7 +252,7 @@ inplace_done:
                 VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizes[k],.pCode=codes[k]};
                 if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
                 ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
-                if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
+                if((ar=cp(dev,cache.cache,1,&ci,NULL,&astc_pipeline)))goto astc_done;
                 if((ar=ac(dev,&ca,&at))||(ar=begin(at,&cbeg)))goto astc_done;
                 bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
                 bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
@@ -304,4 +305,5 @@ done:
     if(ptr)unmap(dev,mem);
     if(buffer)db(dev,buffer,NULL);
     if(mem)fr(dev,mem,NULL);
+    r68_decode_cache_close(dev,&cache,stage==5&&result==VK_SUCCESS&&!mismatches&&atomic_load(&r35_etc_inplace_device)==dev);
 }
