@@ -56,13 +56,13 @@ struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDe
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 /* Image metadata never needs the decoder/command allocation mutex. */
 static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
-#define BC_IMAGE_BUCKETS 1024
+#include "mc7_image_memo.h"
+#define BC_IMAGE_BUCKETS MC7_IMAGE_MEMO_BUCKETS
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
-/* Value-only TLS memo: mutation invalidates every thread's entries; never
- * retain a metadata pointer. Image lifetime is host-synchronized. */
-static atomic_uint_fast64_t r51_image_epoch=1;
-static _Thread_local struct { VkImage img; VkFormat fmt,etc; uint64_t epoch; } r51_image_cache[32];
-static unsigned bc_image_bucket(VkImage img){uint64_t h=(uint64_t)(uintptr_t)img;return (unsigned)((h^(h>>12)^(h>>24))&(BC_IMAGE_BUCKETS-1));}
+static atomic_uint_fast64_t r67_image_epochs[BC_IMAGE_BUCKETS];
+static _Thread_local struct mc7_image_memo_entry r67_image_cache[MC7_IMAGE_MEMO_SLOTS];
+static _Thread_local uint64_t r67_img_hits,r67_img_misses;
+static unsigned bc_image_bucket(VkImage img){return mc7_image_memo_bucket((uint64_t)(uintptr_t)img);}
 static struct bc_cmd *bc_cmds[1024];
 /* Occupancy mask under bc_mu: pool resets need not walk empty buckets. */
 static uint64_t r56_cmd_occupied[16];
@@ -109,22 +109,24 @@ static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
-    unsigned slot=bc_image_bucket(img)&31u;
-    uint64_t epoch=atomic_load_explicit(&r51_image_epoch,memory_order_acquire);
-    if(r51_image_cache[slot].epoch==epoch&&r51_image_cache[slot].img==img){
-        if(etc)*etc=r51_image_cache[slot].etc;
-        return r51_image_cache[slot].fmt;
+    uint64_t key=(uint64_t)(uintptr_t)img;
+    uint32_t fmt,ef;
+    if(mc7_image_memo_get(r67_image_cache,r67_image_epochs,key,&fmt,&ef)){
+        ++r67_img_hits;
+    }else{
+        ++r67_img_misses;
+        pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
+        while(i&&i->image!=img)i=i->next;
+        fmt=i?i->format:VK_FORMAT_UNDEFINED;
+        ef=i?i->etc_format:VK_FORMAT_UNDEFINED;
+        mc7_image_memo_put(r67_image_cache,r67_image_epochs,key,fmt,ef);
+        pthread_mutex_unlock(&r47_image_mu);
     }
-    pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
-    while(i&&i->image!=img)i=i->next;
-    VkFormat fmt=i?i->format:VK_FORMAT_UNDEFINED;
-    VkFormat ef=i?i->etc_format:VK_FORMAT_UNDEFINED;
-    /* Misses are safe to memoize as values: insertion, removal and device
-     * teardown invalidate the generation before subsequent legal use. */
-    r51_image_cache[slot].img=img;r51_image_cache[slot].fmt=fmt;r51_image_cache[slot].etc=ef;
-    r51_image_cache[slot].epoch=atomic_load_explicit(&r51_image_epoch,memory_order_relaxed);
-    if(etc)*etc=ef;
-    pthread_mutex_unlock(&r47_image_mu);return fmt;
+    uint64_t total=r67_img_hits+r67_img_misses;
+    if(!(total&65535u))LOGI("R67 image metadata TLS hits=%llu misses=%llu (per thread)",
+        (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
+    if(etc)*etc=(VkFormat)ef;
+    return (VkFormat)fmt;
 }
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
 /* Same-size compressed alternatives, not an ASTC encoder. Only unsigned
@@ -288,9 +290,10 @@ static void bc_destroy_device(VkDevice dev){
     pthread_mutex_lock(&r47_image_mu);
     for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
         struct bc_image **i=&bc_images[k];
-        while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);}else i=&(*i)->next;}
+        bool changed=false;
+        while(*i){if((*i)->dev==dev){struct bc_image *x=*i;*i=x->next;free(x);changed=true;}else i=&(*i)->next;}
+        if(changed)mc7_image_memo_invalidate(r67_image_epochs,k);
     }
-    atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);
     pthread_mutex_unlock(&r47_image_mu);
     pthread_mutex_lock(&bc_mu);
     struct bc_device **p=&bc_devices;while(*p&&(*p)->dev!=dev)p=&(*p)->next;
@@ -522,13 +525,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
     unsigned bucket=bc_image_bucket(*out);
-    pthread_mutex_lock(&r47_image_mu);i->next=bc_images[bucket];bc_images[bucket]=i;atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);pthread_mutex_unlock(&r47_image_mu);
+    pthread_mutex_lock(&r47_image_mu);i->next=bc_images[bucket];bc_images[bucket]=i;mc7_image_memo_invalidate(r67_image_epochs,bucket);pthread_mutex_unlock(&r47_image_mu);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
-    if(*p){struct bc_image *i=*p;*p=i->next;free(i);atomic_fetch_add_explicit(&r51_image_epoch,1,memory_order_release);}pthread_mutex_unlock(&r47_image_mu);
+    if(*p){struct bc_image *i=*p;*p=i->next;free(i);mc7_image_memo_invalidate(r67_image_epochs,bc_image_bucket(img));}pthread_mutex_unlock(&r47_image_mu);
     BC_FN(PFN_vkDestroyImage,fn,"vkDestroyImage",dev);if(fn)fn(dev,img,a);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
