@@ -175,7 +175,7 @@ static struct bc_device *bc_init(VkDevice dev){
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R28 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R31 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -374,7 +374,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R28 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R31 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -449,7 +449,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R28 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8||done%128==0)LOGI("R31 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
