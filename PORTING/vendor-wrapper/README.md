@@ -34,6 +34,6 @@ Reference: TOTKDroid PR #100 (classic passes) and #112 (compressed alternatives)
 
 ## R42 — isolate R41's Mali crash
 
-R41's TOTK run reached 59.5 FPS over the first 300 frames (GPU busy p50/p90 0.88/0.97 ms; 1 dropped frame), but crashed at frame 415 with SIGSEGV in `libGLES_mali.so+0x90c850`, reading address `0x10`. Immediately before the fault, NXNative was downscaling mixed render targets from 240x135 back to 320x180 under the forced `DM_RES_SCALE=0.75` path. This is a strong correlation, not proof of root cause.
+R41's TOTK run reached 59.5 FPS over the first 300 frames (GPU busy p50/p95 0.88/0.97 ms; 1 dropped frame), but crashed at frame 415 with SIGSEGV in `libGLES_mali.so+0x90c850`, reading address `0x10`. Immediately before the fault, NXNative was downscaling mixed render targets from 240x135 back to 320x180 under the forced `DM_RES_SCALE=0.75` path. This is a strong correlation, not proof of root cause.
 
 R42 removes the bridge's automatic `DM_RES_SCALE=0.75` and automatic `DM_VK_CLASSIC_RP=1` defaults. Explicit user settings are preserved. The goal is a controlled stability run at native render-target resolution while retaining the GPU-probed BC1/BC3/BC4/BC5 ETC2/EAC experiment and its per-mode runtime gates. If the crash persists without resolution scaling and forced classic passes, investigate the ETC upload/command recording path next. The 59.5 FPS result is capped at 60 and does not prove an uncapped performance gain.
