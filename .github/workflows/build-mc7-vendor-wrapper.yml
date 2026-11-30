@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R68
+name: MC7 Mali Vendor HAL Bridge R69
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r68]
+    branches: [mali/mc7-vendor-wrapper-r69]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -132,20 +132,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R68",
-                      description="R68 lightweight native decoder pipeline cache and larger dispatch memo, native resolution",
-                      author="MC7 experimental port", packageVersion="68",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R69",
+                      description="R69 lazy BC6H/BC7, localized command cache and texture capability memo, native resolution",
+                      author="MC7 experimental port", packageVersion="69",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R68.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R68.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R68.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R68.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R69.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R69.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R69.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R69.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R68
+          name: MC7-Mali-Vendor-Bridge-R69
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
