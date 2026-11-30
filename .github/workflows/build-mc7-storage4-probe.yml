@@ -1,0 +1,58 @@
+name: MC7 native storage alignment diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/mc7-native-storage4-probe]
+    paths:
+      - .github/workflows/build-mc7-storage4-probe.yml
+      - PORTING/vendor-wrapper/mc7_storage4_probe.*
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Compile and validate diagnostic
+        run: |
+          set -euxo pipefail
+          sdkmanager "ndk;29.0.14206865"
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools spirv-tools
+          mkdir -p dist/probe
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_storage4_probe.comp -o /tmp/storage4.spv
+          spirv-val --target-env vulkan1.1 /tmp/storage4.spv
+          python3 - <<'PY'
+          import pathlib,struct
+          data=pathlib.Path('/tmp/storage4.spv').read_bytes()
+          words=struct.unpack('<'+'I'*(len(data)//4),data)
+          pathlib.Path('/tmp/storage4_spv.h').write_text('static const uint32_t storage4_spv[]={'+','.join(hex(w)+'u' for w in words)+'};\n')
+          PY
+          tool="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$tool/aarch64-linux-android31-clang" -std=c11 -O2 -Wall -Wextra -Werror -I/tmp PORTING/vendor-wrapper/mc7_storage4_probe.c -lvulkan -o dist/probe/mc7-storage4-probe
+          "$tool/llvm-readelf" -h dist/probe/mc7-storage4-probe | tee /tmp/elf
+          grep -Eq 'Machine: +AArch64' /tmp/elf
+          cat > dist/probe/README.txt <<'EOF'
+          Diagnostic executable, not an installable graphics driver or APK.
+          Close all games and save progress before running.
+          adb push mc7-storage4-probe /data/local/tmp/
+          adb shell chmod 755 /data/local/tmp/mc7-storage4-probe
+          adb shell /data/local/tmp/mc7-storage4-probe
+          Only if the control passes, optionally run:
+          adb shell /data/local/tmp/mc7-storage4-probe --experimental-offset4
+          This deliberately tests an offset outside the advertised Vulkan limit.
+          It may cause incorrect data, device loss or a GPU hang/restart.
+          A pass on this one compute test does not establish full Vulkan support.
+          The R79 driver and advertised alignment are unchanged.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-native-storage4-probe-NOT-A-DRIVER
+          path: dist/probe/
+          if-no-files-found: error
+          retention-days: 14
