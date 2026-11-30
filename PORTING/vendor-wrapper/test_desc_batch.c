@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdatomic.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <vulkan/vulkan.h>
+#define H(T,n) ((T)(uintptr_t)(n))
+#define LOGI(...) ((void)printf(__VA_ARGS__))
+static bool nx_compat_mode(void){return true;}
+static unsigned calls,remaining=32,next_handle=10;
+static VKAPI_ATTR VkResult VKAPI_CALL mock_alloc(VkDevice d,const VkDescriptorSetAllocateInfo *a,VkDescriptorSet *out){
+    (void)d;calls++;
+    if(a->descriptorSetCount>remaining){for(unsigned i=0;i<a->descriptorSetCount;i++)out[i]=VK_NULL_HANDLE;return VK_ERROR_OUT_OF_POOL_MEMORY;}
+    remaining-=a->descriptorSetCount;
+    for(unsigned i=0;i<a->descriptorSetCount;i++)out[i]=H(VkDescriptorSet,next_handle++);
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mock_create(VkDevice d,const VkDescriptorPoolCreateInfo *ci,const VkAllocationCallbacks *a,VkDescriptorPool *out){
+    (void)d;(void)ci;(void)a;*out=H(VkDescriptorPool,4);return VK_SUCCESS;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mock_reset(VkDevice d,VkDescriptorPool p,VkDescriptorPoolResetFlags f){(void)d;(void)p;(void)f;remaining=32;return VK_SUCCESS;}
+static VKAPI_ATTR void VKAPI_CALL mock_destroy(VkDevice d,VkDescriptorPool p,const VkAllocationCallbacks *a){(void)d;(void)p;(void)a;}
+static VKAPI_ATTR void VKAPI_CALL mock_layout(VkDevice d,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){(void)d;(void)l;(void)a;}
+static PFN_vkVoidFunction r56_cached_proc(VkDevice d,const char *n){
+    (void)d;
+    if(!strcmp(n,"vkAllocateDescriptorSets"))return (PFN_vkVoidFunction)mock_alloc;
+    if(!strcmp(n,"vkCreateDescriptorPool"))return (PFN_vkVoidFunction)mock_create;
+    if(!strcmp(n,"vkResetDescriptorPool"))return (PFN_vkVoidFunction)mock_reset;
+    if(!strcmp(n,"vkDestroyDescriptorPool"))return (PFN_vkVoidFunction)mock_destroy;
+    if(!strcmp(n,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)mock_layout;
+    return NULL;
+}
+#include "mc7_desc_batch.h"
+int main(void){
+    assert(!setenv("DM_BUILD_COMMIT","21d8242068b9",1));
+    VkDevice d=H(VkDevice,1);VkDescriptorPool pool;
+    const VkDescriptorPoolSize sizes[]={
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,8192},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2048},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,8192},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1024},
+      {VK_DESCRIPTOR_TYPE_SAMPLER,1024},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1024},
+      {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256},{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,256}};
+    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1024,.poolSizeCount=8,.pPoolSizes=sizes};
+    assert(r60_desc_shape(&ci));
+    assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
+    VkDescriptorSetLayout l=H(VkDescriptorSetLayout,2);
+    VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&l};
+    VkDescriptorSet seen[5];for(unsigned i=0;i<5;i++)assert(!r60_alloc_desc(d,&ai,&seen[i]));
+    for(unsigned i=0;i<5;i++)for(unsigned j=0;j<i;j++)assert(seen[i]!=seen[j]);
+    assert(calls==2&&atomic_load(&r60_desc_saved)==3);
+    assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
+    l=H(VkDescriptorSetLayout,3);assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);assert(r60_desc_pools->count==0);
+    assert(!r60_reset_desc_pool(d,pool,0));assert(!r60_desc_pools->last);
+    remaining=2;unsigned c=calls;
+    assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(!r60_alloc_desc(d,&ai,&seen[1]));
+    assert(calls==c+3&&atomic_load(&r60_desc_fallbacks)==1);
+    assert(r60_alloc_desc(d,&ai,&seen[2])==VK_ERROR_OUT_OF_POOL_MEMORY);
+    r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
+    puts("\nR60 fresh descriptor batching, uniqueness, fallback, layout and pool lifecycle tests passed");
+    return 0;
+}
