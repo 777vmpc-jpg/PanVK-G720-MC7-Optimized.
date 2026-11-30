@@ -1,0 +1,188 @@
+/* SPDX-License-Identifier: MIT
+ * R31 isolated real-device BC1-5 -> ETC2/EAC compute test.
+ * No game image remapping, no Vulkan feature overrides.
+ * Runs once before host use of a single compute-capable queue.
+ */
+#include "bc/mc7_etc_probe_spv.h"
+static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;
+static atomic_bool r31_etc_tested;
+struct r31_etc_push {
+    uint32_t src[2],dst[2],src_row_B,src_slice_B,dst_row_B,dst_slice_B,bx0,by0,bw,bh,mode,opts;
+};
+_Static_assert(sizeof(struct r31_etc_push)==56,"ETC push ABI");
+static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
+                          const VkPhysicalDeviceMemoryProperties *mp)
+{
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
+    PFN_vkGetPhysicalDeviceFormatProperties fp=atomic_load(&bc_native_format);
+    PFN_vkGetPhysicalDeviceImageFormatProperties ip=atomic_load(&bc_native_image_format);
+    if(!qp){LOGI("R31 ETC probe skipped: no queue family query");return;}
+    uint32_t nq=0;qp(pd,&nq,NULL);
+    if(!nq||nq>256||family>=nq)return;
+    VkQueueFamilyProperties qprops[256];qp(pd,&nq,qprops);
+    if(family>=nq||!(qprops[family].queueFlags&VK_QUEUE_COMPUTE_BIT)){
+        LOGI("R31 ETC probe skipped: queue lacks compute");return;
+    }
+    if(atomic_exchange(&r31_etc_tested,true))return;
+    const VkFormat formats[]={VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,
+      VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,
+      VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK,VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,
+      VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK,VK_FORMAT_EAC_R11_UNORM_BLOCK,
+      VK_FORMAT_EAC_R11_SNORM_BLOCK,VK_FORMAT_EAC_R11G11_UNORM_BLOCK,
+      VK_FORMAT_EAC_R11G11_SNORM_BLOCK,VK_FORMAT_ASTC_4x4_UNORM_BLOCK,
+      VK_FORMAT_ASTC_4x4_SRGB_BLOCK,VK_FORMAT_ASTC_6x6_UNORM_BLOCK};
+    if(fp&&ip)for(size_t i=0;i<sizeof(formats)/sizeof(formats[0]);i++){
+        VkFormatProperties f={0};VkImageFormatProperties p={0};fp(pd,formats[i],&f);
+        VkResult rr=ip(pd,formats[i],VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,0,&p);
+        LOGI("R31 native texture format=%d optimal=0x%x image_result=%d max=%ux%u",
+          formats[i],f.optimalTilingFeatures,rr,p.maxExtent.width,p.maxExtent.height);
+    }
+#define EGET(type,var,name) type var=(type)vendor_device_proc(dev,name)
+    EGET(PFN_vkGetDeviceQueue,gq,"vkGetDeviceQueue");
+    EGET(PFN_vkCreateBuffer,cb,"vkCreateBuffer");
+    EGET(PFN_vkDestroyBuffer,db,"vkDestroyBuffer");
+    EGET(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements");
+    EGET(PFN_vkAllocateMemory,al,"vkAllocateMemory");
+    EGET(PFN_vkFreeMemory,fr,"vkFreeMemory");
+    EGET(PFN_vkBindBufferMemory,bm,"vkBindBufferMemory");
+    EGET(PFN_vkMapMemory,map,"vkMapMemory");
+    EGET(PFN_vkUnmapMemory,unmap,"vkUnmapMemory");
+    EGET(PFN_vkCreateDescriptorSetLayout,sl,"vkCreateDescriptorSetLayout");
+    EGET(PFN_vkDestroyDescriptorSetLayout,dsl,"vkDestroyDescriptorSetLayout");
+    EGET(PFN_vkCreateDescriptorPool,dp,"vkCreateDescriptorPool");
+    EGET(PFN_vkDestroyDescriptorPool,ddp,"vkDestroyDescriptorPool");
+    EGET(PFN_vkAllocateDescriptorSets,ads,"vkAllocateDescriptorSets");
+    EGET(PFN_vkUpdateDescriptorSets,uds,"vkUpdateDescriptorSets");
+    EGET(PFN_vkCreatePipelineLayout,pl,"vkCreatePipelineLayout");
+    EGET(PFN_vkDestroyPipelineLayout,dpl,"vkDestroyPipelineLayout");
+    EGET(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule");
+    EGET(PFN_vkDestroyShaderModule,dsm,"vkDestroyShaderModule");
+    EGET(PFN_vkCreateComputePipelines,cp,"vkCreateComputePipelines");
+    EGET(PFN_vkDestroyPipeline,dcp,"vkDestroyPipeline");
+    EGET(PFN_vkCreateCommandPool,pc,"vkCreateCommandPool");
+    EGET(PFN_vkDestroyCommandPool,dpc,"vkDestroyCommandPool");
+    EGET(PFN_vkAllocateCommandBuffers,ac,"vkAllocateCommandBuffers");
+    EGET(PFN_vkBeginCommandBuffer,begin,"vkBeginCommandBuffer");
+    EGET(PFN_vkEndCommandBuffer,end,"vkEndCommandBuffer");
+    EGET(PFN_vkCmdPipelineBarrier,bar,"vkCmdPipelineBarrier");
+    EGET(PFN_vkCmdBindPipeline,bind,"vkCmdBindPipeline");
+    EGET(PFN_vkCmdBindDescriptorSets,sets,"vkCmdBindDescriptorSets");
+    EGET(PFN_vkCmdPushConstants,push,"vkCmdPushConstants");
+    EGET(PFN_vkCmdDispatch,dispatch,"vkCmdDispatch");
+    EGET(PFN_vkQueueSubmit,submit,"vkQueueSubmit");
+    EGET(PFN_vkQueueWaitIdle,idle,"vkQueueWaitIdle");
+#undef EGET
+    if(!gq||!cb||!db||!req||!al||!fr||!bm||!map||!unmap||!sl||!dsl||
+      !dp||!ddp||!ads||!uds||!pl||!dpl||!sm||!dsm||!cp||!dcp||!pc||
+      !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
+        LOGI("R31 ETC probe skipped: missing native entry points");return;
+    }
+    enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=8*STRIDE,TOTAL=2*HALF };
+    VkQueue q=VK_NULL_HANDLE;gq(dev,family,0,&q);if(!q)return;
+    VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory mem=VK_NULL_HANDLE;
+    VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
+    VkDescriptorSet ds=VK_NULL_HANDLE;VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;
+    VkShaderModule shader=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE;
+    VkCommandPool commands=VK_NULL_HANDLE;VkCommandBuffer cmd=VK_NULL_HANDLE;
+    void *ptr=NULL;VkResult result=VK_SUCCESS;unsigned stage=1,mismatches=0,checked=0;
+    struct timespec t0={0},t1={0},t2={0};clock_gettime(CLOCK_MONOTONIC,&t0);
+    VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=TOTAL,
+      .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+    if((result=cb(dev,&bi,NULL,&buffer)))goto done;
+    VkMemoryRequirements mr;req(dev,buffer,&mr);
+    uint32_t type=UINT32_MAX;
+    VkMemoryPropertyFlags need=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for(uint32_t i=0;i<mp->memoryTypeCount;i++)if((mr.memoryTypeBits&(1u<<i))&&
+        (mp->memoryTypes[i].propertyFlags&need)==need){type=i;break;}
+    if(type==UINT32_MAX){result=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
+    VkMemoryAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=mr.size,.memoryTypeIndex=type};
+    if((result=al(dev,&ai,NULL,&mem))||(result=bm(dev,buffer,mem,0))||
+       (result=map(dev,mem,0,VK_WHOLE_SIZE,0,&ptr)))goto done;
+    if(!ptr){result=VK_ERROR_MEMORY_MAP_FAILED;goto done;}
+    memset(ptr,0,TOTAL);
+    memset((char *)ptr+HALF,0xcd,HALF);
+    for(unsigned m=0;m<8;m++){
+        unsigned nw=(m==0||m==1||m==4||m==5)?2:4;
+        uint32_t *dst=(uint32_t *)((char *)ptr+m*STRIDE);
+        for(unsigned j=0;j<BLOCKS;j++)memcpy(dst+j*nw,r31_etc_input[m][j&1],nw*4);
+    }
+    stage=2;
+    VkDescriptorSetLayoutBinding bindings[2]={
+        {.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT},
+        {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT}};
+    VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=2,.pBindings=bindings};
+    if((result=sl(dev,&si,NULL,&layout)))goto done;
+    VkDescriptorPoolSize ps={.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=2};
+    VkDescriptorPoolCreateInfo pi={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=1,.pPoolSizes=&ps};
+    if((result=dp(dev,&pi,NULL,&pool)))goto done;
+    VkDescriptorSetAllocateInfo di={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&layout};
+    if((result=ads(dev,&di,&ds)))goto done;
+    VkDescriptorBufferInfo infos[2]={{.buffer=buffer,.offset=0,.range=HALF},{.buffer=buffer,.offset=HALF,.range=HALF}};
+    VkWriteDescriptorSet wr[2]={
+        {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&infos[0]},
+        {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&infos[1]}};
+    uds(dev,2,wr,0,NULL);
+    VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=sizeof(struct r31_etc_push)};
+    VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
+    if((result=pl(dev,&li,NULL,&pipeline_layout)))goto done;
+    VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(r31_etc_spv),.pCode=r31_etc_spv};
+    if((result=sm(dev,&mi,NULL,&shader)))goto done;
+    const uint32_t local[2]={8,8};
+    VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
+    VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
+    VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+      .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=shader,.pName="main",.pSpecializationInfo=&spec},.layout=pipeline_layout};
+    stage=3;if((result=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipeline)))goto done;
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
+    if((result=pc(dev,&cpi,NULL,&commands)))goto done;
+    VkCommandBufferAllocateInfo ca={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
+    VkCommandBufferBeginInfo cbeg={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if((result=ac(dev,&ca,&cmd))||(result=begin(cmd,&cbeg)))goto done;
+    VkMemoryBarrier before={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+    bar(cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+    bind(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+    sets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
+    for(unsigned m=0;m<8;m++){
+        uint32_t block=(m==0||m==1||m==4||m==5)?8:16;
+        struct r31_etc_push p={.src={m*STRIDE,0},.dst={m*STRIDE,0},
+          .src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,
+          .dst_row_B=SIDE*block,.dst_slice_B=BLOCKS*block,.bw=SIDE,.bh=SIDE,.mode=m,.opts=0x30000u};
+        push(cmd,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(p),&p);
+        dispatch(cmd,SIDE/8,SIDE/8,1);
+    }
+    VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT};
+    bar(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+    if((result=end(cmd)))goto done;
+    stage=4;VkSubmitInfo sub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
+    if((result=submit(q,1,&sub,VK_NULL_HANDLE))||(result=idle(q)))goto done;
+    clock_gettime(CLOCK_MONOTONIC,&t2);
+    atomic_thread_fence(memory_order_seq_cst);
+    stage=5;
+    for(unsigned m=0;m<8;m++){
+        unsigned nw=(m==0||m==1||m==4||m==5)?2:4,wrong=0,guard=0;
+        const uint32_t *out=(const uint32_t *)((const char *)ptr+HALF+m*STRIDE);
+        for(unsigned j=0;j<BLOCKS;j++){
+            if(memcmp(out+j*nw,r31_etc_expected[m][j&1],nw*4))wrong++;
+            checked++;
+        }
+        for(unsigned j=BLOCKS*nw;j<STRIDE/4;j++)if(out[j]!=0xcdcdcdcdu)guard++;
+        mismatches+=wrong+guard;
+        LOGI("R31 ETC probe mode=%u blocks=%u mismatches=%u guard=%u",m,BLOCKS,wrong,guard);
+    }
+    LOGI("R31 ETC probe setup_ms=%.2f dispatch_wall_ms=%.2f",
+      (t1.tv_sec-t0.tv_sec)*1000.0+(t1.tv_nsec-t0.tv_nsec)/1000000.0,
+      (t2.tv_sec-t1.tv_sec)*1000.0+(t2.tv_nsec-t1.tv_nsec)/1000000.0);
+done:
+    LOGI("R31 ETC probe stage=%u result=%d checked=%u mismatches=%u",stage,result,checked,mismatches);
+    if(commands)dpc(dev,commands,NULL);
+    if(pipeline)dcp(dev,pipeline,NULL);
+    if(shader)dsm(dev,shader,NULL);
+    if(pipeline_layout)dpl(dev,pipeline_layout,NULL);
+    if(pool)ddp(dev,pool,NULL);
+    if(layout)dsl(dev,layout,NULL);
+    if(ptr)unmap(dev,mem);
+    if(buffer)db(dev,buffer,NULL);
+    if(mem)fr(dev,mem,NULL);
+}
