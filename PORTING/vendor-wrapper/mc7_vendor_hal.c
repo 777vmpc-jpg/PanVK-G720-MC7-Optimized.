@@ -178,6 +178,7 @@ static void mc7_vma_report(const char *stage,int err,uint64_t flags){
 }
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
 static atomic_uint_fast64_t mc7_target_reserve_hits,mc7_target_reserve_misses;
+static atomic_uint_fast64_t mc7_target_reserve_installs,mc7_target_reserve_invalidations;
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
 {
     if(atomic_load(&mc7_vma_unavailable))return false;
@@ -1039,8 +1040,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     struct timespec v0={0},v1={0};
     clock_gettime(CLOCK_MONOTONIC,&v0);
     bool same_reserved=mc7_map_reservation_matches(&m->reserved_target,dst,len);
-    if(m->reserved_target.valid&&!same_reserved)
+    if(m->reserved_target.valid&&!same_reserved){
         mc7_map_reservation_clear(&m->reserved_target);
+        atomic_fetch_add(&mc7_target_reserve_invalidations,1);
+    }
     bool fast=mc7_fast_vma(src,dst,len,m->alias_fd>=0);
     if(fast)atomic_fetch_add(&mc7_fast_hits,1);else atomic_fetch_add(&mc7_fast_fallbacks,1);
     /* Reuse only a PROT_NONE reservation that this bridge installed itself
@@ -1064,6 +1067,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     /* old_size=0 duplicates a shareable VMA; it must not move the source. */
     /* The reservation is consumed by this fixed alias attempt. If the
      * syscall fails, the next attempt must perform a fresh VMA validation. */
+    if(m->reserved_target.valid)atomic_fetch_add(&mc7_target_reserve_invalidations,1);
     mc7_map_reservation_clear(&m->reserved_target);
     void *alias=m->alias_fd>=0?
         mmap(placed->pPlacedAddress,len,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_FIXED,m->alias_fd,0):
@@ -1088,12 +1092,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if(count<=4||count%128==0){
         LOGI("R75 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
-        LOGI("R75 VMA fast hits=%llu fallback=%llu unsupported=%d target-reserve hits=%llu misses=%llu",
+        LOGI("R75 VMA fast hits=%llu fallback=%llu unsupported=%d target-reserve installs=%llu hits=%llu misses=%llu invalidations=%llu",
             (unsigned long long)atomic_load(&mc7_fast_hits),
             (unsigned long long)atomic_load(&mc7_fast_fallbacks),
             atomic_load(&mc7_vma_unavailable),
+            (unsigned long long)atomic_load(&mc7_target_reserve_installs),
             (unsigned long long)atomic_load(&mc7_target_reserve_hits),
-            (unsigned long long)atomic_load(&mc7_target_reserve_misses));
+            (unsigned long long)atomic_load(&mc7_target_reserve_misses),
+            (unsigned long long)atomic_load(&mc7_target_reserve_invalidations));
     }
     return VK_SUCCESS;
 }
@@ -1117,8 +1123,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
                 return VK_ERROR_MEMORY_MAP_FAILED;
             }
             mc7_map_reservation_set(&m->reserved_target,(uintptr_t)reserved,released);
+            atomic_fetch_add(&mc7_target_reserve_installs,1);
         } else {
             if (munmap(m->alias, m->alias_size)) return VK_ERROR_MEMORY_MAP_FAILED;
+            if(m->reserved_target.valid)atomic_fetch_add(&mc7_target_reserve_invalidations,1);
             mc7_map_reservation_clear(&m->reserved_target);
         }
         clock_gettime(CLOCK_MONOTONIC,&t1);
