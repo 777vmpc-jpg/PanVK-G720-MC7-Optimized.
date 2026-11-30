@@ -39,6 +39,7 @@ static struct bc_cmd *bc_cmds[1024];
 static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_t)cb;return (unsigned)((h^(h>>11)^(h>>22))&1023u);}
 static struct bc_device *bc_devices;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
+static atomic_uint_fast64_t bc_requested_bytes,bc_capacity_bytes,bc_peak_bytes;
 static atomic_uint bc_errors;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
@@ -175,7 +176,7 @@ static struct bc_device *bc_init(VkDevice dev){
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
-    pthread_mutex_unlock(&bc_mu);LOGI("R28 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
+    pthread_mutex_unlock(&bc_mu);LOGI("R29 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
 static bool bc_device_enabled(VkDevice dev){
     bool ok=false;
@@ -278,7 +279,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkComman
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     BC_FN(PFN_vkResetCommandBuffer,fn,"vkResetCommandBuffer",c->dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(cb,flags);if(!r)bc_reset_temps(c,!(flags&VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT));return r;
+    VkResult r=fn(cb,flags);if(!r){
+        bool release=(flags&VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT)!=0;
+        bc_reset_temps(c,!release);
+        if(release){free(c->pushes);free(c->sets);c->pushes=NULL;c->sets=NULL;c->pcap=0;c->scap=0;}
+    }return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
     PFN_vkEndCommandBuffer fn=atomic_load(&bc_native_end);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -320,8 +325,15 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     for(struct bc_temp *t=c->temps;t;t=t->next)
         if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
     if(best){*out=best;atomic_fetch_add(&bc_reuse,1);return VK_SUCCESS;}
+    /* Power-of-two classes are useful for small uploads. At larger sizes,
+     * intermediate classes reduce slack without changing the 8 MiB batch limit.
+     * Keep every allocation alive until the command buffer is reset. */
     uint64_t capacity=4096;
-    while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
+    while(capacity<size&&capacity<BC_MAX_BYTES){
+        uint64_t step=capacity<(256ull<<10)?capacity:capacity/4;
+        capacity=(capacity+step+4095)&~4095ull;
+        if(capacity>BC_MAX_BYTES)capacity=BC_MAX_BYTES;
+    }
     if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
@@ -363,6 +375,10 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     VkWriteDescriptorSet wr={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=t->descriptor_set,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&dbi};
     up(dev,1,&wr,0,NULL);
     t->capacity=capacity;
+    atomic_fetch_add(&bc_requested_bytes,size);
+    atomic_fetch_add(&bc_capacity_bytes,capacity);
+    uint_fast64_t live=atomic_load(&bc_bytes),peak=atomic_load(&bc_peak_bytes);
+    while(live>peak&&!atomic_compare_exchange_weak(&bc_peak_bytes,&peak,live)){}
     t->next=c->temps;c->temps=t;*out=t;atomic_fetch_add(&bc_new,1);return VK_SUCCESS;
 fail:
     if(t->descriptor_pool)dd(dev,t->descriptor_pool,NULL);
@@ -374,7 +390,7 @@ fail:
 static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     if(c)c->error=r;
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
-    if(n<=16)LOGE("R28 BC upload rejected fmt=%d result=%d",fmt,r);
+    if(n<=16)LOGE("R29 BC upload rejected fmt=%d result=%d",fmt,r);
 }
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
@@ -449,7 +465,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R28 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done%1024==0)LOGI("R29 BC allocation requested=%llu capacity=%llu peak_live=%llu",
+        (unsigned long long)atomic_load(&bc_requested_bytes),(unsigned long long)atomic_load(&bc_capacity_bytes),
+        (unsigned long long)atomic_load(&bc_peak_bytes));
+    if(done<=8||done%128==0)LOGI("R29 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
