@@ -1385,9 +1385,15 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
 static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
-static bool r78_shader_strong(void){
+static pthread_once_t r78_mode_once=PTHREAD_ONCE_INIT;
+static bool r78_strong_mode;
+static void r78_init_mode(void){
     const char *s=getenv("MC7_SHADER_STRONG");
-    return !s||strcmp(s,"0");
+    r78_strong_mode=!s||strcmp(s,"0");
+}
+static bool r78_shader_strong(void){
+    pthread_once(&r78_mode_once,r78_init_mode);
+    return r78_strong_mode;
 }
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
