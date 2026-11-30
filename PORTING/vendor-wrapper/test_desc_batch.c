@@ -55,7 +55,7 @@ int main(void){
     assert(calls==2&&atomic_load(&r60_desc_saved)==3);
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
     l=H(VkDescriptorSetLayout,3);assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
-    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);assert(r60_desc_pools->count==0&&r60_desc_pools->abandoned);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,2),NULL);r71_layout_refresh(r60_desc_pools);assert(r60_desc_pools->count==0&&r60_desc_pools->abandoned);
     assert(!r60_reset_desc_pool(d,pool,0));assert(!r60_desc_pools->last&&!r60_desc_pools->abandoned);
     remaining=2;unsigned c=calls;
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(!r60_alloc_desc(d,&ai,&seen[1]));
@@ -73,10 +73,49 @@ int main(void){
     assert(!r60_alloc_desc(d,&ai,&seen[1]));
     assert(r60_desc_pools->count==3);
     assert(!r60_reset_desc_pool(d,pool,0)&&!r60_desc_pools->small_only);
+    /* Alternating two layouts: both reserves must remain bounded, fresh,
+     * and actually avoid native calls. */
+    assert(!r60_reset_desc_pool(d,pool,0));
+    VkDescriptorSet alternating[20];before=calls;
+    for(unsigned k=0;k<20;k++){
+        l=H(VkDescriptorSetLayout,2+k%2);
+        assert(!r60_alloc_desc(d,&ai,&alternating[k]));
+        assert(r60_desc_pools->count+r60_desc_pools->other_count<=7);
+        for(unsigned j=0;j<k;j++)assert(alternating[k]!=alternating[j]);
+    }
+    assert(calls-before==8);
+    assert(atomic_load(&r70_other_hits)>0&&atomic_load(&r70_other_batches)>0);
+    assert(!r60_reset_desc_pool(d,pool,0));
+    for(unsigned k=0;k<4;k++){l=H(VkDescriptorSetLayout,2+k%2);assert(!r60_alloc_desc(d,&ai,&seen[0]));}
+    assert(r60_desc_pools->count==3&&r60_desc_pools->other_count==3);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,3),NULL);
+    r71_layout_refresh(r60_desc_pools);
+    assert(r60_desc_pools->other_count==0&&r60_desc_pools->abandoned);
+    assert(!r60_reset_desc_pool(d,pool,0)&&!r60_desc_pools->other_count);
+    /* Four layouts in rotation. Each returned handle must be new, even
+     * when the shared seven-set reserve is nearly full. */
+    assert(!r60_reset_desc_pool(d,pool,0));
+    VkDescriptorSet cyclic[24];before=calls;
+    for(unsigned k=0;k<24;k++){
+        l=H(VkDescriptorSetLayout,2+k%4);
+        assert(!r60_alloc_desc(d,&ai,&cyclic[k]));
+        struct r60_desc_pool *p=r60_desc_pools;
+        assert(p->count+p->other_count+p->extra[0].count+p->extra[1].count<=7);
+        for(unsigned j=0;j<k;j++)assert(cyclic[k]!=cyclic[j]);
+    }
+    assert(calls-before<24);
+    assert(atomic_load(&r72_extra_hits)>0&&atomic_load(&r72_small_batches)>0);
+    printf("\nR72 four-layout rotation: %u native allocations for 24 requests\n",calls-before);
+    r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,4),NULL);
+    r71_layout_refresh(r60_desc_pools);
+    assert(!r60_desc_pools->extra[0].count&&!r60_desc_pools->extra[1].count);
+    assert(!r60_reset_desc_pool(d,pool,0));
+    assert(!r60_desc_pools->previous2&&!r60_desc_pools->previous3);
     r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
     /* The native mock reuses the pool handle: the old TLS pointer must not survive. */
     assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
