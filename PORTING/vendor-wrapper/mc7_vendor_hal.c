@@ -1074,8 +1074,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if(td){ordinal=++td->r57_placed_attempts;source_mask=td->r57_source_shared_mask;}
     pthread_mutex_unlock(&memory_lock);
     bool host_snapshot=td&&td->r57_host_snapshot_validated&&r57_host_snapshot_enabled();
-    bool audit=!host_snapshot||ordinal<=16||(ordinal&63u)==0;
     bool source_cached=m->memory_type<32&&(source_mask&(1u<<m->memory_type));
+    bool need_source=m->alias_fd<0&&!source_cached;
+    bool audit=!host_snapshot||ordinal<=16||(ordinal&63u)==0||need_source;
     bool source_ok=m->alias_fd>=0||(host_snapshot&&source_cached&&!audit);
     bool target_ok=host_snapshot&&!audit;
     bool fast=false,source_checked=false;
