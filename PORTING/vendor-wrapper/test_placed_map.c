@@ -8,25 +8,40 @@ int main(void)
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT
     };
+    VkPhysicalDeviceVulkan12Features f12 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &placed
+    };
     VkPhysicalDeviceVulkan13Features f13 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-        .pNext = &placed
+        .pNext = &f12
     };
     VkBaseOutStructure *chain = (VkBaseOutStructure *)&f13;
     struct mc7_pnext_detach d;
+
+    /* Detach an interior node after two native feature structures. */
     assert(mc7_pnext_detach_sType(&chain,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT, &d));
-    assert(f13.pNext == NULL);
+    assert(f13.pNext == &f12);
+    assert(f12.pNext == NULL);
     assert(d.node == (VkBaseOutStructure *)&placed);
     mc7_pnext_restore(&d);
-    assert(f13.pNext == &placed);
+    assert(f12.pNext == &placed);
 
+    /* Detach the head, then restore the exact original root. */
     chain = (VkBaseOutStructure *)&placed;
     assert(mc7_pnext_detach_sType(&chain,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT, &d));
     assert(chain == NULL);
     mc7_pnext_restore(&d);
     assert(chain == (VkBaseOutStructure *)&placed);
+
+    /* Missing nodes must not mutate the input chain. */
+    chain = (VkBaseOutStructure *)&f13;
+    assert(!mc7_pnext_detach_sType(&chain,
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT, &d));
+    assert(chain == (VkBaseOutStructure *)&f13);
+    assert(f13.pNext == &f12 && f12.pNext == &placed);
 
     mc7_placed_features_set(&placed, true, true);
     assert(placed.memoryMapPlaced == VK_TRUE);
