@@ -79,21 +79,25 @@ static atomic_bool r48_other_descriptor_api;
 /* R54 measured zero skips in 2.69M binds. Enable only for explicit A/B. */
 static atomic_bool r55_graphics_dedup;
 static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
-#define BC_FN(type,var,name,dev) type var=(type)vendor_device_proc(dev,name)
+#define BC_FN(type,var,name,dev) type var=(type)r56_cached_proc(dev,name)
 /* Command buffers are externally synchronized by Vulkan. Cache only a
  * positive lookup on the calling thread; a generation change invalidates
  * all TLS entries before any tracked command is freed. Never cache misses.
  * This removes the global mutex from repeated compute state recording. */
 static atomic_uint_fast64_t r46_cmd_epoch=1;
-static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r46_cmd_cache;
+/* Keep eight recent live command buffers instead of just one. Upload and
+ * replay recording can alternate buffers on the same thread. The existing
+ * deletion epoch and Vulkan external synchronization still govern lifetime. */
+static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[8];
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
     uint64_t epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_acquire);
-    if(r46_cmd_cache.c&&r46_cmd_cache.cb==cb&&r46_cmd_cache.epoch==epoch)
-        return r46_cmd_cache.c;
+    unsigned slot=bc_cmd_bucket(cb)&7u;
+    if(r56_cmd_cache[slot].c&&r56_cmd_cache[slot].cb==cb&&r56_cmd_cache[slot].epoch==epoch)
+        return r56_cmd_cache[slot].c;
     pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
     while(c&&c->cb!=cb)c=c->next;
-    r46_cmd_cache.cb=cb;r46_cmd_cache.c=c;
-    r46_cmd_cache.epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_relaxed);
+    r56_cmd_cache[slot].cb=cb;r56_cmd_cache[slot].c=c;
+    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_relaxed);
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
@@ -323,7 +327,7 @@ static struct bc_device *bc_init(VkDevice dev){
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
-        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R55 compressed shader unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
+        if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R56 compressed shader unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
         VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
         const uint32_t local[2]={16,4};
@@ -333,16 +337,16 @@ static struct bc_device *bc_init(VkDevice dev){
         r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
-            LOGI("R55 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
-        if(i==4)LOGI("R55 ETC runtime pipeline initialized local=16x4 subgroup=16");
-        if(i>=5)LOGI("R55 PR112 ASTC pipeline mode=%u local=16x4",astc_modes[i-5]);
+            LOGI("R56 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
+        if(i==4)LOGI("R56 ETC runtime pipeline initialized local=16x4 subgroup=16");
+        if(i>=5)LOGI("R56 PR112 ASTC pipeline mode=%u local=16x4",astc_modes[i-5]);
     }
-    d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
-    d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
-    d->bind=(PFN_vkCmdBindPipeline)vendor_device_proc(dev,"vkCmdBindPipeline");
-    d->push=(PFN_vkCmdPushConstants)vendor_device_proc(dev,"vkCmdPushConstants");
-    d->dispatch=(PFN_vkCmdDispatch)vendor_device_proc(dev,"vkCmdDispatch");
-    d->sets=(PFN_vkCmdBindDescriptorSets)vendor_device_proc(dev,"vkCmdBindDescriptorSets");
+    d->copy=(PFN_vkCmdCopyBuffer)r56_cached_proc(dev,"vkCmdCopyBuffer");
+    d->bar=(PFN_vkCmdPipelineBarrier)r56_cached_proc(dev,"vkCmdPipelineBarrier");
+    d->bind=(PFN_vkCmdBindPipeline)r56_cached_proc(dev,"vkCmdBindPipeline");
+    d->push=(PFN_vkCmdPushConstants)r56_cached_proc(dev,"vkCmdPushConstants");
+    d->dispatch=(PFN_vkCmdDispatch)r56_cached_proc(dev,"vkCmdDispatch");
+    d->sets=(PFN_vkCmdBindDescriptorSets)r56_cached_proc(dev,"vkCmdBindDescriptorSets");
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
 done:
@@ -485,7 +489,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
     }
     if(r&&etc){
-        LOGI("R55 compressed image allocation fallback fmt=%d result=%d",ci->format,r);
+        LOGI("R56 compressed image allocation fallback fmt=%d result=%d",ci->format,r);
         etc=VK_FORMAT_UNDEFINED;mod.format=mc7_bc_format(ci->format);
         if(ci->pNext)for(uint32_t j=0;j<fl.viewFormatCount;j++)
             formats[j]=mc7_bc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
@@ -537,8 +541,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     BC_FN(PFN_vkFreeCommandBuffers,fr,"vkFreeCommandBuffers",dev);
     if(!fn||!fr)return VK_ERROR_INITIALIZATION_FAILED;
     struct bc_cmd *list=NULL;
-    PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)vendor_device_proc(dev,"vkBeginCommandBuffer");
-    PFN_vkResetCommandBuffer reset=(PFN_vkResetCommandBuffer)vendor_device_proc(dev,"vkResetCommandBuffer");
+    PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)r56_cached_proc(dev,"vkBeginCommandBuffer");
+    PFN_vkResetCommandBuffer reset=(PFN_vkResetCommandBuffer)r56_cached_proc(dev,"vkResetCommandBuffer");
     for(uint32_t i=0;i<ai->commandBufferCount;i++){
         struct bc_cmd *c=calloc(1,sizeof(*c));if(!c){while(list){c=list;list=c->next;free(c);}return VK_ERROR_OUT_OF_HOST_MEMORY;}
         c->dev=dev;c->pool=ai->commandPool;c->native_begin=begin;c->native_reset=reset;c->next=list;list=c;
@@ -588,7 +592,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
         uint64_t seen=atomic_fetch_add_explicit(&r48_pool_seen,c->pool_seen,memory_order_relaxed)+c->pool_seen;
         uint64_t skipped=atomic_fetch_add_explicit(&r48_pool_skipped,c->pool_skipped,memory_order_relaxed)+c->pool_skipped;
         uint64_t reports=atomic_fetch_add_explicit(&r48_pool_reports,1,memory_order_relaxed)+1;
-        if(reports<=4||reports%128==0)LOGI("R55 graphics pool binds seen=%llu skipped=%llu",(unsigned long long)seen,(unsigned long long)skipped);
+        if(reports<=4||reports%128==0)LOGI("R56 graphics pool binds seen=%llu skipped=%llu",(unsigned long long)seen,(unsigned long long)skipped);
         c->pool_seen=c->pool_skipped=0;
     }
     return r?r:c?c->error:VK_SUCCESS;
@@ -821,7 +825,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         uint64_t a=atomic_fetch_add(&r44_astc_uploads,1)+1;
         unsigned m=r42_etc_mode(fmt);
         uint64_t per=atomic_fetch_add(&r45_astc_per_mode[m],1)+1;
-        if(per<=4||per%128==0)LOGI("R55 PR112 ASTC mode=%u uploads=%llu mode_uploads=%llu blocks_this_batch=%llu inplace_regions=%llu",m,(unsigned long long)a,(unsigned long long)per,(unsigned long long)etc_blocks,(unsigned long long)inplace_regions);
+        if(per<=4||per%128==0)LOGI("R56 PR112 ASTC mode=%u uploads=%llu mode_uploads=%llu blocks_this_batch=%llu inplace_regions=%llu",m,(unsigned long long)a,(unsigned long long)per,(unsigned long long)etc_blocks,(unsigned long long)inplace_regions);
     }
     if(etc){
         atomic_fetch_add_explicit(&r32_etc_blocks,etc_blocks,memory_order_relaxed);
@@ -833,8 +837,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
             (unsigned long long)atomic_load(&r32_etc_rejected),
             (unsigned long long)atomic_load(&bc_inplace_regions),(unsigned long long)(atomic_load(&bc_inplace_bytes)>>20));
-        if(done%1024==0)LOGI("R55 scratch retained on completed resets=%llu",(unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed));
-        if(done%1024==0)LOGI("R55 merged upload copy regions cumulative=%llu",
+        if(done%1024==0)LOGI("R56 scratch retained on completed resets=%llu",(unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed));
+        if(done%1024==0)LOGI("R56 merged upload copy regions cumulative=%llu",
             (unsigned long long)atomic_load_explicit(&r47_copy_regions_saved,memory_order_relaxed));
         return;
     }
