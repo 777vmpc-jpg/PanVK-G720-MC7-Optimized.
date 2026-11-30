@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R82 Storage Matrix + R65 Throughput
+name: MC7 Mali Vendor HAL Bridge R83 — Storage64 Reference
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r82-storage-matrix]
+    branches: [mali/mc7-vendor-wrapper-r83-storage4, mali/mc7-vendor-wrapper-r83-storage64]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -219,20 +219,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R82 Storage Matrix + R65 Throughput",
-                      description="R82: 28-case static/dynamic storage compute matrix, native alignment unchanged; R65 upload throughput, bounded prewarm, fresh VMA validation",
-                      author="MC7 experimental port", packageVersion="82",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R83 — Storage64 Reference",
+                      description="R83 reference A/B: preserves native 64-byte minStorageBufferOffsetAlignment on Mali-G720 MC7; R82 matrix diagnostic and R65 upload profile retained",
+                      author="MC7 experimental port", packageVersion="83",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R82.zip libvulkan_mc7_vendor.so meta.json)
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R83-Storage64.zip libvulkan_mc7_vendor.so meta.json)
           unzip -tq dist/MC7-Mali-Vendor-Bridge-R82.zip
           test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R82.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum dist/MC7-Mali-Vendor-Bridge-R82.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R82
+          name: MC7-Mali-Vendor-Bridge-R83-Storage64
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -240,7 +240,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R82-debug-symbols-NOT-INSTALL
+          name: MC7-R83-Storage64-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
