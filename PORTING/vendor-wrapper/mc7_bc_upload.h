@@ -132,6 +132,34 @@ static void bc_destroy_device(VkDevice dev){
         free(d);
     }
 }
+/* bc_mu must be held by the caller; creation is serialized per device. */
+static VkResult bc_ensure_pipeline_locked(struct bc_device *d,unsigned i){
+    if(i>=4)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(d->pipe[i])return VK_SUCCESS;
+    VkDevice dev=d->dev;
+    BC_FN(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule",dev);
+    BC_FN(PFN_vkDestroyShaderModule,ds,"vkDestroyShaderModule",dev);
+    BC_FN(PFN_vkCreateComputePipelines,cp,"vkCreateComputePipelines",dev);
+    BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
+    if(!sm||!ds||!cp||!dp)return VK_ERROR_FEATURE_NOT_PRESENT;
+    const struct {const uint32_t *code;size_t size;} shaders[]={
+        {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
+        {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)}};
+    VkShaderModule m=VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
+    VkResult r=sm(dev,&mi,NULL,&m);if(r)return r;
+    VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
+    VkPipeline pipe=VK_NULL_HANDLE;
+    r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipe);ds(dev,m,NULL);
+    if(r){if(pipe)dp(dev,pipe,NULL);return r;}
+    d->pipe[i]=pipe;LOGI("R29 BC pipeline class=%u initialized",i);return VK_SUCCESS;
+}
+static VkResult bc_ensure_pipeline(struct bc_device *d,VkFormat fmt){
+    pthread_mutex_lock(&bc_mu);
+    VkResult r=bc_ensure_pipeline_locked(d,panvk_bc_shader_index(fmt));
+    pthread_mutex_unlock(&bc_mu);return r;
+}
 static struct bc_device *bc_init(VkDevice dev){
     pthread_mutex_lock(&bc_mu);
     struct bc_device *d=bc_devices;while(d&&d->dev!=dev)d=d->next;
@@ -144,29 +172,18 @@ static struct bc_device *bc_init(VkDevice dev){
         if(td->device==dev){d->memory=td->memory;break;}
     pthread_mutex_unlock(&memory_lock);
     BC_FN(PFN_vkCreatePipelineLayout,pl,"vkCreatePipelineLayout",dev);
-    BC_FN(PFN_vkCreateShaderModule,sm,"vkCreateShaderModule",dev);
-    BC_FN(PFN_vkDestroyShaderModule,ds,"vkDestroyShaderModule",dev);
-    BC_FN(PFN_vkCreateComputePipelines,cp,"vkCreateComputePipelines",dev);
     VkResult r=VK_ERROR_FEATURE_NOT_PRESENT;
     BC_FN(PFN_vkCreateDescriptorSetLayout,sl,"vkCreateDescriptorSetLayout",dev);
-    if(!pl||!sm||!ds||!cp||!sl)goto done;
+    if(!pl||!sl)goto done;
     VkDescriptorSetLayoutBinding b={.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&b};
     if((r=sl(dev,&si,NULL,&d->set_layout)))goto done;
     VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=sizeof(struct panvk_bc_decode_push)};
     VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&d->set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if((r=pl(dev,&li,NULL,&d->layout)))goto done;
-    const struct {const uint32_t *code;size_t size;} shaders[]={
-        {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
-        {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)}};
-    for(unsigned i=0;i<4;i++){
-        VkShaderModule m=VK_NULL_HANDLE;
-        VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
-        if((r=sm(dev,&mi,NULL,&m)))goto done;
-        VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-          .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
-        r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);if(r)goto done;
-    }
+    /* Common S3TC and RGTC pipelines stay eager. BC6H/BC7 are created only
+     * when an image of that class is first created, not for every device. */
+    for(unsigned i=0;i<2;i++)if((r=bc_ensure_pipeline_locked(d,i)))goto done;
     d->copy=(PFN_vkCmdCopyBuffer)vendor_device_proc(dev,"vkCmdCopyBuffer");
     d->bar=(PFN_vkCmdPipelineBarrier)vendor_device_proc(dev,"vkCmdPipelineBarrier");
     d->bind=(PFN_vkCmdBindPipeline)vendor_device_proc(dev,"vkCmdBindPipeline");
@@ -209,7 +226,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format))return fn(dev,ci,a,out);
-    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT||!bc_init(dev))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    struct bc_device *decoder=bc_init(dev);if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    VkResult pr=bc_ensure_pipeline(decoder,ci->format);if(pr)return pr;
     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
     VkImageFormatListCreateInfo fl;VkFormat formats[32];
     if(ci->pNext){
