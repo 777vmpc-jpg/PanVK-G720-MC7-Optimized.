@@ -60,13 +60,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_create_desc_pool(VkDevice dev,const Vk
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescriptorSetAllocateInfo *ai,VkDescriptorSet *out){
-    PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
-    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ai||ai->pNext||ai->descriptorSetCount!=1||!ai->pSetLayouts||!out)return fn(dev,ai,out);
+    if(!ai||ai->pNext||ai->descriptorSetCount!=1||!ai->pSetLayouts||!out){
+        PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
+        return fn?fn(dev,ai,out):VK_ERROR_INITIALIZATION_FAILED;
+    }
     VkDescriptorSetLayout l=ai->pSetLayouts[0];
     pthread_mutex_lock(&r60_desc_mu);
     struct r60_desc_pool *p=r60_desc_find(dev,ai->descriptorPool);
-    if(!p){pthread_mutex_unlock(&r60_desc_mu);return fn(dev,ai,out);}
+    if(!p){pthread_mutex_unlock(&r60_desc_mu);
+        PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
+        return fn?fn(dev,ai,out):VK_ERROR_INITIALIZATION_FAILED;}
     if(p->last==l){if(p->streak<8)p->streak++;}else p->streak=1;
     if(p->count&&p->layout==l){
         *out=p->pending[--p->count];p->last=l;pthread_mutex_unlock(&r60_desc_mu);
@@ -80,6 +83,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
     pthread_mutex_unlock(&r60_desc_mu);
     /* Vulkan requires external synchronization of this pool. Layout is
      * live during allocation. No lock held over vendor allocation. */
+    PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(batch){
         VkDescriptorSetLayout layouts[R61_DESC_MAX];for(unsigned i=0;i<batch_size;i++)layouts[i]=l;
         VkDescriptorSet fresh[R61_DESC_MAX]={0};
