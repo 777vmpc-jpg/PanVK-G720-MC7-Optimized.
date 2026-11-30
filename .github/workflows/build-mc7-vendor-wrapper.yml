@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R78 Performance Fusion (R65 base)
+name: MC7 Mali Vendor HAL Bridge R79 Performance Fusion (R65 base)
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r78-performance]
+    branches: [mali/mc7-vendor-wrapper-r79-frame-pacing]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -207,20 +207,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R78 Performance Fusion (R65 base)",
-                      description="R78: stronger validated vertex/fragment SPIR-V optimization with isolated cache and batched descriptor telemetry; R77 readiness compatibility, native resolution",
-                      author="MC7 experimental port", packageVersion="78",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R79 Performance Fusion (R65 base)",
+                      description="R79: frame pacing and memory-pressure profile, conservative shader cache, bounded upload staging and eviction time, earlier pass-boundary submissions; native resolution",
+                      author="MC7 experimental port", packageVersion="79",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R78.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R78.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R78.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R78.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R79.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R79.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R79.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R79.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R78
+          name: MC7-Mali-Vendor-Bridge-R79
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -228,7 +228,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R78-debug-symbols-NOT-INSTALL
+          name: MC7-R79-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
