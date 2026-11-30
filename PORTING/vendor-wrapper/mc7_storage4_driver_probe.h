@@ -4,9 +4,9 @@
  */
 #pragma once
 #include "bc/mc7_storage4_spv.h"
-static uint32_t r80_storage_initial(uint32_t i){return 0xaad13400u^(i*0x01010101u);}
-static uint32_t r80_storage_mask(uint32_t i){return 0x13579bdfu^(i*0x01020304u);}
-static VkResult r80_storage_test(VkDevice dev,uint32_t family,
+static uint32_t r81_storage_initial(uint32_t i){return 0xaad13400u^(i*0x01010101u);}
+static uint32_t r81_storage_mask(uint32_t i){return 0x13579bdfu^(i*0x01020304u);}
+static VkResult r81_storage_test(VkDevice dev,uint32_t family,
                                 const VkPhysicalDeviceMemoryProperties *mp,
                                 VkDeviceSize offset)
 {
@@ -65,7 +65,7 @@ static VkResult r80_storage_test(VkDevice dev,uint32_t family,
     unsigned mismatches=0;
     uint32_t base=(uint32_t)(offset/4);
     if(offset>4080||offset%4)return VK_ERROR_FEATURE_NOT_PRESENT;
-#define TRY(expr) do{r=(expr);if(r!=VK_SUCCESS){LOGE("R80 storage4 offset=%llu %s result=%d",(unsigned long long)offset,#expr,r);goto done;}}while(0)
+#define TRY(expr) do{r=(expr);if(r!=VK_SUCCESS){LOGE("R81 storage4 offset=%llu %s result=%d",(unsigned long long)offset,#expr,r);goto done;}}while(0)
     GetDeviceQueue(dev,family,0,&queue);
     if(!queue)return VK_ERROR_INITIALIZATION_FAILED;
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=4096,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
@@ -81,7 +81,7 @@ static VkResult r80_storage_test(VkDevice dev,uint32_t family,
     TRY(MapMemory(dev,mem,0,VK_WHOLE_SIZE,0,&mapped));
     if(!mapped){r=VK_ERROR_MEMORY_MAP_FAILED;goto done;}
     words=mapped;
-    for(uint32_t i=0;i<1024;i++)words[i]=r80_storage_initial(i);
+    for(uint32_t i=0;i<1024;i++)words[i]=r81_storage_initial(i);
     VkDescriptorSetLayoutBinding binding={.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&binding};
     TRY(CreateDescriptorSetLayout(dev,&li,NULL,&layout));
@@ -99,7 +99,7 @@ static VkResult r80_storage_test(VkDevice dev,uint32_t family,
     TRY(AllocateDescriptorSets(dev,&si,&set));
     VkDescriptorBufferInfo db={.buffer=buffer,.offset=offset,.range=16};
     VkWriteDescriptorSet wr={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&db};
-    LOGI("R80 storage4 offset=%llu descriptor update",(unsigned long long)offset);
+    LOGI("R81 storage4 offset=%llu descriptor update",(unsigned long long)offset);
     UpdateDescriptorSets(dev,1,&wr,0,NULL);
     VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
     TRY(CreateCommandPool(dev,&cpi,NULL,&cp));
@@ -118,24 +118,24 @@ static VkResult r80_storage_test(VkDevice dev,uint32_t family,
     VkFenceCreateInfo fi={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     TRY(CreateFence(dev,&fi,NULL,&fence));
     VkSubmitInfo sub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
-    LOGI("R80 storage4 offset=%llu submit",(unsigned long long)offset);
+    LOGI("R81 storage4 offset=%llu submit",(unsigned long long)offset);
     TRY(QueueSubmit(queue,1,&sub,fence));
     r=WaitForFences(dev,1,&fence,VK_TRUE,5000000000ull);
     if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){
         /* Pending work may still refer to every object. Do not destroy it.
          * Caller aborts readiness, process termination reclaims the device. */
-        LOGE("R80 storage4 fence incomplete=%d; abort readiness, restart process",r);
+        LOGE("R81 storage4 fence incomplete=%d; abort readiness, restart process",r);
         return VK_TIMEOUT;
     }
     if(r==VK_ERROR_DEVICE_LOST)goto done;
     for(uint32_t i=0;i<1024;i++){
-        uint32_t want=r80_storage_initial(i);
-        if(i>=base&&i<base+4)want^=r80_storage_mask(i-base);
-        if(words[i]!=want){if(mismatches<8)LOGE("R80 storage4 word=%u expected=%08x actual=%08x",i,want,words[i]);mismatches++;}
+        uint32_t want=r81_storage_initial(i);
+        if(i>=base&&i<base+4)want^=r81_storage_mask(i-base);
+        if(words[i]!=want){if(mismatches<8)LOGE("R81 storage4 word=%u expected=%08x actual=%08x",i,want,words[i]);mismatches++;}
     }
     if(mismatches)r=VK_ERROR_UNKNOWN;
 done:
-    LOGI("R80 storage4 offset=%llu result=%d mismatches=%u",(unsigned long long)offset,r,mismatches);
+    LOGI("R81 storage4 offset=%llu result=%d mismatches=%u",(unsigned long long)offset,r,mismatches);
     if(fence)DestroyFence(dev,fence,NULL);
     if(cp)DestroyCommandPool(dev,cp,NULL);
     if(pool)DestroyDescriptorPool(dev,pool,NULL);
@@ -149,17 +149,17 @@ done:
 #undef TRY
     return r;
 }
-static VkResult r80_storage_probe(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
+static VkResult r81_storage_probe(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
                                   const VkPhysicalDeviceMemoryProperties *mp)
 {
     PFN_vkGetPhysicalDeviceProperties2 query=atomic_load(&native_props2);
     PFN_vkGetPhysicalDeviceQueueFamilyProperties queues=atomic_load(&r31_queue_props);
-    if(!query||!queues){LOGI("R80 storage4 skipped: missing native queries");return VK_SUCCESS;}
+    if(!query||!queues){LOGI("R81 storage4 skipped: missing native queries");return VK_SUCCESS;}
     VkPhysicalDeviceDriverProperties dp={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 p={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&dp};
     query(pd,&p);
     if(p.properties.vendorID!=0x13b5||p.properties.deviceID!=0xc8700010||dp.driverID!=VK_DRIVER_ID_ARM_PROPRIETARY){
-        LOGI("R80 storage4 skipped: other GPU/driver");return VK_SUCCESS;
+        LOGI("R81 storage4 skipped: other GPU/driver");return VK_SUCCESS;
     }
     uint32_t n=0;queues(pd,&n,NULL);
     if(!n||n>128||family>=n)return VK_SUCCESS;
@@ -167,14 +167,14 @@ static VkResult r80_storage_probe(VkDevice dev,VkPhysicalDevice pd,uint32_t fami
     if(family>=n||!(q[family].queueFlags&VK_QUEUE_COMPUTE_BIT))return VK_SUCCESS;
     VkDeviceSize native=p.properties.limits.minStorageBufferOffsetAlignment;
     if(!native||native>4080||native%4)return VK_SUCCESS;
-    LOGI("R80 storage4 native alignment=%llu (unchanged)",(unsigned long long)native);
-    VkResult control=r80_storage_test(dev,family,mp,native);
+    LOGI("R81 storage4 native alignment=%llu (unchanged)",(unsigned long long)native);
+    VkResult control=r81_storage_test(dev,family,mp,native);
     if(control==VK_TIMEOUT||control==VK_ERROR_DEVICE_LOST)return control;
-    if(control!=VK_SUCCESS){LOGE("R80 storage4 skipped: control failed=%d",control);return VK_SUCCESS;}
-    if(native==4){LOGI("R80 native alignment already 4; control passed");return VK_SUCCESS;}
-    LOGI("R80 storage4 EXPERIMENT: offset 4 outside native limit; undefined behavior");
-    VkResult test=r80_storage_test(dev,family,mp,4);
-    LOGI("R80 storage4 control=PASS experiment=%s (native limit remains %llu)",
+    if(control!=VK_SUCCESS){LOGE("R81 storage4 skipped: control failed=%d",control);return VK_SUCCESS;}
+    if(native==4){LOGI("R81 native alignment already 4; control passed");return VK_SUCCESS;}
+    LOGI("R81 storage4 EXPERIMENT: offset 4 outside native limit; undefined behavior");
+    VkResult test=r81_storage_test(dev,family,mp,4);
+    LOGI("R81 storage4 control=PASS experiment=%s (native limit remains %llu)",
          test==VK_SUCCESS?"PASS":"FAIL",(unsigned long long)native);
     return test==VK_TIMEOUT||test==VK_ERROR_DEVICE_LOST?test:VK_SUCCESS;
 }
