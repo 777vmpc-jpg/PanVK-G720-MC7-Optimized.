@@ -242,6 +242,7 @@ inplace_done:
             unsigned passed=0,ipassed=0;
             for(unsigned k=0;k<4;k++){
                 unsigned mode=modes[k],block=(mode==1||mode==4)?8:16;
+                if(!(r47_astc_mask()&(1u<<mode)))continue;
                 VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0,ibad=0;
                 VkCommandBuffer at=VK_NULL_HANDLE;
                 memset(ptr,0xcd,TOTAL);
@@ -276,14 +277,14 @@ inplace_done:
                 for(unsigned j=(block==16?3:2)*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
                 if(!bad&&!guard){passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
 astc_done:
-                LOGI("R46 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",
+                LOGI("R47 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",
                      mode,ar,BLOCKS,bad,guard,ibad,(passed&(1u<<mode))!=0);
                 if(astc_pipeline){dcp(dev,astc_pipeline,NULL);astc_pipeline=VK_NULL_HANDLE;}
                 if(astc_shader){dsm(dev,astc_shader,NULL);astc_shader=VK_NULL_HANDLE;}
                 if(ar==VK_ERROR_DEVICE_LOST){passed=ipassed=0;break;}
             }
             if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
-            LOGI("R46 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x default_mask=0x5a",passed,ipassed);
+            LOGI("R47 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x requested_mask=0x%x",passed,ipassed,r47_astc_mask());
         }
     }
 done:
