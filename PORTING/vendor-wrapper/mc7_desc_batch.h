@@ -10,6 +10,8 @@ struct r60_desc_pool {
     VkDescriptorSet pending[R61_DESC_MAX-1]; unsigned count,streak; bool abandoned,small_only;
     VkDescriptorSetLayout other_layout,previous;
     VkDescriptorSet other[R61_DESC_MAX-1];unsigned other_count;
+    VkDescriptorSetLayout previous2,previous3;
+    struct {VkDescriptorSetLayout layout;VkDescriptorSet pending[R61_DESC_MAX-1];unsigned count;} extra[2];
     uint64_t layout_epoch;
     struct r60_desc_pool *next;
 };
@@ -21,7 +23,7 @@ static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks,r
  * lock; only its owning pool's externally synchronized state is accessed.
  * Layout destruction publishes an epoch, never writes another pool's state. */
 static atomic_uint_fast64_t r61_pool_epoch=1,r71_layout_epoch=1;
-static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow;
+static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow,r72_extra_hits,r72_extra_batches,r72_small_batches;
 static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[16];
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
@@ -60,7 +62,8 @@ static void r71_layout_refresh(struct r60_desc_pool *p){
     /* Conservatively discard every pending set when any layout is destroyed.
      * No handle from a destroyed/recreated layout can match a stale reserve.
      * Do not replenish discarded reserves before reset (pool flags forbid free). */
-    if(p->count||p->other_count)p->abandoned=true;
+    if(p->count||p->other_count||p->extra[0].count||p->extra[1].count)p->abandoned=true;
+    memset(p->extra,0,sizeof(p->extra));p->previous2=p->previous3=VK_NULL_HANDLE;
     p->count=p->other_count=p->streak=0;
     p->layout=p->other_layout=p->last=p->previous=VK_NULL_HANDLE;
     p->layout_epoch=epoch;
@@ -98,27 +101,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
         PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
         return fn?fn(dev,ai,out):VK_ERROR_INITIALIZATION_FAILED;}
     r71_layout_refresh(p);
-    bool repeated=p->last==l||p->previous==l;
+    bool repeated=p->last==l||p->previous==l||p->previous2==l||p->previous3==l;
     if(p->last==l){if(p->streak<8)p->streak++;}else p->streak=1;
-    p->previous=p->last;p->last=l;
+    p->previous3=p->previous2;p->previous2=p->previous;p->previous=p->last;p->last=l;
     bool first=p->count&&p->layout==l,second=p->other_count&&p->other_layout==l;
-    if(first||second){
+    int extra_hit=-1;
+    for(unsigned i=0;i<2;i++)if(p->extra[i].count&&p->extra[i].layout==l){extra_hit=(int)i;break;}
+    if(first||second||extra_hit>=0){
         if(first)*out=p->pending[--p->count];
-        else {*out=p->other[--p->other_count];atomic_fetch_add_explicit(&r70_other_hits,1,memory_order_relaxed);}
+        else if(second){*out=p->other[--p->other_count];atomic_fetch_add_explicit(&r70_other_hits,1,memory_order_relaxed);}
+        else {*out=p->extra[extra_hit].pending[--p->extra[extra_hit].count];atomic_fetch_add_explicit(&r72_extra_hits,1,memory_order_relaxed);}
         uint64_t k=atomic_fetch_add_explicit(&r60_desc_saved,1,memory_order_relaxed)+1;
-        if(k<=4||!(k&65535u))LOGI("R61 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast=%llu pool_slow=%llu",
-            (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks),(unsigned long long)atomic_load(&r61_large_batches),(unsigned long long)atomic_load(&r70_other_hits),(unsigned long long)atomic_load(&r70_other_batches),(unsigned long long)atomic_load(&r71_pool_fast),(unsigned long long)atomic_load(&r71_pool_slow));
+        if(k<=4||!(k&65535u))LOGI("R61 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast=%llu pool_slow=%llu extra_hits=%llu extra_batches=%llu small_batches=%llu",
+            (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks),(unsigned long long)atomic_load(&r61_large_batches),(unsigned long long)atomic_load(&r70_other_hits),(unsigned long long)atomic_load(&r70_other_batches),(unsigned long long)atomic_load(&r71_pool_fast),(unsigned long long)atomic_load(&r71_pool_slow),(unsigned long long)atomic_load(&r72_extra_hits),(unsigned long long)atomic_load(&r72_extra_batches),(unsigned long long)atomic_load(&r72_small_batches));
         return VK_SUCCESS;
     }
-    unsigned reserved=p->count+p->other_count;
-    bool use_other=p->count!=0;
+    unsigned reserved=p->count+p->other_count+p->extra[0].count+p->extra[1].count;
+    int slot=!p->count?0:!p->other_count?1:!p->extra[0].count?2:!p->extra[1].count?3:-1;
+    unsigned budget=R61_DESC_MAX-1-reserved;
     unsigned batch_size=(!p->small_only&&p->streak>=8)?R61_DESC_MAX:R60_DESC_BATCH;
-    /* At most seven never-returned sets across both layouts. Preserve
-     * the old 4/8 policy for a single layout and permit a second only
-     * when there is room for a full 4-set allocation. */
-    if(batch_size-1>R61_DESC_MAX-1-reserved)batch_size=R60_DESC_BATCH;
-    bool batch=!p->abandoned&&repeated&&(!p->count||!p->other_count)&&
-        batch_size-1<=R61_DESC_MAX-1-reserved;
+    /* Never increase aggregate reserve. A third/fourth alternating layout
+     * can use a two-set batch when only one spare slot remains. */
+    if(batch_size-1>budget)batch_size=R60_DESC_BATCH;
+    if(batch_size-1>budget)batch_size=2;
+    bool batch=!p->abandoned&&repeated&&slot>=0&&batch_size-1<=budget;
     /* Vulkan requires external synchronization of this pool. Layout is
      * live during allocation. No lock held over vendor allocation. */
     PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
@@ -134,9 +140,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
                 r71_layout_refresh(p);p->abandoned=true;
                 atomic_fetch_add_explicit(&r60_desc_batches,1,memory_order_relaxed);return r;
             }
-            if(use_other){p->other_layout=l;p->other_count=batch_size-1;memcpy(p->other,fresh+1,p->other_count*sizeof(*p->other));
+            if(slot==0){p->layout=l;p->count=batch_size-1;memcpy(p->pending,fresh+1,p->count*sizeof(*p->pending));}
+            else if(slot==1){p->other_layout=l;p->other_count=batch_size-1;memcpy(p->other,fresh+1,p->other_count*sizeof(*p->other));
                 atomic_fetch_add_explicit(&r70_other_batches,1,memory_order_relaxed);}
-            else{p->layout=l;p->count=batch_size-1;memcpy(p->pending,fresh+1,p->count*sizeof(*p->pending));}
+            else {unsigned e=(unsigned)slot-2;p->extra[e].layout=l;p->extra[e].count=batch_size-1;memcpy(p->extra[e].pending,fresh+1,p->extra[e].count*sizeof(*p->extra[e].pending));
+                atomic_fetch_add_explicit(&r72_extra_batches,1,memory_order_relaxed);}
+            if(batch_size==2)atomic_fetch_add_explicit(&r72_small_batches,1,memory_order_relaxed);
             if(batch_size==R61_DESC_MAX)atomic_fetch_add_explicit(&r61_large_batches,1,memory_order_relaxed);
             atomic_fetch_add_explicit(&r60_desc_batches,1,memory_order_relaxed);return r;
         }
@@ -153,7 +162,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_reset_desc_pool(VkDevice dev,VkDescrip
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,pool,flags);
     if(!r){struct r60_desc_pool *p=r60_desc_find(dev,pool);
-        if(p){p->count=p->other_count=0;p->streak=0;p->small_only=false;p->abandoned=false;p->layout=p->other_layout=p->last=p->previous=VK_NULL_HANDLE;p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);}}
+        if(p){memset(p->extra,0,sizeof(p->extra));p->previous2=p->previous3=VK_NULL_HANDLE;p->count=p->other_count=0;p->streak=0;p->small_only=false;p->abandoned=false;p->layout=p->other_layout=p->last=p->previous=VK_NULL_HANDLE;p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);}}
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL r60_destroy_desc_pool(VkDevice dev,VkDescriptorPool pool,const VkAllocationCallbacks *a){
