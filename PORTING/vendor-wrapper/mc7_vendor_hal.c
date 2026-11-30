@@ -248,6 +248,7 @@ struct tracked_memory {
 };
 static void bc_destroy_device(VkDevice dev);
 static void mc7_performance_defaults(void);
+static _Atomic(VkDevice) r32_etc_passed_device;
 static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
 static struct tracked_device *devices;
 static struct tracked_memory *memories[4096];
@@ -398,6 +399,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+    if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
     bc_destroy_device(dev);
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
@@ -1052,7 +1054,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_unmap(VkDevice dev, VkDeviceMemory mem)
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     bool ok=false;pthread_mutex_lock(&memory_lock);
     for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){
-        ok=d->etc_enabled;if(pd)*pd=d->physical;break;}
+        ok=d->etc_enabled&&atomic_load(&r32_etc_passed_device)==dev;if(pd)*pd=d->physical;break;}
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_bc_upload.h"
