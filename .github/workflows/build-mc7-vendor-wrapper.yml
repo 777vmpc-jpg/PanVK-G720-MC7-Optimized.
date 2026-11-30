@@ -94,7 +94,7 @@ jobs:
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R36",
                       description="R36: full 2548-key prewarm, tuned encoder batching/tail and Mali-G720 16x4 ETC2 workgroups; retains GPU-probed in-place scratch reuse; device validation pending",
-                      author="MC7 experimental port", packageVersion="35",
+                      author="MC7 experimental port", packageVersion="36",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
