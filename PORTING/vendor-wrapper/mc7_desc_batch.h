@@ -24,7 +24,7 @@ static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks,r
  * Layout destruction publishes an epoch, never writes another pool's state. */
 static atomic_uint_fast64_t r61_pool_epoch=1,r71_layout_epoch=1;
 static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow,r72_extra_hits,r72_extra_batches,r72_small_batches;
-static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[16];
+static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[64];
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
     return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
@@ -41,7 +41,7 @@ static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
 }
 static struct r60_desc_pool *r60_desc_find(VkDevice dev,VkDescriptorPool pool){
     uint64_t key=(uint64_t)(uintptr_t)pool^(uint64_t)(uintptr_t)dev;
-    unsigned slot=(unsigned)((key^(key>>11)^(key>>22))&15u);
+    unsigned slot=(unsigned)((key^(key>>11)^(key>>22))&63u);
     uint64_t epoch=atomic_load_explicit(&r61_pool_epoch,memory_order_acquire);
     if(r61_pool_memo[slot].epoch==epoch&&r61_pool_memo[slot].dev==dev&&r61_pool_memo[slot].pool==pool&&r61_pool_memo[slot].p){
         atomic_fetch_add_explicit(&r71_pool_fast,1,memory_order_relaxed);
