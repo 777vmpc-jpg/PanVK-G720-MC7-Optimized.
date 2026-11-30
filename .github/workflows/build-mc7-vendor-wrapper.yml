@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R58
+name: MC7 Mali Vendor HAL Bridge R59
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r58]
+    branches: [mali/mc7-vendor-wrapper-r59]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -122,20 +122,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R58",
-                      description="R58 experimental native push descriptors, ordered compute restore and guarded instancing; full VMA validation; native resolution",
-                      author="MC7 experimental port", packageVersion="58",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R59",
+                      description="R59 experimental native push isolation; canonical writes; inline recording; native resolution and full VMA validation",
+                      author="MC7 experimental port", packageVersion="59",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R58.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R58.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R58.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R58.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R59.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R59.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R59.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R59.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R58
+          name: MC7-Mali-Vendor-Bridge-R59
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
