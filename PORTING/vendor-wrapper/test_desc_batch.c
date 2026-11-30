@@ -52,6 +52,7 @@ int main(void){
     VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&l};
     VkDescriptorSet seen[5];for(unsigned i=0;i<5;i++)assert(!r60_alloc_desc(d,&ai,&seen[i]));
     for(unsigned i=0;i<5;i++)for(unsigned j=0;j<i;j++)assert(seen[i]!=seen[j]);
+    r78_desc_flush();
     assert(calls==2&&atomic_load(&r60_desc_saved)==3);
     assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
     l=H(VkDescriptorSetLayout,3);assert(!r60_alloc_desc(d,&ai,&seen[0]));assert(r60_desc_pools->count==3);
@@ -84,6 +85,7 @@ int main(void){
         for(unsigned j=0;j<k;j++)assert(alternating[k]!=alternating[j]);
     }
     assert(calls-before==8);
+    r78_desc_flush();
     assert(atomic_load(&r70_other_hits)>0&&atomic_load(&r70_other_batches)>0);
     assert(!r60_reset_desc_pool(d,pool,0));
     for(unsigned k=0;k<4;k++){l=H(VkDescriptorSetLayout,2+k%2);assert(!r60_alloc_desc(d,&ai,&seen[0]));}
@@ -104,6 +106,7 @@ int main(void){
         for(unsigned j=0;j<k;j++)assert(cyclic[k]!=cyclic[j]);
     }
     assert(calls-before<24);
+    r78_desc_flush();
     assert(atomic_load(&r72_extra_hits)>0&&atomic_load(&r72_small_batches)>0);
     printf("\nR72 four-layout rotation: %u native allocations for 24 requests\n",calls-before);
     r60_destroy_desc_layout(d,H(VkDescriptorSetLayout,4),NULL);
@@ -115,8 +118,17 @@ int main(void){
     /* The native mock reuses the pool handle: the old TLS pointer must not survive. */
     assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    r78_desc_flush();
     assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
-    puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
+    uint64_t saved=atomic_load(&r60_desc_saved);
+    for(unsigned k=0;k<127;k++)assert(!r78_desc_count(&r60_desc_saved,&r78_saved_pending));
+    assert(atomic_load(&r60_desc_saved)==saved);
+    assert(r78_desc_count(&r60_desc_saved,&r78_saved_pending)==saved+128);
+    assert(atomic_load(&r60_desc_saved)==saved+128);
+    assert(!r78_desc_count(&r60_desc_saved,&r78_saved_pending));
+    r78_desc_flush();
+    assert(atomic_load(&r60_desc_saved)==saved+129);
+    puts("\nR78 descriptor allocation, lifetime and batched telemetry tests passed");
     return 0;
 }
