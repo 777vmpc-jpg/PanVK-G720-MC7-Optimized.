@@ -168,7 +168,8 @@ static struct bc_device *bc_init(VkDevice dev){
     VkDescriptorSetLayoutBinding b={.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&b};
     if((r=sl(dev,&si,NULL,&d->set_layout)))goto done;
-    VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=sizeof(struct panvk_bc_decode_push)};
+    _Static_assert(sizeof(struct panvk_bc_decode_push)==56,"BC/ETC push ABI");
+    VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=56};
     VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&d->set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if((r=pl(dev,&li,NULL,&d->layout)))goto done;
     const struct {const uint32_t *code;size_t size;} shaders[]={
@@ -182,6 +183,10 @@ static struct bc_device *bc_init(VkDevice dev){
         if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R32 ETC shader unavailable=%d",r);r=VK_SUCCESS;break;}
         VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
           .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
+        const uint32_t local[2]={8,8};
+        VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
+        VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
+        if(i==4)ci.stage.pSpecializationInfo=&spec;
         r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
