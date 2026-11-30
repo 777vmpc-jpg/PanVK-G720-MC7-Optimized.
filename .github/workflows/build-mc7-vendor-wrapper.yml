@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R38
+name: MC7 Mali Vendor HAL Bridge R39
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r38]
+    branches: [mali/mc7-vendor-wrapper-r39]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -92,20 +92,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R38",
-                      description="R38: cached per-memory-type source-VMA validation, 1536-key single-thread prewarm, experimental compatible instanced draws, image-pressure diagnostics; retains 0.75 eligible render-target scale; device validation pending",
-                      author="MC7 experimental port", packageVersion="38",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R39",
+                      description="R39: preserve full VMA validation, retain ETC2 and single-worker prewarm; test 300-draw command-buffer chunks on NXNative 0.1.9; device validation pending",
+                      author="MC7 experimental port", packageVersion="39",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R38.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R38.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R38.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R38.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R39.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R39.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R39.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R39.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R38
+          name: MC7-Mali-Vendor-Bridge-R39
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
