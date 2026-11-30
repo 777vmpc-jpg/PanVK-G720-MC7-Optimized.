@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R76 Performance Fusion (R65 base)
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r76-reserved-map-cache]
+    branches: [mali/mc7-vendor-wrapper-r76-placed-map-compat]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
