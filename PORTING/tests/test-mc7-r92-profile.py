@@ -11,9 +11,10 @@ required = {
     "inline replay worker": '+         setenv("DM_VK_WORKER", "0", 1);',
     "inline command encoder": '+         setenv("DM_VK_ENC", "0", 1);',
     "GPL disabled": '+         setenv("DM_VK_GPL", "0", 1);',
+    "zero-shared image aliasing disabled": '+      setenv("DM_VK_ZSHARE", "0", 1);',
     "upload batches disabled": '+      setenv("DM_VK_UPLOAD_BATCH", "0", 1);',
     "upload helpers disabled": '+      setenv("DM_VK_UPLOAD_MT", "0", 1);',
-    "profile audit log": '+      mesa_logi("MC7 R92 stability profile:',
+    "profile audit log": '+      mesa_logi("MC7 R92 stability profile: worker=%s encoder=%s GPL=%s PSO_ASYNC=%s upload_batch=%s upload_mt=%s zshare=%s",',
 }
 for label, anchor in required.items():
     if patch.count(anchor) != 1:
