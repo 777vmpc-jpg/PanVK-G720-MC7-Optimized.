@@ -1,0 +1,171 @@
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include <sys/stat.h>
++#include <stdlib.h>
+ 
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ #include <errno.h>
+@@ -1478,10 +1479,57 @@
+    if (result != VK_SUCCESS)
+       goto fail_kbase;
+ 
++   /* MC7: select the stricter descriptor offset alignment for the Kbase
++    * G720 MC7 only. The native Mesa shader/cache UUID remains authoritative. */
++   const bool mc7_storage64 = arch == 12 && core_count == 7 &&
++      device->kmod.dev->props.gpu_id == 0xc8700010;
++#if DETECT_OS_ANDROID
++   const char *mc7_host = getenv("DM_BUILD_COMMIT");
++   if (mc7_storage64 && mc7_host && !strcmp(mc7_host, "21d8242068b9")) {
++      /* Do not skip graphics or compute work while a pipeline is compiling. */
++      const char *allow = getenv("MC7_ALLOW_MISSING_GRAPHICS");
++      if (!allow || strcmp(allow, "1")) {
++         setenv("DM_VK_PSO_ASYNC", "0", 1);
++         setenv("DM_VK_CS_ASYNC", "0", 1);
++         setenv("DM_VK_CS_ASYNC_RETYPE", "0", 1);
++      }
++      setenv("DM_VK_PREWARM", "1", 0);
++      setenv("DM_VK_PREWARM_MAX", "768", 0);
++      setenv("DM_VK_PREWARM_OVERLAP", "0", 0);
++      setenv("DM_VK_PSO_SLOTS", "1", 0);
++      setenv("DM_VK_PSO_PREFETCH", "1", 0);
++      setenv("DM_VK_PRUNE_MS", "8", 0);
++      setenv("DM_DIRTY_BLOCK_AT", "4096", 0);
++      setenv("DM_DIRTY_BLOCK_KB", "64", 0);
++      setenv("DM_VK_PACE_PROF", "256", 0);
++      setenv("DM_VK_MAPS_HIST", "0", 0);
++      setenv("DM_VK_ENC_BATCH", "8192", 0);
++      setenv("DM_VK_ENC_TAIL", "16384", 0);
++      setenv("DM_VK_ENC_SPIN", "25", 0);
++      setenv("DM_VK_UPLOAD_BATCH_MB", "24", 0);
++      setenv("DM_VK_UPLOAD_INFLIGHT_MB", "128", 0);
++      setenv("DM_VK_UPLOAD_MT", "3", 0);
++      setenv("DM_VK_UPLOAD_MT_MIN", "524288", 0);
++      /* Use the native Mesa disk cache. Respect all explicit cache paths. */
++      if (!getenv("MESA_SHADER_CACHE_DIR") && !getenv("MESA_GLSL_CACHE_DIR") &&
++          !getenv("XDG_CACHE_HOME")) {
++         char dir[160];
++         const uid_t uid = getuid();
++         const int n = snprintf(dir, sizeof(dir),
++            "/data/user/%u/dev.nxnative.android.peanuts/cache", (unsigned)uid / 100000u);
++         struct stat st;
++         if (n > 0 && (size_t)n < sizeof(dir) && !lstat(dir, &st) &&
++             S_ISDIR(st.st_mode) && st.st_uid == uid && !access(dir, W_OK | X_OK))
++            setenv("MESA_SHADER_CACHE_DIR", dir, 0);
++      }
++   }
++#endif
+    init_shader_caches(device, instance);
+ 
+    panvk_arch_dispatch(arch, get_physical_device_properties, instance, device,
+                        &device->vk.properties);
++   if (mc7_storage64)
++      device->vk.properties.minStorageBufferOffsetAlignment = 64;
+ 
+    device->vk.supported_sync_types = device->sync_types;
+ 
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -60,6 +60,8 @@
+ #include "drm-uapi/panthor_drm.h"
+ 
+ #include "kbase_kmod.h"
++
++DEBUG_GET_ONCE_BOOL_OPTION(mc7_import_verbose, "PANVK_KBASE_IMPORT_VERBOSE", false)
+ 
+ /* ION new-ABI uapi (<linux/ion.h> is not in the NDK). */
+ struct kbase_ion_alloc {
+@@ -2208,12 +2210,20 @@
+       kbase_bo->nc_listed = true;
+       simple_mtx_unlock(&kbase_dev->nc_lock);
+    }
+-   mesa_logi("kbase_kmod_bo_alloc_dmabuf: succeeded for %d, bo_size=%lu, handle=%u", kbase_bo->dmabuf_fd, bo_size, handle);
+-   mesa_logi("kbase: import flags=0x%llx -> va=0x%llx pages=%llu outflags=0x%llx",
+-             (unsigned long long)import_flags,
+-             (unsigned long long)req.out.gpu_va,
+-             (unsigned long long)req.out.va_pages,
+-             (unsigned long long)req.out.flags);
++   /* Avoid two log writes for every successful guest allocation. Keep
++    * first samples, periodic totals and all errors; verbose is opt-in. */
++   static unsigned import_reports;
++   const unsigned count = __atomic_add_fetch(&import_reports, 1, __ATOMIC_RELAXED);
++   if (count <= 4 || !(count & 255u) ||
++       debug_get_option_mc7_import_verbose()) {
++      mesa_logi("kbase: dma-buf imports=%u last size=%lu handle=%u fd=%d", count,
++                bo_size, handle, kbase_bo->dmabuf_fd);
++      mesa_logi("kbase: import flags=0x%llx -> va=0x%llx pages=%llu outflags=0x%llx",
++                (unsigned long long)import_flags,
++                (unsigned long long)req.out.gpu_va,
++                (unsigned long long)req.out.va_pages,
++                (unsigned long long)req.out.flags);
++   }
+    return &kbase_bo->base;
+ 
+ err_unmap_gpu:
+--- a/src/vulkan/runtime/vk_meta_copy_fill_update.c
++++ b/src/vulkan/runtime/vk_meta_copy_fill_update.c
+@@ -31,6 +31,7 @@
+ #include "vk_format.h"
+ #include "vk_meta.h"
+ #include "vk_meta_private.h"
++#include "mc7_copy_merge.h"
+ #include "vk_physical_device.h"
+ #include "vk_pipeline.h"
+ 
+@@ -2469,7 +2470,7 @@
+    /* Pick the first power-of-two of the combined src/dst address and size as
+     * our alignment. We limit the chunk size to 16 bytes (a uvec4) for now.
+     */
+-   key.chunk_size = MIN2(16, 1 << (ffs(align) - 1));
++   key.chunk_size = 1u << MIN2(4, __builtin_ctzll(align));
+ 
+    VkPipelineLayout pipeline_layout;
+    VkPipeline pipeline;
+@@ -2516,9 +2517,13 @@
+                     const VkCopyDeviceMemoryInfoKHR *info)
+ {
+    for (unsigned i = 0; i < info->regionCount; i++) {
+-      const VkDeviceMemoryCopyKHR *region = &info->pRegions[i];
+-
+-      copy_memory_region(cmd, meta, region);
++      VkDeviceMemoryCopyKHR region = info->pRegions[i];
++      /* Only coalesce adjacent, equivalent ranges within this command.
++       * Never delay a command or merge through a synchronization point. */
++      while (!info->pNext && i + 1 < info->regionCount &&
++             mc7_try_merge_copy(&region, &info->pRegions[i + 1]))
++         i++;
++      copy_memory_region(cmd, meta, &region);
+    }
+ }
+ 
+--- /dev/null
++++ b/src/vulkan/runtime/mc7_copy_merge.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++#include "vulkan/vulkan_core.h"
++
++static inline bool
++mc7_try_merge_copy(VkDeviceMemoryCopyKHR *a, const VkDeviceMemoryCopyKHR *b)
++{
++   const uint64_t x = a->srcRange.size, y = b->srcRange.size;
++   if (a->pNext || b->pNext || a->sType != b->sType ||
++       a->srcFlags != b->srcFlags || a->dstFlags != b->dstFlags ||
++       !x || !y || a->dstRange.size != x || b->dstRange.size != y ||
++       x > UINT64_MAX - y ||
++       a->srcRange.address > UINT64_MAX - (x + y) ||
++       a->dstRange.address > UINT64_MAX - (x + y) ||
++       a->srcRange.address + x != b->srcRange.address ||
++       a->dstRange.address + x != b->dstRange.address)
++      return false;
++   /* Avoid a merged self-overlap even if a caller provided unusual ranges. */
++   if (a->srcRange.address < a->dstRange.address + x + y &&
++       a->dstRange.address < a->srcRange.address + x + y)
++      return false;
++   a->srcRange.size = a->dstRange.size = x + y;
++   return true;
++}
