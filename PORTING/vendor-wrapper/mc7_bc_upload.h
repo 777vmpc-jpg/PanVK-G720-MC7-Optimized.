@@ -404,14 +404,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
 static atomic_uint_fast64_t r45_astc_per_mode[8],r47_copy_regions_saved;
+static _Thread_local struct {
+    VkDevice dev;uint64_t epoch;struct bc_etc_caps caps;
+} r69_caps_memo[8];
+static inline bool r69_caps_match(const struct bc_etc_caps *e,VkPhysicalDevice pd,VkFormat fmt,const VkImageCreateInfo *ci){
+    return e->valid&&e->pd==pd&&e->format==fmt&&e->type==ci->imageType&&
+           e->tiling==ci->tiling&&e->usage==ci->usage&&e->flags==ci->flags;
+}
 static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat fmt,
                              const VkImageCreateInfo *ci,VkImageFormatProperties *out){
+    unsigned slot=((unsigned)fmt^ci->usage^(ci->flags<<1)^((unsigned)ci->imageType<<2))&7u;
+    uint64_t epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_acquire);
+    if(r69_caps_memo[slot].dev==d->dev&&r69_caps_memo[slot].epoch==epoch&&
+       r69_caps_match(&r69_caps_memo[slot].caps,pd,fmt,ci)){
+        *out=r69_caps_memo[slot].caps.props;
+        atomic_fetch_add_explicit(&bc_caps_hits,1,memory_order_relaxed);return true;
+    }
     pthread_mutex_lock(&bc_mu);
     for(unsigned k=0;k<16;k++){
         const struct bc_etc_caps *e=&d->etc_caps[k];
-        if(e->valid&&e->pd==pd&&e->format==fmt&&e->type==ci->imageType&&
-           e->tiling==ci->tiling&&e->usage==ci->usage&&e->flags==ci->flags){
-            *out=e->props;pthread_mutex_unlock(&bc_mu);
+        if(r69_caps_match(e,pd,fmt,ci)){
+            *out=e->props;
+            r69_caps_memo[slot].dev=d->dev;r69_caps_memo[slot].epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
+            r69_caps_memo[slot].caps=*e;pthread_mutex_unlock(&bc_mu);
             atomic_fetch_add_explicit(&bc_caps_hits,1,memory_order_relaxed);return true;
         }
     }
@@ -420,9 +435,11 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     PFN_vkGetPhysicalDeviceImageFormatProperties ip=atomic_load(&bc_native_image_format);
     if(!ip||ip(pd,fmt,ci->imageType,ci->tiling,ci->usage,ci->flags,out)!=VK_SUCCESS)return false;
     pthread_mutex_lock(&bc_mu);
-    d->etc_caps[d->etc_caps_next++%16]=(struct bc_etc_caps){
-        .pd=pd,.format=fmt,.type=ci->imageType,.tiling=ci->tiling,
+    struct bc_etc_caps e={.pd=pd,.format=fmt,.type=ci->imageType,.tiling=ci->tiling,
         .usage=ci->usage,.flags=ci->flags,.props=*out,.valid=true};
+    d->etc_caps[d->etc_caps_next++%16]=e;
+    r69_caps_memo[slot].dev=d->dev;r69_caps_memo[slot].epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
+    r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
