@@ -85,6 +85,8 @@ int main(void)
       struct region *r = lookup(&tree, regions[i].start, regions[i].start + 1);
       assert((i & 1) ? r == &regions[i] : r == NULL);
    }
+   for (unsigned i = 1; i < N; i += 2)
+      rb_tree_remove(&tree, &regions[i].node);
    rb_tree_remove(&tree, &adjacent.node);
    assert(rb_tree_is_empty(&tree));
    puts("MC7 FastVMA interval tree: 4096 inserts/lookups, overlap, boundary and removal tests passed");
