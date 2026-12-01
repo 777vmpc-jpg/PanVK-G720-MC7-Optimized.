@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R124
+name: MC7 Mali Vendor HAL Bridge R125
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r124-record-latency]
+    branches: [mali/mc7-vendor-wrapper-r125-clock-telemetry]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -85,7 +85,7 @@ jobs:
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
-      - name: Build pinned PR124 BC1 reference and GPU ASTC shader
+      - name: Build pinned PR125 BC1 reference and GPU ASTC shader
         run: |
           set -euxo pipefail
           git init astc-upstream
@@ -142,6 +142,8 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
           /tmp/test-cmd-memo
+      - name: Check optional root telemetry script syntax
+        run: sh -n PORTING/vendor-wrapper/mc7-root-clocks.sh
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -210,20 +212,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R124",
-                      description="R123 baseline, recording and descriptor lookup latency optimization, ARM64",
-                      author="MC7 experimental port", packageVersion="124",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R125",
+                      description="R124 baseline, adaptive Mali clock telemetry, ARM64",
+                      author="MC7 experimental port", packageVersion="125",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R124.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R124.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R124.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R124.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R125.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R125.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R125.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R125.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R124
+          name: MC7-Mali-Vendor-Bridge-R125
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
