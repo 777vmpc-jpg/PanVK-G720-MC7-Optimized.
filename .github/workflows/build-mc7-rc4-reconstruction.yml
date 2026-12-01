@@ -1,9 +1,9 @@
-name: MC7 PanVK Mesa R92 Stable Upload Storage64
+name: MC7 PanVK Mesa R93 CSF Coherency Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r92-stable-upload]
+    branches: [panvk/mc7-r93-csf-coherency]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mc7-r92-stable-upload-${{ github.ref }}
+  group: mc7-r93-csf-coherency-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -127,6 +127,14 @@ jobs:
           done
           git -C source/work/mesa diff --check HEAD
 
+      - name: Apply R93 MC7 CSF coherency and submit recovery
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/apply-mc7-r93-csf.py source/work/mesa
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R93: G720 MC7 CSF cache and submit recovery'
+
       - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
@@ -187,10 +195,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage64" \
-            "1.1.9-mc7-r92-fastvma-storage64" \
-            "Mesa RC4-family; FastVMA host mapping registry; R92 serial replay, zero-shared aliasing disabled, upload path isolated; native 64-byte storage alignment."
-          archive=MC7-PanVK-Mesa-R92-FastVMA-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa R93 CSF FastVMA Storage64" \
+            "1.1.9-mc7-r93-csf-fastvma-storage64" \
+            "Mesa RC4-family; FastVMA host mapping registry; R93 MC7-only CSF noncoherent internal DMA-BUF clean and conservative submit; R92 isolation retained; native 64-byte storage alignment."
+          archive=MC7-PanVK-Mesa-R93-CSF-FastVMA-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -200,7 +208,7 @@ jobs:
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R93 CSF FastVMA Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
