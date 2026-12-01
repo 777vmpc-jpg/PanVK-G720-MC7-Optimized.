@@ -85,3 +85,50 @@ static int r64_open_cache(void){
     if(dir>=0&&(fstat(dir,&st)||st.st_uid!=uid||(st.st_mode&077))){close(dir);return -1;}
     return dir;
 }
+
+/* R103: process-local exact-input cache for already validated outputs or
+ * deterministic no-benefit results. 64 direct-mapped slots, at most 8 MiB
+ * resident payload. Never cache optimizer errors or native module failures.
+ * Caller owns a copy, so concurrent eviction cannot invalidate its data. */
+#include <pthread.h>
+#define R103_RAM_SLOTS 64u
+struct r103_ram_entry {
+    uint64_t hash;
+    size_t n,on;
+    uint32_t *payload;
+};
+static pthread_mutex_t r103_ram_mu=PTHREAD_MUTEX_INITIALIZER;
+static struct r103_ram_entry r103_ram[R103_RAM_SLOTS];
+/* Return 0 miss, 1 optimized output, 2 no-benefit result. */
+static int r103_ram_get(const uint32_t *src,size_t n,uint32_t **out,size_t *on){
+    *out=NULL;*on=0;
+    if(!src||n<256||n>R64_CACHE_MAX_WORDS)return 0;
+    uint64_t h=r64_hash(src,n);
+    struct r103_ram_entry *e=&r103_ram[(h^(h>>32))&(R103_RAM_SLOTS-1)];
+    int hit=0;
+    pthread_mutex_lock(&r103_ram_mu);
+    if(e->payload&&e->hash==h&&e->n==n&&!memcmp(e->payload,src,n*4u)){
+        if(!e->on)hit=2;
+        else {
+            uint32_t *copy=malloc(e->on*4u);
+            if(copy){memcpy(copy,e->payload+n,e->on*4u);*out=copy;*on=e->on;hit=1;}
+        }
+    }
+    pthread_mutex_unlock(&r103_ram_mu);
+    return hit;
+}
+static void r103_ram_put(const uint32_t *src,size_t n,const uint32_t *out,size_t on){
+    if(!src||n<256||n>R64_CACHE_MAX_WORDS||
+       (on&&(!out||on<5||on>=n||out[0]!=0x07230203u)))return;
+    uint32_t *p=malloc((n+on)*4u);
+    if(!p)return;
+    memcpy(p,src,n*4u);
+    if(on)memcpy(p+n,out,on*4u);
+    uint64_t h=r64_hash(src,n);
+    struct r103_ram_entry *e=&r103_ram[(h^(h>>32))&(R103_RAM_SLOTS-1)];
+    pthread_mutex_lock(&r103_ram_mu);
+    uint32_t *old=e->payload;
+    *e=(struct r103_ram_entry){.hash=h,.n=n,.on=on,.payload=p};
+    pthread_mutex_unlock(&r103_ram_mu);
+    free(old);
+}
