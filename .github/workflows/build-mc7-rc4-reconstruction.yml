@@ -89,6 +89,20 @@ jobs:
           /tmp/mc7-copy-test
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 Build05 R90 native host and copy improvements'
+      - name: Inspect reconstructed PanVK memory source before FastVMA
+        run: |
+          set -euo pipefail
+          echo '=== panvk_device.h ==='
+          sed -n '1,95p' source/work/mesa/src/panfrost/vulkan/panvk_device.h
+          echo '=== panvk_device_memory.h ==='
+          sed -n '1,100p' source/work/mesa/src/panfrost/vulkan/panvk_device_memory.h
+          echo '=== panvk_device_memory.c includes and FreeMemory ==='
+          sed -n '1,35p' source/work/mesa/src/panfrost/vulkan/panvk_device_memory.c
+          sed -n '245,330p' source/work/mesa/src/panfrost/vulkan/panvk_device_memory.c
+          echo '=== panvk device init ==='
+          grep -n -B8 -A18 'simple_mtx_init(&device->as.lock' source/work/mesa/src/panfrost/vulkan/panvk_vX_device.c || true
+          echo '=== map and flush implementations ==='
+          grep -n -A75 -B12 'panvk_MapMemory2KHR\|panvk_UnmapMemory2KHR\|panvk_FlushMappedMemoryRanges' source/work/mesa/src/panfrost/vulkan/panvk_device_memory.c
       - name: Apply MC7 FastVMA host mapping registry
         run: |
           set -euo pipefail
