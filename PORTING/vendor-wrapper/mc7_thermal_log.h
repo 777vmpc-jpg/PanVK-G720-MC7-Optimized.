@@ -71,7 +71,7 @@ static void r115_clocks(void){
     r115_value(g,sizeof(g),gc,1000000.);
     r115_value(gm,sizeof(gm),gh,1000000.);
     r115_value(bat,sizeof(bat),r115_read("/sys/class/power_supply/battery/temp"),10.);
-    LOGI("R115 thermal clocks cpu0_MHz=%s/%s cpu4_MHz=%s/%s cpu7_MHz=%s/%s gpu_devfreq_MHz=%s/%s gpu_below_min=%d battery_C=%s (current/limit; devfreq not measured hardware clock)",
+    LOGI("R117 thermal clocks cpu0_MHz=%s/%s cpu4_MHz=%s/%s cpu7_MHz=%s/%s gpu_devfreq_MHz=%s/%s gpu_below_min=%d battery_C=%s (current/limit; devfreq not measured hardware clock)",
          cur[0],max[0],cur[1],max[1],cur[2],max[2],g,gm,suspect,bat);
 }
 static void *r115_monitor(void *arg){
@@ -103,12 +103,12 @@ static void *r115_monitor(void *arg){
         char hs[24],ph[24];
         if(valid)snprintf(hs,sizeof(hs),"%.3f",(double)h);else strcpy(hs,"NA");
         if(peak_h>=0.f)snprintf(ph,sizeof(ph),"%.3f",(double)peak_h);else strcpy(ph,"NA");
-        LOGI("R115 thermal sample=%u status=%d peak_status=%d headroom=%s peak_headroom=%s readable_zones=%u (-1/NA unavailable; headroom sampled every 30s)",++sample,st,peak,hs,ph,nz);
+        LOGI("R117 thermal sample=%u status=%d peak_status=%d headroom=%s peak_headroom=%s readable_zones=%u (-1/NA unavailable; headroom sampled every 30s)",++sample,st,peak,hs,ph,nz);
         r115_clocks();
         for(unsigned i=0;i<nz;i++){
             long v=r115_read(zones[i].path);
             char temp[24];r115_value(temp,sizeof(temp),v,1000.);
-            LOGI("R115 thermal zone=%s temp_C=%s",zones[i].name,temp);
+            LOGI("R117 thermal zone=%s temp_C=%s",zones[i].name,temp);
         }
         pthread_mutex_lock(&r115_wait);
         struct timespec deadline;
@@ -133,7 +133,7 @@ static void r115_telemetry_get(void){
         pthread_mutex_lock(&r115_wait);r115_stop=false;pthread_mutex_unlock(&r115_wait);
         int rc=pthread_create(&r115_thread,NULL,r115_monitor,NULL);
         r115_running=rc==0;
-        if(rc)LOGI("R115 thermal worker unavailable=%d",rc);
+        if(rc)LOGI("R117 thermal worker unavailable=%d",rc);
     }
     pthread_mutex_unlock(&r115_life);
 }
