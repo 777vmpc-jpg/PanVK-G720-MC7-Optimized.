@@ -1,9 +1,9 @@
-name: MC7 PanVK Mesa R99 Diagnostics Storage64
+name: MC7 PanVK Mesa R100 Memory Shaders Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r99-diagnostics]
+    branches: [panvk/mc7-r100-memory-shaders]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mc7-r99-diagnostics-${{ github.ref }}
+  group: mc7-r100-memory-shaders-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -203,6 +203,15 @@ jobs:
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R99: bounded memory pressure and sampled queue/present diagnostics'
 
+      - name: Apply R100 memory reuse and shader cache defaults
+        run: |
+          set -euo pipefail
+          python3 -m py_compile PORTING/scripts/apply-mc7-r100-memory-shaders.py
+          python3 PORTING/scripts/apply-mc7-r100-memory-shaders.py source/work/mesa
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R100: retain recent command BO working set and shader cache defaults'
+
       - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
@@ -263,10 +272,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R99 Diagnostics FastVMA Storage64" \
-            "1.1.9-mc7-r99-diagnostics-fastvma-storage64" \
-            "Mesa RC4-family; R99 retains R97/R98 fixes, native Storage64, FastVMA and checked BC/cache optimizations; lower upload and prewarm memory limits; sampled queue/present logs with Download/app-files/logcat fallback; eager prerast retained."
-          archive=MC7-PanVK-Mesa-R99-Diagnostics-FastVMA-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa R100 Memory Shaders FastVMA Storage64" \
+            "1.1.9-mc7-r100-memory-shaders-fastvma-storage64" \
+            "Mesa RC4-family; R100 retains R99 diagnostics and correctness guards, FastVMA, native Storage64, checked BC/cache optimizations; hysteretic free BO reuse, persistent shader cache defaults and thread-tagged diagnostics. Eager prerast retained."
+          archive=MC7-PanVK-Mesa-R100-Memory-Shaders-FastVMA-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -276,7 +285,7 @@ jobs:
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R99 Diagnostics FastVMA Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R100 Memory Shaders FastVMA Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
