@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R119-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R120-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -499,9 +499,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
     return r;
 }
+static void r120_cover_forget(VkDevice d,VkShaderModule m);
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
+    r120_cover_forget(dev,VK_NULL_HANDLE);
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
@@ -1263,6 +1265,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         (unsigned long long)atomic_load(&r64_cache_writes),(unsigned long long)atomic_load(&r64_cache_misses));
     return r;
 }
+#include "mc7_cover.h"
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
@@ -1282,7 +1285,9 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if(nx_compat_mode()){
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
-        BC_ROUTE(vkCreateShaderModule,r63_create_shader);
+        BC_ROUTE(vkCreateShaderModule,r120_cover_create_shader);
+        BC_ROUTE(vkDestroyShaderModule,r120_cover_destroy_shader);
+        BC_ROUTE(vkCreateGraphicsPipelines,r120_cover_create_graphics);
         BC_ROUTE(vkCreateDescriptorPool,r60_create_desc_pool);
         BC_ROUTE(vkAllocateDescriptorSets,r60_alloc_desc);
         BC_ROUTE(vkResetDescriptorPool,r60_reset_desc_pool);
@@ -1819,7 +1824,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R119 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R120 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1830,7 +1835,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R119",
+        .name = "MC7 Vendor HAL Bridge R120",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
