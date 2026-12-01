@@ -447,6 +447,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
 static atomic_uint_fast64_t r45_astc_per_mode[8],r47_copy_regions_saved;
+static atomic_uint_fast64_t r86_copy_single,r86_copy_multi;
 static _Thread_local struct {
     VkDevice dev;uint64_t epoch;struct bc_etc_caps caps;
 } r69_caps_memo[8];
@@ -899,10 +900,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         uint64_t need=inplace?in:in+out;
         if(in>BC_MAX_BYTES||out>BC_MAX_BYTES||total+need+128>BC_MAX_BYTES){bc_record_error(c,VK_ERROR_OUT_OF_DEVICE_MEMORY,fmt);return;}
         copies[i]=(VkBufferCopy){.srcOffset=r->bufferOffset,.dstOffset=total,.size=in};
-        total=(total+in+63)&~63ull;
+        total=mc7_copy_scratch_end(total+in,etc&&!astc);
         decoded[i]=*r;decoded[i].bufferOffset=inplace?copies[i].dstOffset:total;decoded[i].bufferRowLength=etc?0:(uint32_t)(dst_row/texel);decoded[i].bufferImageHeight=0;
         if(inplace){inplace_regions++;inplace_bytes+=out;}
-        else total=(total+out+63)&~63ull;
+        else total=mc7_copy_scratch_end(total+out,etc&&!astc);
         pc[i]=(struct panvk_bc_decode_push){.src_row_B=(uint32_t)row,.src_slice_B=(uint32_t)slice,
            .dst_row_B=(uint32_t)dst_row,.dst_slice_B=(uint32_t)(dst_row*h),.width=(int32_t)w,.height=(int32_t)h,.depth=(int32_t)z,.format=fmt};
         if(etc){
@@ -948,8 +949,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
         pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
     }
-    uint32_t nc=mc7_coalesce_copies(copies,n);
+    /* A single region cannot merge. For multiple regions retain the strict byte mapping. */
+    uint32_t nc=n>1?mc7_coalesce_copies(copies,n):n;
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
+    atomic_fetch_add_explicit(n>1?&r86_copy_multi:&r86_copy_single,1,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
     reuse.size=total;
@@ -996,7 +999,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             (unsigned long long)atomic_load(&r32_etc_rejected),
             (unsigned long long)atomic_load(&bc_inplace_regions),(unsigned long long)(atomic_load(&bc_inplace_bytes)>>20));
         if(done%1024==0)LOGI("R62 scratch retained on completed resets=%llu",(unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed));
-        if(done%1024==0)LOGI("R62 merged upload copy regions cumulative=%llu",
+        if(done%1024==0)LOGI("R86 copy batches single=%llu multi=%llu merged=%llu",
+            (unsigned long long)atomic_load_explicit(&r86_copy_single,memory_order_relaxed),
+            (unsigned long long)atomic_load_explicit(&r86_copy_multi,memory_order_relaxed),
             (unsigned long long)atomic_load_explicit(&r47_copy_regions_saved,memory_order_relaxed));
         return;
     }
@@ -1041,7 +1046,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t output=etc?((w+3)/4)*dst_blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
         bool inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt))&&
             row==((w+3)/4)*dst_blk&&slice==row*((h+3)/4)&&input==output;
-        region_bytes[i]=((input+63)&~63ull)+(inplace?0:((output+63)&~63ull));
+        region_bytes[i]=mc7_copy_scratch_end(input,etc&&!astc)+(inplace?0:mc7_copy_scratch_end(output,etc&&!astc));
         total+=region_bytes[i];
     }
     if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions,fmt,c,etc,astc);return;}
