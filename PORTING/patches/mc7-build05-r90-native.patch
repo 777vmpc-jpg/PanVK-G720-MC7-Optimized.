@@ -19,6 +19,21 @@
 +#if DETECT_OS_ANDROID
 +   const char *mc7_host = getenv("DM_BUILD_COMMIT");
 +   if (mc7_storage64 && mc7_host && !strcmp(mc7_host, "21d8242068b9")) {
++      /*
++       * MC7 first-frame recovery profile.
++       *
++       * The 2026-11-30 TOTK trace passed placed-memory probing and completed
++       * submission 1, but submission 2 (one draw + one clear/copy) lost the
++       * device. Keep replay ordered on the submitting thread and avoid a
++       * cold GPL-linked pipeline for this compatibility test. This is a
++       * conservative isolation profile, not proof either subsystem alone
++       * caused the hang. Set MC7_SAFE_FIRST_FRAME=0 to opt out.
++       */
++      const char *safe_first_frame = getenv("MC7_SAFE_FIRST_FRAME");
++      if (!safe_first_frame || strcmp(safe_first_frame, "0")) {
++         setenv("DM_VK_WORKER", "0", 1);
++         setenv("DM_VK_GPL", "0", 1);
++      }
 +      /* Do not skip graphics or compute work while a pipeline is compiling. */
 +      const char *allow = getenv("MC7_ALLOW_MISSING_GRAPHICS");
 +      if (!allow || strcmp(allow, "1")) {
