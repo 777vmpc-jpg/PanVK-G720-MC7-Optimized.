@@ -1,4 +1,4 @@
-name: MC7 PanVK Mesa R92 Stable Upload 4B and 64B
+name: MC7 PanVK Mesa R92 Stable Upload Storage64
 
 on:
   workflow_dispatch:
@@ -141,7 +141,7 @@ jobs:
           git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
           git -C android-build-tools checkout --detach FETCH_HEAD
 
-      - name: Build Storage64 baseline ARM64 Vulkan ICD
+      - name: Build Storage64 ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
           ANDROID_API: 29
@@ -150,22 +150,7 @@ jobs:
           MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf-storage64" \
             bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
-      - name: Switch source to experimental Storage4 alignment
-        run: |
-          set -euo pipefail
-          python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa 4
-          git -C source/work/mesa diff --check
-
-      - name: Build Storage4 experimental ARM64 Vulkan ICD
-        env:
-          PANVK_JOBS: 2
-          ANDROID_API: 29
-        run: |
-          set -euo pipefail
-          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf-storage4" \
-            bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
-
-      - name: Verify ELF and prepare both installable variants
+      - name: Verify ELF and package Storage64
         run: |
           set -euo pipefail
           command -v llvm-strip
@@ -205,14 +190,12 @@ jobs:
             "MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage64" \
             "1.1.9-mc7-r92-fastvma-storage64" \
             "Mesa RC4-family; FastVMA host mapping registry; R92 serial replay, zero-shared aliasing disabled, upload path isolated; native 64-byte storage alignment."
-          package_variant storage4 "$PWD/source/dist/android-g720-v12-csf-storage4" 4 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage4 Experimental" \
-            "1.1.9-mc7-r92-fastvma-storage4-experimental" \
-            "Experimental A/B build: reports 4-byte storage alignment although native PanVK baseline is 64 bytes; R92 serial replay and zero-shared aliasing disabled; not recommended for daily stability."
-          sha256sum dist/package-storage64/libvulkan_panfrost.so dist/package-storage64/meta.json \
-                    dist/package-storage4/libvulkan_panfrost.so dist/package-storage4/meta.json | tee dist/SHA256SUMS
+          archive=MC7-PanVK-Mesa-R92-FastVMA-Storage64.zip
+          (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
+          unzip -tq "dist/$archive"
+          test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
+          sha256sum "dist/$archive" dist/package-storage64/libvulkan_panfrost.so dist/package-storage64/meta.json | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage64.txt
-          git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage4.txt
 
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
@@ -224,12 +207,3 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload Storage4 experimental files
-        uses: actions/upload-artifact@v4
-        with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage4 Experimental
-          path: |
-            dist/package-storage4/libvulkan_panfrost.so
-            dist/package-storage4/meta.json
-          if-no-files-found: error
-          retention-days: 14
