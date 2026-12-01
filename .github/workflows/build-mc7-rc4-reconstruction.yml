@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mc7-r91-fastvma-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -141,6 +145,14 @@ jobs:
           set -euo pipefail
           mkdir -p dist/package
           cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
+          before_bytes=$(stat -c '%s' dist/package/libvulkan_panfrost.so)
+          echo "Unstripped ICD: $before_bytes bytes"
+          command -v llvm-strip
+          llvm-strip --strip-unneeded dist/package/libvulkan_panfrost.so
+          after_bytes=$(stat -c '%s' dist/package/libvulkan_panfrost.so)
+          echo "Stripped ICD: $after_bytes bytes"
+          test "$after_bytes" -gt 0
+          test "$after_bytes" -le "$before_bytes"
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
           grep -Eq 'Class: +ELF64' dist/elf-header.txt
