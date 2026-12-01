@@ -8,6 +8,16 @@ typedef struct {uint64_t srcOffset,dstOffset,size;} VkBufferCopy;
 static uint32_t seed=47;
 static uint32_t rnd(void){seed=seed*1664525u+1013904223u;return seed;}
 int main(void){
+    assert(mc7_copy_scratch_end(8,true)==16);
+    assert(mc7_copy_scratch_end(16,true)==16);
+    assert(mc7_copy_scratch_end(24,true)==32);
+    assert(mc7_copy_scratch_end(16,false)==64);
+    for(uint64_t i=0;i<4096;i++){
+        uint64_t a=mc7_copy_scratch_end(i,true),b=mc7_copy_scratch_end(i,false);
+        assert(a>=i&&a-i<16&&!(a&15)&&a<=b&&!(b&63));
+    }
+    VkBufferCopy tight[]={{0,0,16},{16,16,16},{32,32,16}};
+    assert(mc7_coalesce_copies(tight,3)==1&&tight[0].size==48);
     VkBufferCopy fixed[]={{0,0,8},{8,8,8},{16,24,8},{32,32,8}};
     assert(mc7_coalesce_copies(fixed,4)==3&&fixed[0].size==16);
     VkBufferCopy overflow[]={{UINT64_MAX-3,0,8},{4,8,8}};
