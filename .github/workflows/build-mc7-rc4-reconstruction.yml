@@ -1,9 +1,9 @@
-name: MC7 PanVK Mesa R91 FastVMA Storage64
+name: MC7 PanVK Mesa R92 Stable Upload 4B and 64B
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r91-fastvma]
+    branches: [panvk/mc7-r92-stable-upload]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mc7-r91-fastvma-${{ github.ref }}
+  group: mc7-r92-stable-upload-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -127,64 +127,106 @@ jobs:
           done
           git -C source/work/mesa diff --check HEAD
 
-      - name: Build Android ARM64 Vulkan ICD
-        env:
-          PANVK_JOBS: 2
-          ANDROID_API: 29
+      - name: Verify R92 safety profile and prepare 4B and 64B source trees
+        run: |
+          set -euo pipefail
+          python3 PORTING/tests/test-mc7-r92-profile.py PORTING/patches/mc7-build05-r90-native.patch
+          python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa 64
+          git -C source/work/mesa worktree add --detach "$PWD/source/work/mesa-4b" HEAD
+          python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa-4b 4
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa-4b diff --check
+
+      - name: Prepare pinned Android build scripts
         run: |
           set -euo pipefail
           git init android-build-tools
           git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
           git -C android-build-tools checkout --detach FETCH_HEAD
-          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf" \
-            bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
-      - name: Verify ELF and generate package
+      - name: Build Storage64 baseline ARM64 Vulkan ICD
+        env:
+          PANVK_JOBS: 2
+          ANDROID_API: 29
         run: |
           set -euo pipefail
-          mkdir -p dist/package
-          cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
-          before_bytes=$(stat -c '%s' dist/package/libvulkan_panfrost.so)
-          echo "Unstripped ICD: $before_bytes bytes"
+          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf-storage64" \
+            bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
+
+      - name: Build Storage4 experimental ARM64 Vulkan ICD
+        env:
+          PANVK_JOBS: 2
+          ANDROID_API: 29
+        run: |
+          set -euo pipefail
+          MESA="$PWD/source/work/mesa-4b" DDIR="$PWD/source/dist/android-g720-v12-csf-storage4" \
+            bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
+
+      - name: Verify ELF and prepare both installable variants
+        run: |
+          set -euo pipefail
           command -v llvm-strip
-          llvm-strip --strip-unneeded dist/package/libvulkan_panfrost.so
-          after_bytes=$(stat -c '%s' dist/package/libvulkan_panfrost.so)
-          echo "Stripped ICD: $after_bytes bytes"
-          test "$after_bytes" -gt 0
-          test "$after_bytes" -le "$before_bytes"
-          llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
-          llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
-          grep -Eq 'Class: +ELF64' dist/elf-header.txt
-          grep -Eq 'Type: +DYN' dist/elf-header.txt
-          grep -Eq 'Machine: +AArch64' dist/elf-header.txt
-          grep -F '(SONAME)' dist/elf-dynamic.txt | grep -F '[libvulkan_panfrost.so]'
-          cat > dist/package/meta.json <<'EOF'
+          package_variant() {
+            key="$1"; build_dir="$2"; alignment="$3"; display_name="$4"; version="$5"; description="$6"
+            out="dist/package-$key"
+            mkdir -p "$out"
+            cp "$build_dir/libvulkan_panfrost.so" "$out/"
+            before_bytes=$(stat -c '%s' "$out/libvulkan_panfrost.so")
+            llvm-strip --strip-unneeded "$out/libvulkan_panfrost.so"
+            after_bytes=$(stat -c '%s' "$out/libvulkan_panfrost.so")
+            echo "$key ICD: $before_bytes -> $after_bytes bytes; storage alignment $alignment"
+            test "$after_bytes" -gt 0
+            test "$after_bytes" -le "$before_bytes"
+            llvm-readelf -h "$out/libvulkan_panfrost.so" > "dist/elf-$key-header.txt"
+            llvm-readelf -d "$out/libvulkan_panfrost.so" > "dist/elf-$key-dynamic.txt"
+            grep -Eq 'Class: +ELF64' "dist/elf-$key-header.txt"
+            grep -Eq 'Type: +DYN' "dist/elf-$key-header.txt"
+            grep -Eq 'Machine: +AArch64' "dist/elf-$key-header.txt"
+            grep -F '(SONAME)' "dist/elf-$key-dynamic.txt" | grep -F '[libvulkan_panfrost.so]'
+            cat > "$out/meta.json" <<EOF
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Mesa R91 FastVMA Storage64",
-            "description": "Mesa RC4-family source; PanVK-owned host VMA interval registry, checked R90 copy path and ETC/EAC port.",
+            "name": "$display_name",
+            "description": "$description",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-r91-fastvma-storage64",
+            "packageVersion": "$version",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Mesa-R91-FastVMA-Storage64.zip
-          (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
-          unzip -tq "dist/$archive"
-          test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
-          unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Mesa-R91-FastVMA-Storage64.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
-          git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
+          }
+          package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
+            "MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage64" \
+            "1.1.9-mc7-r92-fastvma-storage64" \
+            "Mesa RC4-family; FastVMA host mapping registry; R92 serial replay and upload stability profile; native 64-byte storage alignment."
+          package_variant storage4 "$PWD/source/dist/android-g720-v12-csf-storage4" 4 \
+            "MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage4 Experimental" \
+            "1.1.9-mc7-r92-fastvma-storage4-experimental" \
+            "Experimental A/B build: reports 4-byte storage alignment although the native PanVK baseline is 64 bytes; not recommended for daily stability."
+          sha256sum dist/package-storage64/libvulkan_panfrost.so dist/package-storage64/meta.json \
+                    dist/package-storage4/libvulkan_panfrost.so dist/package-storage4/meta.json | tee dist/SHA256SUMS
+          git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage64.txt
+          git -C source/work/mesa-4b rev-parse HEAD > dist/mesa-head-storage4.txt
 
-      - name: Upload installable driver files only
+      - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R91 FastVMA Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage64
           path: |
-            dist/package/libvulkan_panfrost.so
-            dist/package/meta.json
+            dist/package-storage64/libvulkan_panfrost.so
+            dist/package-storage64/meta.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Storage4 experimental files
+        uses: actions/upload-artifact@v4
+        with:
+          name: MC7 PanVK Faux123 1.1.9 Mesa R92 FastVMA Storage4 Experimental
+          path: |
+            dist/package-storage4/libvulkan_panfrost.so
+            dist/package-storage4/meta.json
           if-no-files-found: error
           retention-days: 14
