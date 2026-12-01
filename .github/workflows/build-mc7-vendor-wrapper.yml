@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R111
+name: MC7 Mali Vendor HAL Bridge R112
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r111-memory-recording]
+    branches: [mali/mc7-vendor-wrapper-r112-cool-lite]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -199,29 +199,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R111",
-                      description="R111 builds on R65/R101 vendor performance profile, four-layout fresh descriptor reserve, 16 KiB encoder publication, bounded 8 MiB process-local shader memo, separate positive/negative shader cache banks, per-bucket image metadata memo, 8 KiB encoder publication, FC memory reserve and upload pacing, earlier dirty tracking blocks, reduced image-cache churn, memory-aware concurrency, plain ADPF, paced cache saves, PSI fallback reserve, three-tier startup MemAvailable and PSI profile, guarded image-cache pressure hysteresis, bounded eviction, ADPF boost, documented host equality filters, R63/R64 shader cache, checked VMA parser and sampled allocation diagnostics; native resolution; SPIRV-Tools v2025.4 (Apache-2.0)",
-                      author="MC7 experimental port", packageVersion="111",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R112",
+                      description="Cool & Lite: native GPU governor, standard ADPF reports, reduced CPU spin and diagnostics, selective texture probes, bounded shader and image caches, native resolution, ARM64",
+                      author="MC7 experimental port", packageVersion="112",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R111.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R111.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R111.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R111.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R112.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R112.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R112.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R112.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R111
+          name: MC7-Mali-Vendor-Bridge-R112
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
-      - name: Preserve separate unstripped diagnostic binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: MC7-R111-debug-symbols-NOT-INSTALL
-          path: dist/debug/libvulkan_mc7_vendor.unstripped.so
-          compression-level: 9
-          retention-days: 7
-          if-no-files-found: error
