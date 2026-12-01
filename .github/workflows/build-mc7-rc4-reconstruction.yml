@@ -127,15 +127,12 @@ jobs:
           done
           git -C source/work/mesa diff --check HEAD
 
-      - name: Verify R92 safety profile and prepare 4B and 64B source trees
+      - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
           python3 PORTING/tests/test-mc7-r92-profile.py PORTING/patches/mc7-build05-r90-native.patch
           python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa 64
-          git -C source/work/mesa worktree add --detach "$PWD/source/work/mesa-4b" HEAD
-          python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa-4b 4
           git -C source/work/mesa diff --check
-          git -C source/work/mesa-4b diff --check
 
       - name: Prepare pinned Android build scripts
         run: |
@@ -153,13 +150,19 @@ jobs:
           MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf-storage64" \
             bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
+      - name: Switch source to experimental Storage4 alignment
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/set-mc7-storage-alignment.py source/work/mesa 4
+          git -C source/work/mesa diff --check
+
       - name: Build Storage4 experimental ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
           set -euo pipefail
-          MESA="$PWD/source/work/mesa-4b" DDIR="$PWD/source/dist/android-g720-v12-csf-storage4" \
+          MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf-storage4" \
             bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
       - name: Verify ELF and prepare both installable variants
@@ -209,7 +212,7 @@ jobs:
           sha256sum dist/package-storage64/libvulkan_panfrost.so dist/package-storage64/meta.json \
                     dist/package-storage4/libvulkan_panfrost.so dist/package-storage4/meta.json | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage64.txt
-          git -C source/work/mesa-4b rev-parse HEAD > dist/mesa-head-storage4.txt
+          git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage4.txt
 
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
