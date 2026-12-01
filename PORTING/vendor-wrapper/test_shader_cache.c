@@ -15,6 +15,12 @@ int main(void){
     uint32_t other[256];memcpy(other,input,sizeof(other));
     while(1){other[255]++;if((r64_hash(other,256)&2047u)==(r64_hash(input,256)&2047u))break;}
     assert(!r64_cache_get(fd,other,256,&result,&n));
+    assert(r64_cache_put(fd,other,256,output,128));
+    assert(r64_cache_get(fd,other,256,&result,&n)&&n==128);free(result);
+    assert(r64_cache_get(fd,input,256,&result,&n)&&n==128);free(result);
+    char alt[24];r105_slot2(alt,r64_hash(other,256));
+    assert(!unlinkat(fd,alt,0));
+
     char name[24];r64_slot(name,r64_hash(input,256));
     int f=openat(fd,name,O_RDWR|O_CLOEXEC);assert(f>=0);
     uint32_t bad=123;assert(pwrite(f,&bad,4,sizeof(struct r64_cache_header)+sizeof(input)+8)==4);close(f);
