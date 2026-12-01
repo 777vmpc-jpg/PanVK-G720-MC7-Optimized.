@@ -20,7 +20,11 @@ int main(void){
     assert(r64_cache_get(fd,input,256,&result,&n)&&n==128);free(result);
     char alt[24];r105_slot2(alt,r64_hash(other,256));
     assert(r64_cache_put(fd,other,256,NULL,0));
+    /* Positive cache wins even when a negative file shares its input. */
+    assert(r64_cache_get(fd,other,256,&result,&n)==1&&n==128);free(result);
+    assert(!unlinkat(fd,alt,0));
     assert(r64_cache_get(fd,other,256,&result,&n)==2&&!result&&!n);
+    r108_negative_slot(alt,r64_hash(other,256));
     assert(r64_cache_get(fd,input,256,&result,&n)==1&&n==128);free(result);
     /* Negative entries also require exact input and valid metadata. */
     int neg=openat(fd,alt,O_RDWR|O_CLOEXEC);assert(neg>=0);
