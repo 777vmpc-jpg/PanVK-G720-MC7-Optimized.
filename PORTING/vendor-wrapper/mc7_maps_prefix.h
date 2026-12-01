@@ -14,10 +14,8 @@ struct mc7_maps_scan {
 static inline bool mc7_maps_hex(const char **p,const char *end,uintptr_t *out){
     uintptr_t v=0;const char *start=*p;
     while(*p<end){
-        unsigned c=(unsigned char)**p,d;
-        if(c>='0'&&c<='9')d=c-'0';
-        else if((c|32u)>='a'&&(c|32u)<='f')d=(c|32u)-'a'+10u;
-        else break;
+        unsigned c=(unsigned char)**p,d=c-'0';
+        if(d>9u){d=(c|32u)-'a';if(d>5u)break;d+=10u;}
         if(v>(UINTPTR_MAX>>4))return false;
         v=(v<<4)|d; ++*p;
     }
