@@ -5,6 +5,7 @@
  */
 #include "mc7_cover_spv.h"
 
+static atomic_uint r120_cover_live;
 static pthread_mutex_t r120_cover_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { VkDevice dev; VkShaderModule module; unsigned kind; } r120_cover_modules[32];
 
@@ -47,7 +48,8 @@ static void r120_cover_record(VkDevice d,VkShaderModule m,unsigned kind)
         }
     if(kind) for(unsigned i=0;i<32;i++) if(!r120_cover_modules[i].module) {
         r120_cover_modules[i].dev=d;r120_cover_modules[i].module=m;
-        r120_cover_modules[i].kind=kind;break;
+        r120_cover_modules[i].kind=kind;
+        atomic_fetch_add_explicit(&r120_cover_live,1,memory_order_relaxed);break;
     }
     pthread_mutex_unlock(&r120_cover_mu);
 }
@@ -62,17 +64,21 @@ static unsigned r120_cover_lookup(VkDevice d,VkShaderModule m)
 }
 static void r120_cover_forget(VkDevice d,VkShaderModule m)
 {
+    if(!atomic_load_explicit(&r120_cover_live,memory_order_relaxed))return;
     pthread_mutex_lock(&r120_cover_mu);
-    for(unsigned i=0;i<32;i++) if(r120_cover_modules[i].dev==d &&
-        (!m||r120_cover_modules[i].module==m))
+    for(unsigned i=0;i<32;i++) if(r120_cover_modules[i].module && r120_cover_modules[i].dev==d &&
+        (!m||r120_cover_modules[i].module==m)) {
         memset(&r120_cover_modules[i],0,sizeof(r120_cover_modules[i]));
+        atomic_fetch_sub_explicit(&r120_cover_live,1,memory_order_relaxed);
+    }
     pthread_mutex_unlock(&r120_cover_mu);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL r120_cover_create_shader(
     VkDevice d,const VkShaderModuleCreateInfo *ci,const VkAllocationCallbacks *a,VkShaderModule *out)
 {
-    unsigned k=(!a && r120_cover_enabled())?r120_cover_kind(ci):0;
+    unsigned k=!a?r120_cover_kind(ci):0;
+    if(k && !r120_cover_enabled())k=0;
     VkResult r=r63_create_shader(d,ci,a,out);
     if(r==VK_SUCCESS && k && out && *out) r120_cover_record(d,*out,k);
     return r;
@@ -81,7 +87,7 @@ static VKAPI_ATTR void VKAPI_CALL r120_cover_destroy_shader(
     VkDevice d,VkShaderModule m,const VkAllocationCallbacks *a)
 {
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(d,"vkDestroyShaderModule");
-    r120_cover_forget(d,m);
+    if(m)r120_cover_forget(d,m);
     if(fn)fn(d,m,a);
 }
 
@@ -91,7 +97,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r120_cover_create_graphics(
 {
     PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(d,"vkCreateGraphicsPipelines");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(count!=1 || !infos || a || !out || !r120_cover_enabled())
+    if(count!=1 || !infos || a || !out ||
+       !atomic_load_explicit(&r120_cover_live,memory_order_relaxed))
         return fn(d,cache,count,infos,a,out);
     const VkGraphicsPipelineCreateInfo *p=infos;
     const VkPipelineColorBlendStateCreateInfo *b=p->pColorBlendState;
@@ -116,7 +123,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r120_cover_create_graphics(
             return fn(d,cache,count,infos,a,out);
         mask|=1u<<kinds[i];
     }
-    if(mask!=6)return fn(d,cache,count,infos,a,out);
+    if(mask!=6 || !r120_cover_enabled())return fn(d,cache,count,infos,a,out);
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(d,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(d,"vkDestroyShaderModule");
     if(!mk||!rm)return fn(d,cache,count,infos,a,out);
