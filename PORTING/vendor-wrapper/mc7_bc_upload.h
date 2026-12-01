@@ -123,7 +123,7 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
         pthread_mutex_unlock(&r47_image_mu);
     }
     uint64_t total=r67_img_hits+r67_img_misses;
-    if(total==256||!(total&4095u))LOGI("R111 image metadata TLS hits=%llu misses=%llu (per thread)",
+    if(total==256||!(total&32767u))LOGI("R112 image metadata TLS hits=%llu misses=%llu (per thread)",
         (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
     if(etc)*etc=(VkFormat)ef;
     return (VkFormat)fmt;
