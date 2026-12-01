@@ -48,7 +48,7 @@ static int r105_cache_read_slot(int dir,const char *name,uint64_t h,
     int hit=0;
     if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&077)||
        !r64_io(fd,&hdr,sizeof(hdr),false)||hdr.tag!=R64_CACHE_TAG||
-       hdr.input_hash!=h||hdr.in_words!=n||hdr.out_words<5||hdr.out_words>=n||
+       hdr.input_hash!=h||hdr.in_words!=n||(hdr.out_words&&hdr.out_words<5)||hdr.out_words>=n||
        st.st_size!=(off_t)(sizeof(hdr)+(n+hdr.out_words)*4u))goto done;
     /* Check exact original bytes without an additional heap allocation. */
     uint32_t part[1024];
@@ -57,6 +57,8 @@ static int r105_cache_read_slot(int dir,const char *name,uint64_t h,
         if(!r64_io(fd,part,count*4u,false)||memcmp(src+pos,part,count*4u))goto done;
         pos+=count;
     }
+    /* Zero output marks a deterministic no-benefit result, not a failure. */
+    if(!hdr.out_words){if(!hdr.output_hash)hit=2;goto done;}
     result=malloc(hdr.out_words*4u);if(!result)goto done;
     if(!r64_io(fd,result,hdr.out_words*4u,false)||result[0]!=0x07230203u||
        r64_hash(result,hdr.out_words)!=hdr.output_hash)goto done;
@@ -68,7 +70,8 @@ static int r64_cache_get(int dir,const uint32_t *src,size_t n,uint32_t **out,siz
     *out=NULL;*on=0;
     if(dir<0||!src||n<256||n>R64_CACHE_MAX_WORDS)return 0;
     uint64_t h=r64_hash(src,n);char name[24];r64_slot(name,h);
-    if(r105_cache_read_slot(dir,name,h,src,n,out,on))return 1;
+    int hit=r105_cache_read_slot(dir,name,h,src,n,out,on);
+    if(hit)return hit;
     r105_slot2(name,h);
     return r105_cache_read_slot(dir,name,h,src,n,out,on);
 }
@@ -84,7 +87,8 @@ static bool r105_primary_collision(int dir,const char *name,uint64_t h){
     close(fd);return different;
 }
 static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *out,size_t on){
-    if(dir<0||!src||!out||n<256||n>R64_CACHE_MAX_WORDS||on<5||on>=n||out[0]!=0x07230203u)return false;
+    if(dir<0||!src||n<256||n>R64_CACHE_MAX_WORDS||on>=n||
+       (on&&(!out||on<5||out[0]!=0x07230203u)))return false;
     uint64_t h=r64_hash(src,n);char name[24],tmp[64];r64_slot(name,h);
     if(r105_primary_collision(dir,name,h))r105_slot2(name,h);
     /* One temporary file per thread/process; O_EXCL prevents aliasing. */
@@ -93,8 +97,8 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
     snprintf(tmp,sizeof(tmp),".tmp-%ld-%lu",(long)getpid(),seq);
     int fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(fd<0)return false;
-    struct r64_cache_header hdr={R64_CACHE_TAG,h,r64_hash(out,on),(uint32_t)n,(uint32_t)on};
-    bool ok=r64_io(fd,&hdr,sizeof(hdr),true)&&r64_io(fd,(void*)src,n*4u,true)&&r64_io(fd,(void*)out,on*4u,true);
+    struct r64_cache_header hdr={R64_CACHE_TAG,h,on?r64_hash(out,on):0,(uint32_t)n,(uint32_t)on};
+    bool ok=r64_io(fd,&hdr,sizeof(hdr),true)&&r64_io(fd,(void*)src,n*4u,true)&&(!on||r64_io(fd,(void*)out,on*4u,true));
     if(close(fd))ok=false;
     if(ok&&renameat(dir,tmp,dir,name))ok=false;
     if(!ok)unlinkat(dir,tmp,0);
