@@ -1025,6 +1025,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     if(c->error)return;
     bool etc=native_etc!=VK_FORMAT_UNDEFINED,astc=r44_is_astc(native_etc);
     uint32_t blk=panvk_bc_block_size(fmt),tex=mc7_bc_texel(fmt),dst_blk=astc?16:blk;
+    const bool can_inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
     uint64_t total=0,region_bytes[256];
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
@@ -1044,7 +1045,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         uint64_t input=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*blk;
         if(r->bufferOffset>UINT64_MAX-input){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t output=etc?((w+3)/4)*dst_blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
-        bool inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt))&&
+        bool inplace=can_inplace&&
             row==((w+3)/4)*dst_blk&&slice==row*((h+3)/4)&&input==output;
         region_bytes[i]=mc7_copy_scratch_end(input,etc&&!astc)+(inplace?0:mc7_copy_scratch_end(output,etc&&!astc));
         total+=region_bytes[i];
@@ -1067,8 +1068,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
          * BC3/5 ASTC and same-size ETC/EAC require only one region;
          * BC1/4 ASTC expansion still reserves separate source/destination. */
         uint64_t dst_row=etc?((w+3)/4)*dst_blk:4*mc7_bc_row(w,tex);
-        bool stripe_inplace=etc&&row==dst_row&&blk==dst_blk&&
-            (astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
+        bool stripe_inplace=can_inplace&&row==dst_row&&blk==dst_blk;
         uint64_t stripe_blocks=(BC_MAX_BYTES-256)/(row+(stripe_inplace?0:dst_row));
         if(!stripe_blocks){bc_record_error(c,VK_ERROR_OUT_OF_DEVICE_MEMORY,fmt);return;}
         uint64_t stripe=4*stripe_blocks;
