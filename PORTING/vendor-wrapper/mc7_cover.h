@@ -9,15 +9,39 @@ static atomic_uint r120_cover_live;
 static pthread_mutex_t r120_cover_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { VkDevice dev; VkShaderModule module; unsigned kind; } r120_cover_modules[32];
 
+/* R122: no Extra Environment setup required. Activate only for the
+ * known rotated-copy path; never force stretch before its pipeline works.
+ * Keep custom aspect profiles and alternative upscalers under host control. */
+static bool r122_cover_already_full(void)
+{
+    const char *stretch=getenv("DM_VK_STRETCH"), *size=getenv("DM_VK_PICTURE_SIZE");
+    return stretch && !strcmp(stretch,"1") &&
+           (!size || !strcmp(size,"100") || !strcmp(size,"0"));
+}
 static bool r120_cover_enabled(void)
 {
     const char *host=getenv("DM_BUILD_COMMIT"), *opt=getenv("MC7_PROPORTIONAL_COVER");
-    const char *stretch=getenv("DM_VK_STRETCH"), *size=getenv("DM_VK_PICTURE_SIZE");
     const char *aspect=getenv("DM_VK_PICTURE_ASPECT");
-    return nx_compat_mode() && host && !strcmp(host,"21d8242068b9") &&
-           (!opt || strcmp(opt,"0")) && stretch && !strcmp(stretch,"1") &&
-           (!size || !strcmp(size,"100") || !strcmp(size,"0")) &&
-           (!aspect || !*aspect);
+    if(!nx_compat_mode() || !host || strcmp(host,"21d8242068b9") ||
+       (opt && !strcmp(opt,"0")) || (aspect && *aspect))return false;
+    if(r122_cover_already_full())return true;
+    const char *fsr=getenv("DM_VK_FSR"), *crt=getenv("DM_VK_CRT");
+    return (!fsr||!strcmp(fsr,"0"))&&(!crt||!strcmp(crt,"0"));
+}
+static void r122_cover_activate(void)
+{
+    if(r122_cover_already_full()){
+        LOGI("R122 proportional cover active; host already full screen");
+        return;
+    }
+    /* The current frame may have calculated Fit before creating this
+     * pipeline; present_one reads these values again on the next frame.
+     * Do not touch persistent preferences or game resolution. */
+    if(setenv("DM_VK_PICTURE_SIZE","100",1)==0 &&
+       setenv("DM_VK_STRETCH","1",1)==0)
+        LOGI("R122 automatic proportional cover active; no Extra Environment needed");
+    else
+        LOGI("R122 automatic cover environment failed; host sizing may remain unchanged");
 }
 
 static unsigned r120_cover_kind(const VkShaderModuleCreateInfo *ci)
@@ -141,7 +165,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r120_cover_create_graphics(
         *out=VK_NULL_HANDLE;
         r=fn(d,cache,1,&local,NULL,out);
         for(unsigned i=0;i<2;i++)if(mod[i])rm(d,mod[i],NULL);
-        if(r==VK_SUCCESS){LOGI("R120 proportional cover pipeline active (pinned rotated present; overlay untouched)");return r;}
+        if(r==VK_SUCCESS){r122_cover_activate();LOGI("R122 proportional cover pipeline active (pinned rotated present; overlay untouched)");return r;}
         if(*out || r==VK_ERROR_DEVICE_LOST || r==VK_ERROR_OUT_OF_HOST_MEMORY ||
            r==VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
     }else{
