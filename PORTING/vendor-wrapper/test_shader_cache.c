@@ -24,6 +24,23 @@ int main(void){
     assert(!r64_cache_get(fd,input,256,&result,&n));
     assert(r64_cache_put(fd,input,256,output,128));
     assert(r64_cache_get(fd,input,256,&result,&n));free(result);
+    /* RAM cache copies outputs, verifies original bytes and can remember
+     * that an eligible shader had no useful optimization. */
+    assert(!r103_ram_get(input,256,&result,&n)&&!result);
+    r103_ram_put(input,256,output,128);
+    assert(r103_ram_get(input,256,&result,&n)==1&&n==128&&!memcmp(result,output,sizeof(output)));
+    result[1]=0;free(result);
+    assert(r103_ram_get(input,256,&result,&n)==1&&result[1]==output[1]);free(result);
+    assert(!r103_ram_get(other,256,&result,&n));
+    r103_ram_put(other,256,NULL,0);
+    assert(r103_ram_get(other,256,&result,&n)==2&&!result&&!n);
+    uint32_t collision[256];memcpy(collision,input,sizeof(collision));
+    uint64_t h=r64_hash(input,256);
+    do{collision[255]++;}while(((r64_hash(collision,256)^(r64_hash(collision,256)>>32))&63u)!=((h^(h>>32))&63u));
+    r103_ram_put(input,256,output,128);
+    r103_ram_put(collision,256,NULL,0);
+    assert(!r103_ram_get(input,256,&result,&n));
+    assert(r103_ram_get(collision,256,&result,&n)==2);
     assert(!unlinkat(fd,name,0));close(fd);assert(!rmdir(dir));
     int app=r64_open_cache();if(app>=0)close(app);
     puts("R64 cache hit, exact-input collision rejection, corruption and symlink tests passed");
