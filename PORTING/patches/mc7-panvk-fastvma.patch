@@ -1,0 +1,261 @@
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -25,6 +25,7 @@
+ #include "util/simple_mtx.h"
+ #include "util/u_call_once.h"
+ #include "util/u_printf.h"
++#include "util/rb_tree.h"
+ #include "util/vma.h"
+@@ -54,6 +55,7 @@
+    struct {
+       simple_mtx_t lock;
++      struct rb_tree host_vma_tree;
+       struct util_vma_heap heap;
+       struct util_vma_heap fixed_heap;
+       struct util_vma_heap *priv_heap;
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -9,9 +9,12 @@
+ #include <stdint.h>
+ 
+ #include "vk_device_memory.h"
++#include "util/rb_tree.h"
+ 
+ struct panvk_priv_bo;
++struct panvk_device;
+ 
+ struct panvk_device_memory {
+    struct vk_device_memory vk;
+    struct pan_kmod_bo *bo;
++   struct rb_node host_vma_node;
++   uintptr_t host_vma_start, host_vma_end;
++   bool host_vma_registered;
+    struct {
+       uint64_t dev;
+       void *host;
+@@ -28,6 +31,10 @@
+    } debug;
+ };
+ 
++/* Fast lookup is limited to host mappings owned and tracked by PanVK. */
++bool panvk_host_vma_contains(struct panvk_device *device,
++                             struct panvk_device_memory *mem,
++                             const void *address, uint64_t size);
++
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_device_memory, vk.base, VkDeviceMemory,
+                                VK_OBJECT_TYPE_DEVICE_MEMORY)
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -443,6 +443,7 @@
+ #endif
+ 
+    simple_mtx_init(&device->as.lock, mtx_plain);
++   rb_tree_init(&device->as.host_vma_tree);
+ 
+    /* capture/replay requires a separate AS for fixed allocations. */
+    if (device->vk.enabled_features.bufferDeviceAddressCaptureReplay) {
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -4,6 +4,8 @@
+  */
+ 
++#include <errno.h>
++#include <stdint.h>
+ #include "genxml/decode.h"
+ 
+ #include "vulkan/util/vk_util.h"
+@@ -18,6 +20,143 @@
+ #include "vk_debug_utils.h"
+ #include "vk_log.h"
+ 
++/*
++ * MC7 FastVMA registry.
++ *
++ * This indexes only host mappings created by PanVK for VkDeviceMemory.
++ * It is not a replacement for the kernel PROCMAP_QUERY ioctl and must never
++ * be used to make claims about arbitrary application mappings.
++ *
++ * The existing address-space mutex protects both the GPU VA allocator and
++ * this host mapping tree. Map/unmap operations are infrequent compared with
++ * command submission, so a single lock keeps lifetime and invalidation exact.
++ */
++static bool
++panvk_host_vma_range_available_locked(struct panvk_device *device,
++                                      uintptr_t start, uint64_t size)
++{
++   if (!size || size > UINTPTR_MAX - start)
++      return false;
++
++   const uintptr_t end = start + (uintptr_t)size;
++   struct rb_node *node = device->as.host_vma_tree.root;
++   while (node) {
++      struct panvk_device_memory *other =
++         rb_node_data(struct panvk_device_memory, node, host_vma_node);
++      if (end <= other->host_vma_start)
++         node = node->left;
++      else if (start >= other->host_vma_end)
++         node = node->right;
++      else
++         return false;
++   }
++   return true;
++}
++
++static bool
++panvk_host_vma_insert_locked(struct panvk_device *device,
++                             struct panvk_device_memory *mem,
++                             uintptr_t start, uint64_t size)
++{
++   if (!size || size > UINTPTR_MAX - start || mem->host_vma_registered)
++      return false;
++
++   const uintptr_t end = start + (uintptr_t)size;
++   struct rb_node *parent = NULL;
++   struct rb_node *node = device->as.host_vma_tree.root;
++   bool insert_left = false;
++
++   while (node) {
++      struct panvk_device_memory *other =
++         rb_node_data(struct panvk_device_memory, node, host_vma_node);
++      parent = node;
++      if (end <= other->host_vma_start) {
++         insert_left = true;
++         node = node->left;
++      } else if (start >= other->host_vma_end) {
++         insert_left = false;
++         node = node->right;
++      } else {
++         return false;
++      }
++   }
++
++   mem->host_vma_start = start;
++   mem->host_vma_end = end;
++   mem->host_vma_registered = true;
++   rb_tree_insert_at(&device->as.host_vma_tree, parent,
++                     &mem->host_vma_node, insert_left);
++   return true;
++}
++
++static void
++panvk_host_vma_remove(struct panvk_device *device,
++                      struct panvk_device_memory *mem)
++{
++   simple_mtx_lock(&device->as.lock);
++   if (mem->host_vma_registered) {
++      rb_tree_remove(&device->as.host_vma_tree, &mem->host_vma_node);
++      mem->host_vma_registered = false;
++      mem->host_vma_start = mem->host_vma_end = 0;
++   }
++   simple_mtx_unlock(&device->as.lock);
++}
++
++bool
++panvk_host_vma_contains(struct panvk_device *device,
++                        struct panvk_device_memory *mem,
++                        const void *address, uint64_t size)
++{
++   const uintptr_t start = (uintptr_t)address;
++   if (!address || !size || size > UINTPTR_MAX - start)
++      return false;
++
++   const uintptr_t end = start + (uintptr_t)size;
++   bool found = false;
++   simple_mtx_lock(&device->as.lock);
++   struct rb_node *node = device->as.host_vma_tree.root;
++   while (node) {
++      struct panvk_device_memory *entry =
++         rb_node_data(struct panvk_device_memory, node, host_vma_node);
++      if (start < entry->host_vma_start) {
++         node = node->left;
++      } else if (start >= entry->host_vma_end) {
++         node = node->right;
++      } else {
++         found = entry == mem && end <= entry->host_vma_end;
++         break;
++      }
++   }
++   simple_mtx_unlock(&device->as.lock);
++   return found;
++}
++
++static void *
++panvk_host_vma_map(struct panvk_device *device,
++                   struct panvk_device_memory *mem, int prot, int flags,
++                   void *requested_address)
++{
++   const uint64_t size = pan_kmod_bo_size(mem->bo);
++   simple_mtx_lock(&device->as.lock);
++
++   /* MAP_FIXED must not replace another mapping already owned by PanVK. */
++   if (requested_address &&
++       !panvk_host_vma_range_available_locked(
++          device, (uintptr_t)requested_address, size)) {
++      simple_mtx_unlock(&device->as.lock);
++      errno = EEXIST;
++      return MAP_FAILED;
++   }
++
++   void *address =
++      pan_kmod_bo_mmap(mem->bo, prot, flags, requested_address);
++   if (address != MAP_FAILED &&
++       !panvk_host_vma_insert_locked(device, mem, (uintptr_t)address, size)) {
++      os_munmap(address, size);
++      address = MAP_FAILED;
++      errno = EEXIST;
++   }
++
++   simple_mtx_unlock(&device->as.lock);
++   return address;
++}
++
+ static void
+ panvk_memory_emit_report(struct panvk_device *device,
+                          const struct panvk_device_memory *mem,
+@@ -275,6 +414,7 @@
+    if (mem->addr.host) {
+       ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
+       assert(!ret);
++      panvk_host_vma_remove(device, mem);
+    }
+ 
+    panvk_address_binding_report(device, &mem->vk.base, mem->addr.dev,
+@@ -361,7 +501,7 @@
+    }
+ 
+-   void *addr =
+-      pan_kmod_bo_mmap(mem->bo, PROT_READ | PROT_WRITE, map_flags, host_addr);
++   void *addr = panvk_host_vma_map(device, mem, PROT_READ | PROT_WRITE,
++                                   map_flags, host_addr);
+    if (addr == MAP_FAILED)
+       return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+                           "Memory object couldn't be mapped.");
+@@ -393,6 +533,7 @@
+       assert(!ret);
+    }
+ 
++   panvk_host_vma_remove(device, mem);
+    mem->addr.host = NULL;
+ 
+    return VK_SUCCESS;
+@@ -410,9 +551,19 @@
+ 
+       VK_FROM_HANDLE(panvk_device_memory, memory, r->memory);
+ 
++      const uint64_t range_size =
++         vk_device_memory_range(&memory->vk, r->offset, r->size);
++      const uintptr_t host_base = (uintptr_t)memory->addr.host;
++      if (!memory->addr.host || r->offset > UINTPTR_MAX - host_base ||
++          !panvk_host_vma_contains(device, memory,
++                                   (const void *)(host_base + r->offset),
++                                   range_size))
++         return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                             "Mapped range is absent from the PanVK FastVMA registry.");
++
+       pan_kmod_queue_bo_map_sync(
+          memory->bo, r->offset, (char *)memory->addr.host + r->offset,
+-         vk_device_memory_range(&memory->vk, r->offset, r->size), type);
++         range_size, type);
+    }
+ 
+    return VK_SUCCESS;
