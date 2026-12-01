@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R102
+name: MC7 Mali Vendor HAL Bridge R103
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r102-performance]
+    branches: [mali/mc7-vendor-wrapper-r103-cpu-cache]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -121,7 +121,7 @@ jobs:
           /tmp/test-desc-batch
       - name: Test private persistent shader cache
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_shader_cache.c -o /tmp/test-shader-cache
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread PORTING/vendor-wrapper/test_shader_cache.c -o /tmp/test-shader-cache
           /tmp/test-shader-cache
       - name: Test bounded fresh VMA prefix parser
         run: |
@@ -195,20 +195,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R102",
-                      description="R102 builds on R65/R101 vendor performance profile, four-layout fresh descriptor reserve, 4 KiB encoder publication, documented host equality filters, R63/R64 shader cache, checked VMA parser and sampled allocation diagnostics; native resolution; SPIRV-Tools v2025.4 (Apache-2.0)",
-                      author="MC7 experimental port", packageVersion="102",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R103",
+                      description="R103 builds on R65/R101 vendor performance profile, four-layout fresh descriptor reserve, 16 KiB encoder publication, bounded 8 MiB process-local shader memo, documented host equality filters, R63/R64 shader cache, checked VMA parser and sampled allocation diagnostics; native resolution; SPIRV-Tools v2025.4 (Apache-2.0)",
+                      author="MC7 experimental port", packageVersion="103",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R102.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R102.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R102.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R102.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R103.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R103.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R103.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R103.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R102
+          name: MC7-Mali-Vendor-Bridge-R103
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -216,7 +216,7 @@ jobs:
       - name: Preserve separate unstripped diagnostic binary
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-R102-debug-symbols-NOT-INSTALL
+          name: MC7-R103-debug-symbols-NOT-INSTALL
           path: dist/debug/libvulkan_mc7_vendor.unstripped.so
           compression-level: 9
           retention-days: 7
