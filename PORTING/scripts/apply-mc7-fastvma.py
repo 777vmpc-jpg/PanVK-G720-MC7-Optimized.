@@ -182,7 +182,7 @@ panvk_host_vma_map(struct panvk_device *device,
       pan_kmod_bo_mmap(mem->bo, prot, flags, requested_address);
    if (address != MAP_FAILED &&
        !panvk_host_vma_insert_locked(device, mem, (uintptr_t)address, size)) {
-      int ret = pan_kmod_bo_munmap(mem->bo, address, size);
+      ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, address, size);
       assert(!ret);
       address = MAP_FAILED;
       errno = EEXIST;
