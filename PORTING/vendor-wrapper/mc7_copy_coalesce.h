@@ -1,5 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
+#include <stdbool.h>
+#include <stdint.h>
+/* ETC/EAC scratch offsets are shader byte offsets inside one SSBO bound at 0.
+ * Keep 16-byte block alignment; all other codecs retain 64-byte padding.
+ * This does not change minStorageBufferOffsetAlignment or descriptor offsets. */
+static inline uint64_t mc7_copy_scratch_end(uint64_t bytes,bool etc){
+    const uint64_t mask=etc?15u:63u;
+    return (bytes+mask)&~mask;
+}
 /* VkBufferCopy ranges supplied here are individually validated and their
  * destinations disjoint. Preserve byte-for-byte mapping; no gap/alias merge. */
 static uint32_t mc7_coalesce_copies(VkBufferCopy *r,uint32_t n){
