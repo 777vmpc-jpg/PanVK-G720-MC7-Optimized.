@@ -1,9 +1,9 @@
-name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
+name: MC7 Build05 family Mesa R90 native Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-rc4-reconstruction]
+    branches: [panvk/mc7-build05-r90-native]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -75,6 +75,44 @@ jobs:
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' am "$RUNNER_TEMP/reconstruction.mbox"
           test "$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" = 46c1678956a23ba0ed6b5db36bf6e29fbc260849
 
+      - name: Apply Build05 native R90 patch
+        run: |
+          set -euo pipefail
+          git -C source/work/mesa apply --check "$PWD/PORTING/patches/mc7-build05-r90-native.patch"
+          git -C source/work/mesa apply "$PWD/PORTING/patches/mc7-build05-r90-native.patch"
+          git -C source/work/mesa diff --check
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Isource/work/mesa/include -Isource/work/mesa/src/vulkan/runtime PORTING/tests/test-mc7-copy-merge.c -o /tmp/mc7-copy-test
+          /tmp/mc7-copy-test
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 Build05 R90 native host and copy improvements'
+      - name: Port checked native ETC2 EAC texture stack and Mesa cache
+        run: |
+          set -euo pipefail
+          git init texture-port
+          git -C texture-port fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          git -C texture-port checkout --detach FETCH_HEAD
+          test "$(git -C texture-port rev-parse HEAD)" = cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          for name in \
+            197-bc-lowmem-etc2-transcode.patch \
+            200-speed-up-the-bc-lowmem-transcoder-and-add-bc-timing.patch \
+            201-keep-bc-raw-blocks-in-a-spillable-store.patch \
+            202-transcode-bc6h-uf16-shadows-to-astc-4x4-hdr.patch \
+            203-cut-bc-lowmem-upload-cost-on-the-gpu.patch \
+            204-find-the-android-app-cache-dir-for-execved-helpers.patch; do
+            patch="$PWD/texture-port/patches/csf-v11/$name"
+            if git -C source/work/mesa apply --reverse --check "$patch"; then
+              echo "Already present: $name"
+            elif git -C source/work/mesa apply --check "$patch"; then
+              git -C source/work/mesa apply "$patch"
+              git -C source/work/mesa add src
+              git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "MC7 texture port: $name"
+            else
+              echo "::error::Texture source drift at $name; no partially integrated driver will be packaged"
+              exit 1
+            fi
+          done
+          git -C source/work/mesa diff --check HEAD
+
       - name: Build Android ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -101,28 +139,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 RC4 Reconstruction - PanVK Faux123 1.1.9",
-            "description": "Experimental RC4 reconstruction for Mali-G720 MC7 with Android buffer and FP32 blending changes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Mesa R90 Build05 Native Storage64",
+            "description": "RC4-family source; checked native Storage64, copy coalescing, R89 host defaults and ETC/EAC candidate port.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-rc4-reconstruction",
+            "packageVersion": "1.1.9-mc7-r90-build05-native-storage64",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=PanVK-Faux123-1.1.9-G720-MC7-RC4-Reconstruction.adpkg.zip
+          archive=MC7-PanVK-Mesa-R90-Build05-Native-Storage64.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/PanVK-Faux123-1.1.9-G720-MC7-RC4-Reconstruction.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Mesa-R90-Build05-Native-Storage64.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 RC4 Reconstruction - PanVK Faux123 1.1.9
+          name: MC7 PanVK Faux123 1.1.9 Mesa R90 Build05 Native Storage64
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
