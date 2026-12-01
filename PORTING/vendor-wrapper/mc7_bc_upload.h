@@ -68,6 +68,8 @@ static struct bc_cmd *bc_cmds[1024];
 static uint64_t r56_cmd_occupied[16];
 static unsigned bc_cmd_bucket(VkCommandBuffer cb){uint64_t h=(uint64_t)(uintptr_t)cb;return (unsigned)((h^(h>>11)^(h>>22))&1023u);}
 static struct bc_device *bc_devices;
+static atomic_uint_fast64_t r69_decoder_epoch=1;
+static _Thread_local struct {VkDevice dev;struct bc_device *d;uint64_t epoch;} r69_decoder_memo;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
 static atomic_uint_fast64_t r52_scratch_retained;
@@ -92,20 +94,20 @@ static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
  * positive lookup on the calling thread; a generation change invalidates
  * all TLS entries before any tracked command is freed. Never cache misses.
  * This removes the global mutex from repeated compute state recording. */
-static atomic_uint_fast64_t r46_cmd_epoch=1;
-/* Keep eight recent live command buffers instead of just one. Upload and
+static atomic_uint_fast64_t r69_cmd_epoch[1024];
+/* Keep 64 recent live command buffers instead of eight. Upload and
  * replay recording can alternate buffers on the same thread. The existing
  * deletion epoch and Vulkan external synchronization still govern lifetime. */
-static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[8];
+static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[64];
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
-    uint64_t epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_acquire);
-    unsigned slot=bc_cmd_bucket(cb)&7u;
+    unsigned bucket=bc_cmd_bucket(cb),slot=bucket&63u;
+    uint64_t epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_acquire);
     if(r56_cmd_cache[slot].c&&r56_cmd_cache[slot].cb==cb&&r56_cmd_cache[slot].epoch==epoch)
         return r56_cmd_cache[slot].c;
     pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
     while(c&&c->cb!=cb)c=c->next;
     r56_cmd_cache[slot].cb=cb;r56_cmd_cache[slot].c=c;
-    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r46_cmd_epoch,memory_order_relaxed);
+    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed);
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
@@ -267,7 +269,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     struct bc_cmd **p=&bc_cmds[k];
     while(*p){struct bc_cmd *c=*p;
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
-        if(remove){*p=c->next;c->next=list;list=c;}
+        if(remove){*p=c->next;c->next=list;list=c;atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         else{
             struct bc_temp *t=bc_detach_temps(c,retain);
             while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
@@ -277,7 +279,6 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     if(!bc_cmds[k])r56_cmd_occupied[word]&=~(UINT64_C(1)<<(k&63u));
     }
     }
-    if(list)atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);
     pthread_mutex_unlock(&bc_mu);
     /* Reset has already completed in the native driver. These scratch
      * objects are detached, private and no longer referenced by commands.
@@ -297,7 +298,7 @@ static void bc_destroy_device(VkDevice dev){
     pthread_mutex_unlock(&r47_image_mu);
     pthread_mutex_lock(&bc_mu);
     struct bc_device **p=&bc_devices;while(*p&&(*p)->dev!=dev)p=&(*p)->next;
-    struct bc_device *d=*p;if(d)*p=d->next;
+    struct bc_device *d=*p;if(d){*p=d->next;atomic_fetch_add_explicit(&r69_decoder_epoch,1,memory_order_release);}
     pthread_mutex_unlock(&bc_mu);
     if(d){
         BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
@@ -310,9 +311,11 @@ static void bc_destroy_device(VkDevice dev){
     }
 }
 static struct bc_device *bc_init(VkDevice dev){
+    uint64_t epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_acquire);
+    if(r69_decoder_memo.d&&r69_decoder_memo.dev==dev&&r69_decoder_memo.epoch==epoch)return r69_decoder_memo.d;
     pthread_mutex_lock(&bc_mu);
     struct bc_device *d=bc_devices;while(d&&d->dev!=dev)d=d->next;
-    if(d){pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
+    if(d){if(d->ready){r69_decoder_memo.dev=dev;r69_decoder_memo.d=d;r69_decoder_memo.epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);}pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
     d=calloc(1,sizeof(*d));if(!d){pthread_mutex_unlock(&bc_mu);return NULL;}
     d->dev=dev;d->next=bc_devices;bc_devices=d;
     /* Physical memory types are immutable for the lifetime of this device. */
@@ -367,6 +370,7 @@ static struct bc_device *bc_init(VkDevice dev){
     d->sets=(PFN_vkCmdBindDescriptorSets)r56_cached_proc(dev,"vkCmdBindDescriptorSets");
     if(!d->copy||!d->bar||!d->bind||!d->push||!d->dispatch||!d->sets){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     d->ready=true;
+    r69_decoder_memo.dev=dev;r69_decoder_memo.d=d;r69_decoder_memo.epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);
 done:
     pthread_mutex_unlock(&bc_mu);LOGI("R42 BC GPU decoder initialization=%d",r);return d->ready?d:NULL;
 }
@@ -594,7 +598,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,ui
     for(uint32_t i=0;i<n;i++){
         pthread_mutex_lock(&bc_mu);unsigned k=bc_cmd_bucket(cmds[i]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
         struct bc_cmd *c=*p;
-        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r46_cmd_epoch,1,memory_order_release);}
+        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         pthread_mutex_unlock(&bc_mu);
         if(c){bc_release_temps(c);bc_free_tracking(c);}
     }
