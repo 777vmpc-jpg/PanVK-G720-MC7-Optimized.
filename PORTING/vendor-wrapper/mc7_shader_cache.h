@@ -40,6 +40,11 @@ static void r64_slot(char name[24],uint64_t hash){
 static void r105_slot2(char name[24],uint64_t hash){
     snprintf(name,24,"t%04x.bin",(unsigned)((hash>>32)&(R64_CACHE_SLOTS-1)));
 }
+/* R114: only allocate a third positive slot on two occupied banks.
+ * Preserve all legacy filenames and exact-input verification. */
+static void r114_slot3(char name[24],uint64_t hash){
+    snprintf(name,24,"u%04x.bin",(unsigned)(((hash>>21)^(hash>>43))&1023u));
+}
 /* R108: negative entries no longer replace useful optimized modules.
  * Keep old banks readable; new negative entries use a separate bounded bank. */
 static void r108_negative_slot(char name[24],uint64_t hash){
@@ -80,6 +85,9 @@ static int r64_cache_get(int dir,const uint32_t *src,size_t n,uint32_t **out,siz
     r105_slot2(name,h);
     hit=r105_cache_read_slot(dir,name,h,src,n,out,on);
     if(hit)return hit;
+    r114_slot3(name,h);
+    hit=r105_cache_read_slot(dir,name,h,src,n,out,on);
+    if(hit)return hit;
     r108_negative_slot(name,h);
     return r105_cache_read_slot(dir,name,h,src,n,out,on);
 }
@@ -99,7 +107,10 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
        (on&&(!out||on<5||out[0]!=0x07230203u)))return false;
     uint64_t h=r64_hash(src,n);char name[24],tmp[64];r64_slot(name,h);
     if(!on)r108_negative_slot(name,h);
-    else if(r105_primary_collision(dir,name,h))r105_slot2(name,h);
+    else if(r105_primary_collision(dir,name,h)){
+        r105_slot2(name,h);
+        if(r105_primary_collision(dir,name,h))r114_slot3(name,h);
+    }
     /* One temporary file per thread/process; O_EXCL prevents aliasing. */
     static unsigned long serial;
     unsigned long seq=__atomic_add_fetch(&serial,1,__ATOMIC_RELAXED);
