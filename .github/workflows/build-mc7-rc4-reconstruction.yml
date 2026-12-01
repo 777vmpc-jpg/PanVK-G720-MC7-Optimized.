@@ -1,9 +1,9 @@
-name: MC7 PanVK Mesa R97 Meta Descriptors Storage64
+name: MC7 PanVK Mesa R98 Memory Performance Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r97-meta-descriptors]
+    branches: [panvk/mc7-r98-memory-performance]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mc7-r97-meta-descriptors-${{ github.ref }}
+  group: mc7-r98-memory-performance-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -167,6 +167,34 @@ jobs:
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R97: unify descriptor save restore capacity and bounds'
 
+      - name: Apply checked upstream memory and BC upload optimizations
+        run: |
+          set -euo pipefail
+          for name in \
+            205-commit-the-gpu-prerast-arenas-at-their-first-draw.patch \
+            206-transcode-bc3-alpha-bc4-bc5-through-an-endpoint-pair-table.patch \
+            221-flush-the-transient-pool-bo-only-to-transient-offset.patch; do
+            patch="$PWD/texture-port/patches/csf-v11/$name"
+            test -s "$patch"
+            if git -C source/work/mesa apply --reverse --check "$patch" 2>/dev/null; then
+              echo "Already present: $name"
+            else
+              git -C source/work/mesa apply --check "$patch"
+              git -C source/work/mesa apply "$patch"
+              git -C source/work/mesa diff --check
+              git -C source/work/mesa add src
+              git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "MC7 R98 upstream: $name"
+            fi
+          done
+
+      - name: Apply R98 bounded replay and upload performance profile
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/apply-mc7-r98-performance.py source/work/mesa
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R98: bounded prewarm, replay and upload concurrency'
+
       - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
@@ -227,10 +255,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R97 Meta Descriptors FastVMA Storage64" \
-            "1.1.9-mc7-r97-meta-descriptors-fastvma-storage64" \
-            "Mesa RC4-family; FastVMA host mapping registry; R97 matches graphics and compute meta save capacity to push descriptor capacity, checks four copies; preserves R94, R95 and R96 fixes and 64-byte alignment."
-          archive=MC7-PanVK-Mesa-R97-Meta-Descriptors-FastVMA-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa R98 Memory Performance FastVMA Storage64" \
+            "1.1.9-mc7-r98-memory-performance-fastvma-storage64" \
+            "Mesa RC4-family; FastVMA host mapping registry; R98 adds lazy prerast arenas, BC3/4/5 endpoint-table transcode, bounded transient cache flush and controlled prewarm/replay/uploads; retains all R94-R97 fixes and native 64-byte alignment."
+          archive=MC7-PanVK-Mesa-R98-Memory-Performance-FastVMA-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -240,7 +268,7 @@ jobs:
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R97 Meta Descriptors FastVMA Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R98 Memory Performance FastVMA Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
