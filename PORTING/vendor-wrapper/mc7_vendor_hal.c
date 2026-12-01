@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R120-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R121-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -326,21 +326,15 @@ static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
  * invalidates all thread-local entries before a handle can be reused.
  * Dynamic names from the application's GDPA always use the native resolver. */
 static atomic_uint_fast64_t r56_proc_epoch=1;
-static _Thread_local struct {
-    VkDevice dev; const char *name; PFN_vkVoidFunction fn; uint64_t epoch;
-} r56_proc_cache[64];
+#include "mc7_proc_cache.h"
+static _Thread_local struct mc7_proc_bucket r56_proc_cache[MC7_PROC_BUCKETS];
 static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *literal){
-    uintptr_t key=(uintptr_t)literal;
-    unsigned slot=(unsigned)((key^(key>>6)^(key>>12))&63u);
+    struct mc7_proc_bucket *bucket=&r56_proc_cache[mc7_proc_slot(literal)];
     uint64_t epoch=atomic_load_explicit(&r56_proc_epoch,memory_order_acquire);
-    if(r56_proc_cache[slot].epoch==epoch&&r56_proc_cache[slot].dev==dev&&
-       r56_proc_cache[slot].name==literal&&r56_proc_cache[slot].fn)
-        return r56_proc_cache[slot].fn;
-    PFN_vkVoidFunction fn=vendor_device_proc(dev,literal);
-    if(fn){
-        r56_proc_cache[slot].dev=dev;r56_proc_cache[slot].name=literal;
-        r56_proc_cache[slot].fn=fn;r56_proc_cache[slot].epoch=epoch;
-    }
+    PFN_vkVoidFunction fn=mc7_proc_get(bucket,dev,literal,epoch);
+    if(fn)return fn;
+    fn=vendor_device_proc(dev,literal);
+    mc7_proc_put(bucket,dev,literal,fn,epoch);
     return fn;
 }
 #include "mc7_gpu_probe.h"
@@ -1824,7 +1818,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R120 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R121 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1835,7 +1829,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R120",
+        .name = "MC7 Vendor HAL Bridge R121",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
