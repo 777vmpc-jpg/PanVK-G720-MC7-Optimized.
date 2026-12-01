@@ -8,7 +8,7 @@
  
  #if defined(HAVE_PAN_KMOD_KBASE)
  #include <errno.h>
-@@ -1478,10 +1479,77 @@
+@@ -1478,10 +1479,79 @@
     if (result != VK_SUCCESS)
        goto fail_kbase;
  
@@ -57,12 +57,14 @@
 +      setenv("DM_VK_ENC_SPIN", "25", 0);
 +      setenv("DM_VK_UPLOAD_BATCH_MB", "24", 0);
 +      setenv("DM_VK_UPLOAD_INFLIGHT_MB", "128", 0);
++      setenv("DM_VK_ZSHARE", "0", 1);
 +      setenv("DM_VK_UPLOAD_BATCH", "0", 1);
 +      setenv("DM_VK_UPLOAD_MT", "0", 1);
 +      setenv("DM_VK_UPLOAD_MT_MIN", "524288", 1);
-+      mesa_logi("MC7 R92 stability profile: worker=%s encoder=%s GPL=%s PSO_ASYNC=%s upload_batch=%s upload_mt=%s",
++      mesa_logi("MC7 R92 stability profile: worker=%s encoder=%s GPL=%s PSO_ASYNC=%s upload_batch=%s upload_mt=%s zshare=%s",
 +                getenv("DM_VK_WORKER"), getenv("DM_VK_ENC"), getenv("DM_VK_GPL"),
-+                getenv("DM_VK_PSO_ASYNC"), getenv("DM_VK_UPLOAD_BATCH"), getenv("DM_VK_UPLOAD_MT"));
++                getenv("DM_VK_PSO_ASYNC"), getenv("DM_VK_UPLOAD_BATCH"), getenv("DM_VK_UPLOAD_MT"),
++                getenv("DM_VK_ZSHARE"));
 +      /* Use the native Mesa disk cache. Respect all explicit cache paths. */
 +      if (!getenv("MESA_SHADER_CACHE_DIR") && !getenv("MESA_GLSL_CACHE_DIR") &&
 +          !getenv("XDG_CACHE_HOME")) {
