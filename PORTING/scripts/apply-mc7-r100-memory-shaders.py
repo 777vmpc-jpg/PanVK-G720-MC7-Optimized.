@@ -157,6 +157,22 @@ new = r'''
    }
    return result;'''.lstrip("\n")
 p.write_text(a + helpers + "\n" + marker + b.replace(old, new, 1))
+# Honour explicit Vulkan trim without touching pending command-buffer BOs.
+with p.open("a") as out:
+    out.write(r'''
+
+VKAPI_ATTR void VKAPI_CALL
+panvk_TrimCommandPool(VkDevice _device, VkCommandPool commandPool,
+                      VkCommandPoolTrimFlags flags)
+{
+   VK_FROM_HANDLE(panvk_cmd_pool, pool, commandPool);
+   VK_FROM_HANDLE(panvk_device, device, _device);
+   vk_common_TrimCommandPool(_device, commandPool, flags);
+   if (mc7_r100_pool_trim(device))
+      mc7_r100_release_free(pool);
+}
+''')
+
 # Keep the R99 raw-block correctness path and all synchronization guards.
 # The existing 204 Android directory discovery is retained.
 edit(base + "panvk_physical_device.c",
@@ -166,7 +182,11 @@ edit(base + "panvk_physical_device.c",
        * between incompatible compiler builds. */
       setenv("MESA_SHADER_CACHE_DISABLE", "false", 0);
       setenv("MESA_SHADER_CACHE_MAX_SIZE", "1G", 0);
-      setenv("MESA_SHADER_CACHE_SHOW_STATS", "true", 0);''')
+      setenv("MESA_SHADER_CACHE_SHOW_STATS", "true", 0);
+      /* Mesa-DB bounds on-disk usage and avoids one file per cache entry.
+       * Honour explicitly selected single-file and database modes. */
+      if (!getenv("MESA_DISK_CACHE_SINGLE_FILE"))
+         setenv("MESA_DISK_CACHE_DATABASE", "1", 0);''')
 # Make thread attribution and stage meaning explicit without adding per-submit I/O.
 diag = "src/util/mc7_r99_diag.h"
 edit(diag, "MC7 R99 stage=%s monotonic_us=%llu samples=%llu errors=%llu ",
