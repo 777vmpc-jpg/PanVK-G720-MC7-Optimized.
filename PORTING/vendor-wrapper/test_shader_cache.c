@@ -7,6 +7,15 @@ int main(void){
     assert(mkdtemp(dir));
     int fd=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);assert(fd>=0);
     uint32_t input[256]={0x07230203u,0x00010300u},output[128]={0x07230203u,0x00010300u};
+    assert(!r89_noopt_get(input,256,false));
+    r89_noopt_put(input,256,false);
+    assert(r89_noopt_get(input,256,false));
+    assert(!r89_noopt_get(input,256,true));
+    uint32_t collision[256];memcpy(collision,input,sizeof(collision));
+    do{collision[255]++;}while((r64_hash(collision,256)&31u)!=(r64_hash(input,256)&31u));
+    assert(!r89_noopt_get(collision,256,false));
+    r89_noopt_put(collision,256,false);
+    assert(!r89_noopt_get(input,256,false)&&r89_noopt_get(collision,256,false));
     uint32_t *result=NULL;size_t n=0;
     assert(!r64_cache_get(fd,input,256,&result,&n)&&!result);
     assert(r64_cache_put(fd,input,256,output,128));
