@@ -138,7 +138,7 @@ jobs:
       - name: Fix MC7 NEED_MMAP DMA-BUF cookie resolution
         run: |
           set -euo pipefail
-          python3 PORTING/scripts/apply-mc7-r95-push-descriptors.py source/work/mesa
+          python3 PORTING/scripts/apply-mc7-r94-import-cookie.py source/work/mesa
           git -C source/work/mesa diff --check
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R94: resolve MC7 MEM_IMPORT cookie to persistent GPU VA'
