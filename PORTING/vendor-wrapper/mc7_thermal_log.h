@@ -55,7 +55,35 @@ static unsigned r115_discover(struct r115_zone *z,unsigned cap){
     }
     closedir(d);return n;
 }
-static void r115_clocks(void){
+/* Discover only Mali-named devfreq devices, never unrelated clocks.
+ * Linux devfreq frequency fields are Hz, unlike CPU cpufreq's kHz.
+ * Unreadable values stay NA; root is not assumed or requested by the HAL. */
+static bool r125_devfreq(char *base,size_t cap)
+{
+    static const char *const roots[]={"/sys/class/devfreq","/sys/class/misc/mali0/device/devfreq"};
+    for(unsigned k=0;k<sizeof(roots)/sizeof(roots[0]);k++){
+        DIR *d=opendir(roots[k]);if(!d)continue;
+        struct dirent *e;
+        while((e=readdir(d))){
+            if(!strcasestr(e->d_name,"mali"))continue;
+            char p[512];int n=snprintf(p,sizeof(p),"%s/%s/cur_freq",roots[k],e->d_name);
+            if(n<0||(size_t)n>=sizeof(p))continue;
+            long v=r115_read(p);
+            if(v==LONG_MIN||v<0)continue;
+            n=snprintf(base,cap,"%s/%s",roots[k],e->d_name);
+            if(n>=0&&(size_t)n<cap){closedir(d);return true;}
+        }
+        closedir(d);
+    }
+    base[0]=0;return false;
+}
+static long r125_field(const char *base,const char *key)
+{
+    char p[512];if(!base[0])return LONG_MIN;
+    int n=snprintf(p,sizeof(p),"%s/%s",base,key);
+    return n>=0&&(size_t)n<sizeof(p)?r115_read(p):LONG_MIN;
+}
+static void r115_clocks(const char *base){
     char cur[3][24],max[3][24],p[160],g[24],gm[24],bat[24];
     const unsigned policy[]={0,4,7};
     for(unsigned i=0;i<3;i++){
@@ -64,12 +92,15 @@ static void r115_clocks(void){
         snprintf(p,sizeof(p),"/sys/devices/system/cpu/cpufreq/policy%u/scaling_max_freq",policy[i]);
         r115_value(max[i],sizeof(max[i]),r115_read(p),1000.);
     }
-    long gc=r115_read("/sys/class/devfreq/13000000.mali/cur_freq");
-    long gl=r115_read("/sys/class/devfreq/13000000.mali/min_freq");
-    long gh=r115_read("/sys/class/devfreq/13000000.mali/max_freq");
+    long gc=r125_field(base,"cur_freq");
+    long gl=r125_field(base,"min_freq");
+    long gh=r125_field(base,"max_freq");
+    char min_gpu[24];r115_value(min_gpu,sizeof(min_gpu),gl,1000000.);
     bool suspect=gc!=LONG_MIN&&gl!=LONG_MIN&&gc<gl;
     r115_value(g,sizeof(g),gc,1000000.);
     r115_value(gm,sizeof(gm),gh,1000000.);
+    LOGI("R125 GPU devfreq source=%s minimum_MHz=%s (NA if denied; no hardware clock claim)",
+        base[0]?base:"unavailable",min_gpu);
     r115_value(bat,sizeof(bat),r115_read("/sys/class/power_supply/battery/temp"),10.);
     LOGI("R119 thermal clocks cpu0_MHz=%s/%s cpu4_MHz=%s/%s cpu7_MHz=%s/%s gpu_devfreq_MHz=%s/%s gpu_below_min=%d battery_C=%s (current/limit; devfreq not measured hardware clock)",
          cur[0],max[0],cur[1],max[1],cur[2],max[2],g,gm,suspect,bat);
@@ -86,6 +117,8 @@ static void *r115_monitor(void *arg){
     AThermalManager *mgr=acquire&&release?acquire():NULL;
     struct r115_zone zones[16];
     unsigned nz=r115_discover(zones,16),sample=0;
+    char gpu_base[400]={0};
+    (void)r125_devfreq(gpu_base,sizeof(gpu_base));
     int peak=-1;float peak_h=-1.f;
     for(;;){
         pthread_mutex_lock(&r115_wait);
@@ -104,7 +137,8 @@ static void *r115_monitor(void *arg){
         if(valid)snprintf(hs,sizeof(hs),"%.3f",(double)h);else strcpy(hs,"NA");
         if(peak_h>=0.f)snprintf(ph,sizeof(ph),"%.3f",(double)peak_h);else strcpy(ph,"NA");
         LOGI("R119 thermal sample=%u status=%d peak_status=%d headroom=%s peak_headroom=%s readable_zones=%u (-1/NA unavailable; headroom sampled every 30s)",++sample,st,peak,hs,ph,nz);
-        r115_clocks();
+        if(!gpu_base[0]&&sample%4==0)(void)r125_devfreq(gpu_base,sizeof(gpu_base));
+        r115_clocks(gpu_base);
         for(unsigned i=0;i<nz;i++){
             long v=r115_read(zones[i].path);
             char temp[24];r115_value(temp,sizeof(temp),v,1000.);
