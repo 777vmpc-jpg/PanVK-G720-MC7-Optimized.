@@ -8,7 +8,7 @@
  
  #if defined(HAVE_PAN_KMOD_KBASE)
  #include <errno.h>
-@@ -1478,10 +1479,78 @@
+@@ -1478,10 +1479,77 @@
     if (result != VK_SUCCESS)
        goto fail_kbase;
  
