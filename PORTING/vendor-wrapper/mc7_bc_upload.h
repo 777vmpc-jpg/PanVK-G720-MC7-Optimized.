@@ -95,19 +95,17 @@ static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
  * all TLS entries before any tracked command is freed. Never cache misses.
  * This removes the global mutex from repeated compute state recording. */
 static atomic_uint_fast64_t r69_cmd_epoch[1024];
-/* Keep 64 recent live command buffers instead of eight. Upload and
- * replay recording can alternate buffers on the same thread. The existing
- * deletion epoch and Vulkan external synchronization still govern lifetime. */
-static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[64];
+#include "mc7_cmd_memo.h"
+static _Thread_local struct mc7_cmd_memo r124_cmd_cache[MC7_CMD_BUCKETS];
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
-    unsigned bucket=bc_cmd_bucket(cb),slot=bucket&63u;
+    unsigned bucket=bc_cmd_bucket(cb);
     uint64_t epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_acquire);
-    if(r56_cmd_cache[slot].c&&r56_cmd_cache[slot].cb==cb&&r56_cmd_cache[slot].epoch==epoch)
-        return r56_cmd_cache[slot].c;
-    pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
+    struct mc7_cmd_memo *entry=&r124_cmd_cache[bucket];
+    struct bc_cmd *c=mc7_cmd_memo_get(entry,cb,epoch);
+    if(c)return c;
+    pthread_mutex_lock(&bc_mu);c=bc_cmds[bucket];
     while(c&&c->cb!=cb)c=c->next;
-    r56_cmd_cache[slot].cb=cb;r56_cmd_cache[slot].c=c;
-    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed);
+    mc7_cmd_memo_put(entry,cb,c,atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed));
     pthread_mutex_unlock(&bc_mu);return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
