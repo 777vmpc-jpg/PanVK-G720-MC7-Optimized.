@@ -1,0 +1,22 @@
+name: Validate FC27 incremental dual-source updater
+on:
+  push:
+    branches: [tools/fc27-dual-source-incremental-rebuild]
+    paths:
+      - 'PORTING/scripts/mc7_fc27_dual.py'
+      - 'PORTING/scripts/test_mc7_fc27_dual.py'
+      - '.github/workflows/test-fc27-dual.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install validators
+        run: sudo apt-get update && sudo apt-get install -y spirv-tools python3-zstandard
+      - name: Fetch pinned upstream SPIR-V transformer
+        run: curl -fsSL --retry 3 https://raw.githubusercontent.com/igawa6/peanuts-native/21d8242068b9/dm/gfx/tools/vk_android_spv.py -o /tmp/vk_android_spv.py
+      - name: Validate synthetic library update
+        run: /usr/bin/python3 PORTING/scripts/test_mc7_fc27_dual.py /tmp/vk_android_spv.py
