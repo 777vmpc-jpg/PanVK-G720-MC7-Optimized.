@@ -27,8 +27,11 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y git curl wget unzip zip xz-utils pkg-config \
+          set -euo pipefail
+          # Ubuntu mirrors occasionally time out. Keep all dependencies and retry.
+          install_deps() {
+            sudo apt-get -o Acquire::Retries=4 -o Acquire::http::Timeout=45 -o Acquire::https::Timeout=45 update &&
+            sudo apt-get -o Acquire::Retries=4 -o Acquire::http::Timeout=45 -o Acquire::https::Timeout=45 install -y git curl wget unzip zip xz-utils pkg-config \
             python3 python3-pip python3-mako python3-yaml python3-setuptools \
             meson ninja-build flex bison cmake build-essential clang llvm \
             libexpat1-dev libzstd-dev zlib1g-dev libdrm-dev libelf-dev \
@@ -38,6 +41,16 @@ jobs:
             libxcb-glx0-dev libxcb-xfixes0-dev libxcb-sync-dev \
             libxcb-present-dev libxshmfence-dev libxml2-dev libllvmspirvlib-18-dev \
             spirv-tools libudev-dev
+          }
+          if ! install_deps; then
+            echo 'Primary mirror failed; switching EC2 mirror to archive.ubuntu.com'
+            for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+              [ -f "$source" ] || continue
+              sudo sed -i -E 's@https?://[a-z0-9-]+\.ec2\.archive\.ubuntu\.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' "$source"
+            done
+            sudo apt-get clean
+            install_deps
+          fi
 
       - name: Upgrade Meson for pinned Mesa source
         run: |
