@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R121-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R123-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1505,6 +1505,9 @@ static void mc7_performance_defaults(void)
         LOGI("R119 defaults skipped: host commit differs");
         goto done;
     }
+    const char *shape=getenv("DM_VK_PICTURE_ASPECT"), *plan=getenv("DM_ASPECT_PLAN");
+    LOGI("R123 native aspect: requested=%s plan=%s; host owns camera and HUD; no automatic crop or stretch",
+         shape&&*shape?shape:"none",plan&&*plan?"present":"none");
     const char *temp=getenv("DM_TEMP");
     if(!temp||temp[0]!='/'){
         LOGI("R119 defaults deferred: DM_TEMP not available in native environment");
@@ -1818,7 +1821,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R121 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R123 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1829,7 +1832,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R121",
+        .name = "MC7 Vendor HAL Bridge R123",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
