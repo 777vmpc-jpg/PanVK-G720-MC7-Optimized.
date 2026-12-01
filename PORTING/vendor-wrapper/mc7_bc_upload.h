@@ -125,7 +125,7 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
         pthread_mutex_unlock(&r47_image_mu);
     }
     uint64_t total=r67_img_hits+r67_img_misses;
-    if(total==256||!(total&32767u))LOGI("R112 image metadata TLS hits=%llu misses=%llu (per thread)",
+    if(total==256||!(total&32767u))LOGI("R114 image metadata TLS hits=%llu misses=%llu (per thread)",
         (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
     if(etc)*etc=(VkFormat)ef;
     return (VkFormat)fmt;
@@ -869,14 +869,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     }
     struct bc_temp *t=NULL;VkResult r=bc_temp_alloc(c,d,total,&t);
     if(r){bc_record_error(c,r,fmt);return;}
-    /* Preserve producer stages, but restrict visibility to the actual input buffer. */
-    VkBufferMemoryBarrier input={.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-        .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,
-        .dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT,
-        .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-        .buffer=src,.offset=0,.size=VK_WHOLE_SIZE};
-    /* Batch source availability and scratch reuse in one barrier below.
-     * Preserve the global alias dependency for compressed input. */
+    /* Guest placed-memory buffers can alias another producer's buffer.
+     * Scope source availability across those aliases, not just the handle
+     * passed to this upload. Keep the scratch-reuse dependency separate. */
     /* Previous copy-to-image reads the decoded region; previous compute
      * reads the compressed region and writes the decoded one. Complete all
      * those accesses before either region is overwritten in this upload.
@@ -888,13 +883,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
     VkMemoryBarrier mb={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
-    VkBufferMemoryBarrier deps[2];uint32_t ndeps=0;
-    if(!etc)deps[ndeps++]=input;
-    if(t->used)deps[ndeps++]=reuse;
     VkPipelineStageFlags dst=VK_PIPELINE_STAGE_TRANSFER_BIT;
     if(t->used)dst|=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
-        0,etc?1:0,etc?&mb:NULL,ndeps,ndeps?deps:NULL,0,NULL);
+        0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
     t->used=true;
     /* pc/decoded already hold offsets for compressed mode. Merge only
      * adjacent source AND scratch ranges, never copy across padding.
