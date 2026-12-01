@@ -19,6 +19,13 @@ int main(void){
     assert(r64_cache_get(fd,other,256,&result,&n)&&n==128);free(result);
     assert(r64_cache_get(fd,input,256,&result,&n)&&n==128);free(result);
     char alt[24];r105_slot2(alt,r64_hash(other,256));
+    assert(r64_cache_put(fd,other,256,NULL,0));
+    assert(r64_cache_get(fd,other,256,&result,&n)==2&&!result&&!n);
+    assert(r64_cache_get(fd,input,256,&result,&n)==1&&n==128);free(result);
+    /* Negative entries also require exact input and valid metadata. */
+    int neg=openat(fd,alt,O_RDWR|O_CLOEXEC);assert(neg>=0);
+    uint64_t bad_hash=1;assert(pwrite(neg,&bad_hash,sizeof(bad_hash),offsetof(struct r64_cache_header,output_hash))==sizeof(bad_hash));close(neg);
+    assert(!r64_cache_get(fd,other,256,&result,&n));
     assert(!unlinkat(fd,alt,0));
 
     char name[24];r64_slot(name,r64_hash(input,256));
