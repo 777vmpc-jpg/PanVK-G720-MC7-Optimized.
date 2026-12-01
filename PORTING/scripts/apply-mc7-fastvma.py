@@ -18,8 +18,8 @@ edit("src/panfrost/vulkan/panvk_device.h", [
     ('#include "util/simple_mtx.h"\n',
      '#include "util/simple_mtx.h"\n#include "util/rb_tree.h"\n',
      "include rb_tree"),
-    ('       simple_mtx_t lock;\n       struct util_vma_heap heap;\n',
-     '       simple_mtx_t lock;\n       struct rb_tree host_vma_tree;\n       struct util_vma_heap heap;\n',
+    ('      simple_mtx_t lock;\n      struct util_vma_heap heap;\n',
+     '      simple_mtx_t lock;\n      struct rb_tree host_vma_tree;\n      struct util_vma_heap heap;\n',
      "device VMA tree"),
 ])
 
