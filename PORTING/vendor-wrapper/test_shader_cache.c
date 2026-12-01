@@ -31,6 +31,17 @@ int main(void){
     uint64_t bad_hash=1;assert(pwrite(neg,&bad_hash,sizeof(bad_hash),offsetof(struct r64_cache_header,output_hash))==sizeof(bad_hash));close(neg);
     assert(!r64_cache_get(fd,other,256,&result,&n));
     assert(!unlinkat(fd,alt,0));
+    /* Force a second-bank collision without millions of brute-force hashes.
+     * Store the valid primary entry's bytes under other's secondary name. */
+    char primary[24];r64_slot(primary,r64_hash(input,256));
+    r105_slot2(alt,r64_hash(other,256));
+    assert(!linkat(fd,primary,fd,alt,0));
+    assert(r64_cache_put(fd,other,256,output,128));
+    assert(r64_cache_get(fd,other,256,&result,&n)==1&&n==128);free(result);
+    assert(r64_cache_get(fd,input,256,&result,&n)==1&&n==128);free(result);
+    char third[24];r114_slot3(third,r64_hash(other,256));
+    assert(!unlinkat(fd,third,0));
+    assert(!unlinkat(fd,alt,0));
 
     char name[24];r64_slot(name,r64_hash(input,256));
     int f=openat(fd,name,O_RDWR|O_CLOEXEC);assert(f>=0);
