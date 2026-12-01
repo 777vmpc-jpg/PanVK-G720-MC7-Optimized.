@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * R120: NXNative 21d8242068b9 rotated presentation only.
+ * R123: crop is explicit opt-in only. Native aspect profiles are owned by
+ * the host; never synthesize camera parameters or force stretch.
  * The existing overlay uses the same modules, but has blending enabled:
  * never replace that pipeline. No game shader, image format or WSI changes.
  */
@@ -15,7 +17,7 @@ static bool r120_cover_enabled(void)
     const char *stretch=getenv("DM_VK_STRETCH"), *size=getenv("DM_VK_PICTURE_SIZE");
     const char *aspect=getenv("DM_VK_PICTURE_ASPECT");
     return nx_compat_mode() && host && !strcmp(host,"21d8242068b9") &&
-           (!opt || strcmp(opt,"0")) && stretch && !strcmp(stretch,"1") &&
+           opt && !strcmp(opt,"1") && stretch && !strcmp(stretch,"1") &&
            (!size || !strcmp(size,"100") || !strcmp(size,"0")) &&
            (!aspect || !*aspect);
 }
