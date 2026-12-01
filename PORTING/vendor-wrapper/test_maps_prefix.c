@@ -7,6 +7,17 @@ static struct mc7_maps_scan initial(bool alias){
     return (struct mc7_maps_scan){.src=0x3000,.src_end=0x4000,.covered=0x6000,.dst_end=0x8000,.alias=alias,.source_ok=alias};
 }
 int main(void){
+    const char hex[]="0123456789aAbBcCdDeEfF";
+    for(unsigned i=0;i<sizeof(hex)-1;i++){
+        const char *p=hex+i;uintptr_t v=0;
+        assert(mc7_maps_hex(&p,hex+i+1,&v)&&p==hex+i+1);
+        assert(v==(i<10?i:10+(i-10)/2));
+    }
+    for(unsigned i=0;i<256;i++){
+        char ch=(char)i;const char *p=&ch;uintptr_t v=0;
+        bool valid=(i>='0'&&i<='9')||(i>='a'&&i<='f')||(i>='A'&&i<='F');
+        assert(mc7_maps_hex(&p,&ch+1,&v)==valid);
+    }
     struct mc7_maps_scan s=initial(false);
     assert(!LINE(s,"1000-2000 rw-p 00000000 00:00 0"));
     assert(!LINE(s,"3000-4000 rw-s 00000000 00:00 0"));
