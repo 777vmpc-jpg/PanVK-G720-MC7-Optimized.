@@ -149,8 +149,14 @@ edit(q, [
    const uint64_t mc7_after_map = mc7_diag ? mc7_r99_now() : 0;
 
    /* The imported-memory list'''),
-    ('''   uint32_t touched = 0;''',
-     '''   if (mc7_diag) {
+    ('''      kbase_gpu_wmb();
+   }
+
+   uint32_t touched = 0;''',
+     '''      kbase_gpu_wmb();
+   }
+
+   if (mc7_diag) {
       uint64_t end = mc7_r99_now();
       if (mc7_start && mc7_before_map >= mc7_start &&
           mc7_after_map >= mc7_before_map && end >= mc7_after_map)
