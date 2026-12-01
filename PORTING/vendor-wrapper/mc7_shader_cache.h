@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <pthread.h>
 #define R64_CACHE_SLOTS 4096u
 #define R74_LEGACY_CACHE_SLOTS 2048u
 #define R64_CACHE_MAX_WORDS 16384u
@@ -22,6 +23,33 @@ static uint64_t r64_hash(const uint32_t *p,size_t n){
     uint64_t h=UINT64_C(14695981039346656037);
     for(size_t i=0;i<n;i++){h^=p[i];h*=UINT64_C(1099511628211);}
     return h;
+}
+/* R89: bounded process-local cache of exact shader inputs for which the
+ * optimizer returned no improvement. Never cache failures or substitute code.
+ * Slots own their byte copies; same hash alone is not a hit. */
+#define R89_NOOPT_SLOTS 32u
+struct r89_noopt_entry { uint64_t hash; size_t n; bool strong; uint32_t *words; };
+static struct r89_noopt_entry r89_noopt[R89_NOOPT_SLOTS];
+static pthread_mutex_t r89_noopt_mu=PTHREAD_MUTEX_INITIALIZER;
+static bool r89_noopt_get(const uint32_t *src,size_t n,bool strong){
+    if(!src||n<256||n>R64_CACHE_MAX_WORDS)return false;
+    uint64_t hash=r64_hash(src,n);
+    pthread_mutex_lock(&r89_noopt_mu);
+    const struct r89_noopt_entry *e=&r89_noopt[hash&(R89_NOOPT_SLOTS-1)];
+    bool hit=e->words&&e->hash==hash&&e->n==n&&e->strong==strong&&!memcmp(e->words,src,n*4u);
+    pthread_mutex_unlock(&r89_noopt_mu);
+    return hit;
+}
+static void r89_noopt_put(const uint32_t *src,size_t n,bool strong){
+    if(!src||n<256||n>R64_CACHE_MAX_WORDS)return;
+    uint32_t *copy=malloc(n*4u);if(!copy)return;
+    memcpy(copy,src,n*4u);
+    uint64_t hash=r64_hash(src,n);
+    pthread_mutex_lock(&r89_noopt_mu);
+    struct r89_noopt_entry *e=&r89_noopt[hash&(R89_NOOPT_SLOTS-1)];
+    free(e->words);
+    *e=(struct r89_noopt_entry){.hash=hash,.n=n,.strong=strong,.words=copy};
+    pthread_mutex_unlock(&r89_noopt_mu);
 }
 static bool r64_io(int fd,void *data,size_t n,bool wr){
     unsigned char *p=data;
