@@ -1,9 +1,9 @@
-name: MC7 Build05 family Mesa R90 native Storage64
+name: MC7 PanVK Mesa R91 FastVMA Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build05-r90-native]
+    branches: [panvk/mc7-r91-fastvma]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -85,6 +85,17 @@ jobs:
           /tmp/mc7-copy-test
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 Build05 R90 native host and copy improvements'
+      - name: Apply MC7 FastVMA host mapping registry
+        run: |
+          set -euo pipefail
+          git -C source/work/mesa apply --check "$PWD/PORTING/patches/mc7-panvk-fastvma.patch"
+          git -C source/work/mesa apply "$PWD/PORTING/patches/mc7-panvk-fastvma.patch"
+          git -C source/work/mesa diff --check
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Isource/work/mesa/src PORTING/tests/test-mc7-fastvma-tree.c source/work/mesa/src/util/rb_tree.c -o /tmp/mc7-fastvma-test
+          /tmp/mc7-fastvma-test
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'PanVK MC7: add tracked host VMA interval registry'
+
       - name: Port checked native ETC2 EAC texture stack and Mesa cache
         run: |
           set -euo pipefail
@@ -139,28 +150,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Mesa R90 Build05 Native Storage64",
-            "description": "RC4-family source; checked native Storage64, copy coalescing, R89 host defaults and ETC/EAC candidate port.",
+            "name": "MC7 PanVK Faux123 1.1.9 Mesa R91 FastVMA Storage64",
+            "description": "Mesa RC4-family source; PanVK-owned host VMA interval registry, checked R90 copy path and ETC/EAC port.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-r90-build05-native-storage64",
+            "packageVersion": "1.1.9-mc7-r91-fastvma-storage64",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Mesa-R90-Build05-Native-Storage64.zip
+          archive=MC7-PanVK-Mesa-R91-FastVMA-Storage64.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Mesa-R90-Build05-Native-Storage64.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Mesa-R91-FastVMA-Storage64.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R90 Build05 Native Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R91 FastVMA Storage64
           path: |
             dist/package/libvulkan_panfrost.so
             dist/package/meta.json
