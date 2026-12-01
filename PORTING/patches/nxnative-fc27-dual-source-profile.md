@@ -1,0 +1,4 @@
+# FC27 host shader profile
+Source: https://github.com/seedds/nxnative/commit/ab3b3ad13ad6b01f3d7bf827976d1054a7c0eff6
+Related: https://github.com/seedds/nxnative/issues/2505 and https://github.com/igawa6/peanuts-native/issues/1035
+Pinned Peanuts host 21d8242068b9 lists six keys. Upstream lists fourteen. The adjacent patch adds eight keys to that six-key profile. It is a host-source change, not a Vulkan HAL patch. Rebuilding the shader library with the actual host translator is required; the driver cannot reconstruct absent shader output semantics. No game shader binary, APK, or user cache is distributed or overwritten. Android correctness and the stadium defect are unverified. The R119 driver requests DM_NVN_DUAL_WANT into the game's temporary directory, but the Android host may not implement that diagnostic. The unrelated upstream storage addressing fix must be evaluated separately against the exact translator revision.
