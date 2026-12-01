@@ -35,30 +35,58 @@ static bool r64_io(int fd,void *data,size_t n,bool wr){
 static void r64_slot(char name[24],uint64_t hash){
     snprintf(name,24,"s%04x.bin",(unsigned)(hash&(R64_CACHE_SLOTS-1)));
 }
-static int r64_cache_get(int dir,const uint32_t *src,size_t n,uint32_t **out,size_t *on){
-    *out=NULL;*on=0;
-    if(dir<0||!src||n<256||n>R64_CACHE_MAX_WORDS)return 0;
-    uint64_t h=r64_hash(src,n);char name[24];r64_slot(name,h);
+/* A second bounded bank preserves colliding entries from the original
+ * 2048-slot namespace. Existing R64 files are reused without migration. */
+static void r105_slot2(char name[24],uint64_t hash){
+    snprintf(name,24,"t%04x.bin",(unsigned)((hash>>32)&(R64_CACHE_SLOTS-1)));
+}
+static int r105_cache_read_slot(int dir,const char *name,uint64_t h,
+    const uint32_t *src,size_t n,uint32_t **out,size_t *on){
     int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
     if(fd<0)return 0;
-    struct stat st;struct r64_cache_header hdr;uint32_t *original=NULL,*result=NULL;
+    struct stat st;struct r64_cache_header hdr;uint32_t *result=NULL;
     int hit=0;
     if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&077)||
        !r64_io(fd,&hdr,sizeof(hdr),false)||hdr.tag!=R64_CACHE_TAG||
        hdr.input_hash!=h||hdr.in_words!=n||hdr.out_words<5||hdr.out_words>=n||
        st.st_size!=(off_t)(sizeof(hdr)+(n+hdr.out_words)*4u))goto done;
-    original=malloc(n*4u);if(!original)goto done;
-    if(!r64_io(fd,original,n*4u,false)||memcmp(src,original,n*4u))goto done;
+    /* Check exact original bytes without an additional heap allocation. */
+    uint32_t part[1024];
+    for(size_t pos=0;pos<n;){
+        size_t count=n-pos<1024?n-pos:1024;
+        if(!r64_io(fd,part,count*4u,false)||memcmp(src+pos,part,count*4u))goto done;
+        pos+=count;
+    }
     result=malloc(hdr.out_words*4u);if(!result)goto done;
     if(!r64_io(fd,result,hdr.out_words*4u,false)||result[0]!=0x07230203u||
        r64_hash(result,hdr.out_words)!=hdr.output_hash)goto done;
     *out=result;*on=hdr.out_words;result=NULL;hit=1;
 done:
-    free(original);free(result);close(fd);return hit;
+    free(result);close(fd);return hit;
+}
+static int r64_cache_get(int dir,const uint32_t *src,size_t n,uint32_t **out,size_t *on){
+    *out=NULL;*on=0;
+    if(dir<0||!src||n<256||n>R64_CACHE_MAX_WORDS)return 0;
+    uint64_t h=r64_hash(src,n);char name[24];r64_slot(name,h);
+    if(r105_cache_read_slot(dir,name,h,src,n,out,on))return 1;
+    r105_slot2(name,h);
+    return r105_cache_read_slot(dir,name,h,src,n,out,on);
+}
+/* Only the replacement decision uses the header; reads still require
+ * exact input, output checksum, owner and size checks. */
+static bool r105_primary_collision(int dir,const char *name,uint64_t h){
+    int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    if(fd<0)return false;
+    struct stat st;struct r64_cache_header hdr;
+    bool different=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==getuid()&&
+        !(st.st_mode&077)&&r64_io(fd,&hdr,sizeof(hdr),false)&&
+        hdr.tag==R64_CACHE_TAG&&hdr.input_hash!=h;
+    close(fd);return different;
 }
 static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *out,size_t on){
     if(dir<0||!src||!out||n<256||n>R64_CACHE_MAX_WORDS||on<5||on>=n||out[0]!=0x07230203u)return false;
     uint64_t h=r64_hash(src,n);char name[24],tmp[64];r64_slot(name,h);
+    if(r105_primary_collision(dir,name,h))r105_slot2(name,h);
     /* One temporary file per thread/process; O_EXCL prevents aliasing. */
     static unsigned long serial;
     unsigned long seq=__atomic_add_fetch(&serial,1,__ATOMIC_RELAXED);
