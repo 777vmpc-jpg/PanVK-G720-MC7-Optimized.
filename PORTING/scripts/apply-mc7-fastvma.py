@@ -193,6 +193,13 @@ panvk_host_vma_map(struct panvk_device *device,
 }
 '''
 edit("src/panfrost/vulkan/panvk_device_memory.c", [
+    ('   if (mem == NULL)\n'
+     '      return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);\n\n',
+     '   if (mem == NULL)\n'
+     '      return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);\n\n'
+     '   mem->host_vma_registered = false;\n'
+     '   mem->host_vma_start = mem->host_vma_end = 0;\n\n',
+     "initialize VMA metadata"),
     ('#include "genxml/decode.h"\n',
      '#include <errno.h>\n#include <stdint.h>\n\n#include "genxml/decode.h"\n',
      "standard includes"),
