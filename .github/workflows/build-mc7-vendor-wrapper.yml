@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R112
+name: MC7 Mali Vendor HAL Bridge R113
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r112-cool-lite]
+    branches: [mali/mc7-vendor-wrapper-r113-cool-textures]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -85,7 +85,7 @@ jobs:
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
-      - name: Build pinned PR112 BC1 reference and GPU ASTC shader
+      - name: Build pinned PR113 BC1 reference and GPU ASTC shader
         run: |
           set -euxo pipefail
           git init astc-upstream
@@ -199,20 +199,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R112",
-                      description="Cool & Lite: native GPU governor, standard ADPF reports, reduced CPU spin and diagnostics, selective texture probes, bounded shader and image caches, native resolution, ARM64",
-                      author="MC7 experimental port", packageVersion="112",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R113",
+                      description="Cool Textures: bucket-local command tracking, thread-local decoder and format capabilities, reduced upload helper wakeups, native GPU governor, ADPF, 30 FPS presentation default respecting host settings, native resolution, ARM64",
+                      author="MC7 experimental port", packageVersion="113",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R112.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R112.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R112.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R112.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R113.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R113.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R113.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R113.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R112
+          name: MC7-Mali-Vendor-Bridge-R113
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
