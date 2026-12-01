@@ -1,9 +1,9 @@
-name: Build PanVK Faux123 1.1.9 MC7 RC4 reconstruction
+name: MC7 PanVK Mesa R90 Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-build-19-performance]
+    branches: [panvk/mc7-mesa-r90-storage64]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -221,11 +221,93 @@ jobs:
           git -C source/work/mesa diff -- src/panfrost/vulkan/panvk_physical_device.c
           git -C source/work/mesa add src/panfrost/vulkan/panvk_physical_device.c
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 experiment: advertise 64-byte storage buffer alignment'
+          # Final tree is recorded after the checked texture and host policy ports.
+
+      - name: Port checked native ETC2 EAC texture stack and Mesa cache
+        run: |
+          set -euo pipefail
+          git init texture-port
+          git -C texture-port fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          git -C texture-port checkout --detach FETCH_HEAD
+          test "$(git -C texture-port rev-parse HEAD)" = cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          for name in \
+            180-store-bc1-bc2-afrc-shadows-at-12-bpp.patch \
+            185-store-bc1-rgb-bc7-afrc-shadows-at-8-bpp.patch \
+            197-bc-lowmem-etc2-transcode.patch \
+            200-speed-up-the-bc-lowmem-transcoder-and-add-bc-timing.patch \
+            201-keep-bc-raw-blocks-in-a-spillable-store.patch \
+            202-transcode-bc6h-uf16-shadows-to-astc-4x4-hdr.patch \
+            203-cut-bc-lowmem-upload-cost-on-the-gpu.patch \
+            204-find-the-android-app-cache-dir-for-execved-helpers.patch; do
+            patch="$PWD/texture-port/patches/csf-v11/$name"
+            if git -C source/work/mesa apply --reverse --check "$patch"; then
+              echo "Already present: $name"
+            elif git -C source/work/mesa apply --check "$patch"; then
+              git -C source/work/mesa apply "$patch"
+              git -C source/work/mesa add src
+              git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "MC7 texture port: $name"
+            else
+              echo "::error::Texture source drift at $name; no partially integrated driver will be packaged"
+              exit 1
+            fi
+          done
+          git -C source/work/mesa diff --check HEAD
+
+      - name: Port R89 host policy only for inspected NXNative revision
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/panfrost/vulkan/panvk_physical_device.c")
+          s = p.read_text()
+          anchor = "device->vk.properties.minStorageBufferOffsetAlignment = 64;"
+          if s.count(anchor) != 1:
+              raise SystemExit("Storage64 anchor mismatch")
+          pos = s.index(anchor) + len(anchor)
+          s = s[:pos] + """
+             /* Port host-side policy, not the vendor HAL dispatch or VMA alias
+              * implementation. Native PanVK owns memory, queues and shaders. */
+          #ifdef ANDROID
+             const char *mc7_host = getenv("DM_BUILD_COMMIT");
+             if (arch == 12 && core_count == 7 &&
+                 device->kmod.dev->props.gpu_id == 0xc8700010 &&
+                 mc7_host && !strcmp(mc7_host, "21d8242068b9")) {
+                const char *allow = getenv("MC7_ALLOW_MISSING_GRAPHICS");
+                if (!allow || strcmp(allow, "1")) {
+                   setenv("DM_VK_PSO_ASYNC", "0", 1);
+                   setenv("DM_VK_CS_ASYNC", "0", 1);
+                   setenv("DM_VK_CS_ASYNC_RETYPE", "0", 1);
+                }
+                setenv("DM_VK_PREWARM", "1", 0);
+                setenv("DM_VK_PREWARM_MAX", "768", 0);
+                setenv("DM_VK_PREWARM_OVERLAP", "0", 0);
+                setenv("DM_VK_PSO_SLOTS", "1", 0);
+                setenv("DM_VK_PSO_PREFETCH", "1", 0);
+                setenv("DM_VK_PRUNE_MS", "8", 0);
+                setenv("DM_DIRTY_BLOCK_AT", "4096", 0);
+                setenv("DM_DIRTY_BLOCK_KB", "64", 0);
+                setenv("DM_VK_PACE_PROF", "256", 0);
+                setenv("DM_VK_MAPS_HIST", "0", 0);
+                setenv("DM_VK_ENC_BATCH", "8192", 0);
+                setenv("DM_VK_ENC_TAIL", "16384", 0);
+                setenv("DM_VK_ENC_SPIN", "25", 0);
+                setenv("DM_VK_UPLOAD_BATCH_MB", "24", 0);
+                setenv("DM_VK_UPLOAD_INFLIGHT_MB", "128", 0);
+             }
+          #endif
+          """ + s[pos:]
+          if '#include <stdlib.h>' not in s:
+              s = s.replace('#include <sys/stat.h>', '#include <sys/stat.h>\n#include <stdlib.h>\n#include <string.h>', 1)
+          p.write_text(s)
+          PY
+          git -C source/work/mesa diff --check
+          git -C source/work/mesa add src
+          git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 R90 Storage64 host profile with native Mesa cache'
           echo "PANVK_MESA_TREE=$(git -C source/work/mesa rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-Build-19-RC4-Meta
+          PANVK_KBASE_RELEASE: MC7-Mesa-R90-Storage64
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -253,28 +335,28 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK Faux123 1.1.9 Build 19 Storage64",
-            "description": "Mali-G720 MC7 RC4 reconstruction; experimental 64-byte minStorageBufferOffsetAlignment on target MC7; preserves previous fixes.",
+            "name": "MC7 PanVK Faux123 1.1.9 Mesa R90 Storage64",
+            "description": "Mali-G720 MC7 RC4 family; Storage64, checked native ETC2/EAC texture port, Mesa persistent cache and R89 host policy; hardware validation required.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-build19-storage64",
+            "packageVersion": "1.1.9-mc7-mesa-r90-storage64",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip
+          archive=MC7-PanVK-Faux123-1.1.9-Mesa-R90-Storage64.adpkg.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-Faux123-1.1.9-Mesa-R90-Storage64.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Build 19 Storage64
-          path: dist/MC7-PanVK-Faux123-1.1.9-Build-19-Storage64.adpkg.zip
+          name: MC7 PanVK Faux123 1.1.9 Mesa R90 Storage64
+          path: dist/MC7-PanVK-Faux123-1.1.9-Mesa-R90-Storage64.adpkg.zip
           if-no-files-found: error
           retention-days: 14
