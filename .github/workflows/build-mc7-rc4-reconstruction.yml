@@ -179,8 +179,41 @@ jobs:
             if git -C source/work/mesa apply --reverse --check "$patch" 2>/dev/null; then
               echo "Already present: $name"
             else
-              git -C source/work/mesa apply --check "$patch"
-              git -C source/work/mesa apply "$patch"
+              if [[ "$name" == 205-* ]] && ! git -C source/work/mesa apply --check "$patch"; then
+                # Rebase only the conflicting chunk-loop hunk; preserve local surrounding code.
+                python3 - "$patch" "$RUNNER_TEMP/r98-205.patch" <<'PY'
+          import pathlib, re, sys
+          s = pathlib.Path(sys.argv[1]).read_text()
+          pattern = r'(?m)^@@ -5527,7 \+5534,13 @@[^\n]*\n(?:(?!^@@ |^diff --git ).*\n)*'
+          s, n = re.subn(pattern, '', s)
+          if n != 1:
+              raise SystemExit("R98: unexpected patch 205 chunk-loop hunk")
+          pathlib.Path(sys.argv[2]).write_text(s)
+          PY
+                git -C source/work/mesa apply --check "$RUNNER_TEMP/r98-205.patch"
+                git -C source/work/mesa apply "$RUNNER_TEMP/r98-205.patch"
+                python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/work/mesa/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c")
+          s = p.read_text()
+          start = s.index("gpu_prerast_chunk_loop(struct panvk_cmd_buffer")
+          end = s.index("\n}", start)
+          body = s[start:end]
+          old = "const uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_arena);"
+          new = """const uint64_t arena = panvk_priv_mem_dev_addr(
+                panvk_per_arch(device_gpu_prerast_arena)(dev, false));
+             if (!arena) {
+                vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+                return;
+             }"""
+          if body.count(old) != 1:
+              raise SystemExit("R98: chunk-loop allocation anchor missing or ambiguous")
+          p.write_text(s[:start] + body.replace(old, new, 1) + s[end:])
+          PY
+              else
+                git -C source/work/mesa apply --check "$patch"
+                git -C source/work/mesa apply "$patch"
+              fi
               git -C source/work/mesa diff --check
               git -C source/work/mesa add src
               git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "MC7 R98 upstream: $name"
