@@ -39,6 +39,9 @@ static PFN_vkVoidFunction r56_cached_proc(VkDevice d,const char *n){
 #include "mc7_desc_batch.h"
 int main(void){
     assert(!setenv("DM_BUILD_COMMIT","21d8242068b9",1));
+    assert(r60_desc_enabled());
+    assert(!setenv("DM_BUILD_COMMIT","unknown",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_BUILD_COMMIT","e446caefbb24",1));assert(r60_desc_enabled());
     VkDevice d=H(VkDevice,1);VkDescriptorPool pool;
     const VkDescriptorPoolSize sizes[]={
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,8192},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2048},
