@@ -1506,11 +1506,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             r=fn(dev,ci,a,out);
     }
     free(words);
-    if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
+    if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu mesa_index_skipped=%llu",
         (unsigned long long)k,(unsigned long long)atomic_load(&r63_shader_used),
         (unsigned long long)atomic_load(&r63_shader_fallback),(unsigned long long)atomic_load(&r63_shader_saved),
         ci->codeSize,tuned.codeSize,(unsigned long long)atomic_load(&r64_cache_hits),
-        (unsigned long long)atomic_load(&r64_cache_writes),(unsigned long long)atomic_load(&r64_cache_misses));
+        (unsigned long long)atomic_load(&r64_cache_writes),(unsigned long long)atomic_load(&r64_cache_misses),
+        (unsigned long long)__atomic_load_n(&p12_index_skipped,__ATOMIC_RELAXED));
     return r;
 }
 /* P3: diagnostics only, confined to Faux Vulkan Test. Forward all arguments
