@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R135-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R136-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1521,11 +1521,12 @@ static void mc7_performance_defaults(void)
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
         /* R129: current NXNative v0.1.10, conservative TOTK-only defaults.
-         * vka_exec.c at e446caefbb24 confirms these live options.
+         * The official v0.1.10-1 release ee7947e016f6 documents these same options.
          * Never extend old private fast paths to an unreviewed host. */
         const char *temp=getenv("DM_TEMP");
         const char *id=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
-        if(!strcmp(build,"e446caefbb24")&&id&&(id[17]=='\0'||id[17]=='/')){
+        const bool host_profile=!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6");
+        if(host_profile&&id&&(id[17]=='\0'||id[17]=='/')){
             setenv("DM_VK_CHUNK_PASS","0",0);
             setenv("DM_VK_CHUNK","150",0);
             /* R131: bounded host memory/recording defaults for the verified
@@ -1540,8 +1541,8 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
             setenv("DM_VK_ENC_BATCH","8192",0);
             setenv("DM_VK_ENC_SPIN","25",0);
-            LOGI("R131 NX 0.1.10 TOTK: split=%s prewarm=%s max=%s slots=%s upload=%s/%s encoder=%s spin=%s",getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
-        }else if(!strcmp(build,"e446caefbb24")&&temp){
+            LOGI("R136 NX 0.1.10 host=%s TOTK: split=%s prewarm=%s max=%s slots=%s upload=%s/%s encoder=%s spin=%s",build,getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
+        }else if(host_profile&&temp){
             const char *fc=strstr(temp,"/0100C49025D3E000");
             if(fc&&(fc[17]=='\0'||fc[17]=='/')){
                 /* The FC27 R132 trace recorded 94319 skipped draws and
@@ -1557,13 +1558,13 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
                 setenv("DM_VK_ENC_BATCH","8192",0);
                 setenv("DM_VK_ENC_SPIN","25",0);
-                LOGI("R135 FC encoder batch=%s spin=%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
-                LOGI("R133 FC27 render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
-                    getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
+                LOGI("R136 FC encoder batch=%s spin=%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
+                LOGI("R136 FC27 host=%s render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
+                    build,getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
                     getenv("DM_VK_PREWARM"),getenv("DM_VK_PSO_SLOTS"),
                     getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
             }else LOGI("R133 no game-specific profile");
-        }else LOGI("R119 defaults skipped: host commit differs");
+        }else LOGI("R136 defaults skipped: unverified host=%s",build);
         goto done;
     }
     const char *shape=getenv("DM_VK_PICTURE_ASPECT"), *plan=getenv("DM_ASPECT_PLAN");
@@ -1882,7 +1883,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R135 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R136 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1893,7 +1894,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R135",
+        .name = "MC7 Vendor HAL Bridge R136",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
