@@ -353,6 +353,7 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     pthread_mutex_unlock(&memory_lock);
     return m; /* Vulkan requires external synchronization for this memory. */
 }
+static bool nx_compat_mode(void);
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -360,6 +361,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)atomic_load(&native_create_device);
     PFN_vkGetPhysicalDeviceMemoryProperties props = atomic_load(&native_memory_props);
     if (!create) return VK_ERROR_INITIALIZATION_FAILED;
+    /* Only NX needs the memory/export compatibility bridge. Other apps
+     * must see the unmodified vendor device and feature chain. */
+    if(!nx_compat_mode())return create(pd,info,alloc,out);
     bool ahb=false, dma=false, fd=false, map2=false, push_desc=false;
     bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
@@ -1350,6 +1354,8 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         if(!strcmp(name,"vkWaitForFences"))return (PFN_vkVoidFunction)p3_wait_fences;
         if(!strcmp(name,"vkDeviceWaitIdle"))return (PFN_vkVoidFunction)p3_wait_device;
     }
+    /* No custom memory ownership or command rewriting in Samples/CTS. */
+    if(!nx_compat_mode())return real;
     if(nx_compat_mode()){
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
@@ -1433,7 +1439,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
-    if (strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2"))
+    if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
 }
@@ -1442,6 +1448,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
+    if(!nx_compat_mode())return;
     static atomic_uint p2_diag_count;
     unsigned p2_diag=atomic_fetch_add_explicit(&p2_diag_count,1,memory_order_relaxed)+1;
     if(p2_diag<=16||!(p2_diag&255u))LOGI("R118 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
