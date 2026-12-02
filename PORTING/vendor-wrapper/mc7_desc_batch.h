@@ -24,7 +24,7 @@ static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks,r
  * Layout destruction publishes an epoch, never writes another pool's state. */
 static atomic_uint_fast64_t r61_pool_epoch=1,r71_layout_epoch=1;
 static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow,r72_extra_hits,r72_extra_batches,r72_small_batches;
-static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[16];
+static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[64];
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
     /* Exact conventional pool shape is still checked at creation.
@@ -43,9 +43,10 @@ static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
 }
 static struct r60_desc_pool *r60_desc_find(VkDevice dev,VkDescriptorPool pool){
     uint64_t key=(uint64_t)(uintptr_t)pool^(uint64_t)(uintptr_t)dev;
-    unsigned slot=(unsigned)((key^(key>>11)^(key>>22))&15u);
+    key^=key>>33;key*=UINT64_C(0xff51afd7ed558ccd);key^=key>>33;
+    unsigned slot=(unsigned)(key&63u);
     uint64_t epoch=atomic_load_explicit(&r61_pool_epoch,memory_order_acquire);
-    if(r61_pool_memo[slot].epoch==epoch&&r61_pool_memo[slot].dev==dev&&r61_pool_memo[slot].pool==pool&&r61_pool_memo[slot].p){
+    if(r61_pool_memo[slot].epoch==epoch&&r61_pool_memo[slot].dev==dev&&r61_pool_memo[slot].pool==pool){
         atomic_fetch_add_explicit(&r71_pool_fast,1,memory_order_relaxed);
         return r61_pool_memo[slot].p;
     }
@@ -53,8 +54,10 @@ static struct r60_desc_pool *r60_desc_find(VkDevice dev,VkDescriptorPool pool){
     pthread_mutex_lock(&r60_desc_mu);
     struct r60_desc_pool *p=r60_desc_pools;
     while(p&&(p->dev!=dev||p->pool!=pool))p=p->next;
-    if(p){r61_pool_memo[slot].dev=dev;r61_pool_memo[slot].pool=pool;r61_pool_memo[slot].p=p;
-        r61_pool_memo[slot].epoch=atomic_load_explicit(&r61_pool_epoch,memory_order_relaxed);}
+    /* Cache negative lookups too. Registry creation and removal both
+     * invalidate this cache before a pool handle can be reused. */
+    r61_pool_memo[slot].dev=dev;r61_pool_memo[slot].pool=pool;r61_pool_memo[slot].p=p;
+    r61_pool_memo[slot].epoch=atomic_load_explicit(&r61_pool_epoch,memory_order_relaxed);
     pthread_mutex_unlock(&r60_desc_mu);
     return p;
 }
@@ -88,7 +91,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_create_desc_pool(VkDevice dev,const Vk
     if(!r&&!a&&r60_desc_enabled()&&r60_desc_shape(ci)){
         struct r60_desc_pool *p=calloc(1,sizeof(*p));
         if(p){p->dev=dev;p->pool=*out;p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);pthread_mutex_lock(&r60_desc_mu);
-            p->next=r60_desc_pools;r60_desc_pools=p;pthread_mutex_unlock(&r60_desc_mu);}
+            p->next=r60_desc_pools;r60_desc_pools=p;
+            atomic_fetch_add_explicit(&r61_pool_epoch,1,memory_order_release);
+            pthread_mutex_unlock(&r60_desc_mu);}
     }
     return r;
 }
