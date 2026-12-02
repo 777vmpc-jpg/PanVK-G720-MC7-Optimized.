@@ -45,6 +45,8 @@ jobs:
           test "$(git -C upstream rev-parse HEAD)" = e446caefbb24abe0955db1c77c87ab786531b4a0
           python MLNative/apply_identity.py upstream
           python MLNative/apply_mali.py upstream
+          python MLNative/apply_ptbr.py upstream
+          git -C upstream add -N android/app/src/main/res/drawable/mlnative_logo.xml
           git -C upstream diff --check
           git -C upstream diff > MLNative-source.patch
       - name: Build actual ARM64 packer
@@ -55,7 +57,7 @@ jobs:
         run: |
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mlnative -PnxLabel=MLNative -PnxVersion=0.1.0 -PnxVersionCode=1 -PnxGenericHost=true -PnxKits=bundled -PnxModKits=false -PnxGames=0100F2C0115B6000,0100C49025D3E000 -PnxPackStage="$RUNNER_TEMP/mlnative-stage/stage" apk > "$RUNNER_TEMP/ml-gradle.log" 2>&1; then
+            if ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mlnative -PnxLabel=MLNative -PnxVersion=0.1.1 -PnxVersionCode=2 -PnxGenericHost=true -PnxKits=bundled -PnxModKits=false -PnxGames=0100F2C0115B6000,0100C49025D3E000 -PnxPackStage="$RUNNER_TEMP/mlnative-stage/stage" apk > "$RUNNER_TEMP/ml-gradle.log" 2>&1; then
               cat "$RUNNER_TEMP/ml-gradle.log"
               exit 0
             fi
@@ -66,17 +68,17 @@ jobs:
       - name: Validate package
         run: |
           mkdir -p dist
-          cp upstream/android/app/out/MLNative-0.1.0.apk dist/
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/MLNative-0.1.0.apk | tee dist/badging.txt
+          cp upstream/android/app/out/MLNative-0.1.1.apk dist/
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/MLNative-0.1.1.apk | tee dist/badging.txt
           grep -F "package: name='dev.mlnative.android'" dist/badging.txt
           grep -F "application-label:'MLNative'" dist/badging.txt
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/MLNative-0.1.0.apk
-          unzip -tq dist/MLNative-0.1.0.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/MLNative-0.1.1.apk
+          unzip -tq dist/MLNative-0.1.1.apk
           cp MLNative-source.patch dist/
           cp upstream/LICENSE dist/UPSTREAM-LICENSE
-          sha256sum dist/MLNative-0.1.0.apk > dist/SHA256SUMS
+          sha256sum dist/MLNative-0.1.1.apk > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: MLNative-0.1.0-MC7
+          name: MLNative-0.1.1-MC7
           path: dist/
           if-no-files-found: error
