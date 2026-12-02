@@ -50,3 +50,36 @@ if keys!=expected or not (keys|extra)<=pixel:
 comments=[l for l in before.splitlines() if l.startswith("#")]
 dual.write_text("\n".join(comments+["# Source: seedds/nxnative ab3b3ad13ad6b01f3d7bf827976d1054a7c0eff6"]+sorted(keys|extra))+"\n")
 print("FC27: 14 known pixel keys for dual-source translation. Device test required.")
+
+# Inspired by Swap2-Native v0.2.0.2-beta vka_texlimit.h / vka_tex.c (MIT).
+# Fault rate is not measured PSI. Use only for the existing reserve hysteresis,
+# never for aggressive shrinking or GPU-written image eviction.
+edit("vka_tex.c", [
+    ("#include <sys/mman.h>", "#include <sys/mman.h>\n#include <sys/resource.h>"),
+    ("static void img_limit_update(uint64_t cur_frame) {", """/* Called only under g_tmu. Faults can also be file-backed, not only swap. */
+static double ml_fault_pressure(uint64_t now) {
+    static uint64_t prev_n, prev_ns;
+    static double avg;
+    struct rusage u = {0};
+    if (getrusage(RUSAGE_SELF, &u) || u.ru_majflt < 0) return -1;
+    uint64_t n = (uint64_t)u.ru_majflt;
+    if (prev_ns && now > prev_ns && n >= prev_n) {
+        double dt = (now - prev_ns) / 1e9;
+        double estimate = (double)(n - prev_n) / dt * 0.002;
+        if (estimate > 100.0) estimate = 100.0;
+        avg += (estimate - avg) * dt / (10.0 + dt);
+    }
+    prev_n = n; prev_ns = now;
+    return avg;
+}
+static void img_limit_update(uint64_t cur_frame) {"""),
+    ("    int was = g_psi.pressed, pressed = env <= 0 ? vktl_psi_update(&g_psi, &cfg, in.psi_some10, in.mem_total, in.mem_avail) : 0;",
+     """    double pressure = in.psi_some10;
+    if (env <= 0 && cfg.psi && ml_mali() && pressure < 0 && in.mem_total &&
+        in.mem_total <= (9ull << 30) && VKA_ENV("ML_IMG_FAULTS", 1)) {
+        pressure = ml_fault_pressure(now_ns());
+        static int noted;
+        if (!noted) { VLOG("MLNative: PSI unavailable; estimated fault pressure for reserve only, not image eviction"); noted = 1; }
+    }
+    int was = g_psi.pressed, pressed = env <= 0 ? vktl_psi_update(&g_psi, &cfg, pressure, in.mem_total, in.mem_avail) : 0;""")
+])
