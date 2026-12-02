@@ -27,7 +27,9 @@ static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow,r72_extra_hits,r72_extra
 static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[16];
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
-    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
+    /* Exact conventional pool shape is still checked at creation.
+     * No reuse of sets already returned to the application. */
+    return nx_compat_mode()&&p1_reviewed_host(host)&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
     if(!ci||ci->pNext||ci->flags||ci->maxSets!=1024||ci->poolSizeCount!=8||!ci->pPoolSizes)return false;
