@@ -141,33 +141,52 @@ static int r64_open_cache_mode(bool deep){
 
 static inline int r64_open_cache(void){return r64_open_cache_mode(false);}
 
-/* R103: process-local exact-input cache for already validated outputs or
- * deterministic no-benefit results. 64 direct-mapped slots, at most 8 MiB
- * resident payload. Never cache optimizer errors or native module failures.
- * Caller owns a copy, so concurrent eviction cannot invalidate its data. */
+/* P9 hybrid: Mesa's pinned src/util/xxhash.h (BSD-2-Clause) supplies
+ * the RAM lookup hash, as used by Mesa src/util/hash_table.c.
+ * Disk hash and file format stay unchanged, preserving earlier caches.
+ * Four-way set associative LRU: still 64 entries, <=8 MiB payload.
+ * Full original input comparison is authoritative, never the hash. */
 #include <pthread.h>
+#define XXH_INLINE_ALL
+#include "xxhash.h"
 #define R103_RAM_SLOTS 64u
+#define MC7_RAM_WAYS 4u
+#define MC7_RAM_SETS (R103_RAM_SLOTS/MC7_RAM_WAYS)
 struct r103_ram_entry {
-    uint64_t hash;
+    uint64_t hash,stamp;
     size_t n,on;
     uint32_t *payload;
 };
 static pthread_mutex_t r103_ram_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct r103_ram_entry r103_ram[R103_RAM_SLOTS];
+static uint64_t mc7_ram_clock;
+static inline uint64_t mc7_mesa_hash(const uint32_t *src,size_t n){
+    return XXH64(src,n*sizeof(*src),0);
+}
+static inline unsigned mc7_ram_set(uint64_t h){
+    return (unsigned)(h&(MC7_RAM_SETS-1))*MC7_RAM_WAYS;
+}
+static inline bool mc7_ram_equal(const struct r103_ram_entry *e,uint64_t h,const uint32_t *src,size_t n){
+    return e->payload&&e->hash==h&&e->n==n&&!memcmp(e->payload,src,n*sizeof(*src));
+}
 /* Return 0 miss, 1 optimized output, 2 no-benefit result. */
 static int r103_ram_get(const uint32_t *src,size_t n,uint32_t **out,size_t *on){
     *out=NULL;*on=0;
     if(!src||n<256||n>R64_CACHE_MAX_WORDS)return 0;
-    uint64_t h=r64_hash(src,n);
-    struct r103_ram_entry *e=&r103_ram[(h^(h>>32))&(R103_RAM_SLOTS-1)];
+    uint64_t h=mc7_mesa_hash(src,n);
+    unsigned base=mc7_ram_set(h);
     int hit=0;
     pthread_mutex_lock(&r103_ram_mu);
-    if(e->payload&&e->hash==h&&e->n==n&&!memcmp(e->payload,src,n*4u)){
+    for(unsigned i=0;i<MC7_RAM_WAYS;i++){
+        struct r103_ram_entry *e=&r103_ram[base+i];
+        if(!mc7_ram_equal(e,h,src,n))continue;
+        e->stamp=++mc7_ram_clock;
         if(!e->on)hit=2;
         else {
             uint32_t *copy=malloc(e->on*4u);
             if(copy){memcpy(copy,e->payload+n,e->on*4u);*out=copy;*on=e->on;hit=1;}
         }
+        break;
     }
     pthread_mutex_unlock(&r103_ram_mu);
     return hit;
@@ -179,11 +198,22 @@ static void r103_ram_put(const uint32_t *src,size_t n,const uint32_t *out,size_t
     if(!p)return;
     memcpy(p,src,n*4u);
     if(on)memcpy(p+n,out,on*4u);
-    uint64_t h=r64_hash(src,n);
-    struct r103_ram_entry *e=&r103_ram[(h^(h>>32))&(R103_RAM_SLOTS-1)];
+    uint64_t h=mc7_mesa_hash(src,n);
+    unsigned base=mc7_ram_set(h);
     pthread_mutex_lock(&r103_ram_mu);
-    uint32_t *old=e->payload;
-    *e=(struct r103_ram_entry){.hash=h,.n=n,.on=on,.payload=p};
+    struct r103_ram_entry *victim=&r103_ram[base];
+    for(unsigned i=0;i<MC7_RAM_WAYS;i++){
+        struct r103_ram_entry *e=&r103_ram[base+i];
+        if(mc7_ram_equal(e,h,src,n)){victim=e;break;}
+        if(!e->payload||(victim->payload&&e->stamp<victim->stamp))victim=e;
+    }
+    /* Never replace a validated positive entry with a negative one. */
+    if(!on&&victim->on&&mc7_ram_equal(victim,h,src,n)){
+        victim->stamp=++mc7_ram_clock;
+        pthread_mutex_unlock(&r103_ram_mu);free(p);return;
+    }
+    uint32_t *old=victim->payload;
+    *victim=(struct r103_ram_entry){.hash=h,.stamp=++mc7_ram_clock,.n=n,.on=on,.payload=p};
     pthread_mutex_unlock(&r103_ram_mu);
     free(old);
 }
