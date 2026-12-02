@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P4-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P5-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -359,6 +359,32 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     return m; /* Vulkan requires external synchronization for this memory. */
 }
 static bool nx_compat_mode(void);
+/* P5: report native extension availability and actual enablement separately.
+ * Never add a name to the advertised extension list. Only query once per
+ * successful reviewed-host device; an unavailable inventory is not support. */
+static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
+    static const char *const targets[]={
+        "VK_KHR_push_descriptor","VK_EXT_graphics_pipeline_library",
+        "VK_EXT_descriptor_buffer","VK_EXT_memory_budget",
+        "VK_EXT_map_memory_placed","VK_EXT_vertex_input_dynamic_state",
+        "VK_EXT_image_compression_control","VK_EXT_pipeline_creation_cache_control",
+        "VK_EXT_robustness2","VK_EXT_extended_dynamic_state3",
+        "VK_EXT_pipeline_creation_feedback","VK_KHR_maintenance6",
+        "VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback"
+    };
+    PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
+    uint32_t n=0;
+    if(!en||en(pd,NULL,&n,NULL)!=VK_SUCCESS||!n||n>4096)return;
+    VkExtensionProperties *list=calloc(n,sizeof(*list));if(!list)return;
+    if(en(pd,NULL,&n,list)!=VK_SUCCESS){free(list);return;}
+    for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);i++){
+        bool available=false,enabled=false;
+        for(uint32_t j=0;j<n;j++)if(!strcmp(list[j].extensionName,targets[i])){available=true;break;}
+        for(uint32_t j=0;j<ci->enabledExtensionCount;j++)if(!strcmp(ci->ppEnabledExtensionNames[j],targets[i])){enabled=true;break;}
+        LOGI("P5 extension %s native=%d enabled=%d",targets[i],available,enabled);
+    }
+    free(list);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -472,6 +498,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
+    if(r==VK_SUCCESS&&p1_reviewed_host(host_build)){
+        /* A failed augmented creation followed by success with the original
+         * chain must not report the optional additions as enabled. */
+        const bool augmented=names&&((add_ahb&&ahb)||(add_dma&&dma)||(add_astc&&astc_ext));
+        p5_ext_audit(pd,augmented?&ci:info);
+    }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
@@ -581,7 +613,7 @@ static bool nx_compat_mode(void)
  * R60: explicit opt-in only after the two reproducible native crashes. */
 static bool r58_push_requested(void){
     const char *build=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_NATIVE_PUSH");
-    return nx_compat_mode()&&build&&!strcmp(build,"21d8242068b9")&&opt&&!strcmp(opt,"1");
+    return nx_compat_mode()&&p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");
 }
 /* Read-only candidate inspection. Write only the actual Vulkan allocation
  * and restore its original words; do not write any unverified handle fd. */
@@ -1694,9 +1726,12 @@ static void mc7_performance_defaults(void)
                 newest=st.st_mtime;snprintf(chosen,sizeof(chosen),"%s",cache);
             }
         }
-        if(r63_opt_enabled())snprintf(chosen,sizeof(chosen),"%s/%s",dir,p3_shader_deep_requested()?"vk_pipelines-MC7-r63-deep-v1.bin":"vk_pipelines-MC7-r63-graphics-opt.bin");
+        if(r58_push_requested())snprintf(chosen,sizeof(chosen),"%s/%s",dir,
+            p3_shader_deep_requested()?"vk_pipelines-MC7-p5-push-deep.bin":"vk_pipelines-MC7-p5-push.bin");
+        else if(r63_opt_enabled())snprintf(chosen,sizeof(chosen),"%s/%s",dir,p3_shader_deep_requested()?"vk_pipelines-MC7-r63-deep-v1.bin":"vk_pipelines-MC7-r63-graphics-opt.bin");
         else if(!chosen[0])snprintf(chosen,sizeof(chosen),"%s/vk_pipelines-MC7-native-r15-fp0.bin",dir);
-        int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
+        int k=snprintf(keys,sizeof(keys),"%s/%s",dir,
+            r58_push_requested()?"vk_pipelines-MC7-p5-push.keys":"vk_pipelines.keys");
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
             if(setenv("DM_VK_PCACHE",chosen,0))unsetenv("DM_VK_PREWARM_FILE");
             else LOGI("R118 native cache selected: %s",chosen);
@@ -1858,6 +1893,13 @@ static void mc7_performance_defaults(void)
         if(!getenv("DM_VK_PREWARM_OVERLAP"))setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(!getenv("DM_VK_PREWARM_MEM_MB"))setenv("DM_VK_PREWARM_MEM_MB",p1_new_host(build)?"2560":"2048",0);
         if(p1_new_host(build)){
+            /* Existing host optimizations, with the host's own feature tests
+             * and explicit overrides authoritative. Do not force GPL. */
+            setenv("DM_VK_VIN_SKIP","1",0);
+            setenv("DM_VK_GW_SORT_KEEP","1",0);
+            setenv("DM_VK_BAR_KEEP","1",0);
+            setenv("DM_VK_UB_DEFER","1",0);
+            setenv("DM_VK_UB_DEFER_OUTSIDE","1",0);
             setenv("DM_VK_PSO_LINK_NOW","1",0);
             setenv("DM_VK_PSO_PREFETCH","1",0);
             setenv("DM_VK_PSO_PREP_THREADS","2",0);
@@ -1871,9 +1913,13 @@ static void mc7_performance_defaults(void)
             if(!getenv("DM_VK_ENC"))setenv("DM_VK_ENC","1",0);
             if(!getenv("DM_VK_INSTANCE"))setenv("DM_VK_INSTANCE","0",0);
         }else{
-            if(!getenv("DM_VK_ENC"))setenv("DM_VK_ENC","0",0);
-            if(!getenv("DM_VK_INSTANCE"))setenv("DM_VK_INSTANCE","0",0);
-            if(!getenv("DM_VK_PUSH_DELTA"))setenv("DM_VK_PUSH_DELTA","0",0);
+            /* Opt-in experiment only. Do not combine the previous encoder
+             * crash path, partial writes or instancing with this test. */
+            setenv("DM_VK_ENC","0",1);
+            setenv("DM_VK_INSTANCE","0",1);
+            setenv("DM_VK_PUSH_DELTA","0",1);
+            setenv("DM_VK_PUSH_DESC","1",0);
+            LOGI("P5 native push A/B requested; conventional path remains default");
         }
         LOGI("R118 native push requested=%d encoder=%s instanced draws=%s delta=%s",r58_push_requested(),
             getenv("DM_VK_ENC")?getenv("DM_VK_ENC"):"host",getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host",
@@ -1984,7 +2030,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P4 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P5 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
