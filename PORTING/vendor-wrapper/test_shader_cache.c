@@ -62,13 +62,28 @@ int main(void){
     assert(!r103_ram_get(other,256,&result,&n));
     r103_ram_put(other,256,NULL,0);
     assert(r103_ram_get(other,256,&result,&n)==2&&!result&&!n);
-    uint32_t collision[256];memcpy(collision,input,sizeof(collision));
-    uint64_t h=r64_hash(input,256);
-    do{collision[255]++;}while(((r64_hash(collision,256)^(r64_hash(collision,256)>>32))&63u)!=((h^(h>>32))&63u));
-    r103_ram_put(input,256,output,128);
-    r103_ram_put(collision,256,NULL,0);
-    assert(!r103_ram_get(input,256,&result,&n));
-    assert(r103_ram_get(collision,256,&result,&n)==2);
+    /* Force five distinct keys into the same four-way set, verify LRU
+     * eviction, exact-key hits and positive-over-negative protection. */
+    assert(XXH64("",0,0)==UINT64_C(0xef46db3751d8e999));
+    uint32_t coll[5][256];
+    for(unsigned i=0;i<R103_RAM_SLOTS;i++){
+        free(r103_ram[i].payload);r103_ram[i]=(struct r103_ram_entry){0};
+    }
+    uint32_t suffix=1;
+    unsigned base=mc7_ram_set(mc7_mesa_hash(input,256));
+    for(unsigned i=0;i<5;i++){
+        memcpy(coll[i],input,sizeof(input));
+        do{coll[i][255]=suffix++;}while(mc7_ram_set(mc7_mesa_hash(coll[i],256))!=base);
+    }
+    for(unsigned i=0;i<4;i++)r103_ram_put(coll[i],256,output,128);
+    assert(r103_ram_get(coll[0],256,&result,&n)==1);free(result);
+    r103_ram_put(coll[4],256,NULL,0);
+    assert(!r103_ram_get(coll[1],256,&result,&n));
+    assert(r103_ram_get(coll[0],256,&result,&n)==1);free(result);
+    r103_ram_put(coll[0],256,NULL,0);
+    assert(r103_ram_get(coll[0],256,&result,&n)==1);free(result);
+    assert(r103_ram_get(coll[4],256,&result,&n)==2);
+    for(unsigned i=0;i<R103_RAM_SLOTS;i++)free(r103_ram[i].payload);
     assert(!unlinkat(fd,name,0));close(fd);assert(!rmdir(dir));
     int app=r64_open_cache();if(app>=0)close(app);
     puts("R64 cache hit, exact-input collision rejection, corruption and symlink tests passed");
