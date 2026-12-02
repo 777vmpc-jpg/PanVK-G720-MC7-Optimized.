@@ -38,7 +38,7 @@ static inline void r126_count_pool_hit(void){
 }
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
-    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&host&&(!strcmp(host,"21d8242068b9")||!strcmp(host,"e446caefbb24"))&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
     if(!ci||ci->pNext||ci->flags||ci->maxSets!=1024||ci->poolSizeCount!=8||!ci->pPoolSizes)return false;
