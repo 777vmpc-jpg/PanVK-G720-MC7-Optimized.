@@ -4,6 +4,9 @@ on:
   push:
     branches: [mlnative/android-mali-mc7]
     paths: ['MLNative/**', '.github/workflows/build-mlnative.yml']
+concurrency:
+  group: mlnative-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -69,6 +72,36 @@ jobs:
             if ! grep -q '429.*Too Many Requests' "$RUNNER_TEMP/ml-gradle.log" || [ "$attempt" = 3 ]; then exit 1; fi
             sleep $((attempt * 90))
           done
+      - name: Sign with permanent MLNative key
+        id: signing
+        env:
+          ML_KEYSTORE: ${{ secrets.ML_SIGN_KEYSTORE_B64 }}
+          ML_STORE_PASS: ${{ secrets.ML_SIGN_STORE_PASS }}
+          ML_ALIAS: ${{ secrets.ML_SIGN_ALIAS }}
+          ML_KEY_PASS: ${{ secrets.ML_SIGN_KEY_PASS }}
+          ML_CERT: ${{ vars.ML_SIGN_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=upstream/android/app/out/MLNative-0.1.1.apk
+          tool="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [[ -z "$ML_KEYSTORE" && -z "$ML_STORE_PASS" && -z "$ML_ALIAS" && -z "$ML_KEY_PASS" && -z "$ML_CERT" ]]; then
+            echo "::warning::No permanent signing key configured. This is a test build, not an in-place update."
+            echo "channel=TESTE-SEM-CHAVE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          : "${ML_KEYSTORE:?Missing signing keystore secret}" "${ML_STORE_PASS:?Missing store password}" "${ML_ALIAS:?Missing key alias}" "${ML_KEY_PASS:?Missing key password}" "${ML_CERT:?Missing expected certificate SHA256}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/mlnative-key.XXXXXX")
+          signed=$(mktemp "$RUNNER_TEMP/mlnative-signed.XXXXXX.apk")
+          trap 'rm -f "$key" "$signed" "$signed.idsig"' EXIT
+          printf '%s' "$ML_KEYSTORE" | base64 --decode > "$key"
+          "$tool" sign --ks "$key" --ks-key-alias "$ML_ALIAS" --ks-pass env:ML_STORE_PASS --key-pass env:ML_KEY_PASS --v4-signing-enabled false --out "$signed" "$apk"
+          actual=$("$tool" verify --print-certs "$signed" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          expected=$(printf '%s' "$ML_CERT" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual" == "$expected" ]] || { echo "::error::Certificate differs from the pinned MLNative certificate"; exit 1; }
+          mv "$signed" "$apk"
+          echo "channel=ASSINATURA-FIXA" >> "$GITHUB_OUTPUT"
       - name: Validate package
         run: |
           mkdir -p dist
@@ -76,13 +109,13 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/MLNative-0.1.1.apk | tee dist/badging.txt
           grep -F "package: name='dev.mlnative.android'" dist/badging.txt
           grep -F "application-label:'MLNative'" dist/badging.txt
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/MLNative-0.1.1.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/MLNative-0.1.1.apk | tee dist/CERTIFICATE.txt
           unzip -tq dist/MLNative-0.1.1.apk
           cp MLNative-source.patch dist/
           cp upstream/LICENSE dist/UPSTREAM-LICENSE
           sha256sum dist/MLNative-0.1.1.apk > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: MLNative-0.1.1-MC7
+          name: MLNative-0.1.1-MC7-${{ steps.signing.outputs.channel }}
           path: dist/
           if-no-files-found: error
