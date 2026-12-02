@@ -87,6 +87,27 @@ int main(void){
     assert(r103_ram_get(coll[0],256,&result,&n)==1);free(result);
     assert(r103_ram_get(coll[4],256,&result,&n)==2);
     for(unsigned i=0;i<R103_RAM_SLOTS;i++)free(r103_ram[i].payload);
+    /* Existing disk files stay readable; absent slots skip syscalls.
+     * New publications mark their slot, and stale positives are harmless. */
+    assert(p12_slot_index("s0000.bin")==0);
+    assert(p12_slot_index("t07ff.bin")==4095);
+    assert(p12_slot_index("u03ff.bin")==5119);
+    assert(p12_slot_index("n07ff.bin")==7167);
+    assert(p12_slot_index("u0400.bin")==-1);
+    assert(p12_slot_index("x0000.bin")==-1);
+    assert(p12_index_init(fd));
+    assert(p12_index_possible(fd,name));
+    assert(r64_cache_get(fd,input,256,&result,&n)==1);free(result);
+    r105_slot2(alt,r64_hash(other,256));
+    assert(!p12_index_possible(fd,alt));
+    assert(!r64_cache_get(fd,other,256,&result,&n));
+    assert(r64_cache_put(fd,other,256,output,128));
+    assert(p12_index_possible(fd,alt));
+    assert(r64_cache_get(fd,other,256,&result,&n)==1);free(result);
+    assert(!unlinkat(fd,alt,0));
+    assert(p12_index_possible(fd,alt)); /* stale positive only */
+    assert(!r64_cache_get(fd,other,256,&result,&n));
+    assert(p12_index_skipped>0);
     assert(!unlinkat(fd,name,0));close(fd);assert(!rmdir(dir));
     int app=r64_open_cache();if(app>=0)close(app);
     puts("R64 cache hit, exact-input collision rejection, corruption and symlink tests passed");
