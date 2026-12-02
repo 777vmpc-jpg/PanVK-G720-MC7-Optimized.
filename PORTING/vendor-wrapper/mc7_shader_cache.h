@@ -201,15 +201,19 @@ static void r103_ram_put(const uint32_t *src,size_t n,const uint32_t *out,size_t
     uint64_t h=mc7_mesa_hash(src,n);
     unsigned base=mc7_ram_set(h);
     pthread_mutex_lock(&r103_ram_mu);
-    struct r103_ram_entry *victim=&r103_ram[base];
+    /* Explicit priority: exact match, first unused way, oldest live way.
+     * Never let an empty way participate in LRU comparisons. */
+    struct r103_ram_entry *match=NULL,*empty=NULL,*oldest=NULL;
     for(unsigned i=0;i<MC7_RAM_WAYS;i++){
         struct r103_ram_entry *e=&r103_ram[base+i];
-        if(mc7_ram_equal(e,h,src,n)){victim=e;break;}
-        if(!e->payload||(victim->payload&&e->stamp<victim->stamp))victim=e;
+        if(mc7_ram_equal(e,h,src,n)){match=e;break;}
+        if(!e->payload){if(!empty)empty=e;continue;}
+        if(!oldest||e->stamp<oldest->stamp)oldest=e;
     }
+    struct r103_ram_entry *victim=match?match:empty?empty:oldest;
     /* Never replace a validated positive entry with a negative one. */
-    if(!on&&victim->on&&mc7_ram_equal(victim,h,src,n)){
-        victim->stamp=++mc7_ram_clock;
+    if(!on&&match&&match->on){
+        match->stamp=++mc7_ram_clock;
         pthread_mutex_unlock(&r103_ram_mu);free(p);return;
     }
     uint32_t *old=victim->payload;
