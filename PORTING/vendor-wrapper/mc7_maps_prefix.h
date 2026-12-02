@@ -38,6 +38,9 @@ static inline bool mc7_maps_prefix(struct mc7_maps_scan *s,const char *p,size_t 
     if(!s->source_ok&&lo>s->src){s->failed=true;return true;}
     while(q<end&&(*q==' '||*q=='\t'))++q;
     if(end-q<4)return false;
+    /* Do not accept a malformed permissions prefix as a valid reservation. */
+    if((q[0]!='r'&&q[0]!='-')||(q[1]!='w'&&q[1]!='-')||
+       (q[2]!='x'&&q[2]!='-')||(q[3]!='s'&&q[3]!='p'))return false;
     if(!s->source_ok&&lo<=s->src&&s->src_end<=hi&&q[0]=='r'&&q[1]=='w'&&q[3]=='s')s->source_ok=true;
     if(!s->target_ok&&hi>s->covered){
         if(lo>s->covered||q[2]!='-'||(s->alias?q[3]!='p':(q[0]!='-'||q[1]!='-'))){
