@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P8-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P8-Push-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -720,7 +720,7 @@ static bool nx_compat_mode(void)
  * R60: explicit opt-in only after the two reproducible native crashes. */
 static bool r58_push_requested(void){
     const char *build=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_NATIVE_PUSH");
-    return nx_compat_mode()&&p5_push_allowed(build,opt);
+    return nx_compat_mode()&&p5_push_allowed(build,opt?opt:"1");
 }
 /* Read-only candidate inspection. Write only the actual Vulkan allocation
  * and restore its original words; do not write any unverified handle fd. */
@@ -2237,7 +2237,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P8 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P8-Push forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
