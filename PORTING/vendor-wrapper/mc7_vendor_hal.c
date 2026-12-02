@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P9-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P11-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1900,6 +1900,17 @@ static void mc7_performance_defaults(void)
         LOGI("R118 FC texture lookup A/B: TEX_MEMO=%s; graphics optimizer=%d; existing pipeline cache retained",
             getenv("DM_VK_TEX_MEMO"),r63_opt_enabled());
     }
+    /* P11: opt into the reviewed host's guest-aware soft texture path.
+     * Never trim mip levels inside Vulkan image creation: the host owns
+     * remapping, views and copy/hardening. Respect explicit host overrides.
+     * Keep FC unchanged unless the user independently selects its option. */
+    if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")){
+        setenv("DM_VK_TEX_SOFT","1",0);
+        setenv("DM_VK_TEX_SOFT_LEVELS","1",0);
+        LOGI("P11 TOTK soft textures host option=%s levels=%s (guest-aware; finest mip omitted)",
+            getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",
+            getenv("DM_VK_TEX_SOFT_LEVELS")?getenv("DM_VK_TEX_SOFT_LEVELS"):"host");
+    }
     /* P2: retain the successful P1 cache names and strict stamp checks.
      * FC missed 65 draws in P1 with launcher PSO_ASYNC=2. Use synchronous
      * misses for the FC correctness test, with an explicit escape hatch.
@@ -2196,7 +2207,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P9 Hybrid Mesa: xxHash four-way shader RAM cache, stable disk cache by default, native extensions, bounded staging");
+    if(p1_new_host(build))LOGI("R118-P11 Hybrid Mesa: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2239,7 +2250,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P9 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P11 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
