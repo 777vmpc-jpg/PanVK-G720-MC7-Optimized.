@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"Guilda-T119-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1503,7 +1503,51 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R118 defaults skipped: host commit differs");
+        /* T-119: only documented environment switches shared by the two
+         * reviewed 0.1.10 hosts. Do not broaden the older shader optimizer,
+         * descriptor or format-emulation gates. */
+        if(strcmp(build,"e446caefbb24")&&strcmp(build,"ee7947e016f6")){
+            LOGI("T-119 defaults skipped: unreviewed host=%s",build);
+            goto done;
+        }
+        const char *temp=getenv("DM_TEMP");
+        const char *totk=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
+        const char *fc=temp?strstr(temp,"/0100C49025D3E000"):NULL;
+        bool z=totk&&(totk[17]=='\0'||totk[17]=='/');
+        bool football=fc&&(fc[17]=='\0'||fc[17]=='/');
+        if(!z&&!football)goto done;
+        setenv("DM_VK_ENC_BATCH","16384",0);
+        setenv("DM_VK_ENC_TAIL","16384",0);
+        setenv("DM_VK_ENC_SPIN","25",0);
+        setenv("DM_VK_PREWARM","1",0);
+        setenv("DM_VK_PSO_SLOTS","1",0);
+        setenv("DM_VK_PREWARM_MAX","3072",0);
+        setenv("DM_VK_PREWARM_MEM_MB","2048",0);
+        setenv("DM_VK_PCACHE_SAVE_S","180",0);
+        setenv("DM_VK_IMG_DIAG","10",0);
+        setenv("DM_VK_UPLOAD_BATCH_MB","24",0);
+        setenv("DM_VK_UPLOAD_INFLIGHT_MB","128",0);
+        if(z){
+            setenv("DM_VK_CHUNK","150",0);
+            setenv("DM_VK_CHUNK_PASS","0",0);
+        }else{
+            /* Preserve correct ordering while missing shader modules are
+             * diagnosed; never generate a fake dual-source shader. */
+            char dual[1024];
+            int dn=snprintf(dual,sizeof(dual),"%s/mc7-fc-dual-want.tsv",temp);
+            if(dn>0&&(size_t)dn<sizeof(dual))setenv("DM_NVN_DUAL_WANT",dual,0);
+            setenv("DM_VK_PSO_ASYNC","0",0);
+        }
+        /* Stable, separate native cache for this new lineage. The reviewed
+         * host checks the Vulkan UUID, vendor/device IDs and shader stamp. */
+        if(temp&&temp[0]=='/'&&!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
+            char cache[1024];
+            int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-Guilda-T-native-fp0.bin",temp);
+            if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
+        }
+        LOGI("T-119 host=%s game=%s encoder=%s/%s/%s upload=%s/%s",build,z?"TOTK":"FC27",
+             getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ENC_SPIN"),
+             getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
