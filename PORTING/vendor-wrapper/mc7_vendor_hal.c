@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P9-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P10-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -295,6 +295,7 @@ struct tracked_device {
     bool thermal_user;
     bool heap_telemetry;
     bool pipeline_feedback;
+    bool p10_image_compression;
     uint64_t heap_used[VK_MAX_MEMORY_HEAPS],heap_samples,heap_untracked;
     struct tracked_device *next;
 };
@@ -620,6 +621,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->map2_enabled = map2;
     d->r58_push_enabled=push_desc;
     d->pipeline_feedback=feedback;
+    /* Only audit when our queried feature was actually accepted by HAL. */
+    d->p10_image_compression=robust&&p8&&ic.imageCompressionControl&&
+        !p8_has_feature(original_chain,ic.sType)&&p8_has_ext(accepted,"VK_EXT_image_compression_control");
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
@@ -1987,7 +1991,9 @@ static void mc7_performance_defaults(void)
             if(mem_psi<0.0||cpu_psi<0.0)compile_pair=false;
             setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
             setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
-            bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
+            /* P9 began near 2.8 GiB but fell below 700 MiB in game.
+             * With unreadable PSI, use the bounded staging tier earlier. */
+            bool low_headroom=available>0&&available<3072u&&mem_psi<0.0;
             setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
              * that case without replacing the host's image limit/working set. */
@@ -2000,7 +2006,7 @@ static void mc7_performance_defaults(void)
             const char *fc_path=strstr(temp,"/0100C49025D3E000");
             bool fc_memory=fc_path&&(fc_path[17]=='\0'||fc_path[17]=='/');
             if(fc_memory||(mem_psi<0.0&&constrained))
-                setenv("DM_VK_IMG_RESERVE_MB","768",0);
+                setenv("DM_VK_IMG_RESERVE_MB",fc_memory&&low_headroom?"896":"768",0);
             /* P3 long run fell below 400 MiB and incurred major faults.
              * Try a modest 128 MiB extra reserve only on reviewed TOTK
              * hosts without PSI; retain host working-set/lifetime checks. */
@@ -2196,7 +2202,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P9 Hybrid Mesa: xxHash four-way shader RAM cache, stable disk cache by default, native extensions, bounded staging");
+    if(p1_new_host(build))LOGI("R118-P10 Hybrid Mesa: shader LRU, two-way command memo, earlier memory pressure tier, native compression audit");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2239,7 +2245,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P9 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P10 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
