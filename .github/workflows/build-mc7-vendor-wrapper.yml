@@ -1,8 +1,8 @@
-name: Guilda T-120
+name: Guilda T-122 ASTC 6x6 Lab
 on:
   workflow_dispatch:
   push:
-    branches: [mali/guilda-t120]
+    branches: [mali/guilda-t122-astc6-lab]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -85,6 +85,12 @@ jobs:
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
+      - name: Test real ASTC 6x6 reference conversion (offline, no game remap)
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=5 install -y astcenc python3-pil
+          astcenc -version
+          /usr/bin/python3 PORTING/vendor-wrapper/test_astc6_reference.py
       - name: Build pinned PR118 BC1 reference and GPU ASTC shader
         run: |
           set -euxo pipefail
@@ -199,20 +205,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="Guilda T-120",
-                      description="R118 baseline; native encoder, bounded pruning, batched command retirement, reduced logging; native resolution, ARM64",
-                      author="MC7 experimental port", packageVersion="120",
+          meta = dict(schemaVersion=1, name="Guilda T-122 ASTC 6x6 Lab",
+                      description="T120 baseline; ASTC 6x6 native memory query and offline BC1 conversion reference; no runtime game remap; ARM64",
+                      author="MC7 experimental port", packageVersion="122",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../Guilda-T-120.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/Guilda-T-120.zip
-          test "$(unzip -Z1 dist/Guilda-T-120.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/Guilda-T-120.zip
+          (cd dist/package && zip -9 ../Guilda-T-122-ASTC6-Lab.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/Guilda-T-122-ASTC6-Lab.zip
+          test "$(unzip -Z1 dist/Guilda-T-122-ASTC6-Lab.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/Guilda-T-122-ASTC6-Lab.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Guilda-T-120
+          name: Guilda-T-122-ASTC6-Lab
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
