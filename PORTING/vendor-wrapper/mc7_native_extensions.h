@@ -20,7 +20,19 @@ static inline bool p8_has_ext(const VkDeviceCreateInfo *ci,const char *name){
     return false;
 }
 static inline bool p8_has_feature(const void *chain,VkStructureType type){
-    for(const VkBaseInStructure *p=chain;p;p=p->pNext)if(p->sType==type)return true;
+    /* Copy the common Vulkan structure prefix instead of accessing
+     * unrelated feature structs via a VkBaseInStructure lvalue.
+     * GCC -O2 can otherwise miscompile the inlined traversal under
+     * strict aliasing (the P8 host regression test caught this). */
+    while(chain){
+        VkStructureType st;
+        const void *next;
+        const unsigned char *bytes=chain;
+        memcpy(&st,bytes+offsetof(VkBaseInStructure,sType),sizeof(st));
+        if(st==type)return true;
+        memcpy(&next,bytes+offsetof(VkBaseInStructure,pNext),sizeof(next));
+        chain=next;
+    }
     return false;
 }
 /* Caller supplies space for P8_EXT_COUNT additional names. */
