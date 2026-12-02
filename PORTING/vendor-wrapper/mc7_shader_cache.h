@@ -50,8 +50,77 @@ static void r114_slot3(char name[24],uint64_t hash){
 static void r108_negative_slot(char name[24],uint64_t hash){
     snprintf(name,24,"n%04x.bin",(unsigned)((hash^(hash>>32))&(R64_CACHE_SLOTS-1)));
 }
+/* P12: adapt the Mesa disk_cache_has_key principle to existing MC7
+ * filenames: a bounded advisory RAM index of occupied slots. Like Mesa,
+ * a concurrent process inserting a new key can cause an extra cache miss,
+ * never an incorrect shader hit. All successful reads still validate the
+ * full input, output checksum, file type, ownership and size.
+ * Initialize once for the process-lifetime shader directory. */
+#include <dirent.h>
+#define P12_INDEX_WORDS 112u
+static uint64_t p12_index_bits[P12_INDEX_WORDS];
+static int p12_index_dir=-1;
+static uint64_t p12_index_skipped;
+static int p12_slot_index(const char *name){
+    if(!name||strlen(name)!=9||strcmp(name+5,".bin"))return -1;
+    unsigned base,limit;
+    switch(name[0]){
+    case 's':base=0;limit=2048;break;
+    case 't':base=2048;limit=2048;break;
+    case 'u':base=4096;limit=1024;break;
+    case 'n':base=5120;limit=2048;break;
+    default:return -1;
+    }
+    unsigned v=0;
+    for(unsigned i=1;i<=4;i++){
+        unsigned c=(unsigned char)name[i];
+        if(c>='0'&&c<='9')c-='0';
+        else if(c>='a'&&c<='f')c=c-'a'+10;
+        else return -1;
+        v=(v<<4)|c;
+    }
+    return v<limit?(int)(base+v):-1;
+}
+static void p12_index_mark(int dir,const char *name){
+    if(__atomic_load_n(&p12_index_dir,__ATOMIC_ACQUIRE)!=dir)return;
+    int i=p12_slot_index(name);
+    if(i>=0)__atomic_fetch_or(&p12_index_bits[(unsigned)i>>6],
+        UINT64_C(1)<<((unsigned)i&63u),__ATOMIC_RELEASE);
+}
+static bool p12_index_possible(int dir,const char *name){
+    if(__atomic_load_n(&p12_index_dir,__ATOMIC_ACQUIRE)!=dir)return true;
+    int i=p12_slot_index(name);
+    if(i<0)return true;
+    bool present=(__atomic_load_n(&p12_index_bits[(unsigned)i>>6],__ATOMIC_ACQUIRE)&
+        (UINT64_C(1)<<((unsigned)i&63u)))!=0;
+    if(!present)__atomic_add_fetch(&p12_index_skipped,1,__ATOMIC_RELAXED);
+    return present;
+}
+static bool p12_index_init(int dir){
+    if(dir<0||__atomic_load_n(&p12_index_dir,__ATOMIC_ACQUIRE)>=0)return false;
+    int scan=openat(dir,".",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(scan<0)return false;
+    DIR *dp=fdopendir(scan);
+    if(!dp){close(scan);return false;}
+    uint64_t bits[P12_INDEX_WORDS]={0};
+    unsigned count=0;
+    bool ok=true;
+    for(;;){
+        errno=0;struct dirent *entry=readdir(dp);
+        if(!entry){if(errno)ok=false;break;}
+        if(++count>16384u){ok=false;break;}
+        int i=p12_slot_index(entry->d_name);
+        if(i>=0)bits[(unsigned)i>>6]|=UINT64_C(1)<<((unsigned)i&63u);
+    }
+    if(closedir(dp))ok=false;
+    if(!ok)return false;
+    memcpy(p12_index_bits,bits,sizeof(bits));
+    __atomic_store_n(&p12_index_dir,dir,__ATOMIC_RELEASE);
+    return true;
+}
 static int r105_cache_read_slot(int dir,const char *name,uint64_t h,
     const uint32_t *src,size_t n,uint32_t **out,size_t *on){
+    if(!p12_index_possible(dir,name))return 0;
     int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
     if(fd<0)return 0;
     struct stat st;struct r64_cache_header hdr;uint32_t *result=NULL;
@@ -120,6 +189,9 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
     struct r64_cache_header hdr={R64_CACHE_TAG,h,on?r64_hash(out,on):0,(uint32_t)n,(uint32_t)on};
     bool ok=r64_io(fd,&hdr,sizeof(hdr),true)&&r64_io(fd,(void*)src,n*4u,true)&&(!on||r64_io(fd,(void*)out,on*4u,true));
     if(close(fd))ok=false;
+    /* Mark before publishing: concurrent readers may miss a not-yet
+     * published file but cannot permanently skip our new entry. */
+    if(ok)p12_index_mark(dir,name);
     if(ok&&renameat(dir,tmp,dir,name))ok=false;
     if(!ok)unlinkat(dir,tmp,0);
     return ok;
