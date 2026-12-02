@@ -443,20 +443,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         robust=true;
     }
     VkResult r=create(pd,&ci,alloc,out);
-    if(robust&&r!=VK_SUCCESS){
+    /* Retry only unsupported optional feature/extension changes; never
+     * disguise device loss, OOM, or unrelated native creation failures.
+     * Track the feature chain and extensions actually accepted by the HAL. */
+    if(robust&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){
         LOGE("R118 native robustness enable failed %d; retry original feature chain",r);
         ci.pNext=original_chain;robust=false;r=create(pd,&ci,alloc,out);
     }
-    LOGI("R118 robustness chain=%d buffer=%d image=%d",robust,robust?c2.features.robustBufferAccess:0,robust?c13.robustImageAccess:0);
-    if (names && r!=VK_SUCCESS) {
-        LOGE("R118 external-memory extension enable failed: %d",r);
+    if(names&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){
+        LOGE("R118 external-memory extension enable failed: %d; retry original create info",r);
+        robust=false;
         r=create(pd,info,alloc,out);
-    } else if (names) {
+    }else if(names&&r==VK_SUCCESS){
         ahb |= add_ahb;
         dma |= add_dma;
         fd |= add_fd;
         astc_ext |= add_astc;
     }
+    LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
+        robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
+        robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     if (r != VK_SUCCESS || !props) return r;
@@ -1317,13 +1323,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_data(VkDevice dev,VkPipelineCache
 static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_fences(VkDevice dev,uint32_t n,const VkFence *fences,VkBool32 all,uint64_t timeout){
     PFN_vkWaitForFences fn=(PFN_vkWaitForFences)r56_cached_proc(dev,"vkWaitForFences");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    bool emit;uint64_t k=p3_begin("WaitForFences",timeout,&emit),t=r101_now_us();
+    bool emit;uint64_t k=p3_begin("WaitForFences",timeout,&emit);
+    if(!emit&&timeout>=UINT64_C(1000000000)){
+        emit=true;
+        LOGI("P3 sample begin WaitForFences seq=%llu detail=%llu",(unsigned long long)k,(unsigned long long)timeout);
+    }
+    uint64_t t=r101_now_us();
     VkResult r=fn(dev,n,fences,all,timeout);p3_end("WaitForFences",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_device(VkDevice dev){
     PFN_vkDeviceWaitIdle fn=(PFN_vkDeviceWaitIdle)r56_cached_proc(dev,"vkDeviceWaitIdle");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    bool emit;uint64_t k=p3_begin("DeviceWaitIdle",0,&emit),t=r101_now_us();
+    bool emit;uint64_t k=p3_begin("DeviceWaitIdle",0,&emit);
+    if(!emit){emit=true;LOGI("P3 sample begin DeviceWaitIdle seq=%llu detail=0",(unsigned long long)k);}
+    uint64_t t=r101_now_us();
     VkResult r=fn(dev);p3_end("DeviceWaitIdle",k,t,emit,r);return r;
 }
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
