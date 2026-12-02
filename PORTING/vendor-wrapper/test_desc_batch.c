@@ -36,8 +36,19 @@ static PFN_vkVoidFunction r56_cached_proc(VkDevice d,const char *n){
     if(!strcmp(n,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)mock_layout;
     return NULL;
 }
+#include "mc7_p1_host.h"
 #include "mc7_desc_batch.h"
 int main(void){
+    assert(p1_reviewed_host("21d8242068b9"));
+    assert(!setenv("DM_TEMP","/tmp/0100F2C0115B6000",1));
+    assert(p1_reviewed_host("e446caefbb24"));
+    assert(p1_reviewed_host("ee7947e016f6"));
+    assert(!p1_reviewed_host("unknown"));
+    assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
+    assert(p1_reviewed_host("e446caefbb24"));
+    assert(!setenv("DM_TEMP","/tmp/0100C49025D3E0000",1));
+    assert(!p1_reviewed_host("e446caefbb24"));
+    assert(!unsetenv("DM_TEMP"));
     assert(!setenv("DM_BUILD_COMMIT","21d8242068b9",1));
     VkDevice d=H(VkDevice,1);VkDescriptorPool pool;
     const VkDescriptorPoolSize sizes[]={
