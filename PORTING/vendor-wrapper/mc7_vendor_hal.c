@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R138-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R139-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1513,6 +1513,30 @@ static double r106_psi_avg10(const char *path,const char *kind){
     }
     fclose(fp);return avg;
 }
+/* R139: only the unchanged native shader/BC path of R138 is eligible.
+ * The Peanuts host additionally validates cache header vendor/device/UUID
+ * and shader library stamp before handing the bytes to Vulkan. */
+static void r139_memory_cache_defaults(const char *temp)
+{
+    setenv("DM_VK_IMG_RESERVE_MB","768",0);
+    setenv("DM_VK_IMG_PSI","1",0);
+    setenv("DM_VK_IMG_DIAG","10",0);
+    LOGI("R139 image reserve=%s MiB PSI=%s",getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_IMG_PSI"));
+    if(!temp||temp[0]!='/'||getenv("DM_VK_PCACHE"))return;
+    const char *opt=getenv("MC7_R138_CACHE");
+    if(opt&&!strcmp(opt,"0"))return;
+    char cache[1024],stamp[1100];
+    int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R138-fp0.bin",temp);
+    if(n<=0||(size_t)n>=sizeof(cache))return;
+    n=snprintf(stamp,sizeof(stamp),"%s.lib",cache);
+    if(n<=0||(size_t)n>=sizeof(stamp))return;
+    struct stat st={0},sl={0};
+    if(!lstat(cache,&st)&&S_ISREG(st.st_mode)&&st.st_size>32&&st.st_size<=64ll*1024*1024&&
+       !lstat(stamp,&sl)&&S_ISREG(sl.st_mode)&&sl.st_size>0&&sl.st_size<=64ll*1024*1024){
+        if(!setenv("DM_VK_PCACHE",cache,0))
+            LOGI("R139 R138 cache candidate selected (%lld bytes); native host validates UUID and shader stamp",(long long)st.st_size);
+    }else LOGI("R139 no eligible R138 cache; use the host's normal cache path");
+}
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -1527,6 +1551,7 @@ static void mc7_performance_defaults(void)
         const char *id=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
         const bool host_profile=!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6");
         if(host_profile&&id&&(id[17]=='\0'||id[17]=='/')){
+            r139_memory_cache_defaults(temp);
             setenv("DM_VK_CHUNK_PASS","0",0);
             setenv("DM_VK_CHUNK","150",0);
             /* R138: recover the R129 pass policy and native encoder/upload
@@ -1537,11 +1562,11 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PREWARM_MAX","3072",0);
             setenv("DM_VK_PREWARM_MEM_MB","2048",0);
             setenv("DM_VK_PSO_SLOTS","1",0);
-            setenv("DM_VK_IMG_DIAG","10",0);
-            LOGI("R138 TOTK host=%s R129 pass policy split=%s chunk=%s prewarm=%s max=%s slots=%s; native encoder/upload defaults unless explicitly overridden",build,getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_CHUNK"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"));
+            LOGI("R139 TOTK host=%s R129 pass policy split=%s chunk=%s prewarm=%s max=%s slots=%s; native encoder/upload defaults unless explicitly overridden",build,getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_CHUNK"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"));
         }else if(host_profile&&temp){
             const char *fc=strstr(temp,"/0100C49025D3E000");
             if(fc&&(fc[17]=='\0'||fc[17]=='/')){
+                r139_memory_cache_defaults(temp);
                 /* The FC27 R132 trace recorded 94319 skipped draws and
                  * 43 s pipeline waits. Keep rendering ordered on cold cache.
                  * The launcher sets ASYNC=2 explicitly; override only this
@@ -1557,19 +1582,18 @@ static void mc7_performance_defaults(void)
                 char dual[1024];
                 int dn=snprintf(dual,sizeof(dual),"%s/mc7-fc-dual-want.tsv",temp);
                 if(dn>0&&(size_t)dn<sizeof(dual))setenv("DM_NVN_DUAL_WANT",dual,0);
-                setenv("DM_VK_IMG_DIAG","10",0);
-                LOGI("R138 FC dual-source key export requested: %s; host shader update required",getenv("DM_NVN_DUAL_WANT")?getenv("DM_NVN_DUAL_WANT"):"unavailable");
+                LOGI("R139 FC dual-source key export requested: %s; host shader update required",getenv("DM_NVN_DUAL_WANT")?getenv("DM_NVN_DUAL_WANT"):"unavailable");
                 setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
                 setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
                 setenv("DM_VK_ENC_BATCH","8192",0);
                 setenv("DM_VK_ENC_SPIN","25",0);
-                LOGI("R138 FC encoder batch=%s spin=%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
-                LOGI("R138 FC27 host=%s render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
+                LOGI("R139 FC encoder batch=%s spin=%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
+                LOGI("R139 FC27 host=%s render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
                     build,getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
                     getenv("DM_VK_PREWARM"),getenv("DM_VK_PSO_SLOTS"),
                     getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
             }else LOGI("R133 no game-specific profile");
-        }else LOGI("R138 defaults skipped: unverified host=%s",build);
+        }else LOGI("R139 defaults skipped: unverified host=%s",build);
         goto done;
     }
     const char *shape=getenv("DM_VK_PICTURE_ASPECT"), *plan=getenv("DM_ASPECT_PLAN");
@@ -1888,7 +1912,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R138 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R139 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1899,7 +1923,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R138",
+        .name = "MC7 Vendor HAL Bridge R139",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
