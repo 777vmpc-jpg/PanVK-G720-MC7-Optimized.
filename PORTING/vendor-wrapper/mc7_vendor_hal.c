@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P5-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P6-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -275,6 +275,8 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name);
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+#include "mc7_heap_budget.h"
+static unsigned r105_available_mib(void);
 struct tracked_device {
     VkDevice device;
     VkPhysicalDeviceMemoryProperties memory;
@@ -291,6 +293,8 @@ struct tracked_device {
     unsigned r54_export_known,r54_export_ok;
     bool r58_push_enabled;
     bool thermal_user;
+    bool heap_telemetry;
+    uint64_t heap_used[VK_MAX_MEMORY_HEAPS],heap_samples,heap_untracked;
     struct tracked_device *next;
 };
 struct tracked_memory {
@@ -301,6 +305,8 @@ struct tracked_memory {
     size_t alias_size;
     int alias_fd; /* duplicate of validated AHB data fd; owned by bridge */
     bool ahb_export;
+    bool placed_eligible,heap_accounted;
+    uint32_t heap_index;
     struct tracked_memory *next;
 };
 static void bc_destroy_device(VkDevice dev);
@@ -370,7 +376,14 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
         "VK_EXT_image_compression_control","VK_EXT_pipeline_creation_cache_control",
         "VK_EXT_robustness2","VK_EXT_extended_dynamic_state3",
         "VK_EXT_pipeline_creation_feedback","VK_KHR_maintenance6",
-        "VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback"
+        "VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback",
+        /* Native interop and rendering features relevant to ANGLE/Dawn.
+         * Inventory only: do not advertise unsupported extensions. */
+        "VK_ANDROID_external_memory_android_hardware_buffer",
+        "VK_KHR_external_memory_fd","VK_KHR_external_semaphore_fd",
+        "VK_KHR_sampler_ycbcr_conversion","VK_KHR_timeline_semaphore",
+        "VK_KHR_synchronization2","VK_KHR_dynamic_rendering",
+        "VK_EXT_swapchain_maintenance1","VK_EXT_host_image_copy"
     };
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
     uint32_t n=0;
@@ -529,6 +542,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             d->bc_enabled=((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
     }
     props(pd, &d->memory);
+    const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
+    d->heap_telemetry=p1_reviewed_host(host_build)&&heap_opt&&!strcmp(heap_opt,"1");
     const char *thermal_opt=getenv("MC7_THERMAL_LOG");
     d->thermal_user=!thermal_opt||strcmp(thermal_opt,"0");
     if(d->thermal_user)r115_telemetry_get();
@@ -743,18 +758,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
     const uint64_t r101_start=r101_now_us();
     const VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    bool track=false, ahb=false, first=false;
+    bool track=false, ahb=false, first=false,account=false;
+    uint32_t heap_index=UINT32_MAX;
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
     if(d){first=(d->allocation_calls++==0);pd=d->physical;}
-    if(d&&info->memoryTypeIndex<d->memory.memoryTypeCount&&
-       (d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags&required)==required){
-        track=true;ahb=d->ahb_enabled&&d->map2_enabled;
+    if(d&&info->memoryTypeIndex<d->memory.memoryTypeCount){
+        const VkMemoryType *mt=&d->memory.memoryTypes[info->memoryTypeIndex];
+        track=(mt->propertyFlags&required)==required;
+        ahb=track&&d->ahb_enabled&&d->map2_enabled;
+        heap_index=mt->heapIndex;
+        account=d->heap_telemetry&&heap_index<d->memory.memoryHeapCount&&heap_index<VK_MAX_MEMORY_HEAPS;
     }
     pthread_mutex_unlock(&memory_lock);
-    struct tracked_memory *m=track?calloc(1,sizeof(*m)):NULL;
+    struct tracked_memory *m=(track||account)?calloc(1,sizeof(*m)):NULL;
     int fd=-1;
     VkResult r=VK_SUCCESS;
     bool candidate=pending_guest.dev==dev&&pending_guest.buffer&&pending_guest.has_req&&
@@ -803,13 +822,54 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     }
     r101_alloc_sample(r101_start,info->allocationSize,r);
     if(r!=VK_SUCCESS){free(m);return r;}
-    if(m){
-        m->device=dev;m->memory=*out;m->size=info->allocationSize;m->alias_fd=fd;
-        m->ahb_export=exported;
+    if(m||account){
+        uint64_t used[VK_MAX_MEMORY_HEAPS]={0},sizes[VK_MAX_MEMORY_HEAPS]={0};
+        uint64_t missed=0;uint32_t heaps=0,shared=0;bool report=false;
+        if(m){
+            m->device=dev;m->memory=*out;m->size=info->allocationSize;m->alias_fd=fd;
+            m->ahb_export=exported;m->placed_eligible=track;m->heap_index=heap_index;
+        }
         pthread_mutex_lock(&memory_lock);
-        unsigned bucket=memory_bucket(dev,*out);
-        m->next=memories[bucket];memories[bucket]=m;
+        if(account){
+            struct tracked_device *owner=devices;
+            while(owner&&owner->device!=dev)owner=owner->next;
+            if(owner){
+                if(m&&mc7_heap_add(&owner->heap_used[heap_index],info->allocationSize))m->heap_accounted=true;
+                else owner->heap_untracked++;
+                uint64_t sample=++owner->heap_samples;
+                report=sample<=2||!(sample&1023u);
+                if(report){
+                    heaps=owner->memory.memoryHeapCount;
+                    if(heaps>VK_MAX_MEMORY_HEAPS)heaps=VK_MAX_MEMORY_HEAPS;
+                    for(uint32_t h=0;h<heaps;h++){
+                        used[h]=owner->heap_used[h];sizes[h]=owner->memory.memoryHeaps[h].size;
+                    }
+                    for(uint32_t i=0;i<owner->memory.memoryTypeCount;i++){
+                        const VkMemoryType *t=&owner->memory.memoryTypes[i];
+                        if((t->propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)&&t->heapIndex<heaps)
+                            shared|=1u<<t->heapIndex;
+                    }
+                    missed=owner->heap_untracked;
+                }
+            }
+        }
+        if(m){
+            unsigned bucket=memory_bucket(dev,*out);
+            m->next=memories[bucket];memories[bucket]=m;
+        }
         pthread_mutex_unlock(&memory_lock);
+        /* No procfs read or log under the registry lock. Never report this
+         * lower-bound explicit allocation counter as the native heapUsage. */
+        if(report){
+            uint64_t available=(uint64_t)r105_available_mib()*MC7_MIB;
+            for(uint32_t h=0;h<heaps;h++){
+                bool estimate=shared==(1u<<h)&&available!=0;
+                uint64_t budget=estimate?mc7_shared_heap_budget(sizes[h],used[h],available,640u*MC7_MIB):0;
+                LOGI("P6 heap=%u explicit_live_mib=%llu estimated_budget_mib=%llu estimate_valid=%d available_mib=%llu missed=%llu",
+                    h,(unsigned long long)(used[h]/MC7_MIB),(unsigned long long)(budget/MC7_MIB),
+                    estimate,(unsigned long long)(available/MC7_MIB),(unsigned long long)missed);
+            }
+        }
     }
     return r;
 }
@@ -821,7 +881,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
     struct tracked_memory **p = &memories[memory_bucket(dev,mem)];
     while (*p && ((*p)->device != dev || (*p)->memory != mem)) p = &(*p)->next;
     struct tracked_memory *m = *p;
-    if (m) *p = m->next;
+    if (m){
+        *p=m->next;
+        if(m->heap_accounted){
+            struct tracked_device *owner=devices;
+            while(owner&&owner->device!=dev)owner=owner->next;
+            if(owner&&!mc7_heap_remove(&owner->heap_used[m->heap_index],m->size))owner->heap_untracked++;
+        }
+    }
     pthread_mutex_unlock(&memory_lock);
     if (m) {
         if (m->alias) munmap(m->alias, m->alias_size);
@@ -1091,7 +1158,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     struct tracked_memory *m = lookup_memory(dev, info->memory);
     if (!m) LOGE("R118 placed MapMemory2: untracked allocation");
     atomic_store(&placed_stage, m ? 3 : 2);
-    if (!m || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
+    if (!m || !m->placed_eligible || m->alias || info->flags != VK_MEMORY_MAP_PLACED_BIT_EXT ||
         info->offset != 0 || (info->size != VK_WHOLE_SIZE && info->size != m->size) ||
         !m->size || m->size > SIZE_MAX) return VK_ERROR_MEMORY_MAP_FAILED;
     const VkBaseInStructure *next = (const VkBaseInStructure *)info->pNext;
@@ -2030,7 +2097,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P5 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P6 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
