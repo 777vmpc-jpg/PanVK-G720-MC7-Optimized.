@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P3-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P4-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -240,19 +240,15 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     if(!len||src>UINTPTR_MAX-len||dst>UINTPTR_MAX-len)return false;
     int fd=open("/proc/self/maps",O_RDONLY|O_CLOEXEC);
     if(fd<0)return false;
-    /* Larger optional read window amortizes procfs read calls under a
-     * high VMA count. Keep the original bounded stack fallback on OOM. */
-    char small[32768],line[96];size_t used=0;
-    const size_t cap=128u*1024u;
-    char *large=malloc(cap);
-    char *chunk=large?large:small;
-    const size_t chunk_size=large?cap:sizeof(small);
+    /* P3's larger window did not improve measured validation latency.
+     * Restore P2's bounded stack path, retaining fail-closed validation. */
+    char chunk[32768],line[96];size_t used=0;
     bool read_failed=false;
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
         .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok};
     bool stop=false;
     for(;;){
-        ssize_t got=read(fd,chunk,chunk_size);
+        ssize_t got=read(fd,chunk,sizeof(chunk));
         if(got<0&&errno==EINTR)continue;
         if(got<0){read_failed=true;break;}
         if(!got)break;
@@ -272,7 +268,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
         }
         if(stop)break;
     }
-    close(fd);free(large);
+    close(fd);
     *source_ok=scan.source_ok&&!read_failed;
     *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
     return *source_ok&&*target_ok;
@@ -1328,7 +1324,8 @@ static void p3_sample_init(void){
     if(fd<0)return;
     ssize_t n=read(fd,cmd,sizeof(cmd)-1);close(fd);
     static const char pkg[]="com.faux.vktest";
-    p3_sample_process=n>0&&!strncmp(cmd,pkg,sizeof(pkg)-1)&&
+    const char *trace=getenv("MC7_SAMPLE_TRACE");
+    p3_sample_process=trace&&!strcmp(trace,"1")&&n>0&&!strncmp(cmd,pkg,sizeof(pkg)-1)&&
         (cmd[sizeof(pkg)-1]=='\0'||cmd[sizeof(pkg)-1]==':');
 }
 static bool p3_sample_mode(void){
@@ -1558,6 +1555,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     if (!real) return NULL;
     if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)bridge_gipa;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    /* For every non-Native application, preserve native instance dispatch.
+     * Explicitly requested diagnostic tracing is the only exception. */
+    if(!nx_compat_mode())return p3_sample_mode()?intercept_device(name,real):real;
     if(!strcmp(name,"vkGetPhysicalDeviceFormatProperties")){
         atomic_store(&bc_native_format,(PFN_vkGetPhysicalDeviceFormatProperties)real);
         return (PFN_vkVoidFunction)bc_format;
@@ -1742,6 +1742,9 @@ static void mc7_performance_defaults(void)
              * Unknown PSI alone does not imply ample runtime resources. */
             bool compile_pair=ample||(p1_new_host(build)&&available>=3072u&&!constrained&&
                                      mem_psi<0.0&&cpu_psi<0.0);
+            /* Unknown memory PSI is not evidence of spare runtime RAM.
+             * P3 had major-fault spikes during concurrent compilation. */
+            if(mem_psi<0.0||cpu_psi<0.0)compile_pair=false;
             setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
             setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
             setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":constrained?"48":ample?"96":"64",0);
@@ -1757,6 +1760,11 @@ static void mc7_performance_defaults(void)
             bool fc_memory=fc_path&&(fc_path[17]=='\0'||fc_path[17]=='/');
             if(fc_memory||(mem_psi<0.0&&constrained))
                 setenv("DM_VK_IMG_RESERVE_MB","768",0);
+            /* P3 long run fell below 400 MiB and incurred major faults.
+             * Try a modest 128 MiB extra reserve only on reviewed TOTK
+             * hosts without PSI; retain host working-set/lifetime checks. */
+            else if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&mem_psi<0.0)
+                setenv("DM_VK_IMG_RESERVE_MB","640",0);
             if(fc_memory)setenv("DM_VK_UPLOAD_BATCH_MB","24",0);
             /* FC visual regression: restore full host barrier scopes as a
              * targeted A/B, not a proven crowd fix. Keep tile passes intact.
@@ -1976,7 +1984,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P3 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P4 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
