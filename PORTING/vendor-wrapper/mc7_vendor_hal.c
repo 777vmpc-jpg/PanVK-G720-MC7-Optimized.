@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P1-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -302,6 +302,20 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
+/* R118-P1: old host remains unchanged. Extend only the two reviewed
+ * 0.1.10 revisions for these two titles; no blanket feature exposure. */
+static bool p1_title(const char *id){
+    const char *temp=getenv("DM_TEMP");
+    const char *p=temp?strstr(temp,id):NULL;
+    return p&&(p[17]=='\0'||p[17]=='/');
+}
+static bool p1_new_host(const char *build){
+    return build&&(!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6"))&&
+        (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
+}
+static bool p1_reviewed_host(const char *build){
+    return build&&(!strcmp(build,"21d8242068b9")||p1_new_host(build));
+}
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -419,7 +433,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *game_temp=getenv("DM_TEMP");
     const char *fc=game_temp?strstr(game_temp,"/0100C49025D3E000"):NULL;
     bool fc_copy_guard=fc&&(fc[17]=='\0'||fc[17]=='/');
-    bool etc_requested=host_build&&!strcmp(host_build,"21d8242068b9")&&
+    bool etc_requested=host_build&&
+        (!strcmp(host_build,"21d8242068b9")||(p1_new_host(host_build)&&p1_title("/0100F2C0115B6000")))&&
         (etc_mode?strcmp(etc_mode,"0")!=0:!fc_copy_guard);
     if(fc_copy_guard&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
@@ -495,7 +510,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
     if(robust&&nx_compat_mode()&&d->gpu_probe_allowed&&build&&
-       !strcmp(build,"21d8242068b9")&&(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)))
+       (!strcmp(build,"21d8242068b9")||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")))&&
+       (etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)))
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
     return r;
 }
@@ -1195,7 +1211,7 @@ static void r64_cache_init(void){
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -1502,7 +1518,7 @@ static void mc7_performance_defaults(void)
     pthread_mutex_lock(&perf_mu);
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
-    if(build&&*build&&strcmp(build,"21d8242068b9")){
+    if(build&&*build&&!p1_reviewed_host(build)){
         LOGI("R118 defaults skipped: host commit differs");
         goto done;
     }
@@ -1520,9 +1536,9 @@ static void mc7_performance_defaults(void)
      * optimization and the existing R115 pipeline cache. */
     const char *fc_title=strstr(temp,"/0100C49025D3E000");
     const char *fc_lookup=getenv("MC7_FC_TEXTURE_LOOKUP");
-    bool fc_fresh=build&&!strcmp(build,"21d8242068b9")&&fc_title&&
+    bool fc_fresh=p1_reviewed_host(build)&&fc_title&&
         (fc_title[17]=='\0'||fc_title[17]=='/')&&(!fc_lookup||strcmp(fc_lookup,"0"));
-    if(fc_fresh){
+    if(fc_fresh&&!p1_new_host(build)){
         setenv("DM_VK_TEX_MEMO","0",0);
         LOGI("R118 FC texture lookup A/B: TEX_MEMO=%s; graphics optimizer=%d; existing pipeline cache retained",
             getenv("DM_VK_TEX_MEMO"),r63_opt_enabled());
@@ -1554,7 +1570,7 @@ static void mc7_performance_defaults(void)
     }
     /* R27 candidate: encoder batching, not the lower upload limits.
      * Retain host/user overrides and limit to the inspected host revision. */
-    if(build&&strcmp(build,"21d8242068b9")==0){
+    if(p1_reviewed_host(build)){
         /* R118: opt-in by default for this exact host, never changes sysfs,
          * thermal policy, SELinux, CPU affinity or system power settings.
          * Use the existing host ADPF session (no competing driver session).
@@ -1673,9 +1689,9 @@ static void mc7_performance_defaults(void)
         /* Larger enqueue batches amortize wakeups; a shorter tail and spin
          * test lower feedback latency and CPU contention. Host caps unchanged. */
         /* R118: restore R65 encoder publication granularity to reduce wakeups. */
-        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","16384",0);
+        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH",p1_new_host(build)?"4096":"16384",0);
         if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL","16384",0);
-        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN","25",0);
+        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN",p1_new_host(build)?"200":"25",0);
         /* R53 map-entry uploads took up to 299 ms with two helpers.
          * Restore three helpers, only split larger jobs to amortize wakes. */
         if(!getenv("DM_VK_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","3",0);
@@ -1717,14 +1733,14 @@ static void mc7_performance_defaults(void)
     /* R54 prewarmed 1536 of 2560 known keys in 1.5 seconds. Allow all
      * known keys on one worker; preserve the host memory/compile gate. */
     if(!getenv("DM_VK_PREWARM_MAX"))setenv("DM_VK_PREWARM_MAX",
-        build&&!strcmp(build,"21d8242068b9")?"3072":"768",0);
-    if(!getenv("DM_VK_PREWARM"))setenv("DM_VK_PREWARM",build&&!strcmp(build,"21d8242068b9")?"2":"1",0);
+        p1_reviewed_host(build)?"3072":"768",0);
+    if(!getenv("DM_VK_PREWARM"))setenv("DM_VK_PREWARM",p1_reviewed_host(build)?"2":"1",0);
     /* R38 could not use instanced runs: the inspected host requires push
      * descriptors, which this bridge deliberately leaves disabled.
      * R53 tests earlier submissions (200 draws) at pass boundaries without splitting an open
      * pass: on a tile-based Mali, an in-pass split stores and reloads targets.
      * Keep the host's hazard checks, render-pass ordering, and early submits. */
-    if(build&&!strcmp(build,"21d8242068b9")){
+    if(p1_reviewed_host(build)){
         if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK","150",0);
         if(!getenv("DM_VK_CHUNK_PASS"))setenv("DM_VK_CHUNK_PASS","0",0);
         LOGI("R118 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
@@ -1732,11 +1748,11 @@ static void mc7_performance_defaults(void)
     }
     /* R53 removes the forced classic-pass experiment after the R41 crash.
      * Preserve an explicit user setting; otherwise let NXNative use its default. */
-    if(build&&!strcmp(build,"21d8242068b9"))
+    if(p1_reviewed_host(build))
         LOGI("R118 NX classic render passes=%s (host default unless explicitly configured)",
              getenv("DM_VK_CLASSIC_RP")?getenv("DM_VK_CLASSIC_RP"):"host default");
     /* Capture memory-pressure data to explain the repeated image-cache pruning. */
-    if(build&&!strcmp(build,"21d8242068b9")){
+    if(p1_reviewed_host(build)){
         if(!getenv("DM_VK_IMG_DIAG"))setenv("DM_VK_IMG_DIAG","30",0);
         /* R61 had 43.8 ms in the unclassified draw/replay bucket because
          * draw timing was off. Sample sparsely; GPU-profiling frames use
@@ -1769,6 +1785,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
+    if(p1_new_host(build))LOGI("R118-P1 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -1811,7 +1828,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P1 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
