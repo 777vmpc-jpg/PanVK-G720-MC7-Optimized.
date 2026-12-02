@@ -35,3 +35,18 @@ for old,new,n in [
     s=s.replace(old,new)
 p.write_text(s)
 print("MLNative ARM-specific pass, upload, encoder and prewarm defaults applied.")
+
+# FC27 upstream dual-source coverage, only keys known to this exact host's
+# shader map and pixel stage. Rebuild in Prepare; never patch a game library.
+profile=root/"dm/games/0100C49025D3E000"
+dual=profile/"dual_want.tsv"
+before=dual.read_text()
+keys={l.strip() for l in before.splitlines() if l.strip() and not l.startswith("#")}
+expected={"0d34c6ac020eb776","2f8cf470efdd0618","488191a1b35d5c20","8c3a58176b62918e","ae1e490686acc612","eb182b85889234f4"}
+extra={"1029fc461a009a04","49246b24de92903d","7fea71b3931b3a64","b5aae7280a615617","bb5a9abd45b6e603","c2f500667f0b764c","f6f6e6e385786cb7","fd130033fe7e7065"}
+pixel={r[3] for l in (profile/"shader_map.tsv").read_text().splitlines() if not l.startswith("#") and len(r:=l.split("\t"))>=4 and r[2]=="pixel"}
+if keys!=expected or not (keys|extra)<=pixel:
+    raise SystemExit("FC27 profile mismatch")
+comments=[l for l in before.splitlines() if l.startswith("#")]
+dual.write_text("\n".join(comments+["# Source: seedds/nxnative ab3b3ad13ad6b01f3d7bf827976d1054a7c0eff6"]+sorted(keys|extra))+"\n")
+print("FC27: 14 known pixel keys for dual-source translation. Device test required.")
