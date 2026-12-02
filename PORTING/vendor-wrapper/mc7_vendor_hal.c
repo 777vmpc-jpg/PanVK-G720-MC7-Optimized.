@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P13-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P14-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -235,6 +235,7 @@ static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias
 
 #include "mc7_maps_prefix.h"
 /* Every invocation opens a fresh kernel view. No cached reservation proof. */
+static atomic_uint_fast64_t p14_vma_scans,p14_vma_read_bytes,p14_vma_read_calls;
 static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
                               bool *source_ok,bool *target_ok){
     if(!len||src>UINTPTR_MAX-len||dst>UINTPTR_MAX-len)return false;
@@ -244,6 +245,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
      * Restore P2's bounded stack path, retaining fail-closed validation. */
     char chunk[32768],line[96];size_t used=0;
     bool read_failed=false;
+    uint64_t bytes=0,calls=0;
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
         .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok};
     bool stop=false;
@@ -252,6 +254,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
         if(got<0&&errno==EINTR)continue;
         if(got<0){read_failed=true;break;}
         if(!got)break;
+        bytes+=(uint64_t)got;calls++;
         const char *p=chunk,*limit=chunk+got;
         while(p<limit){
             const char *nl=memchr(p,'\n',(size_t)(limit-p));
@@ -269,6 +272,11 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
         if(stop)break;
     }
     close(fd);
+    uint64_t scans=atomic_fetch_add_explicit(&p14_vma_scans,1,memory_order_relaxed)+1;
+    uint64_t total_bytes=atomic_fetch_add_explicit(&p14_vma_read_bytes,bytes,memory_order_relaxed)+bytes;
+    uint64_t total_calls=atomic_fetch_add_explicit(&p14_vma_read_calls,calls,memory_order_relaxed)+calls;
+    if(scans==1||!(scans&127u))LOGI("P14 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
+        (unsigned long long)scans,(unsigned long long)total_bytes,(unsigned long long)total_calls);
     *source_ok=scan.source_ok&&!read_failed;
     *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
     return *source_ok&&*target_ok;
@@ -1974,8 +1982,15 @@ static void mc7_performance_defaults(void)
              * 30-fps span target on a workload already missing that target.
              * Let the vendor governor choose clocks; overrides remain possible. */
             setenv("DM_VK_ADPF_SPAN","100",0);
-            setenv("DM_VK_GPU_FLOOR","0",0);
-            setenv("DM_VK_GPU_FLOOR_ADPF","0",0);
+            /* P14: restore the documented ADPF GPU performance hint on
+             * the reviewed TOTK host. No direct clock or thermal override;
+             * any positive floor requests ADPF on Mali, not a percentage.
+             * Preserve explicit host/user settings and FC policy. */
+            bool p14_totk_floor=p1_new_host(build)&&p1_title("/0100F2C0115B6000");
+            const char *floor_opt=getenv("MC7_GPU_HINT");
+            bool request_floor=p14_totk_floor&&(!floor_opt||strcmp(floor_opt,"0"));
+            setenv("DM_VK_GPU_FLOOR",request_floor?"100":"0",0);
+            setenv("DM_VK_GPU_FLOOR_ADPF",request_floor?"1":"0",0);
             setenv("DM_VK_GPU_FLOOR_PERIOD","33.3",0);
             setenv("DM_VK_REPLAY_NICE","-6",0);
             setenv("DM_THERMAL_CAP","1",0);
@@ -2211,8 +2226,8 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("P13 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default off)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):"0");
-    if(p1_new_host(build))LOGI("R118-P13 Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
+    if(p1_new_host(build))LOGI("R118-P14 Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2255,7 +2270,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P13 Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P14 Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
