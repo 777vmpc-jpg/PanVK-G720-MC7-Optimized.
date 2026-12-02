@@ -22,6 +22,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -46,6 +47,9 @@ jobs:
           python MLNative/apply_identity.py upstream
           python MLNative/apply_mali.py upstream
           python MLNative/apply_ptbr.py upstream
+          # Maven Central returned HTTP 429 on all three attempts. Use its
+          # Google Cloud hosted mirror first; keep Google Android repository.
+          python -c 'from pathlib import Path; p=Path("upstream/android/app/settings.gradle"); s=p.read_text(); assert s.count("mavenCentral()")==2; p.write_text(s.replace("mavenCentral()", "maven { url = uri(\"https://maven-central.storage-download.googleapis.com/maven2/\") }; mavenCentral()"))'
           git -C upstream add -N android/app/src/main/res/drawable/mlnative_logo.xml
           git -C upstream diff --check
           git -C upstream diff > MLNative-source.patch
