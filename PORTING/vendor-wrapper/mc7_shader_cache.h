@@ -124,19 +124,22 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
     if(!ok)unlinkat(dir,tmp,0);
     return ok;
 }
-static int r64_open_cache(void){
+static int r64_open_cache_mode(bool deep){
     char path[160];uid_t uid=getuid();
     snprintf(path,sizeof(path),"/data/user/%u/dev.nxnative.android.peanuts/cache",(unsigned)(uid/100000u));
     int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(parent<0)return -1;
     struct stat st;
     if(fstat(parent,&st)||st.st_uid!=uid){close(parent);return -1;}
-    if(mkdirat(parent,"mc7-r63-spv-v1",0700)&&errno!=EEXIST){close(parent);return -1;}
-    int dir=openat(parent,"mc7-r63-spv-v1",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    const char *cache_name=deep?"mc7-r63-spv-deep-v1":"mc7-r63-spv-v1";
+    if(mkdirat(parent,cache_name,0700)&&errno!=EEXIST){close(parent);return -1;}
+    int dir=openat(parent,cache_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     close(parent);
     if(dir>=0&&(fstat(dir,&st)||st.st_uid!=uid||(st.st_mode&077))){close(dir);return -1;}
     return dir;
 }
+
+static inline int r64_open_cache(void){return r64_open_cache_mode(false);}
 
 /* R103: process-local exact-input cache for already validated outputs or
  * deterministic no-benefit results. 64 direct-mapped slots, at most 8 MiB
