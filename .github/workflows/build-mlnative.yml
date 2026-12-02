@@ -85,11 +85,6 @@ jobs:
           set -euo pipefail
           apk=upstream/android/app/out/MLNative-0.1.1.apk
           tool="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          if [[ -z "$ML_KEYSTORE" && -z "$ML_STORE_PASS" && -z "$ML_ALIAS" && -z "$ML_KEY_PASS" && -z "$ML_CERT" ]]; then
-            echo "::warning::No permanent signing key configured. This is a test build, not an in-place update."
-            echo "channel=TESTE-SEM-CHAVE" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           : "${ML_KEYSTORE:?Missing signing keystore secret}" "${ML_STORE_PASS:?Missing store password}" "${ML_ALIAS:?Missing key alias}" "${ML_KEY_PASS:?Missing key password}" "${ML_CERT:?Missing expected certificate SHA256}"
           umask 077
           key=$(mktemp "$RUNNER_TEMP/mlnative-key.XXXXXX")
