@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P2-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P3-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -386,8 +386,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkDeviceCreateInfo ci=*info;
     const char **names=NULL;
-    bool add_ahb=map2 && !ahb && have_ahb;
-    bool add_dma=map2 && !dma && have_dma && (fd || have_fd);
+    bool add_ahb=nx_compat_mode() && map2 && !ahb && have_ahb;
+    bool add_dma=nx_compat_mode() && map2 && !dma && have_dma && (fd || have_fd);
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
@@ -1266,10 +1266,77 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         (unsigned long long)atomic_load(&r64_cache_writes),(unsigned long long)atomic_load(&r64_cache_misses));
     return r;
 }
+/* P3: diagnostics only, confined to Faux Vulkan Test. Forward all arguments
+ * and return native results unchanged. Do not shorten waits or fake success. */
+static pthread_once_t p3_sample_once=PTHREAD_ONCE_INIT;
+static bool p3_sample_process;
+static void p3_sample_init(void){
+    char cmd[256]={0};
+    int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
+    if(fd<0)return;
+    ssize_t n=read(fd,cmd,sizeof(cmd)-1);close(fd);
+    static const char pkg[]="com.faux.vktest";
+    p3_sample_process=n>0&&!strncmp(cmd,pkg,sizeof(pkg)-1)&&
+        (cmd[sizeof(pkg)-1]=='\0'||cmd[sizeof(pkg)-1]==':');
+}
+static bool p3_sample_mode(void){
+    pthread_once(&p3_sample_once,p3_sample_init);return p3_sample_process;
+}
+static atomic_uint_fast64_t p3_seq;
+static uint64_t p3_begin(const char *api,uint64_t detail,bool *emit){
+    uint64_t k=atomic_fetch_add_explicit(&p3_seq,1,memory_order_relaxed)+1;
+    *emit=k<=48||!(k&63u);
+    if(*emit)LOGI("P3 sample begin %s seq=%llu detail=%llu",api,(unsigned long long)k,(unsigned long long)detail);
+    return k;
+}
+static void p3_end(const char *api,uint64_t k,uint64_t start,bool emit,VkResult r){
+    uint64_t elapsed=r101_now_us()-start;
+    if(emit||r<0||elapsed>=50000u)
+        LOGI("P3 sample end %s seq=%llu result=%d elapsed_us=%llu",api,(unsigned long long)k,r,(unsigned long long)elapsed);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p3_graphics(VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    bool emit;uint64_t k=p3_begin("CreateGraphicsPipelines",n,&emit),t=r101_now_us();
+    VkResult r=fn(dev,cache,n,ci,a,out);p3_end("CreateGraphicsPipelines",k,t,emit,r);return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_create(VkDevice dev,const VkPipelineCacheCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkPipelineCache *out){
+    PFN_vkCreatePipelineCache fn=(PFN_vkCreatePipelineCache)r56_cached_proc(dev,"vkCreatePipelineCache");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    bool emit;uint64_t k=p3_begin("CreatePipelineCache",ci?ci->initialDataSize:0,&emit),t=r101_now_us();
+    VkResult r=fn(dev,ci,a,out);p3_end("CreatePipelineCache",k,t,emit,r);return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_data(VkDevice dev,VkPipelineCache cache,size_t *size,void *data){
+    PFN_vkGetPipelineCacheData fn=(PFN_vkGetPipelineCacheData)r56_cached_proc(dev,"vkGetPipelineCacheData");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    bool emit;uint64_t k=p3_begin("GetPipelineCacheData",data&&size?*size:0,&emit),t=r101_now_us();
+    VkResult r=fn(dev,cache,size,data);p3_end("GetPipelineCacheData",k,t,emit,r);return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_fences(VkDevice dev,uint32_t n,const VkFence *fences,VkBool32 all,uint64_t timeout){
+    PFN_vkWaitForFences fn=(PFN_vkWaitForFences)r56_cached_proc(dev,"vkWaitForFences");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    bool emit;uint64_t k=p3_begin("WaitForFences",timeout,&emit),t=r101_now_us();
+    VkResult r=fn(dev,n,fences,all,timeout);p3_end("WaitForFences",k,t,emit,r);return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_device(VkDevice dev){
+    PFN_vkDeviceWaitIdle fn=(PFN_vkDeviceWaitIdle)r56_cached_proc(dev,"vkDeviceWaitIdle");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    bool emit;uint64_t k=p3_begin("DeviceWaitIdle",0,&emit),t=r101_now_us();
+    VkResult r=fn(dev);p3_end("DeviceWaitIdle",k,t,emit,r);return r;
+}
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    if(p3_sample_mode()){
+        if(!strcmp(name,"vkCreateGraphicsPipelines"))return (PFN_vkVoidFunction)p3_graphics;
+        if(!strcmp(name,"vkCreatePipelineCache"))return (PFN_vkVoidFunction)p3_cache_create;
+        if(!strcmp(name,"vkGetPipelineCacheData"))return (PFN_vkVoidFunction)p3_cache_data;
+        if(!strcmp(name,"vkWaitForFences"))return (PFN_vkVoidFunction)p3_wait_fences;
+        if(!strcmp(name,"vkDeviceWaitIdle"))return (PFN_vkVoidFunction)p3_wait_device;
+    }
     if(nx_compat_mode()){
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
@@ -1802,7 +1869,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P2 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
+    if(p1_new_host(build))LOGI("R118-P3 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -1845,7 +1912,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P2 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P3 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
