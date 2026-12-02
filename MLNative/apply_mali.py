@@ -27,9 +27,9 @@ edit("vka_enc.c", [
 p=root/"dm/gfx/vk_android/vka_pso.c"
 s=p.read_text()
 for old,new,n in [
-    ('VKA_ENV("DM_VK_PREWARM_MAX", 8192)', 'VKA_ENV("DM_VK_PREWARM_MAX", ml_mali() ? 3072 : 8192)',2),
-    ('VKA_ENV("DM_VK_PREWARM", V.qcom_old ? 0 : 4)', 'VKA_ENV("DM_VK_PREWARM", V.qcom_old ? 0 : ml_mali() ? 2 : 4)',2),
-    ('VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048)', 'VKA_ENV("DM_VK_PREWARM_MEM_MB", ml_mali() ? 1024 : 2048)',2)]:
+    ('VKA_ENV("DM_VK_PREWARM_MAX", 8192)', 'VKA_ENV("DM_VK_PREWARM_MAX", ml_mali() ? 1024 : 8192)',2),
+    ('VKA_ENV("DM_VK_PREWARM", V.qcom_old ? 0 : 4)', 'VKA_ENV("DM_VK_PREWARM", V.qcom_old ? 0 : ml_mali() ? 1 : 4)',2),
+    ('VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048)', 'VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048)',2)]:
     if s.count(old)!=n:
         raise SystemExit(f"Unexpected prewarm sites: {old!r}")
     s=s.replace(old,new)
@@ -82,4 +82,18 @@ static void img_limit_update(uint64_t cur_frame) {"""),
         if (!noted) { VLOG("MLNative: PSI unavailable; estimated fault pressure for reserve only, not image eviction"); noted = 1; }
     }
     int was = g_psi.pressed, pressed = env <= 0 ? vktl_psi_update(&g_psi, &cfg, pressure, in.mem_total, in.mem_avail) : 0;""")
+])
+
+# Prefer ordered rendering for FC27 by default, without overriding saved choices.
+p=root/"android/app/src/main/java/dev/nxnative/android/Prefs.java"
+s=p.read_text()
+old='Recommend.bool(rec(c, titleId, Recommend.PSO_ASYNC), true)'
+if s.count(old)!=1: raise SystemExit("Unexpected PSO preference")
+s=s.replace(old,'Recommend.bool(rec(c, titleId, Recommend.PSO_ASYNC), !"0100C49025D3E000".equals(titleId))')
+p.write_text(s)
+# Preserve native compilation gate; keep at most one concurrent compile on ARM
+# by default. Explicit environment overrides still win.
+edit("vka_pso.c", [
+    ('VKA_ENV("DM_VK_PSO_SLOTS", vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP))',
+     'VKA_ENV("DM_VK_PSO_SLOTS", ml_mali() ? 1 : vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP))')
 ])
