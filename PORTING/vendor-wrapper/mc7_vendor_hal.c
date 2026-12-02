@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"Guilda-T120-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"Guilda-T121-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -302,6 +302,14 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
+/* T-121: reviewed TOTK hosts only, opt out with MC7_T121_ASTC=0. */
+static bool t121_astc_test(void){
+    const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
+    const char *opt=getenv("MC7_T121_ASTC");
+    const char *id=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
+    return build&&(!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6"))&&
+        id&&(id[17]=='\0'||id[17]=='/')&&(!opt||strcmp(opt,"0"));
+}
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -390,7 +398,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
+    bool astc_requested=nx_compat_mode()&&astc_host&&(!strcmp(astc_host,"21d8242068b9")||t121_astc_test())&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc) && info->enabledExtensionCount<4096) {
         names=calloc(info->enabledExtensionCount+4,sizeof(*names));
@@ -419,7 +427,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *game_temp=getenv("DM_TEMP");
     const char *fc=game_temp?strstr(game_temp,"/0100C49025D3E000"):NULL;
     bool fc_copy_guard=fc&&(fc[17]=='\0'||fc[17]=='/');
-    bool etc_requested=host_build&&!strcmp(host_build,"21d8242068b9")&&
+    bool etc_requested=host_build&&(!strcmp(host_build,"21d8242068b9")||(t121_astc_test()&&astc_requested))&&
         (etc_mode?strcmp(etc_mode,"0")!=0:!fc_copy_guard);
     if(fc_copy_guard&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
@@ -495,7 +503,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
     if(robust&&nx_compat_mode()&&d->gpu_probe_allowed&&build&&
-       !strcmp(build,"21d8242068b9")&&(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)))
+       (!strcmp(build,"21d8242068b9")||t121_astc_test())&&(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)))
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
     return r;
 }
@@ -1509,7 +1517,7 @@ static void mc7_performance_defaults(void)
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
         if(strcmp(build,"e446caefbb24")&&strcmp(build,"ee7947e016f6")){
-            LOGI("T-120 defaults skipped: unreviewed host=%s",build);
+            LOGI("T-121 defaults skipped: unreviewed host=%s",build);
             goto done;
         }
         const char *temp=getenv("DM_TEMP");
@@ -1550,7 +1558,7 @@ static void mc7_performance_defaults(void)
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-Guilda-T-native-fp0.bin",temp);
             if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
         }
-        LOGI("T-120 host=%s game=%s memory=%u MiB PSI=%.2f prune=%s; native encoder/upload defaults, launcher frame cap retained",
+        LOGI("T-121 host=%s game=%s memory=%u MiB PSI=%.2f prune=%s; native encoder/upload defaults, launcher frame cap retained",
              build,z?"TOTK":"FC27",available,psi,getenv("DM_VK_PRUNE_MS"));
         goto done;
     }
@@ -1859,7 +1867,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL Guilda T-120 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL Guilda T-121 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
