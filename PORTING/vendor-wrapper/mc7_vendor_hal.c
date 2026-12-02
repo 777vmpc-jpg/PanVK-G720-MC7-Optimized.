@@ -516,6 +516,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceImageCompressionControlFeaturesEXT ic={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};
     VkPhysicalDeviceSubpassMergeFeedbackFeaturesEXT sm={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBPASS_MERGE_FEEDBACK_FEATURES_EXT};
     VkPhysicalDeviceMaintenance6FeaturesKHR m6={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR};
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* FC title's R107 trace rejected 148 mixed compressed-image copies.
@@ -542,6 +544,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(p8&&p8_has_ext(&ci,"VK_EXT_image_compression_control")){ic.pNext=s13.pNext;s13.pNext=&ic;}
         if(p8&&p8_has_ext(&ci,"VK_EXT_subpass_merge_feedback")){sm.pNext=s13.pNext;s13.pNext=&sm;}
         if(p8&&p8_has_ext(&ci,"VK_KHR_maintenance6")){m6.pNext=s13.pNext;s13.pNext=&m6;}
+        if(p8&&p8_has_ext(&ci,"VK_EXT_extended_dynamic_state3")){ds3.pNext=s13.pNext;s13.pNext=&ds3;}
         query(pd,&supported);
         if(p8){
             /* Native feature enablement does not change the host's choice
@@ -555,6 +558,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if(ic.imageCompressionControl&&!p8_has_feature(original_chain,ic.sType)){ic.pNext=c13.pNext;c13.pNext=&ic;}
             if(sm.subpassMergeFeedback&&!p8_has_feature(original_chain,sm.sType)){sm.pNext=c13.pNext;c13.pNext=&sm;}
             if(m6.maintenance6&&!p8_has_feature(original_chain,m6.sType)){m6.pNext=c13.pNext;c13.pNext=&m6;}
+            /* Select independent, native-supported blend state bits only.
+             * Other optional state bits can depend on additional extensions
+             * or core features; leave the host's own feature chain intact. */
+            if(!p8_has_feature(original_chain,ds3.sType)){
+                ds3_enable.extendedDynamicState3ColorBlendEnable=ds3.extendedDynamicState3ColorBlendEnable;
+                ds3_enable.extendedDynamicState3ColorBlendEquation=ds3.extendedDynamicState3ColorBlendEquation;
+                ds3_enable.extendedDynamicState3ColorWriteMask=ds3.extendedDynamicState3ColorWriteMask;
+                if(ds3_enable.extendedDynamicState3ColorBlendEnable||
+                   ds3_enable.extendedDynamicState3ColorBlendEquation||
+                   ds3_enable.extendedDynamicState3ColorWriteMask){
+                    ds3_enable.pNext=c13.pNext;c13.pNext=&ds3_enable;
+                }
+            }
         }
         /* Core robustness and descriptor update-after-bind are not always
          * simultaneously supported. Preserve caller requests, but never
@@ -1989,7 +2005,8 @@ static void mc7_performance_defaults(void)
             if(mem_psi<0.0||cpu_psi<0.0)compile_pair=false;
             setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
             setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
-            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":constrained?"48":ample?"96":"64",0);
+            bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
+            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
              * that case without replacing the host's image limit/working set. */
             /* R107: fixed 768 MiB reserve coincided with image churn.
@@ -2006,7 +2023,7 @@ static void mc7_performance_defaults(void)
              * Try a modest 128 MiB extra reserve only on reviewed TOTK
              * hosts without PSI; retain host working-set/lifetime checks. */
             else if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&mem_psi<0.0)
-                setenv("DM_VK_IMG_RESERVE_MB","640",0);
+                setenv("DM_VK_IMG_RESERVE_MB",low_headroom?"704":"640",0);
             if(fc_memory)setenv("DM_VK_UPLOAD_BATCH_MB","24",0);
             /* FC visual regression: restore full host barrier scopes as a
              * targeted A/B, not a proven crowd fix. Keep tile passes intact.
@@ -2064,7 +2081,7 @@ static void mc7_performance_defaults(void)
                 available,constrained,getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PRUNE_MS"));
             setenv("DM_VK_UPLOAD_MT",ample?"3":"2",0);
             /* Avoid waking both upload helpers for smaller jobs on the cool profile. */
-            setenv("DM_VK_UPLOAD_MT_MIN",ample?"524288":"1048576",0);
+            setenv("DM_VK_UPLOAD_MT_MIN",ample?"524288":low_headroom?"2097152":"1048576",0);
             LOGI("R118 boost: ADPF=%s graphics=%s GPU=%s span=%s floor=%s period=%s nice=%s",
                 getenv("DM_VK_ADPF"),getenv("DM_VK_ADPF_PIPELINE"),getenv("DM_VK_ADPF_GPU"),
                 getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_GPU_FLOOR_PERIOD"),
@@ -2082,7 +2099,10 @@ static void mc7_performance_defaults(void)
         /* R118: restore R65 encoder publication granularity to reduce wakeups. */
         if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH",p1_new_host(build)?"4096":"16384",0);
         if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL","16384",0);
-        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN",p1_new_host(build)?"200":"25",0);
+        /* P7 retained encoder batching, but lengthy WFE polling spends
+         * CPU time during replay stalls. Test a middle spin on new hosts
+         * without changing the command journal or synchronization. */
+        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN",p1_new_host(build)?"100":"25",0);
         /* R53 map-entry uploads took up to 299 ms with two helpers.
          * Restore three helpers, only split larger jobs to amortize wakes. */
         if(!getenv("DM_VK_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","3",0);
@@ -2194,7 +2214,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P3 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
+    if(p1_new_host(build))LOGI("R118-P8 profile: ETC/EAC TOTK, deep shader candidate, native extensions, lower encoder spin and bounded staging");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
