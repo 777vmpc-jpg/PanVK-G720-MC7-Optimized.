@@ -54,7 +54,15 @@ jobs:
         working-directory: upstream/android/app
         run: |
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mlnative -PnxLabel=MLNative -PnxVersion=0.1.0 -PnxVersionCode=1 -PnxGenericHost=true -PnxKits=bundled -PnxModKits=false -PnxGames=0100F2C0115B6000,0100C49025D3E000 -PnxPackStage="$RUNNER_TEMP/mlnative-stage/stage" apk
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mlnative -PnxLabel=MLNative -PnxVersion=0.1.0 -PnxVersionCode=1 -PnxGenericHost=true -PnxKits=bundled -PnxModKits=false -PnxGames=0100F2C0115B6000,0100C49025D3E000 -PnxPackStage="$RUNNER_TEMP/mlnative-stage/stage" apk > "$RUNNER_TEMP/ml-gradle.log" 2>&1; then
+              cat "$RUNNER_TEMP/ml-gradle.log"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/ml-gradle.log"
+            if ! grep -q '429.*Too Many Requests' "$RUNNER_TEMP/ml-gradle.log" || [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 90))
+          done
       - name: Validate package
         run: |
           mkdir -p dist
