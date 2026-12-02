@@ -448,9 +448,50 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
+/* Sample the native compression policy, not opaque AFBC metadata.
+ * No layout changes, no fixed-rate request, no extra GPU submission.
+ * Restrict to regular single-plane color attachments with no pNext. */
+static void p10_compression_audit(VkDevice dev,const VkImageCreateInfo *ci,VkImage img){
+    static atomic_uint samples;
+    if(atomic_load_explicit(&samples,memory_order_relaxed)>=16u||
+       !ci||ci->pNext||ci->flags||ci->imageType!=VK_IMAGE_TYPE_2D||
+       ci->tiling!=VK_IMAGE_TILING_OPTIMAL||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
+       ci->arrayLayers!=1||!(ci->usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)||
+       ci->extent.width<256||ci->extent.height<256)return;
+    if(ci->format!=VK_FORMAT_R8G8B8A8_UNORM&&ci->format!=VK_FORMAT_R8G8B8A8_SRGB&&
+       ci->format!=VK_FORMAT_B8G8R8A8_UNORM&&ci->format!=VK_FORMAT_B8G8R8A8_SRGB&&
+       ci->format!=VK_FORMAT_R16G16B16A16_SFLOAT)return;
+    const char *opt=getenv("MC7_COMPRESSION_AUDIT");
+    if(opt&&!strcmp(opt,"0"))return;
+    bool enabled=false;
+    pthread_mutex_lock(&memory_lock);
+    for(struct tracked_device *d=devices;d;d=d->next)
+        if(d->device==dev){enabled=d->p10_image_compression;break;}
+    pthread_mutex_unlock(&memory_lock);
+    if(!enabled)return;
+    PFN_vkGetImageSubresourceLayout2EXT fn=(PFN_vkGetImageSubresourceLayout2EXT)
+        r56_cached_proc(dev,"vkGetImageSubresourceLayout2EXT");
+    if(!fn)return;
+    unsigned n=atomic_fetch_add_explicit(&samples,1,memory_order_relaxed);
+    if(n>=16u)return;
+    VkImageCompressionPropertiesEXT props={.sType=VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_PROPERTIES_EXT,
+        .imageCompressionFlags=VK_IMAGE_COMPRESSION_FLAG_BITS_MAX_ENUM_EXT};
+    VkImageSubresource2EXT sub={.sType=VK_STRUCTURE_TYPE_IMAGE_SUBRESOURCE_2_EXT,
+        .imageSubresource={.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT,.mipLevel=0,.arrayLayer=0}};
+    VkSubresourceLayout2EXT layout={.sType=VK_STRUCTURE_TYPE_SUBRESOURCE_LAYOUT_2_EXT,.pNext=&props};
+    fn(dev,img,&sub,&layout);
+    LOGI("P10 compression sample=%u format=%u size=%ux%u flags=0x%x fixed_rate=0x%x (default does not prove AFBC)",
+        n+1,(unsigned)ci->format,ci->extent.width,ci->extent.height,
+        (unsigned)props.imageCompressionFlags,(unsigned)props.imageCompressionFixedRateFlags);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!nx_compat_mode()||!panvk_format_is_bc(ci->format))return fn(dev,ci,a,out);
+    if(!nx_compat_mode())return fn(dev,ci,a,out);
+    if(!panvk_format_is_bc(ci->format)){
+        VkResult r=fn(dev,ci,a,out);
+        if(r==VK_SUCCESS&&out&&*out)p10_compression_audit(dev,ci,*out);
+        return r;
+    }
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     struct bc_device *decoder=bc_init(dev);
     if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
