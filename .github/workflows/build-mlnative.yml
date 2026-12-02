@@ -28,18 +28,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - uses: android-actions/setup-android@v3
       - name: Install native toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y zsh ninja-build cmake clang lld libicu-dev zlib1g-dev
           python -m pip install fonttools capstone lz4
+          command -v sdkmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Apply independent application identity
         run: |
           test "$(git -C upstream rev-parse HEAD)" = e446caefbb24abe0955db1c77c87ab786531b4a0
           python MLNative/apply_identity.py upstream
+          python MLNative/apply_mali.py upstream
           git -C upstream diff --check
           git -C upstream diff > MLNative-source.patch
       - name: Build actual ARM64 packer
