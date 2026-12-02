@@ -1,8 +1,8 @@
-name: Guilda T-118
+name: Guilda T-120
 on:
   workflow_dispatch:
   push:
-    branches: [mali/guilda-t118]
+    branches: [mali/guilda-t120]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -136,15 +136,15 @@ jobs:
           set -euxo pipefail
           tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p dist/package
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC -ffunction-sections -fdata-sections \
             -Wall -Wextra -Werror -fvisibility=hidden \
             -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
             -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
-          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O2 -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections \
             -Wall -Wextra -Werror -Ispirv-tools/include -Ispirv-tools/external/spirv-headers/include \
             -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
           "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
-            -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
+            -Wl,--gc-sections -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
             /tmp/mc7-hal.o /tmp/mc7-opt.o \
             spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
             -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
@@ -199,20 +199,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="Guilda T-118",
-                      description="R115 performance and warm shader cache restored; FC-only texture and sampler lookup A/B; thermal telemetry, native resolution, ARM64",
-                      author="MC7 experimental port", packageVersion="118",
+          meta = dict(schemaVersion=1, name="Guilda T-120",
+                      description="R118 baseline; native encoder, bounded pruning, batched command retirement, reduced logging; native resolution, ARM64",
+                      author="MC7 experimental port", packageVersion="120",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../Guilda-T-118.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/Guilda-T-118.zip
-          test "$(unzip -Z1 dist/Guilda-T-118.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/Guilda-T-118.zip
+          (cd dist/package && zip -9 ../Guilda-T-120.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/Guilda-T-120.zip
+          test "$(unzip -Z1 dist/Guilda-T-120.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/Guilda-T-120.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Guilda-T-118
+          name: Guilda-T-120
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
