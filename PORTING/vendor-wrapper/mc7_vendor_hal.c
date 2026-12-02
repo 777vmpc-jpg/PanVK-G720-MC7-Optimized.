@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R129-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R131-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1506,7 +1506,19 @@ static void mc7_performance_defaults(void)
         if(!strcmp(build,"e446caefbb24")&&id&&(id[17]=='\0'||id[17]=='/')){
             setenv("DM_VK_CHUNK_PASS","0",0);
             setenv("DM_VK_CHUNK","150",0);
-            LOGI("R129 NX 0.1.10 TOTK: pass-boundary submits, in-pass split=%s; other old defaults remain gated",getenv("DM_VK_CHUNK_PASS"));
+            /* R131: bounded host memory/recording defaults for the verified
+             * 0.1.10 TOTK host. No memory mappings or resource lifetime changes.
+             * Inspired by Swap2 memory pressure reports and TOTKDroid MT6899
+             * recording research, not a direct port of their backend. */
+            setenv("DM_VK_PREWARM","1",0);
+            setenv("DM_VK_PREWARM_MAX","1024",0);
+            setenv("DM_VK_PREWARM_MEM_MB","1024",0);
+            setenv("DM_VK_PSO_SLOTS","1",0);
+            setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
+            setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
+            setenv("DM_VK_ENC_BATCH","8192",0);
+            setenv("DM_VK_ENC_SPIN","25",0);
+            LOGI("R131 NX 0.1.10 TOTK: split=%s prewarm=%s max=%s slots=%s upload=%s/%s encoder=%s spin=%s",getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
         }else LOGI("R119 defaults skipped: host commit differs");
         goto done;
     }
@@ -1826,7 +1838,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R129 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R131 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1837,7 +1849,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R129",
+        .name = "MC7 Vendor HAL Bridge R131",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
