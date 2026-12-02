@@ -95,20 +95,26 @@ static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
  * all TLS entries before any tracked command is freed. Never cache misses.
  * This removes the global mutex from repeated compute state recording. */
 static atomic_uint_fast64_t r69_cmd_epoch[1024];
-/* Keep 64 recent live command buffers instead of eight. Upload and
+/* Keep up to 128 recent live command buffers in 64 two-way sets. Upload and
  * replay recording can alternate buffers on the same thread. The existing
  * deletion epoch and Vulkan external synchronization still govern lifetime. */
-static _Thread_local struct { VkCommandBuffer cb; struct bc_cmd *c; uint64_t epoch; } r56_cmd_cache[64];
+#include "mc7_cmd_memo.h"
+static _Thread_local struct mc7_cmd_memo_set r56_cmd_cache[MC7_CMD_MEMO_SETS];
+static _Thread_local uint64_t p10_cmd_hits,p10_cmd_misses;
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
-    unsigned bucket=bc_cmd_bucket(cb),slot=bucket&63u;
+    unsigned bucket=bc_cmd_bucket(cb);
     uint64_t epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_acquire);
-    if(r56_cmd_cache[slot].c&&r56_cmd_cache[slot].cb==cb&&r56_cmd_cache[slot].epoch==epoch)
-        return r56_cmd_cache[slot].c;
-    pthread_mutex_lock(&bc_mu);struct bc_cmd *c=bc_cmds[bc_cmd_bucket(cb)];
+    struct bc_cmd *c=mc7_cmd_memo_get(r56_cmd_cache,(uintptr_t)cb,epoch);
+    if(c){++p10_cmd_hits;return c;}
+    ++p10_cmd_misses;
+    pthread_mutex_lock(&bc_mu);c=bc_cmds[bucket];
     while(c&&c->cb!=cb)c=c->next;
-    r56_cmd_cache[slot].cb=cb;r56_cmd_cache[slot].c=c;
-    r56_cmd_cache[slot].epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed);
-    pthread_mutex_unlock(&bc_mu);return c;
+    mc7_cmd_memo_put(r56_cmd_cache,(uintptr_t)cb,
+        atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed),c);
+    pthread_mutex_unlock(&bc_mu);
+    if(p10_cmd_misses==64||!(p10_cmd_misses&4095u))LOGI("P10 cmd memo TLS hits=%llu misses=%llu",
+        (unsigned long long)p10_cmd_hits,(unsigned long long)p10_cmd_misses);
+    return c;
 }
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     uint64_t key=(uint64_t)(uintptr_t)img;
