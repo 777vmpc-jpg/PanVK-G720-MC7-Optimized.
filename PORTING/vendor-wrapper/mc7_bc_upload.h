@@ -615,14 +615,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     }
     PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)r56_cached_proc(dev,"vkBeginCommandBuffer");
     PFN_vkResetCommandBuffer reset=(PFN_vkResetCommandBuffer)r56_cached_proc(dev,"vkResetCommandBuffer");
+    /* One policy read per allocation batch, not per command buffer.
+     * All buffers share the same level and externally synchronized pool. */
+    const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP");
+    bool pool_dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&host&&!strcmp(host,"21d8242068b9")&&opt&&!strcmp(opt,"1");
+    const char *keep=getenv("MC7_POOL_KEEP_PIPELINE");
+    bool pool_keep_pipeline=pool_dedup&&(!keep||strcmp(keep,"0"));
     for(uint32_t i=0;i<ai->commandBufferCount;i++){
         struct bc_cmd *c=calloc(1,sizeof(*c));if(!c){while(list){c=list;list=c->next;free(c);}return VK_ERROR_OUT_OF_HOST_MEMORY;}
         c->dev=dev;c->pool=ai->commandPool;c->native_begin=begin;c->native_reset=reset;c->r58_push_tracking=push_tracking;c->r59_native_push=native_push;c->next=list;list=c;
-        const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP");
-        c->pool_dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&host&&!strcmp(host,"21d8242068b9")&&opt&&!strcmp(opt,"1");
+        c->pool_dedup=pool_dedup;
         if(c->pool_dedup)atomic_store_explicit(&r55_graphics_dedup,true,memory_order_relaxed);
-        const char *keep=getenv("MC7_POOL_KEEP_PIPELINE");
-        c->pool_keep_pipeline=c->pool_dedup&&(!keep||strcmp(keep,"0"));
+        c->pool_keep_pipeline=pool_keep_pipeline;
     }
     VkResult r=fn(dev,ai,out);
     if(r){while(list){struct bc_cmd *c=list;list=c->next;free(c);}return r;}
@@ -632,12 +636,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
 }
 static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,uint32_t n,const VkCommandBuffer *cmds){
     BC_FN(PFN_vkFreeCommandBuffers,fn,"vkFreeCommandBuffers",dev);if(fn)fn(dev,pool,n,cmds);
-    for(uint32_t i=0;i<n;i++){
-        pthread_mutex_lock(&bc_mu);unsigned k=bc_cmd_bucket(cmds[i]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
-        struct bc_cmd *c=*p;
-        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
+    /* Detach bounded batches under one lock, then free scratch outside it.
+     * Null handles and unknown handles remain no-ops. Invalidate every
+     * removed bucket before dropping the lock, exactly as before. */
+    for(uint32_t base=0;base<n;){
+        uint32_t count=n-base<32u?n-base:32u;
+        struct bc_cmd *retired[32];uint32_t nr=0;
+        pthread_mutex_lock(&bc_mu);
+        for(uint32_t i=0;i<count;i++){
+            unsigned k=bc_cmd_bucket(cmds[base+i]);
+            struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[base+i])p=&(*p)->next;
+            struct bc_cmd *c=*p;
+            if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);retired[nr++]=c;}
+        }
         pthread_mutex_unlock(&bc_mu);
-        if(c){bc_release_temps(c);bc_free_tracking(c);}
+        for(uint32_t i=0;i<nr;i++){bc_release_temps(retired[i]);bc_free_tracking(retired[i]);}
+        base+=count;
     }
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset_pool(VkDevice dev,VkCommandPool pool,VkCommandPoolResetFlags flags){
