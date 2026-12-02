@@ -1211,7 +1211,7 @@ static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
     r64_deep=p3_shader_deep_requested();
-    if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_open_cache_mode(r64_deep);
+    if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_deep?r64_open_cache_mode(true):r64_open_cache();
     LOGI("P3 shader deep mode=%d",r64_deep);
     LOGI("R118 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
