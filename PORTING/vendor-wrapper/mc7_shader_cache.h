@@ -147,8 +147,7 @@ static inline int r64_open_cache(void){return r64_open_cache_mode(false);}
  * Four-way set associative LRU: still 64 entries, <=8 MiB payload.
  * Full original input comparison is authoritative, never the hash. */
 #include <pthread.h>
-#define XXH_INLINE_ALL
-#include "xxhash.h"
+uint64_t mc7_mesa_hash(const uint32_t *src,size_t n);
 #define R103_RAM_SLOTS 64u
 #define MC7_RAM_WAYS 4u
 #define MC7_RAM_SETS (R103_RAM_SLOTS/MC7_RAM_WAYS)
@@ -160,9 +159,6 @@ struct r103_ram_entry {
 static pthread_mutex_t r103_ram_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct r103_ram_entry r103_ram[R103_RAM_SLOTS];
 static uint64_t mc7_ram_clock;
-static inline uint64_t mc7_mesa_hash(const uint32_t *src,size_t n){
-    return XXH64(src,n*sizeof(*src),0);
-}
 static inline unsigned mc7_ram_set(uint64_t h){
     return (unsigned)(h&(MC7_RAM_SETS-1))*MC7_RAM_WAYS;
 }
