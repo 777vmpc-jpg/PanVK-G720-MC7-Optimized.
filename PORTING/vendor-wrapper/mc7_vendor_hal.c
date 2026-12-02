@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R134-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R135-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1534,7 +1534,7 @@ static void mc7_performance_defaults(void)
              * recording research, not a direct port of their backend. */
             setenv("DM_VK_PREWARM","1",0);
             setenv("DM_VK_PREWARM_MAX","1024",0);
-            setenv("DM_VK_PREWARM_MEM_MB","1024",0);
+            setenv("DM_VK_PREWARM_MEM_MB","2048",0);
             setenv("DM_VK_PSO_SLOTS","1",0);
             setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
             setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
@@ -1551,10 +1551,13 @@ static void mc7_performance_defaults(void)
                 const char *sync=getenv("MC7_FC_SYNC");
                 if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
                 setenv("DM_VK_PREWARM","1",0);
-                setenv("DM_VK_PREWARM_MEM_MB","1024",0);
+                setenv("DM_VK_PREWARM_MEM_MB","2048",0);
                 setenv("DM_VK_PSO_SLOTS","1",0);
                 setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
                 setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
+                setenv("DM_VK_ENC_BATCH","8192",0);
+                setenv("DM_VK_ENC_SPIN","25",0);
+                LOGI("R135 FC encoder batch=%s spin=%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
                 LOGI("R133 FC27 render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
                     getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
                     getenv("DM_VK_PREWARM"),getenv("DM_VK_PSO_SLOTS"),
@@ -1879,7 +1882,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R134 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R135 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1890,7 +1893,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R134",
+        .name = "MC7 Vendor HAL Bridge R135",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
