@@ -169,6 +169,8 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
 static unsigned r47_astc_mask(void){
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
+    /* Only BC1 (mode 1) is tested on the current TOTK host. */
+    if(t121_astc_test())return (v?(unsigned)strtoul(v,NULL,0):0x2u)&0x2u;
     return (v?(unsigned)strtoul(v,NULL,0):0u)&0x5au;
 }
 static bool r45_astc_prefer(VkFormat fmt){
@@ -452,6 +454,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     VkFormat etc=r32_etc_format(ci->format);
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     unsigned xc=r42_etc_mode(ci->format);
+    const bool t121=t121_astc_test();
     const char *extended=getenv("MC7_ETC_EXTENDED");
     /* R62 optimizes the actual runtime shader: require its per-mode GPU
      * probe even for BC1, not merely the separate reference probe.
@@ -469,6 +472,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
        !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
        (!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))||
        (ci->flags&~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))etc=VK_FORMAT_UNDEFINED;
+    /* The existing bridge cannot reconstruct raw BC bytes after ASTC
+     * conversion. Never remap transfer-source images on the new host. */
+    if(t121&&(xc!=1||(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)))etc=VK_FORMAT_UNDEFINED;
     if(etc&&ci->pNext){
         const VkBaseInStructure *p=ci->pNext;
         if(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext)etc=VK_FORMAT_UNDEFINED;
@@ -496,6 +502,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
            ap.maxMipLevels>=ci->mipLevels&&ap.maxArrayLayers>=ci->arrayLayers&&
            (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=af;
     }
+    /* T-121 is ASTC-only, not an implicit ETC2/EAC experiment. */
+    if(t121&&!r44_is_astc(etc))etc=VK_FORMAT_UNDEFINED;
     if(etc){
         VkImageFormatProperties props={0};
         if(!bc_etc_caps_query(decoder,pd,etc,ci,&props)||
@@ -516,7 +524,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     }
     struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkResult r=fn(dev,&mod,a,out);
-    if(r&&r44_is_astc(etc)){
+    if(r&&r44_is_astc(etc)&&!t121){
         /* Retry the previously validated ETC/EAC representation before
          * falling all the way back to expanded texels. */
         VkFormat ef=r32_etc_format(ci->format);VkImageFormatProperties ep={0};
