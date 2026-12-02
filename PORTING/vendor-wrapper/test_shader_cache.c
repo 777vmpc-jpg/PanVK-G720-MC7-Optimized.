@@ -64,7 +64,7 @@ int main(void){
     assert(r103_ram_get(other,256,&result,&n)==2&&!result&&!n);
     /* Force five distinct keys into the same four-way set, verify LRU
      * eviction, exact-key hits and positive-over-negative protection. */
-    assert(XXH64("",0,0)==UINT64_C(0xef46db3751d8e999));
+    assert(mc7_mesa_hash(input,0)==UINT64_C(0xef46db3751d8e999));
     uint32_t coll[5][256];
     for(unsigned i=0;i<R103_RAM_SLOTS;i++){
         free(r103_ram[i].payload);r103_ram[i]=(struct r103_ram_entry){0};
@@ -73,7 +73,10 @@ int main(void){
     unsigned base=mc7_ram_set(mc7_mesa_hash(input,256));
     for(unsigned i=0;i<5;i++){
         memcpy(coll[i],input,sizeof(input));
-        do{coll[i][255]=suffix++;}while(mc7_ram_set(mc7_mesa_hash(coll[i],256))!=base);
+        do{
+            assert(suffix<100000u); /* Fail explicitly, never loop forever. */
+            coll[i][255]=suffix++;
+        }while(mc7_ram_set(mc7_mesa_hash(coll[i],256))!=base);
     }
     for(unsigned i=0;i<4;i++)r103_ram_put(coll[i],256,output,128);
     assert(r103_ram_get(coll[0],256,&result,&n)==1);free(result);
