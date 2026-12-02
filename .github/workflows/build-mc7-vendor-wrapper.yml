@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R134
+name: MC7 Mali Vendor HAL Bridge R135
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-vendor-wrapper-r134-universal]
+    branches: [mali/mc7-vendor-wrapper-r135-performance]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -216,20 +216,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R134",
-                      description="R133 baseline, pressure-aware BC scratch retention and optional placed-AHB compatibility; ARM64 no root",
-                      author="MC7 experimental port", packageVersion="134",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R135",
+                      description="R134 baseline, lower command registry contention and bounded encoder defaults; ARM64 no root",
+                      author="MC7 experimental port", packageVersion="135",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R134.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R134.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R134.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R134.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R135.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R135.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R135.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R135.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R134
+          name: MC7-Mali-Vendor-Bridge-R135
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
