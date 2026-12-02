@@ -58,7 +58,14 @@ int main(void){
       {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256},{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,256}};
     VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1024,.poolSizeCount=8,.pPoolSizes=sizes};
     assert(r60_desc_shape(&ci));
+    /* Cache a miss for the handle the mock will next create. A newly
+     * tracked pool must invalidate that negative TLS entry. */
+    assert(!r60_desc_find(d,H(VkDescriptorPool,4)));
+    uint64_t slow=atomic_load(&r71_pool_slow);
+    assert(!r60_desc_find(d,H(VkDescriptorPool,4)));
+    assert(atomic_load(&r71_pool_slow)==slow);
     assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
+    assert(r60_desc_find(d,pool)==r60_desc_pools);
     VkDescriptorSetLayout l=H(VkDescriptorSetLayout,2);
     VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&l};
     VkDescriptorSet seen[5];for(unsigned i=0;i<5;i++)assert(!r60_alloc_desc(d,&ai,&seen[i]));
