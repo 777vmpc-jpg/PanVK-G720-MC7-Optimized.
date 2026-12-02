@@ -595,14 +595,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     }
     PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)r56_cached_proc(dev,"vkBeginCommandBuffer");
     PFN_vkResetCommandBuffer reset=(PFN_vkResetCommandBuffer)r56_cached_proc(dev,"vkResetCommandBuffer");
+    /* T-120: the policy is identical for every buffer in this allocation.
+     * Resolve it once instead of repeating environment scans and stores. */
+    const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP");
+    bool dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&host&&!strcmp(host,"21d8242068b9")&&opt&&!strcmp(opt,"1");
+    const char *keep=getenv("MC7_POOL_KEEP_PIPELINE");
+    bool keep_pipeline=dedup&&(!keep||strcmp(keep,"0"));
+    if(dedup&&ai->commandBufferCount)atomic_store_explicit(&r55_graphics_dedup,true,memory_order_relaxed);
     for(uint32_t i=0;i<ai->commandBufferCount;i++){
         struct bc_cmd *c=calloc(1,sizeof(*c));if(!c){while(list){c=list;list=c->next;free(c);}return VK_ERROR_OUT_OF_HOST_MEMORY;}
         c->dev=dev;c->pool=ai->commandPool;c->native_begin=begin;c->native_reset=reset;c->r58_push_tracking=push_tracking;c->r59_native_push=native_push;c->next=list;list=c;
-        const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP");
-        c->pool_dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&host&&!strcmp(host,"21d8242068b9")&&opt&&!strcmp(opt,"1");
-        if(c->pool_dedup)atomic_store_explicit(&r55_graphics_dedup,true,memory_order_relaxed);
-        const char *keep=getenv("MC7_POOL_KEEP_PIPELINE");
-        c->pool_keep_pipeline=c->pool_dedup&&(!keep||strcmp(keep,"0"));
+        c->pool_dedup=dedup;
+        c->pool_keep_pipeline=keep_pipeline;
     }
     VkResult r=fn(dev,ai,out);
     if(r){while(list){struct bc_cmd *c=list;list=c->next;free(c);}return r;}
@@ -612,12 +616,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
 }
 static VKAPI_ATTR void VKAPI_CALL bc_free_cmd(VkDevice dev,VkCommandPool pool,uint32_t n,const VkCommandBuffer *cmds){
     BC_FN(PFN_vkFreeCommandBuffers,fn,"vkFreeCommandBuffers",dev);if(fn)fn(dev,pool,n,cmds);
-    for(uint32_t i=0;i<n;i++){
-        pthread_mutex_lock(&bc_mu);unsigned k=bc_cmd_bucket(cmds[i]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i])p=&(*p)->next;
-        struct bc_cmd *c=*p;
-        if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
+    /* T-120: detach up to 32 tracking records per lock acquisition;
+     * preserve each bucket epoch and release resources outside bc_mu. */
+    for(uint32_t i=0;i<n;){
+        struct bc_cmd *retired[32];
+        unsigned count=0;
+        uint32_t take=n-i>32u?32u:n-i;
+        pthread_mutex_lock(&bc_mu);
+        for(uint32_t j=0;j<take;j++){
+            unsigned k=bc_cmd_bucket(cmds[i+j]);struct bc_cmd **p=&bc_cmds[k];while(*p&&(*p)->cb!=cmds[i+j])p=&(*p)->next;
+            struct bc_cmd *c=*p;
+            if(c){*p=c->next;if(!bc_cmds[k])r56_cmd_occupied[k>>6]&=~(UINT64_C(1)<<(k&63u));atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);retired[count++]=c;}
+        }
         pthread_mutex_unlock(&bc_mu);
-        if(c){bc_release_temps(c);bc_free_tracking(c);}
+        for(unsigned j=0;j<count;j++){bc_release_temps(retired[j]);bc_free_tracking(retired[j]);}
+        i+=take;
     }
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset_pool(VkDevice dev,VkCommandPool pool,VkCommandPoolResetFlags flags){
@@ -935,7 +948,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
         uint64_t done=atomic_fetch_add(&r32_etc_uploads,1)+1;
-        if(done<=8||done%128==0)LOGI("R42 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
+        if(done<=8||done%2048==0)LOGI("R42 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
             (unsigned long long)done,(unsigned long long)atomic_load(&r32_etc_blocks),
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
             (unsigned long long)atomic_load(&r32_etc_rejected),
@@ -946,7 +959,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         return;
     }
     uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
-    if(done<=8||done%128==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8||done%2048==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source
