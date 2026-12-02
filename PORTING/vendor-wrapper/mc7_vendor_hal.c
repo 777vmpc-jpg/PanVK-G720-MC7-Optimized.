@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"Guilda-T120-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1359,6 +1359,11 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
+    /* Properties can be queried repeatedly during enumeration. Sample
+     * instead of taking the public log lock for every query. */
+    static atomic_uint props_queries;
+    unsigned query=atomic_fetch_add_explicit(&props_queries,1,memory_order_relaxed)+1;
+    if(query<=4u||!(query&255u))
     LOGI("R118 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
@@ -1503,7 +1508,50 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
-        LOGI("R118 defaults skipped: host commit differs");
+        if(strcmp(build,"e446caefbb24")&&strcmp(build,"ee7947e016f6")){
+            LOGI("T-120 defaults skipped: unreviewed host=%s",build);
+            goto done;
+        }
+        const char *temp=getenv("DM_TEMP");
+        const char *totk=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
+        const char *fc=temp?strstr(temp,"/0100C49025D3E000"):NULL;
+        bool z=totk&&(totk[17]=='\0'||totk[17]=='/');
+        bool football=fc&&(fc[17]=='\0'||fc[17]=='/');
+        if(!z&&!football)goto done;
+        /* T-119's large encoder batch and tight upload budget coincided with
+         * severe replay stalls. Keep the current host's encoder and upload
+         * defaults for the 60-fps experiment. Bound cache pruning instead. */
+        unsigned available=r105_available_mib();
+        double psi=r106_psi_avg10("/proc/pressure/memory","some");
+        bool constrained=(available&&available<1536u)||psi>=5.0;
+        setenv("DM_VK_PREWARM","1",0);
+        setenv("DM_VK_PSO_SLOTS","1",0);
+        setenv("DM_VK_PREWARM_MAX","3072",0);
+        setenv("DM_VK_PREWARM_MEM_MB","2048",0);
+        setenv("DM_VK_IMG_PSI","1",0);
+        setenv("DM_VK_IMG_PSI_HOLD","5",0);
+        setenv("DM_VK_IMG_PSI_EASE","2",0);
+        setenv("DM_VK_PRUNE_MS",constrained?"3":"2",0);
+        setenv("DM_VK_IMG_DIAG","10",0);
+        setenv("DM_VK_PCACHE_SAVE_S","180",0);
+        setenv("DM_VK_PCACHE_SAVE_BIG_S","360",0);
+        if(z){
+            setenv("DM_VK_CHUNK","150",0);
+            setenv("DM_VK_CHUNK_PASS","0",0);
+        }else{
+            /* Preserve explicit host options. Missing dual-source modules
+             * must be supplied by the host, never synthesized by the HAL. */
+            setenv("DM_VK_PSO_ASYNC","0",0);
+        }
+        /* Compatible T-119 native cache, validated by the host's UUID,
+         * vendor/device and shader-library checks. */
+        if(temp&&temp[0]=='/'&&!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
+            char cache[1024];
+            int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-Guilda-T-native-fp0.bin",temp);
+            if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
+        }
+        LOGI("T-120 host=%s game=%s memory=%u MiB PSI=%.2f prune=%s; native encoder/upload defaults, launcher frame cap retained",
+             build,z?"TOTK":"FC27",available,psi,getenv("DM_VK_PRUNE_MS"));
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
@@ -1811,7 +1859,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL Guilda T-120 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
