@@ -1,8 +1,8 @@
-name: Guilda T-120
+name: Guilda T-121 ASTC
 on:
   workflow_dispatch:
   push:
-    branches: [mali/guilda-t120]
+    branches: [mali/guilda-t121-astc]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -199,20 +199,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="Guilda T-120",
-                      description="R118 baseline; native encoder, bounded pruning, batched command retirement, reduced logging; native resolution, ARM64",
-                      author="MC7 experimental port", packageVersion="120",
+          meta = dict(schemaVersion=1, name="Guilda T-121 ASTC",
+                      description="T120 baseline; guarded BC1 to ASTC 4x4 experiment for TOTK; original BC fallback; ARM64",
+                      author="MC7 experimental port", packageVersion="121",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../Guilda-T-120.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/Guilda-T-120.zip
-          test "$(unzip -Z1 dist/Guilda-T-120.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/Guilda-T-120.zip
+          (cd dist/package && zip -9 ../Guilda-T-121-ASTC.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/Guilda-T-121-ASTC.zip
+          test "$(unzip -Z1 dist/Guilda-T-121-ASTC.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/Guilda-T-121-ASTC.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Guilda-T-120
+          name: Guilda-T-121-ASTC
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
