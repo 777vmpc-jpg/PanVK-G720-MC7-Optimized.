@@ -45,6 +45,17 @@ int main(void){
     assert(!s.source_ok);
     assert(!LINE(s,"3000-fffffffffffffffff rw-s "));
     assert(!s.source_ok);
+    /* Malformed flags must never be accepted as an alias target. */
+    s=initial(true);
+    assert(!LINE(s,"6000-9000 zz-p "));
+    assert(!s.target_ok);
+    s=initial(false);
+    assert(!LINE(s,"3000-4000 rw?s "));
+    assert(!s.source_ok);
+    s=initial(true);
+    assert(LINE(s,"6000-9000 ---p "));
+    assert(s.target_ok&&!s.failed);
+    s=initial(false);
     char raw[]={'3','0','0','0','-','4','0','0','0',' ','r','w','-','s'};
     assert(!mc7_maps_prefix(&s,raw,sizeof(raw))&&s.source_ok);
     puts("R70 maps parser: source identity permissions, target coverage, gaps, overflow, bounded reads passed");
