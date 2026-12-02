@@ -25,6 +25,17 @@ static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks,r
 static atomic_uint_fast64_t r61_pool_epoch=1,r71_layout_epoch=1;
 static atomic_uint_fast64_t r71_pool_fast,r71_pool_slow,r72_extra_hits,r72_extra_batches,r72_small_batches;
 static _Thread_local struct {VkDevice dev;VkDescriptorPool pool;struct r60_desc_pool *p;uint64_t epoch;} r61_pool_memo[64];
+/* R126: telemetry only. Batch hot-hit counts per thread to avoid a
+ * shared atomic RMW on every descriptor lookup. Published totals are
+ * approximate (up to 255 unpublished hits per participating thread).
+ * No changes to epoch, lifetime, allocation or synchronization. */
+static _Thread_local unsigned r126_pool_hits_pending;
+static inline void r126_count_pool_hit(void){
+    if(++r126_pool_hits_pending==256u){
+        atomic_fetch_add_explicit(&r71_pool_fast,256,memory_order_relaxed);
+        r126_pool_hits_pending=0;
+    }
+}
 static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
     return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
@@ -44,7 +55,7 @@ static struct r60_desc_pool *r60_desc_find(VkDevice dev,VkDescriptorPool pool){
     unsigned slot=(unsigned)((key^(key>>6)^(key>>11)^(key>>22))&63u);
     uint64_t epoch=atomic_load_explicit(&r61_pool_epoch,memory_order_acquire);
     if(r61_pool_memo[slot].epoch==epoch&&r61_pool_memo[slot].dev==dev&&r61_pool_memo[slot].pool==pool&&r61_pool_memo[slot].p){
-        atomic_fetch_add_explicit(&r71_pool_fast,1,memory_order_relaxed);
+        r126_count_pool_hit();
         return r61_pool_memo[slot].p;
     }
     atomic_fetch_add_explicit(&r71_pool_slow,1,memory_order_relaxed);
@@ -112,7 +123,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
         else if(second){*out=p->other[--p->other_count];atomic_fetch_add_explicit(&r70_other_hits,1,memory_order_relaxed);}
         else {*out=p->extra[extra_hit].pending[--p->extra[extra_hit].count];atomic_fetch_add_explicit(&r72_extra_hits,1,memory_order_relaxed);}
         uint64_t k=atomic_fetch_add_explicit(&r60_desc_saved,1,memory_order_relaxed)+1;
-        if(k<=4||!(k&65535u))LOGI("R61 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast=%llu pool_slow=%llu extra_hits=%llu extra_batches=%llu small_batches=%llu",
+        if(k<=4||!(k&65535u))LOGI("R61 fresh descriptor reserve hits=%llu batches=%llu fallbacks=%llu large_batches=%llu dual_hits=%llu dual_batches=%llu pool_fast_approx=%llu pool_slow=%llu extra_hits=%llu extra_batches=%llu small_batches=%llu",
             (unsigned long long)k,(unsigned long long)atomic_load(&r60_desc_batches),(unsigned long long)atomic_load(&r60_desc_fallbacks),(unsigned long long)atomic_load(&r61_large_batches),(unsigned long long)atomic_load(&r70_other_hits),(unsigned long long)atomic_load(&r70_other_batches),(unsigned long long)atomic_load(&r71_pool_fast),(unsigned long long)atomic_load(&r71_pool_slow),(unsigned long long)atomic_load(&r72_extra_hits),(unsigned long long)atomic_load(&r72_extra_batches),(unsigned long long)atomic_load(&r72_small_batches));
         return VK_SUCCESS;
     }
