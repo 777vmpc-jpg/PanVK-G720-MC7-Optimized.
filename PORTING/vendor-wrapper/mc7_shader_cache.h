@@ -126,11 +126,19 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
 }
 static int r64_open_cache(void){
     char path[160];uid_t uid=getuid();
-    snprintf(path,sizeof(path),"/data/user/%u/dev.nxnative.android.peanuts/cache",(unsigned)(uid/100000u));
-    int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    /* R132: use only a private cache owned by the actual Android app UID.
+     * Preserve the existing no-symlink and mode checks below. */
+    static const char *const packages[]={"dev.nxnative.android.peanuts","dev.mlnative.android"};
+    int parent=-1;struct stat st;
+    for(size_t i=0;i<sizeof(packages)/sizeof(packages[0]);++i){
+        int n=snprintf(path,sizeof(path),"/data/user/%u/%s/cache",(unsigned)(uid/100000u),packages[i]);
+        if(n<0||(size_t)n>=sizeof(path))continue;
+        int candidate=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(candidate<0)continue;
+        if(fstat(candidate,&st)||st.st_uid!=uid){close(candidate);continue;}
+        parent=candidate;break;
+    }
     if(parent<0)return -1;
-    struct stat st;
-    if(fstat(parent,&st)||st.st_uid!=uid){close(parent);return -1;}
     if(mkdirat(parent,"mc7-r63-spv-v1",0700)&&errno!=EEXIST){close(parent);return -1;}
     int dir=openat(parent,"mc7-r63-spv-v1",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     close(parent);
