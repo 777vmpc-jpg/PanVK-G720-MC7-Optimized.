@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R133-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R134-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -555,6 +555,15 @@ static bool nx_compat_mode(void)
     pthread_once(&android_once,init_android);
     return nx_process;
 }
+/* Placed guest-buffer compatibility is a separate policy, not a reason
+ * to change extensions or texture formats for arbitrary Vulkan clients.
+ * Other clients with the same inspected buffer contract may opt in. */
+static bool r134_placed_compat(void){
+    if(nx_compat_mode())return true;
+    const char *v=getenv("MC7_PLACED_AHB");
+    return v&&!strcmp(v,"1");
+}
+
 /* Only the inspected NXNative build uses this experimental path.
  * R60: explicit opt-in only after the two reproducible native crashes. */
 static bool r58_push_requested(void){
@@ -630,7 +639,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
        info->size<4096||info->size>UINT32_MAX||
        (info->usage!=guest_usage&&info->usage!=(guest_usage|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)))
         return fn(dev,info,alloc,out);
-    if(!nx_compat_mode())return fn(dev,info,alloc,out);
+    if(!r134_placed_compat())return fn(dev,info,alloc,out);
     bool eligible=false;VkPhysicalDevice pd=VK_NULL_HANDLE;
     unsigned bit=(info->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)?2u:1u;
     bool known=false,exportable=false;
@@ -723,7 +732,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
          * Try a genuine non-dedicated BLOB export, never a dummy shadow map.
          * Limit the experiment to the first plain 64 KiB allocation. */
         pthread_once(&android_once,init_android);
-        if(m&&ahb&&nx_process&&first&&!buffer&&!p&&info->allocationSize==65536&&ahb_handle&&ahb_release&&ahb_describe){
+        if(m&&ahb&&r134_placed_compat()&&first&&!buffer&&!p&&info->allocationSize==65536&&ahb_handle&&ahb_release&&ahb_describe){
             PFN_vkGetPhysicalDeviceExternalBufferProperties ext=atomic_load(&native_extbuf);
             VkPhysicalDeviceExternalBufferInfo ei={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,.usage=guest_usage,.handleType=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
             VkExternalBufferProperties ep={.sType=VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
@@ -1870,7 +1879,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R133 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R134 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1881,7 +1890,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R133",
+        .name = "MC7 Vendor HAL Bridge R134",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
