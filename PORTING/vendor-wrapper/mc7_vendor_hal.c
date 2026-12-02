@@ -613,7 +613,7 @@ static bool nx_compat_mode(void)
  * R60: explicit opt-in only after the two reproducible native crashes. */
 static bool r58_push_requested(void){
     const char *build=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_NATIVE_PUSH");
-    return nx_compat_mode()&&p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");
+    return nx_compat_mode()&&p5_push_allowed(build,opt);
 }
 /* Read-only candidate inspection. Write only the actual Vulkan allocation
  * and restore its original words; do not write any unverified handle fd. */
