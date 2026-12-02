@@ -302,20 +302,7 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
-/* R118-P1: old host remains unchanged. Extend only the two reviewed
- * 0.1.10 revisions for these two titles; no blanket feature exposure. */
-static bool p1_title(const char *id){
-    const char *temp=getenv("DM_TEMP");
-    const char *p=temp?strstr(temp,id):NULL;
-    return p&&(p[17]=='\0'||p[17]=='/');
-}
-static bool p1_new_host(const char *build){
-    return build&&(!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6"))&&
-        (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
-}
-static bool p1_reviewed_host(const char *build){
-    return build&&(!strcmp(build,"21d8242068b9")||p1_new_host(build));
-}
+#include "mc7_p1_host.h"
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
