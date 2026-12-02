@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P6-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P7-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -374,7 +374,7 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
         "VK_EXT_descriptor_buffer","VK_EXT_memory_budget",
         "VK_EXT_map_memory_placed","VK_EXT_vertex_input_dynamic_state",
         "VK_EXT_image_compression_control","VK_EXT_pipeline_creation_cache_control",
-        "VK_EXT_robustness2","VK_EXT_extended_dynamic_state3",
+        "VK_EXT_robustness2","VK_KHR_robustness2","VK_EXT_extended_dynamic_state3",
         "VK_EXT_pipeline_creation_feedback","VK_KHR_maintenance6",
         "VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback",
         /* Native interop and rendering features relevant to ANGLE/Dawn.
@@ -395,6 +395,28 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
         for(uint32_t j=0;j<n;j++)if(!strcmp(list[j].extensionName,targets[i])){available=true;break;}
         for(uint32_t j=0;j<ci->enabledExtensionCount;j++)if(!strcmp(ci->ppEnabledExtensionNames[j],targets[i])){enabled=true;break;}
         LOGI("P5 extension %s native=%d enabled=%d",targets[i],available,enabled);
+    }
+    /* Query feature bits, not just names. Only attach structures for
+     * extensions enumerated by the physical device. Never synthesize bits. */
+    bool gpl=false,db=false,rb=false;
+    for(uint32_t j=0;j<n;j++){
+        const char *e=list[j].extensionName;
+        if(!strcmp(e,"VK_EXT_graphics_pipeline_library"))gpl=true;
+        if(!strcmp(e,"VK_EXT_descriptor_buffer"))db=true;
+        if(!strcmp(e,"VK_EXT_robustness2")||!strcmp(e,"VK_KHR_robustness2"))rb=true;
+    }
+    PFN_vkGetPhysicalDeviceFeatures2 q=atomic_load(&native_features2);
+    if(q){
+        VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT g={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+        VkPhysicalDeviceDescriptorBufferFeaturesEXT b={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
+        VkPhysicalDeviceRobustness2FeaturesEXT r={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+        if(gpl){g.pNext=features.pNext;features.pNext=&g;}
+        if(db){b.pNext=features.pNext;features.pNext=&b;}
+        if(rb){r.pNext=features.pNext;features.pNext=&r;}
+        q(pd,&features);
+        LOGI("P7 native feature audit GPL=%u descriptorBuffer=%u robustBuffer2=%u robustImage2=%u nullDescriptor=%u",
+            g.graphicsPipelineLibrary,b.descriptorBuffer,r.robustBufferAccess2,r.robustImageAccess2,r.nullDescriptor);
     }
     free(list);
 }
@@ -483,7 +505,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         c12=*(const VkPhysicalDeviceVulkan12Features *)h->pNext->pNext;
         c13=*(const VkPhysicalDeviceVulkan13Features *)h->pNext->pNext->pNext;
         supported.pNext=&s13;query(pd,&supported);
-        c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        /* Core robustness and descriptor update-after-bind are not always
+         * simultaneously supported. Preserve caller requests, but never
+         * force core robustness into an unsupported feature combination. */
+        bool uab=c12.descriptorBindingUniformBufferUpdateAfterBind||
+            c12.descriptorBindingStorageBufferUpdateAfterBind||
+            c12.descriptorBindingUniformTexelBufferUpdateAfterBind||
+            c12.descriptorBindingStorageTexelBufferUpdateAfterBind;
+        bool allow_robust=!uab;
+        if(uab){
+            PFN_vkGetPhysicalDeviceProperties2 qp=atomic_load(&native_props2);
+            if(qp){
+                VkPhysicalDeviceVulkan12Properties p12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+                VkPhysicalDeviceProperties2 pp={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&p12};
+                qp(pd,&pp);
+                allow_robust=p12.robustBufferAccessUpdateAfterBind;
+            }
+        }
+        if(allow_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         c13.robustImageAccess |= s13.robustImageAccess;
@@ -1678,6 +1717,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         PFN_vkGetPhysicalDeviceFeatures2 f2=(PFN_vkGetPhysicalDeviceFeatures2)gipa(inst,"vkGetPhysicalDeviceFeatures2");
         if(!f2)f2=(PFN_vkGetPhysicalDeviceFeatures2)gipa(inst,"vkGetPhysicalDeviceFeatures2KHR");
         atomic_store(&native_features2,f2);
+        PFN_vkGetPhysicalDeviceProperties2 p2=(PFN_vkGetPhysicalDeviceProperties2)gipa(inst,"vkGetPhysicalDeviceProperties2");
+        if(!p2)p2=(PFN_vkGetPhysicalDeviceProperties2)gipa(inst,"vkGetPhysicalDeviceProperties2KHR");
+        if(p2)atomic_store(&native_props2,p2);
         atomic_store(&r31_queue_props,(PFN_vkGetPhysicalDeviceQueueFamilyProperties)gipa(inst,"vkGetPhysicalDeviceQueueFamilyProperties"));
         PFN_vkGetPhysicalDeviceMemoryProperties props =
             (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
@@ -2097,7 +2139,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P6 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P7 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
