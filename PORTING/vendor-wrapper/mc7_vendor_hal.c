@@ -1205,13 +1205,17 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 #include "mc7_shader_cache.h"
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
+static bool r64_deep;
+static bool p3_shader_deep_requested(void){const char *v=getenv("MC7_SHADER_DEEP");return v&&!strcmp(v,"1");}
 static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
-    if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_open_cache();
+    r64_deep=p3_shader_deep_requested();
+    if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_open_cache_mode(r64_deep);
+    LOGI("P3 shader deep mode=%d",r64_deep);
     LOGI("R118 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
-extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n);
+extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
     return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
@@ -1256,7 +1260,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(opt==0)r103_ram_put(ci->pCode,input_n,NULL,0);
     }else{
         if(candidate)atomic_fetch_add_explicit(&r64_cache_misses,1,memory_order_relaxed);
-        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n);
+        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,r64_deep);
         if(candidate&&opt==0){
             r103_ram_put(ci->pCode,input_n,NULL,0);
             if(r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
@@ -1668,7 +1672,7 @@ static void mc7_performance_defaults(void)
                 newest=st.st_mtime;snprintf(chosen,sizeof(chosen),"%s",cache);
             }
         }
-        if(r63_opt_enabled())snprintf(chosen,sizeof(chosen),"%s/vk_pipelines-MC7-r63-graphics-opt.bin",dir);
+        if(r63_opt_enabled())snprintf(chosen,sizeof(chosen),"%s/%s",dir,p3_shader_deep_requested()?"vk_pipelines-MC7-r63-deep-v1.bin":"vk_pipelines-MC7-r63-graphics-opt.bin");
         else if(!chosen[0])snprintf(chosen,sizeof(chosen),"%s/vk_pipelines-MC7-native-r15-fp0.bin",dir);
         int k=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
         if(k>0&&(size_t)k<sizeof(keys)&&!setenv("DM_VK_PREWARM_FILE",keys,0)){
