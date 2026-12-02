@@ -240,14 +240,22 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     if(!len||src>UINTPTR_MAX-len||dst>UINTPTR_MAX-len)return false;
     int fd=open("/proc/self/maps",O_RDONLY|O_CLOEXEC);
     if(fd<0)return false;
-    char chunk[32768],line[96];size_t used=0;
+    /* Larger optional read window amortizes procfs read calls under a
+     * high VMA count. Keep the original bounded stack fallback on OOM. */
+    char small[32768],line[96];size_t used=0;
+    const size_t cap=128u*1024u;
+    char *large=malloc(cap);
+    char *chunk=large?large:small;
+    const size_t chunk_size=large?cap:sizeof(small);
+    bool read_failed=false;
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
         .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok};
     bool stop=false;
     for(;;){
-        ssize_t got=read(fd,chunk,sizeof(chunk));
+        ssize_t got=read(fd,chunk,chunk_size);
         if(got<0&&errno==EINTR)continue;
-        if(got<=0)break;
+        if(got<0){read_failed=true;break;}
+        if(!got)break;
         const char *p=chunk,*limit=chunk+got;
         while(p<limit){
             const char *nl=memchr(p,'\n',(size_t)(limit-p));
@@ -264,8 +272,9 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
         }
         if(stop)break;
     }
-    close(fd);
-    *source_ok=scan.source_ok;*target_ok=scan.target_ok&&!scan.failed;
+    close(fd);free(large);
+    *source_ok=scan.source_ok&&!read_failed;
+    *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
     return *source_ok&&*target_ok;
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name);
@@ -1105,9 +1114,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     struct timespec v0={0},v1={0};
     clock_gettime(CLOCK_MONOTONIC,&v0);
     bool fast=mc7_fast_vma(src,dst,len,m->alias_fd>=0);
-    if(fast)atomic_fetch_add(&mc7_fast_hits,1);else atomic_fetch_add(&mc7_fast_fallbacks,1);
+    if(fast)atomic_fetch_add_explicit(&mc7_fast_hits,1,memory_order_relaxed);
+    else atomic_fetch_add_explicit(&mc7_fast_fallbacks,1,memory_order_relaxed);
     bool source_ok=fast||m->alias_fd>=0,target_ok=fast;
-    if(!fast)r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
+    static atomic_uint_fast64_t p3_text_ok,p3_text_fail;
+    if(!fast){
+        bool valid=r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
+        if(valid)atomic_fetch_add_explicit(&p3_text_ok,1,memory_order_relaxed);
+        else {
+            atomic_fetch_add_explicit(&p3_text_fail,1,memory_order_relaxed);
+            target_ok=false;
+        }
+    }
     clock_gettime(CLOCK_MONOTONIC,&v1);
     uint64_t elapsed=(uint64_t)(v1.tv_sec-v0.tv_sec)*1000000000ull+
         (int64_t)v1.tv_nsec-(int64_t)v0.tv_nsec;
@@ -1143,6 +1161,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         LOGI("R118 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
         LOGI("R118 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
+        LOGI("P3 VMA text verified=%llu rejected=%llu; average validation_us=%llu",
+            (unsigned long long)atomic_load_explicit(&p3_text_ok,memory_order_relaxed),
+            (unsigned long long)atomic_load_explicit(&p3_text_fail,memory_order_relaxed),
+            (unsigned long long)(atomic_load(&validation_ns)/count/1000u));
     }
     return VK_SUCCESS;
 }
