@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P11-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P12-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1427,6 +1427,9 @@ static void r64_cache_init(void){
     r64_deep=p3_shader_deep_requested();
     if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_deep?r64_open_cache_mode(true):r64_open_cache();
     LOGI("P3 shader deep mode=%d",r64_deep);
+    const char *index_opt=getenv("MC7_MESA_CACHE_INDEX");
+    bool indexed=(!index_opt||strcmp(index_opt,"0"))&&p12_index_init(r64_shader_dir);
+    LOGI("P12 Mesa-style persistent cache slot index=%d",indexed);
     LOGI("R118 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
@@ -2207,7 +2210,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P11 Hybrid Mesa: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P12 Hybrid Mesa: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2250,7 +2253,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P11 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P12 Hybrid Mesa forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
