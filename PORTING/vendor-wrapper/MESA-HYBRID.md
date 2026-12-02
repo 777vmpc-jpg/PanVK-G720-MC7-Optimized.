@@ -40,3 +40,7 @@ This revision remains an ARM proprietary Vulkan HAL bridge. It does not embed th
  *   - xxHash source repository: https://github.com/Cyan4973/xxHash
  */
 ```
+
+## P12: advisory disk-cache index
+
+Inspired by disk_cache_has_key and disk_cache_put_key in the pinned Mesa tree src/util/disk_cache.c (blob 3aaa4a8bf6661076789812634c0604d916983938). MC7 independently implements a bounded 7168-slot (896-byte) bitmap over existing filenames, populated once via directory scan. A missing bit skips an unnecessary open; concurrent external writes may cause a benign miss and extra compilation. Exact original bytes, output checksums, ownership and sizes remain authoritative. No changes to on-disk formats. MC7_MESA_CACHE_INDEX=0 disables the index. NIR, PanVK CSF packets and GPU object representations are not linked or substituted into the proprietary HAL.
