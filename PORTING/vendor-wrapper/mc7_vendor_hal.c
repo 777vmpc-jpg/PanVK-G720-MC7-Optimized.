@@ -294,6 +294,7 @@ struct tracked_device {
     bool r58_push_enabled;
     bool thermal_user;
     bool heap_telemetry;
+    bool pipeline_feedback;
     uint64_t heap_used[VK_MAX_MEMORY_HEAPS],heap_samples,heap_untracked;
     struct tracked_device *next;
 };
@@ -430,7 +431,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Only NX needs the memory/export compatibility bridge. Other apps
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
-    bool ahb=false, dma=false, fd=false, map2=false, push_desc=false;
+    bool ahb=false, dma=false, fd=false, map2=false, push_desc=false,feedback=false;
     bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
         const char *n=info->ppEnabledExtensionNames[i];
@@ -439,6 +440,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if (!strcmp(n,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd=true;
         if (!strcmp(n,VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2=true;
         if (!strcmp(n,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push_desc=true;
+        if (!strcmp(n,VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME)) feedback=true;
         if (!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) astc_ext=true;
     }
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
@@ -567,6 +569,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->dma_enabled = dma && fd;
     d->map2_enabled = map2;
     d->r58_push_enabled=push_desc;
+    d->pipeline_feedback=feedback;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
@@ -1522,6 +1525,43 @@ static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_device(VkDevice dev){
     uint64_t t=r101_now_us();
     VkResult r=fn(dev);p3_end("DeviceWaitIdle",k,t,emit,r);return r;
 }
+/* Optional native feedback. No artificial library handles, cache hits
+ * or fast-link claims. Only augment single ordinary pipeline requests
+ * when the application explicitly enabled the native feedback extension. */
+static bool p7_pipeline_feedback_requested(void){
+    const char *v=getenv("MC7_PIPELINE_FEEDBACK");
+    return p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&v&&!strcmp(v,"1");
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p7_create_graphics(VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    if(n!=1||!ci||ci->pNext||!out)return fn(dev,cache,n,ci,a,out);
+    bool enabled=false;
+    pthread_mutex_lock(&memory_lock);
+    for(struct tracked_device *d=devices;d;d=d->next)
+        if(d->device==dev){enabled=d->pipeline_feedback;break;}
+    pthread_mutex_unlock(&memory_lock);
+    if(!enabled)return fn(dev,cache,n,ci,a,out);
+    VkPipelineCreationFeedback result={0};
+    VkPipelineCreationFeedbackCreateInfo fb={
+        .sType=VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+        .pPipelineCreationFeedback=&result
+    };
+    VkGraphicsPipelineCreateInfo copy=*ci;copy.pNext=&fb;
+    VkResult r=fn(dev,cache,n,&copy,a,out);
+    if(r==VK_SUCCESS&&(result.flags&VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)){
+        static atomic_uint_fast64_t total,hits;
+        uint64_t k=atomic_fetch_add_explicit(&total,1,memory_order_relaxed)+1;
+        if(result.flags&VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT)
+            atomic_fetch_add_explicit(&hits,1,memory_order_relaxed);
+        if(k<=8||!(k&255u)||result.duration>=50000000u)
+            LOGI("P7 native pipeline feedback count=%llu app_cache_hits=%llu duration_ns=%llu",
+                (unsigned long long)k,(unsigned long long)atomic_load_explicit(&hits,memory_order_relaxed),
+                (unsigned long long)result.duration);
+    }
+    return r;
+}
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
@@ -1535,6 +1575,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     }
     /* No custom memory ownership or command rewriting in Samples/CTS. */
     if(!nx_compat_mode())return real;
+    if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     if(nx_compat_mode()){
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
