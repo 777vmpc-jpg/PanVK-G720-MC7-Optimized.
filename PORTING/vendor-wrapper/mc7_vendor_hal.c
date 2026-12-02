@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P7-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P8-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -421,6 +421,25 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
     }
     free(list);
 }
+/* P8: real native extensions only; feature structures are enabled below
+ * after a native query. Do not inject absent extensions or override app data. */
+static const char *const p8_extensions[]={
+    "VK_EXT_image_compression_control","VK_EXT_pipeline_creation_cache_control",
+    "VK_EXT_extended_dynamic_state3","VK_EXT_pipeline_creation_feedback",
+    "VK_KHR_maintenance6","VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback",
+    "VK_KHR_external_semaphore_fd","VK_KHR_sampler_ycbcr_conversion",
+    "VK_KHR_timeline_semaphore","VK_KHR_synchronization2","VK_KHR_dynamic_rendering"
+};
+#define P8_EXT_COUNT (sizeof(p8_extensions)/sizeof(p8_extensions[0]))
+static bool p8_has_ext(const VkDeviceCreateInfo *ci,const char *name){
+    for(uint32_t i=0;i<ci->enabledExtensionCount;i++)
+        if(!strcmp(ci->ppEnabledExtensionNames[i],name))return true;
+    return false;
+}
+static bool p8_has_feature(const void *chain,VkStructureType type){
+    for(const VkBaseInStructure *p=chain;p;p=p->pNext)if(p->sType==type)return true;
+    return false;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -444,8 +463,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if (!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) astc_ext=true;
     }
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
+    const char *p8_opt=getenv("MC7_NATIVE_EXTENSIONS");
+    bool p8=p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&(!p8_opt||strcmp(p8_opt,"0"));
+    bool p8_available[P8_EXT_COUNT]={0};
     uint32_t count=0;
-    if (map2 && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
+    if ((map2||p8) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
         VkExtensionProperties *ex=calloc(count,sizeof(*ex));
         if (ex && en(pd,NULL,&count,ex)==VK_SUCCESS)
             for (uint32_t i=0;i<count;i++) {
@@ -453,6 +475,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if (!strcmp(ex[i].extensionName,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) have_dma=true;
                 if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
                 if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
+                if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
+                    if(!strcmp(ex[i].extensionName,p8_extensions[j]))p8_available[j]=true;
             }
         free(ex);
     }
@@ -465,8 +489,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *astc_host=getenv("DM_BUILD_COMMIT");
     bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    if ((add_ahb||add_dma||add_astc) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+4,sizeof(*names));
+    if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
+        names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
         if (names) {
             for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
             if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -474,6 +498,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if (add_ahb) names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
             if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             ci.ppEnabledExtensionNames=names;
+            if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
+                if(p8_available[j]&&!p8_has_ext(&ci,p8_extensions[j]))
+                    names[ci.enabledExtensionCount++]=p8_extensions[j];
         }
     }
     /* NXNative explicitly disables these core robustness features. Clone
@@ -484,6 +511,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceVulkan11Features c11={0};
     VkPhysicalDeviceVulkan12Features c12={0};
     VkPhysicalDeviceVulkan13Features c13={0},s13={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan11Features s11={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features s12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceImageCompressionControlFeaturesEXT ic={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};
+    VkPhysicalDeviceSubpassMergeFeedbackFeaturesEXT sm={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBPASS_MERGE_FEEDBACK_FEATURES_EXT};
+    VkPhysicalDeviceMaintenance6FeaturesKHR m6={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR};
     bool robust=false;
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* FC title's R107 trace rejected 148 mixed compressed-image copies.
@@ -506,7 +538,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         c11=*(const VkPhysicalDeviceVulkan11Features *)h->pNext;
         c12=*(const VkPhysicalDeviceVulkan12Features *)h->pNext->pNext;
         c13=*(const VkPhysicalDeviceVulkan13Features *)h->pNext->pNext->pNext;
-        supported.pNext=&s13;query(pd,&supported);
+        supported.pNext=&s11;s11.pNext=&s12;s12.pNext=&s13;
+        if(p8&&p8_has_ext(&ci,"VK_EXT_image_compression_control")){ic.pNext=s13.pNext;s13.pNext=&ic;}
+        if(p8&&p8_has_ext(&ci,"VK_EXT_subpass_merge_feedback")){sm.pNext=s13.pNext;s13.pNext=&sm;}
+        if(p8&&p8_has_ext(&ci,"VK_KHR_maintenance6")){m6.pNext=s13.pNext;s13.pNext=&m6;}
+        query(pd,&supported);
+        if(p8){
+            /* Native feature enablement does not change the host's choice
+             * of rendering or semaphore APIs; no new rendering commands. */
+            c11.samplerYcbcrConversion|=s11.samplerYcbcrConversion;
+            c12.timelineSemaphore|=s12.timelineSemaphore;
+            c13.pipelineCreationCacheControl|=s13.pipelineCreationCacheControl;
+            c13.synchronization2|=s13.synchronization2;
+            c13.dynamicRendering|=s13.dynamicRendering;
+            /* Retain the complete original tail, never duplicate sTypes. */
+            if(ic.imageCompressionControl&&!p8_has_feature(original_chain,ic.sType)){ic.pNext=c13.pNext;c13.pNext=&ic;}
+            if(sm.subpassMergeFeedback&&!p8_has_feature(original_chain,sm.sType)){sm.pNext=c13.pNext;c13.pNext=&sm;}
+            if(m6.maintenance6&&!p8_has_feature(original_chain,m6.sType)){m6.pNext=c13.pNext;c13.pNext=&m6;}
+        }
         /* Core robustness and descriptor update-after-bind are not always
          * simultaneously supported. Preserve caller requests, but never
          * force core robustness into an unsupported feature combination. */
@@ -531,6 +580,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
     }
+    const VkDeviceCreateInfo *accepted=&ci;
     VkResult r=create(pd,&ci,alloc,out);
     /* Retry only unsupported optional feature/extension changes; never
      * disguise device loss, OOM, or unrelated native creation failures.
@@ -542,6 +592,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(names&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){
         LOGE("R118 external-memory extension enable failed: %d; retry original create info",r);
         robust=false;
+        accepted=info;
         r=create(pd,info,alloc,out);
     }else if(names&&r==VK_SUCCESS){
         ahb |= add_ahb;
@@ -555,8 +606,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(r==VK_SUCCESS&&p1_reviewed_host(host_build)){
         /* A failed augmented creation followed by success with the original
          * chain must not report the optional additions as enabled. */
-        const bool augmented=names&&((add_ahb&&ahb)||(add_dma&&dma)||(add_astc&&astc_ext));
-        p5_ext_audit(pd,augmented?&ci:info);
+        p5_ext_audit(pd,accepted);
+        feedback=p8_has_ext(accepted,VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
+        LOGI("P8 native extension enablement added=%u feature_chain=%d",accepted->enabledExtensionCount-info->enabledExtensionCount,robust);
+        if(robust&&p8)LOGI("P8 core enabled ycbcr=%u timeline=%u cache_control=%u sync2=%u dynamic_rendering=%u",
+            c11.samplerYcbcrConversion,c12.timelineSemaphore,c13.pipelineCreationCacheControl,c13.synchronization2,c13.dynamicRendering);
     }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
@@ -585,7 +639,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     props(pd, &d->memory);
     const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
-    d->heap_telemetry=p1_reviewed_host(host_build)&&heap_opt&&!strcmp(heap_opt,"1");
+    d->heap_telemetry=p1_reviewed_host(host_build)&&(!heap_opt||strcmp(heap_opt,"0"));
     const char *thermal_opt=getenv("MC7_THERMAL_LOG");
     d->thermal_user=!thermal_opt||strcmp(thermal_opt,"0");
     if(d->thermal_user)r115_telemetry_get();
@@ -1365,7 +1419,10 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
 static bool r64_deep;
-static bool p3_shader_deep_requested(void){const char *v=getenv("MC7_SHADER_DEEP");return v&&!strcmp(v,"1");}
+static bool p3_shader_deep_requested(void){
+    const char *v=getenv("MC7_SHADER_DEEP");
+    return v?!strcmp(v,"1"):p1_new_host(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100F2C0115B6000");
+}
 static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
@@ -1530,7 +1587,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_device(VkDevice dev){
  * when the application explicitly enabled the native feedback extension. */
 static bool p7_pipeline_feedback_requested(void){
     const char *v=getenv("MC7_PIPELINE_FEEDBACK");
-    return p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&v&&!strcmp(v,"1");
+    return p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&(!v||strcmp(v,"0"));
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p7_create_graphics(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
@@ -2180,7 +2237,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P7 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P8 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
