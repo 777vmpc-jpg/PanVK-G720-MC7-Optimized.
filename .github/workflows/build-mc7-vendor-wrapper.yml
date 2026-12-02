@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P11 Hybrid Soft Textures ID9
+name: MC7 Mali Vendor HAL Bridge R118 P12 Hybrid Mesa Index ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p11-hybrid-soft-textures]
+    branches: [mali/mc7-r118-p12-hybrid-mesa-cache-index]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -212,20 +212,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P11 Hybrid Soft Textures ID9",
-                      description="P11: P9 Mesa hybrid baseline, automatic host-aware TOTK soft textures (one finest mip), explicit overrides, native extensions; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p9-hybrid-mesa-id9/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.11",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P12 Hybrid Mesa Index ID9",
+                      description="P12: Mesa xxHash and advisory persistent shader-cache index, automatic TOTK soft textures, native extensions; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p12-hybrid-mesa-cache-index/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.12",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P11-Hybrid-Soft-Textures-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P11-Hybrid-Soft-Textures-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P11-Hybrid-Soft-Textures-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P11-Hybrid-Soft-Textures-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P12-Hybrid-Mesa-Index-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P12-Hybrid-Mesa-Index-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P12-Hybrid-Mesa-Index-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P12-Hybrid-Mesa-Index-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P11-Hybrid-Soft-Textures-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P12-Hybrid-Mesa-Index-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
