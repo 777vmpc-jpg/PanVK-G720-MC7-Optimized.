@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R132-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R133-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1532,6 +1532,25 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_ENC_BATCH","8192",0);
             setenv("DM_VK_ENC_SPIN","25",0);
             LOGI("R131 NX 0.1.10 TOTK: split=%s prewarm=%s max=%s slots=%s upload=%s/%s encoder=%s spin=%s",getenv("DM_VK_CHUNK_PASS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_SPIN"));
+        }else if(!strcmp(build,"e446caefbb24")&&temp){
+            const char *fc=strstr(temp,"/0100C49025D3E000");
+            if(fc&&(fc[17]=='\0'||fc[17]=='/')){
+                /* The FC27 R132 trace recorded 94319 skipped draws and
+                 * 43 s pipeline waits. Keep rendering ordered on cold cache.
+                 * The launcher sets ASYNC=2 explicitly; override only this
+                 * known game/host unless the user opts out of the fix. */
+                const char *sync=getenv("MC7_FC_SYNC");
+                if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+                setenv("DM_VK_PREWARM","1",0);
+                setenv("DM_VK_PREWARM_MEM_MB","1024",0);
+                setenv("DM_VK_PSO_SLOTS","1",0);
+                setenv("DM_VK_UPLOAD_INFLIGHT_MB","96",0);
+                setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
+                LOGI("R133 FC27 render profile: async=%s prewarm=%s slots=%s upload=%s/%s (MC7_FC_SYNC=0 opt-out)",
+                    getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
+                    getenv("DM_VK_PREWARM"),getenv("DM_VK_PSO_SLOTS"),
+                    getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
+            }else LOGI("R133 no game-specific profile");
         }else LOGI("R119 defaults skipped: host commit differs");
         goto done;
     }
@@ -1851,7 +1870,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R132 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R133 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1862,7 +1881,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R132",
+        .name = "MC7 Vendor HAL Bridge R133",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
