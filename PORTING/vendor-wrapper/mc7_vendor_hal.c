@@ -1231,8 +1231,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             i+=wc;
         }
     }
+    /* Non-graphics modules must go straight to the vendor, without
+     * running the optimizer or touching its cache. */
+    if(!candidate)return fn(dev,ci,a,out);
     static atomic_uint_fast64_t ram_hits,ram_negative;
-    int memo=candidate?r103_ram_get(ci->pCode,input_n,&words,&n):0;
+    bool fresh=false,from_disk=false;
+    int memo=r103_ram_get(ci->pCode,input_n,&words,&n);
     if(memo){
         uint64_t hits=atomic_fetch_add_explicit(&ram_hits,1,memory_order_relaxed)+1;
         if(memo==2)atomic_fetch_add_explicit(&ram_negative,1,memory_order_relaxed);
@@ -1242,7 +1246,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }else if(candidate&&r64_shader_dir>=0&&(memo=r64_cache_get(r64_shader_dir,ci->pCode,input_n,&words,&n))){
         opt=memo==1?1:0;
         atomic_fetch_add_explicit(&r64_cache_hits,1,memory_order_relaxed);
-        r103_ram_put(ci->pCode,input_n,words,n);
+        from_disk=true;
+        if(opt==0)r103_ram_put(ci->pCode,input_n,NULL,0);
     }else{
         if(candidate)atomic_fetch_add_explicit(&r64_cache_misses,1,memory_order_relaxed);
         opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n);
@@ -1251,24 +1256,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             if(r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
                 atomic_fetch_add_explicit(&r64_cache_writes,1,memory_order_relaxed);
         }
-        if(opt==1){
-            if(candidate)r103_ram_put(ci->pCode,input_n,words,n);
-            if(r64_cache_put(r64_shader_dir,ci->pCode,input_n,words,n))
-                atomic_fetch_add_explicit(&r64_cache_writes,1,memory_order_relaxed);
-        }
+        fresh=opt==1;
     }
     if(opt<0)atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
     if(opt!=1)return fn(dev,ci,a,out);
     uint64_t k=atomic_fetch_add_explicit(&r63_shader_attempts,1,memory_order_relaxed)+1;
     VkShaderModuleCreateInfo tuned=*ci;tuned.pCode=words;tuned.codeSize=n*4;
-    VkResult r=fn(dev,&tuned,a,out);free(words);
+    VkResult r=fn(dev,&tuned,a,out);
     if(r==VK_SUCCESS){
+        /* Publish optimized bytes only after successful native creation.
+         * Existing validated cache entries retain their original namespace. */
+        if(fresh||from_disk)r103_ram_put(ci->pCode,input_n,words,n);
+        if(fresh&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,words,n))
+            atomic_fetch_add_explicit(&r64_cache_writes,1,memory_order_relaxed);
         atomic_fetch_add_explicit(&r63_shader_used,1,memory_order_relaxed);
         atomic_fetch_add_explicit(&r63_shader_saved,ci->codeSize-tuned.codeSize,memory_order_relaxed);
     }else{
         atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
-        r=fn(dev,ci,a,out);
+        /* Do not retry resource exhaustion or device loss as if the
+         * shader transform were responsible for the failure. */
+        if(r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_DEVICE_LOST)
+            r=fn(dev,ci,a,out);
     }
+    free(words);
     if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
         (unsigned long long)k,(unsigned long long)atomic_load(&r63_shader_used),
         (unsigned long long)atomic_load(&r63_shader_fallback),(unsigned long long)atomic_load(&r63_shader_saved),
@@ -1306,26 +1316,26 @@ static void p3_end(const char *api,uint64_t k,uint64_t start,bool emit,VkResult 
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_graphics(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+    PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)vendor_device_proc(dev,"vkCreateGraphicsPipelines");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     bool emit;uint64_t k=p3_begin("CreateGraphicsPipelines",n,&emit),t=r101_now_us();
     VkResult r=fn(dev,cache,n,ci,a,out);p3_end("CreateGraphicsPipelines",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_create(VkDevice dev,const VkPipelineCacheCreateInfo *ci,
     const VkAllocationCallbacks *a,VkPipelineCache *out){
-    PFN_vkCreatePipelineCache fn=(PFN_vkCreatePipelineCache)r56_cached_proc(dev,"vkCreatePipelineCache");
+    PFN_vkCreatePipelineCache fn=(PFN_vkCreatePipelineCache)vendor_device_proc(dev,"vkCreatePipelineCache");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     bool emit;uint64_t k=p3_begin("CreatePipelineCache",ci?ci->initialDataSize:0,&emit),t=r101_now_us();
     VkResult r=fn(dev,ci,a,out);p3_end("CreatePipelineCache",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_data(VkDevice dev,VkPipelineCache cache,size_t *size,void *data){
-    PFN_vkGetPipelineCacheData fn=(PFN_vkGetPipelineCacheData)r56_cached_proc(dev,"vkGetPipelineCacheData");
+    PFN_vkGetPipelineCacheData fn=(PFN_vkGetPipelineCacheData)vendor_device_proc(dev,"vkGetPipelineCacheData");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     bool emit;uint64_t k=p3_begin("GetPipelineCacheData",data&&size?*size:0,&emit),t=r101_now_us();
     VkResult r=fn(dev,cache,size,data);p3_end("GetPipelineCacheData",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_fences(VkDevice dev,uint32_t n,const VkFence *fences,VkBool32 all,uint64_t timeout){
-    PFN_vkWaitForFences fn=(PFN_vkWaitForFences)r56_cached_proc(dev,"vkWaitForFences");
+    PFN_vkWaitForFences fn=(PFN_vkWaitForFences)vendor_device_proc(dev,"vkWaitForFences");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     bool emit;uint64_t k=p3_begin("WaitForFences",timeout,&emit);
     if(!emit&&timeout>=UINT64_C(1000000000)){
@@ -1336,7 +1346,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_fences(VkDevice dev,uint32_t n,con
     VkResult r=fn(dev,n,fences,all,timeout);p3_end("WaitForFences",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_wait_device(VkDevice dev){
-    PFN_vkDeviceWaitIdle fn=(PFN_vkDeviceWaitIdle)r56_cached_proc(dev,"vkDeviceWaitIdle");
+    PFN_vkDeviceWaitIdle fn=(PFN_vkDeviceWaitIdle)vendor_device_proc(dev,"vkDeviceWaitIdle");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     bool emit;uint64_t k=p3_begin("DeviceWaitIdle",0,&emit);
     if(!emit){emit=true;LOGI("P3 sample begin DeviceWaitIdle seq=%llu detail=0",(unsigned long long)k);}
