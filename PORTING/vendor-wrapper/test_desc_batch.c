@@ -115,7 +115,14 @@ int main(void){
     /* The native mock reuses the pool handle: the old TLS pointer must not survive. */
     assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
-    assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
+    assert(atomic_load(&r71_pool_fast)+r126_pool_hits_pending>0&&atomic_load(&r71_pool_slow)>=2);
+    /* Verify a whole publication interval and exact local remainder,
+     * while preserving the original pool handle-reuse assertions. */
+    uint64_t published=atomic_load(&r71_pool_fast);
+    unsigned pending=r126_pool_hits_pending;
+    for(unsigned i=0;i<256;i++)assert(r60_desc_find(d,pool)==r60_desc_pools);
+    assert(atomic_load(&r71_pool_fast)==published+256);
+    assert(r126_pool_hits_pending==pending);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
