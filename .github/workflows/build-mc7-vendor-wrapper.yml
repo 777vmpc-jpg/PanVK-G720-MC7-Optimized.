@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P8 Performance
+name: MC7 Mali Vendor HAL Bridge R118 P9 Hybrid Mesa ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p8-native-performance]
+    branches: [mali/mc7-r118-p9-hybrid-mesa-id9]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -47,6 +47,8 @@ jobs:
           git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
           test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
           git -C headers sparse-checkout set include
+          git -C headers show HEAD:src/util/xxhash.h > headers/include/xxhash.h
+          test "$(git hash-object headers/include/xxhash.h)" = 78fc2e8dbf6db809650fbb59762c5566a71677ca
           test -f headers/include/vk_video/vulkan_video_codec_av1std.h
           test -f headers/include/android_stub/hardware/hwvulkan.h
       - name: Fetch pinned BC shader sources and SPIR-V
@@ -121,7 +123,7 @@ jobs:
           /tmp/test-desc-batch
       - name: Test private persistent shader cache
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread PORTING/vendor-wrapper/test_shader_cache.c -o /tmp/test-shader-cache
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_shader_cache.c -o /tmp/test-shader-cache
           /tmp/test-shader-cache
       - name: Test image metadata memo and lifetime invalidation
         run: |
@@ -207,20 +209,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P8 Performance",
-                      description="P8 native supported extension requests, deeper TOTK SPIR-V, memory telemetry and adaptive upload; ARM64 ID9",
-                      author="MC7 experimental port", packageVersion="118.8",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P9 Hybrid Mesa ID9",
+                      description="P9: pinned Mesa xxHash shader cache, four-way LRU, stable shader mode, native P8 extensions; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p9-hybrid-mesa-id9/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P8-Performance.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P8-Performance.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P8-Performance.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P8-Performance.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P9-Hybrid-Mesa-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P9-Hybrid-Mesa-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P9-Hybrid-Mesa-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P9-Hybrid-Mesa-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P8-Performance
+          name: MC7-Mali-Vendor-Bridge-R118-P9-Hybrid-Mesa-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
