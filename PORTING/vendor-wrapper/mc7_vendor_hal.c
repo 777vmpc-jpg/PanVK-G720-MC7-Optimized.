@@ -390,8 +390,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     VkDeviceCreateInfo ci=*info;
     const char **names=NULL;
-    bool add_ahb=nx_compat_mode() && map2 && !ahb && have_ahb;
-    bool add_dma=nx_compat_mode() && map2 && !dma && have_dma && (fd || have_fd);
+    bool add_ahb=map2 && !ahb && have_ahb;
+    bool add_dma=map2 && !dma && have_dma && (fd || have_fd);
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
@@ -679,7 +679,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
     VkResult r=fn(dev,&ci,alloc,out);
     atomic_store(&export_result,r);
     if(r==VK_SUCCESS){pending_guest.dev=dev;pending_guest.buffer=*out;atomic_store(&export_stage,2);}
-    else r=fn(dev,info,alloc,out);
+    else if(r==VK_ERROR_INVALID_EXTERNAL_HANDLE||r==VK_ERROR_FORMAT_NOT_SUPPORTED||r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)
+        r=fn(dev,info,alloc,out);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_buffer_req(VkDevice dev,VkBuffer buffer,VkMemoryRequirements *out)
@@ -756,7 +757,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
                 if(r==VK_SUCCESS){exported=true;atomic_store(&standalone_stage,3);atomic_fetch_add(&export_count,1);}
             }
         }
-        if(!exported)r=fn(dev,info,alloc,out);
+        /* Fall back only for optional export incompatibility. Do not
+         * retry an allocation that already reported OOM or device loss. */
+        if(!exported&&(r==VK_SUCCESS||r==VK_ERROR_INVALID_EXTERNAL_HANDLE||
+            r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT||
+            r==VK_ERROR_FORMAT_NOT_SUPPORTED))
+            r=fn(dev,info,alloc,out);
     }
     r101_alloc_sample(r101_start,info->allocationSize,r);
     if(r!=VK_SUCCESS){free(m);return r;}
@@ -1318,7 +1324,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL p3_graphics(VkDevice dev,VkPipelineCache c
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines fn=(PFN_vkCreateGraphicsPipelines)vendor_device_proc(dev,"vkCreateGraphicsPipelines");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    bool emit;uint64_t k=p3_begin("CreateGraphicsPipelines",n,&emit),t=r101_now_us();
+    bool emit;uint64_t k=p3_begin("CreateGraphicsPipelines",n,&emit);
+    if(!emit){emit=true;LOGI("P3 sample begin CreateGraphicsPipelines seq=%llu detail=%u",(unsigned long long)k,n);}
+    uint64_t t=r101_now_us();
     VkResult r=fn(dev,cache,n,ci,a,out);p3_end("CreateGraphicsPipelines",k,t,emit,r);return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p3_cache_create(VkDevice dev,const VkPipelineCacheCreateInfo *ci,
