@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"Guilda-T120-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"Guilda-T122-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -302,6 +302,16 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
+static void t122_astc_memory_probe(VkDevice dev,VkPhysicalDevice pd);
+static bool t122_lab_host(void){
+    const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
+    const char *opt=getenv("MC7_T122_ASTC_LAB");
+    const char *z=temp?strstr(temp,"/0100F2C0115B6000"):NULL;
+    const char *fc=temp?strstr(temp,"/0100C49025D3E000"):NULL;
+    return build&&(!strcmp(build,"e446caefbb24")||!strcmp(build,"ee7947e016f6"))&&
+      ((z&&(z[17]=='\0'||z[17]=='/'))||(fc&&(fc[17]=='\0'||fc[17]=='/')))&&
+      (!opt||strcmp(opt,"0"));
+}
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -435,7 +445,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         supported.pNext=&s13;query(pd,&supported);
         c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
-        if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
+        if(astc_requested||t122_lab_host())c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         c13.robustImageAccess |= s13.robustImageAccess;
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
@@ -491,6 +501,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
+    if(robust&&t122_lab_host()){
+        if(c2.features.textureCompressionASTC_LDR)t122_astc_memory_probe(*out,pd);
+        else LOGI("T-122 ASTC lab: native LDR feature unavailable");
+    }
     /* Only the actual inspected NX host, not the launcher's readiness device. */
     const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
@@ -1181,6 +1195,35 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 }
 #include "mc7_desc_batch.h"
 #include "mc7_bc_upload.h"
+/* Isolated native-format allocation query. Does not bind memory, submit GPU
+ * work, replace game textures, or reinterpret a BC upload as 6x6 ASTC. */
+static void t122_astc_memory_probe(VkDevice dev,VkPhysicalDevice pd){
+    PFN_vkGetPhysicalDeviceImageFormatProperties caps=atomic_load(&bc_native_image_format);
+    PFN_vkCreateImage create=(PFN_vkCreateImage)vendor_device_proc(dev,"vkCreateImage");
+    PFN_vkGetImageMemoryRequirements req=(PFN_vkGetImageMemoryRequirements)vendor_device_proc(dev,"vkGetImageMemoryRequirements");
+    PFN_vkDestroyImage destroy=(PFN_vkDestroyImage)vendor_device_proc(dev,"vkDestroyImage");
+    if(!caps||!create||!req||!destroy){LOGI("T-122 ASTC lab: native image query unavailable");return;}
+    const VkFormat fmts[]={VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_ASTC_4x4_UNORM_BLOCK,VK_FORMAT_ASTC_6x6_UNORM_BLOCK,VK_FORMAT_ASTC_6x6_SRGB_BLOCK};
+    const uint32_t sizes[]={1024,2048};
+    for(unsigned j=0;j<sizeof(sizes)/sizeof(sizes[0]);j++)for(unsigned i=0;i<sizeof(fmts)/sizeof(fmts[0]);i++){
+        VkImageFormatProperties p={0};
+        VkImageCreateInfo ci={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
+            .format=fmts[i],.extent={sizes[j],sizes[j],1},.mipLevels=1,.arrayLayers=1,
+            .samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,
+            .usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
+        VkResult r=caps(pd,ci.format,ci.imageType,ci.tiling,ci.usage,ci.flags,&p);
+        if(r!=VK_SUCCESS||p.maxExtent.width<sizes[j]||p.maxExtent.height<sizes[j]||!(p.sampleCounts&VK_SAMPLE_COUNT_1_BIT)){
+            LOGI("T-122 ASTC lab format=%d size=%u unsupported=%d",ci.format,sizes[j],r);continue;
+        }
+        VkImage img=VK_NULL_HANDLE;
+        r=create(dev,&ci,NULL,&img);
+        if(r!=VK_SUCCESS){LOGI("T-122 ASTC lab format=%d size=%u create=%d",ci.format,sizes[j],r);continue;}
+        VkMemoryRequirements m={0};req(dev,img,&m);destroy(dev,img,NULL);
+        LOGI("T-122 ASTC lab format=%d size=%u memory_bytes=%llu alignment=%llu types=0x%x",ci.format,sizes[j],
+            (unsigned long long)m.size,(unsigned long long)m.alignment,m.memoryTypeBits);
+    }
+}
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
@@ -1509,7 +1552,7 @@ static void mc7_performance_defaults(void)
     const char *build=getenv("DM_BUILD_COMMIT");
     if(build&&*build&&strcmp(build,"21d8242068b9")){
         if(strcmp(build,"e446caefbb24")&&strcmp(build,"ee7947e016f6")){
-            LOGI("T-120 defaults skipped: unreviewed host=%s",build);
+            LOGI("T-122 defaults skipped: unreviewed host=%s",build);
             goto done;
         }
         const char *temp=getenv("DM_TEMP");
@@ -1550,7 +1593,7 @@ static void mc7_performance_defaults(void)
             int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-Guilda-T-native-fp0.bin",temp);
             if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
         }
-        LOGI("T-120 host=%s game=%s memory=%u MiB PSI=%.2f prune=%s; native encoder/upload defaults, launcher frame cap retained",
+        LOGI("T-122 host=%s game=%s memory=%u MiB PSI=%.2f prune=%s; native encoder/upload defaults, launcher frame cap retained",
              build,z?"TOTK":"FC27",available,psi,getenv("DM_VK_PRUNE_MS"));
         goto done;
     }
@@ -1859,7 +1902,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL Guilda T-120 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL Guilda T-122 ASTC lab forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
