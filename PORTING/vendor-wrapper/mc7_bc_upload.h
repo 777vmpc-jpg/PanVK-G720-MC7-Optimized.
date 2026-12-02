@@ -200,18 +200,36 @@ static VkFormat r32_image_etc(VkImage img){
     VkFormat fmt=VK_FORMAT_UNDEFINED;
     bc_find_image_pair(img,&fmt);return fmt;
 }
+#include "mc7_scratch_pressure.h"
+static unsigned r105_available_mib(void);
+/* Sample once per two seconds, shared by all reset threads. No per-texture
+ * procfs scan and no waiting for another sampler. Unknown keeps old policy. */
+static unsigned r134_scratch_available(void){
+    static atomic_uint_fast64_t next_us;
+    static atomic_uint available;
+    uint64_t now=r101_now_us();
+    uint_fast64_t next=atomic_load_explicit(&next_us,memory_order_relaxed);
+    if(now && now>=next &&
+       atomic_compare_exchange_strong_explicit(&next_us,&next,now+2000000u,
+           memory_order_relaxed,memory_order_relaxed)){
+        unsigned avail=r105_available_mib();
+        unsigned prev=atomic_exchange_explicit(&available,avail,memory_order_relaxed);
+        unsigned tier=avail?(avail<768?2:avail<1536?1:0):0;
+        unsigned old=prev?(prev<768?2:prev<1536?1:0):0;
+        if(tier!=old)LOGI("R134 BC scratch retention pressure tier=%u MemAvailable=%u MiB",tier,avail);
+    }
+    return atomic_load_explicit(&available,memory_order_relaxed);
+}
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
-    /* A completed/reset command buffer may keep one scratch allocation.
-     * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
-     * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
-     * Never retain on explicit RELEASE_RESOURCES, destruction or free. */
+    /* Native reset has succeeded. Retain scratch only if RAM permits.
+     * Never touch live allocations or lower the decode capacity ceiling. */
     uint64_t live=atomic_load_explicit(&bc_bytes,memory_order_relaxed);
-    uint64_t limit=live<(32ull<<20)?(2ull<<20):(1ull<<20);
-    if(retain && live<(64ull<<20)){
+    uint64_t limit=mc7_scratch_keep_limit(live,retain?r134_scratch_available():0,retain);
+    if(limit){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
-            if((*p)->capacity<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
+            if((*p)->bytes<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
         if(best){keep=*best;*best=keep->next;keep->next=NULL;
             atomic_fetch_add_explicit(&r52_scratch_retained,1,memory_order_relaxed);}
     }
