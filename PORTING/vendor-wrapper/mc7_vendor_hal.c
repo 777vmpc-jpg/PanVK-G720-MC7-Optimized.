@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P1-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P2-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1259,7 +1259,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
         r=fn(dev,ci,a,out);
     }
-    if(k<=8||!(k&127u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
+    if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu",
         (unsigned long long)k,(unsigned long long)atomic_load(&r63_shader_used),
         (unsigned long long)atomic_load(&r63_shader_fallback),(unsigned long long)atomic_load(&r63_shader_saved),
         ci->codeSize,tuned.codeSize,(unsigned long long)atomic_load(&r64_cache_hits),
@@ -1362,7 +1362,9 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
     if (!fn) return;
     fn(pd, out);
-    LOGI("R118 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    static atomic_uint p2_diag_count;
+    unsigned p2_diag=atomic_fetch_add_explicit(&p2_diag_count,1,memory_order_relaxed)+1;
+    if(p2_diag<=16||!(p2_diag&255u))LOGI("R118 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
@@ -1530,6 +1532,20 @@ static void mc7_performance_defaults(void)
         LOGI("R118 FC texture lookup A/B: TEX_MEMO=%s; graphics optimizer=%d; existing pipeline cache retained",
             getenv("DM_VK_TEX_MEMO"),r63_opt_enabled());
     }
+    /* P2: retain the successful P1 cache names and strict stamp checks.
+     * FC missed 65 draws in P1 with launcher PSO_ASYNC=2. Use synchronous
+     * misses for the FC correctness test, with an explicit escape hatch.
+     * Async is otherwise unchanged, including TOTK. */
+    if(p1_new_host(build)&&p1_title("/0100C49025D3E000")){
+        const char *sync=getenv("MC7_P2_FC_SYNC");
+        if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+        char dual[1024];
+        int dl=snprintf(dual,sizeof(dual),"%s/mc7-fc-dual-want.tsv",dir);
+        if(dl>0&&(size_t)dl<sizeof(dual))setenv("DM_NVN_DUAL_WANT",dual,0);
+        LOGI("R118-P2 FC pipeline policy async=%s dual_want=%s (capture request, not shader generation)",
+            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
+            getenv("DM_NVN_DUAL_WANT")?getenv("DM_NVN_DUAL_WANT"):"off");
+    }
     /* Preserve explicit overrides. The host checks the Vulkan cache header
      * against the actual native device UUID and validates the shader stamp. */
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
@@ -1590,8 +1606,13 @@ static void mc7_performance_defaults(void)
              * The host's live compile gate can still reduce it. */
             /* Unknown PSI is not evidence of spare CPU/memory capacity. */
             bool ample=available>=3584u&&!constrained&&mem_psi>=0.0&&cpu_psi>=0.0&&cpu_psi<10.0;
-            setenv("DM_VK_PSO_SLOTS",ample?"2":"1",0);
-            setenv("DM_VK_PREWARM",ample?"2":"1",0);
+            /* Two prewarm workers only with 3 GiB measured startup headroom;
+             * the host's live map/memory/long-compile gate remains mandatory.
+             * Unknown PSI alone does not imply ample runtime resources. */
+            bool compile_pair=ample||(p1_new_host(build)&&available>=3072u&&!constrained&&
+                                     mem_psi<0.0&&cpu_psi<0.0);
+            setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
+            setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
             setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":constrained?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
              * that case without replacing the host's image limit/working set. */
@@ -1637,12 +1658,14 @@ static void mc7_performance_defaults(void)
                 getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"host",
                 getenv("DM_DIRTY_BLOCK_AT"),getenv("DM_DIRTY_BLOCK_KB"),
                 getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host");
-            setenv("DM_VK_PCACHE_SAVE_S","180",0);
+            setenv("DM_VK_PCACHE_SAVE_S",p1_new_host(build)?"90":"180",0);
             setenv("DM_VK_PCACHE_SAVE_SLOW_S","10",0);
             if(critical)setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
             if(constrained)setenv("DM_VK_PREWARM_MAX",critical?"1024":"2048",0);
             /* Existing host working-set and lifetime guards remain active.
              * Earlier pressure response, with hysteresis and a bounded prune. */
+            /* With unreadable PSI use the host's explicit static reserve
+             * policy only for FC. Preserve TOTK adaptive budget and ETC. */
             setenv("DM_VK_IMG_PSI","1",0);
             setenv("DM_VK_IMG_PSI_HOLD","5",0);
             setenv("DM_VK_IMG_PSI_EASE","2",0);
@@ -1694,7 +1717,14 @@ static void mc7_performance_defaults(void)
         if(!getenv("DM_VK_WORKER"))setenv("DM_VK_WORKER","1",0);
         if(!getenv("DM_VK_WORKER_FRAMES"))setenv("DM_VK_WORKER_FRAMES","1",0);
         if(!getenv("DM_VK_PREWARM_OVERLAP"))setenv("DM_VK_PREWARM_OVERLAP","0",0);
-        if(!getenv("DM_VK_PREWARM_MEM_MB"))setenv("DM_VK_PREWARM_MEM_MB","2048",0);
+        if(!getenv("DM_VK_PREWARM_MEM_MB"))setenv("DM_VK_PREWARM_MEM_MB",p1_new_host(build)?"2560":"2048",0);
+        if(p1_new_host(build)){
+            setenv("DM_VK_PSO_LINK_NOW","1",0);
+            setenv("DM_VK_PSO_PREFETCH","1",0);
+            setenv("DM_VK_PSO_PREP_THREADS","2",0);
+            setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
+            setenv("DM_VK_PREWARM_SEED","1",0);
+        }
         /* R58 crashed during encoder record 50 (push descriptors).
          * Diagnostic isolation: no concurrent encoder, no instanced runs.
          * Preserve deliberate user overrides; these are host switches. */
@@ -1772,7 +1802,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_VK_IMG_DIAG")?getenv("DM_VK_IMG_DIAG"):"host",
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
-    if(p1_new_host(build))LOGI("R118-P1 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
+    if(p1_new_host(build))LOGI("R118-P2 restored profile: ETC/EAC candidate TOTK only; validated shader optimizer; native encoder 4096/16384/200 unless overridden");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -1815,7 +1845,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P1 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P2 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
