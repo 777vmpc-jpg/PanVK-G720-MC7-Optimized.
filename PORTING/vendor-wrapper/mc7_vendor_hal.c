@@ -421,25 +421,7 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
     }
     free(list);
 }
-/* P8: real native extensions only; feature structures are enabled below
- * after a native query. Do not inject absent extensions or override app data. */
-static const char *const p8_extensions[]={
-    "VK_EXT_image_compression_control","VK_EXT_pipeline_creation_cache_control",
-    "VK_EXT_extended_dynamic_state3","VK_EXT_pipeline_creation_feedback",
-    "VK_KHR_maintenance6","VK_KHR_load_store_op_none","VK_EXT_subpass_merge_feedback",
-    "VK_KHR_external_semaphore_fd","VK_KHR_sampler_ycbcr_conversion",
-    "VK_KHR_timeline_semaphore","VK_KHR_synchronization2","VK_KHR_dynamic_rendering"
-};
-#define P8_EXT_COUNT (sizeof(p8_extensions)/sizeof(p8_extensions[0]))
-static bool p8_has_ext(const VkDeviceCreateInfo *ci,const char *name){
-    for(uint32_t i=0;i<ci->enabledExtensionCount;i++)
-        if(!strcmp(ci->ppEnabledExtensionNames[i],name))return true;
-    return false;
-}
-static bool p8_has_feature(const void *chain,VkStructureType type){
-    for(const VkBaseInStructure *p=chain;p;p=p->pNext)if(p->sType==type)return true;
-    return false;
-}
+#include "mc7_native_extensions.h"
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -498,9 +480,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if (add_ahb) names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
             if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             ci.ppEnabledExtensionNames=names;
-            if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
-                if(p8_available[j]&&!p8_has_ext(&ci,p8_extensions[j]))
-                    names[ci.enabledExtensionCount++]=p8_extensions[j];
+            if(p8)p8_add_exts(&ci,names,p8_available);
         }
     }
     /* NXNative explicitly disables these core robustness features. Clone
