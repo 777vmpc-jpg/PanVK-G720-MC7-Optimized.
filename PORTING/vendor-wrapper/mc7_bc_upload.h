@@ -220,12 +220,12 @@ static unsigned r134_scratch_available(void){
     }
     return atomic_load_explicit(&available,memory_order_relaxed);
 }
-static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
+static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain,unsigned available){
     struct bc_temp *keep=NULL;
     /* Native reset has succeeded. Retain scratch only if RAM permits.
      * Never touch live allocations or lower the decode capacity ceiling. */
     uint64_t live=atomic_load_explicit(&bc_bytes,memory_order_relaxed);
-    uint64_t limit=mc7_scratch_keep_limit(live,retain?r134_scratch_available():0,retain);
+    uint64_t limit=c->temps?mc7_scratch_keep_limit(live,available,retain):0;
     if(limit){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
@@ -252,7 +252,8 @@ static void bc_free_temps(VkDevice dev,struct bc_temp *list){
         atomic_fetch_sub(&bc_bytes,t->bytes);free(t);}
 }
 static void bc_reset_temps(struct bc_cmd *c,bool retain){
-    bc_free_temps(c->dev,bc_detach_temps(c,retain));
+    unsigned available=retain&&c->temps?r134_scratch_available():0;
+    bc_free_temps(c->dev,bc_detach_temps(c,retain,available));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
 static void bc_free_tracking(struct bc_cmd *c){r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
@@ -276,6 +277,9 @@ static bool bc_grow_sets(struct bc_cmd *c){
 static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove,bool retain){
     struct bc_cmd *list=NULL;
     struct bc_temp *release=NULL;
+    /* Sample outside the global registry lock. No procfs I/O or log I/O
+     * while competing command buffers are resolving metadata. */
+    unsigned available=retain&&!remove?r134_scratch_available():0;
     pthread_mutex_lock(&bc_mu);
     for(unsigned word=0;word<16;word++){
     uint64_t bits=r56_cmd_occupied[word];
@@ -287,7 +291,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
         if(remove){*p=c->next;c->next=list;list=c;atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         else{
-            struct bc_temp *t=bc_detach_temps(c,retain);
+            struct bc_temp *t=bc_detach_temps(c,retain,available);
             while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
             p=&c->next;
         }
