@@ -1192,7 +1192,10 @@ static void r64_cache_init(void){
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    return nx_compat_mode()&&host&&!strcmp(host,"21d8242068b9")&&(!opt||strcmp(opt,"0"));
+    if(!nx_compat_mode()||!host)return false;
+    if(!strcmp(host,"21d8242068b9"))return !opt||strcmp(opt,"0");
+    /* New host optimizer is an explicit A/B only; default remains native. */
+    return !strcmp(host,"e446caefbb24")&&opt&&!strcmp(opt,"1");
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -1205,6 +1208,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
      * non-candidates; bypass both RAM and disk optimizer caches. */
     if(input_n<256||input_n>R64_CACHE_MAX_WORDS||!mc7_shader_safe_candidate(ci->pCode,input_n))
         return fn(dev,ci,a,out);
+    const char *host=getenv("DM_BUILD_COMMIT");
+    if(host&&!strcmp(host,"e446caefbb24")){
+        /* Do not transform modules declaring subgroup capabilities (61-68).
+         * The host's native lane adaptation remains authoritative. */
+        for(size_t i=5;i<input_n;i+=ci->pCode[i]>>16){
+            unsigned op=ci->pCode[i]&65535u,wc=ci->pCode[i]>>16;
+            if(op==17&&wc>=2&&ci->pCode[i+1]>=61u&&ci->pCode[i+1]<=68u)
+                return fn(dev,ci,a,out);
+        }
+    }
     uint32_t *words=NULL;size_t n=0;
     pthread_once(&r64_cache_once,r64_cache_init);
     int opt=0;
