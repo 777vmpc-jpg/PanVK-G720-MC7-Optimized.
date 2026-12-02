@@ -8,7 +8,7 @@
 #include <cstring>
 #include <vector>
 #include <new>
-extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n) {
+extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep) {
     *out=nullptr;*out_n=0;
     if(!words||n<256||n>16384||words[0]!=0x07230203u||words[3]>32768)return 0;
     unsigned entries=0,local_vars=0,loads=0,stores=0;
@@ -33,6 +33,14 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         opt.RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass());
         opt.RegisterPass(spvtools::CreateLocalSingleStoreElimPass());
         opt.RegisterPass(spvtools::CreateDeadBranchElimPass());
+        if(deep){
+            /* Explicit opt-in: preserve bindings, specialization constants
+             * and exact arithmetic decorations. No fast math or FP16. */
+            opt.RegisterPass(spvtools::CreateLocalRedundancyEliminationPass());
+            opt.RegisterPass(spvtools::CreateSimplificationPass());
+            opt.RegisterPass(spvtools::CreateRedundancyEliminationPass());
+            opt.RegisterPass(spvtools::CreateCFGCleanupPass());
+        }
         opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));
         spvtools::OptimizerOptions options;
         options.set_preserve_bindings(true);
