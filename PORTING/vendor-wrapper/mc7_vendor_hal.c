@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R126-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R127-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1188,6 +1188,7 @@ static void r64_cache_init(void){
     if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_open_cache();
     LOGI("R119 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
+#include "mc7_shader_guard.h"
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
@@ -1199,21 +1200,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
+    size_t input_n=ci->codeSize/4;
+    /* R127: keep original native module for dual-source interfaces and
+     * non-candidates; bypass both RAM and disk optimizer caches. */
+    if(input_n<256||input_n>R64_CACHE_MAX_WORDS||!mc7_shader_safe_candidate(ci->pCode,input_n))
+        return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     pthread_once(&r64_cache_once,r64_cache_init);
-    size_t input_n=ci->codeSize/4;
     int opt=0;
-    /* Only single-entry graphics candidates; no filesystem lookup for compute
-     * and other stages. The optimizer repeats its own full eligibility checks. */
-    bool candidate=false;
-    if(ci->pCode&&input_n>=256&&input_n<=R64_CACHE_MAX_WORDS&&ci->pCode[0]==0x07230203u){
-        for(size_t i=5;i<input_n;){
-            unsigned wc=ci->pCode[i]>>16,op=ci->pCode[i]&65535u;
-            if(!wc||wc>input_n-i)break;
-            if(op==15&&wc>=4){candidate=ci->pCode[i+1]==0||ci->pCode[i+1]==4;break;}
-            i+=wc;
-        }
-    }
+    const bool candidate=true;
     static atomic_uint_fast64_t ram_hits,ram_negative;
     int memo=candidate?r103_ram_get(ci->pCode,input_n,&words,&n):0;
     if(memo){
@@ -1821,7 +1816,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R126 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R127 forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
@@ -1832,7 +1827,7 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .module_api_version = HWVULKAN_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = HWVULKAN_HARDWARE_MODULE_ID,
-        .name = "MC7 Vendor HAL Bridge R126",
+        .name = "MC7 Vendor HAL Bridge R127",
         .author = "MC7 experimental port",
         .methods = &methods,
     },
