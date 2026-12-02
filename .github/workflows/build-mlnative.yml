@@ -1,0 +1,69 @@
+name: MLNative Android MC7
+on:
+  workflow_dispatch:
+  push:
+    branches: [mlnative/android-mali-mc7]
+    paths: ['MLNative/**', '.github/workflows/build-mlnative.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: igawa6/peanuts-native
+          ref: e446caefbb24abe0955db1c77c87ab786531b4a0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: android-actions/setup-android@v3
+      - name: Install native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh ninja-build cmake clang lld libicu-dev zlib1g-dev
+          python -m pip install fonttools capstone lz4
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Apply independent application identity
+        run: |
+          test "$(git -C upstream rev-parse HEAD)" = e446caefbb24abe0955db1c77c87ab786531b4a0
+          python MLNative/apply_identity.py upstream
+          git -C upstream diff --check
+          git -C upstream diff > MLNative-source.patch
+      - name: Build actual ARM64 packer
+        run: |
+          zsh upstream/peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/mlnative-stage"
+      - name: Build Android application
+        working-directory: upstream/android/app
+        run: |
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mlnative -PnxLabel=MLNative -PnxVersion=0.1.0 -PnxVersionCode=1 -PnxGenericHost=true -PnxKits=bundled -PnxModKits=false -PnxGames=0100F2C0115B6000,0100C49025D3E000 -PnxPackStage="$RUNNER_TEMP/mlnative-stage/stage" apk
+      - name: Validate package
+        run: |
+          mkdir -p dist
+          cp upstream/android/app/out/MLNative-0.1.0.apk dist/
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/MLNative-0.1.0.apk | tee dist/badging.txt
+          grep -F "package: name='dev.mlnative.android'" dist/badging.txt
+          grep -F "application-label:'MLNative'" dist/badging.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/MLNative-0.1.0.apk
+          unzip -tq dist/MLNative-0.1.0.apk
+          cp MLNative-source.patch dist/
+          cp upstream/LICENSE dist/UPSTREAM-LICENSE
+          sha256sum dist/MLNative-0.1.0.apk > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MLNative-0.1.0-MC7
+          path: dist/
+          if-no-files-found: error
