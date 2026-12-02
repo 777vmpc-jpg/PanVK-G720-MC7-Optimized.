@@ -41,6 +41,10 @@ static PFN_vkVoidFunction r56_cached_proc(VkDevice d,const char *n){
 int main(void){
     assert(p1_reviewed_host("21d8242068b9"));
     assert(!setenv("DM_TEMP","/tmp/0100F2C0115B6000",1));
+    assert(p5_push_allowed("e446caefbb24","1"));
+    assert(!p5_push_allowed("e446caefbb24",NULL));
+    assert(!p5_push_allowed("e446caefbb24","0"));
+    assert(!p5_push_allowed("unknown","1"));
     assert(p1_reviewed_host("e446caefbb24"));
     assert(p1_reviewed_host("ee7947e016f6"));
     assert(!p1_reviewed_host("unknown"));
