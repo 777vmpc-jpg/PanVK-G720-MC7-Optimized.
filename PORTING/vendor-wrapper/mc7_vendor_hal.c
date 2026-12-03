@@ -1452,7 +1452,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
-    pthread_once(&r64_cache_once,r64_cache_init);
     size_t input_n=ci->codeSize/4;
     int opt=0;
     /* Only single-entry graphics candidates; no filesystem lookup for compute
@@ -1469,6 +1468,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* Non-graphics modules must go straight to the vendor, without
      * running the optimizer or touching its cache. */
     if(!candidate)return fn(dev,ci,a,out);
+    /* P15: defer disk index setup until the first eligible graphics shader. */
+    pthread_once(&r64_cache_once,r64_cache_init);
     static atomic_uint_fast64_t ram_hits,ram_negative;
     bool fresh=false,from_disk=false;
     int memo=r103_ram_get(ci->pCode,input_n,&words,&n);
@@ -1488,7 +1489,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,r64_deep);
         if(candidate&&opt==0){
             r103_ram_put(ci->pCode,input_n,NULL,0);
-            if(r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
+            if(r64_shader_dir>=0&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
                 atomic_fetch_add_explicit(&r64_cache_writes,1,memory_order_relaxed);
         }
         fresh=opt==1;
@@ -1502,7 +1503,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         /* Publish optimized bytes only after successful native creation.
          * Existing validated cache entries retain their original namespace. */
         if(fresh||from_disk)r103_ram_put(ci->pCode,input_n,words,n);
-        if(fresh&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,words,n))
+        if(fresh&&r64_shader_dir>=0&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,words,n))
             atomic_fetch_add_explicit(&r64_cache_writes,1,memory_order_relaxed);
         atomic_fetch_add_explicit(&r63_shader_used,1,memory_order_relaxed);
         atomic_fetch_add_explicit(&r63_shader_saved,ci->codeSize-tuned.codeSize,memory_order_relaxed);
@@ -2072,9 +2073,13 @@ static void mc7_performance_defaults(void)
                 getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"host",
                 getenv("DM_DIRTY_BLOCK_AT"),getenv("DM_DIRTY_BLOCK_KB"),
                 getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host");
-            setenv("DM_VK_PCACHE_SAVE_S",p1_new_host(build)?"90":"180",0);
+            setenv("DM_VK_PCACHE_SAVE_S","180",0);
             setenv("DM_VK_PCACHE_SAVE_SLOW_S","10",0);
             if(critical)setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
+            /* P15: smaller map-entry batches under low RAM; preserve the
+             * live upload limit, ordering and host cache eviction guards. */
+            if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&low_headroom)
+                setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
             if(constrained)setenv("DM_VK_PREWARM_MAX",critical?"1024":"2048",0);
             /* Existing host working-set and lifetime guards remain active.
              * Earlier pressure response, with hysteresis and a bounded prune. */
