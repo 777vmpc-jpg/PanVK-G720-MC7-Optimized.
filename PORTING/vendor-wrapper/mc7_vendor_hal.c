@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P32-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P33-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -294,14 +294,16 @@ static void p18_consume_reservation(uintptr_t addr,size_t len){
     if(!len||addr>UINTPTR_MAX-len)return;
     bool exact=false;
     pthread_mutex_lock(&p18_reservation_mu);
+    bool remaining=false;
     for(unsigned i=0;i<P18_RESERVATION_SLOTS;i++){
         uintptr_t base=p18_reservation[i].addr;
         size_t size=p18_reservation[i].len;
         if(size&&base<addr+len&&addr<base+size){
             if(base==addr&&size==len)exact=true;
             p18_reservation[i].len=0;
-        }
+        }else if(size)remaining=true;
     }
+    atomic_store_explicit(&p21_reservation_seen,remaining,memory_order_release);
     pthread_mutex_unlock(&p18_reservation_mu);
     if(exact)atomic_fetch_add_explicit(&p18_owned_candidates,1,memory_order_relaxed);
 }
@@ -395,6 +397,7 @@ static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
+#include "mc7_p33_budget.h"
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -2039,7 +2042,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd
     VkResult result=fn(pd,info,alloc,out);
     const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
 #define P32_ENV(k) (getenv(k)?getenv(k):"unset")
-    LOGI("P32 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
+    LOGI("P33 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
         result,build?build:"unavailable",temp&&temp[0]=='/',
         P32_ENV("DM_VK_MALI_STAGING"),P32_ENV("DM_VK_MALI_ROBUST_ACCESS"),
         P32_ENV("DM_VK_MALI_READBACK_OPT"),P32_ENV("DM_VK_MALI_UPLOAD_OPT"),
@@ -2187,6 +2190,10 @@ static void p30_mali_defaults(void){
     }
     if(!build||!*build)goto done;
     if(p30_mali_reviewed(build)){
+        const char *temp=getenv("DM_TEMP");
+        /* Readiness is not gameplay. Defer the policy until the actual
+         * title environment is present, even if revision appeared earlier. */
+        if(!temp||temp[0]!='/')goto done;
         const char *power=getenv("MC7_POWER_PROFILE");
         if(!power||strcmp(power,"performance")){
             setenv("DM_VK_GPU_FLOOR","0",1);
@@ -2194,7 +2201,64 @@ static void p30_mali_defaults(void){
             setenv("DM_VK_ADPF_SPAN","0",1);
             setenv("DM_VK_ENC_SPIN","25",0);
         }
-        LOGI("P32 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
+        /* P33: exact reviewed fork, tested title IDs, M6G staging only.
+         * Do not enable bridge BC/ETC, alter sync, or force native capabilities.
+         * Keep Basic/FlowState and other games untouched. */
+        const char *arch=getenv("DM_VK_MALI_ARCH_OPT");
+        const char *staging=getenv("DM_VK_MALI_STAGING");
+        const char *tune=getenv("MC7_M6G_P90");
+        bool fc=p1_title("/0100C49025D3E000"),totk=p1_title("/0100F2C0115B6000");
+        if((fc||totk)&&arch&&!strcmp(arch,"1")&&staging&&!strcmp(staging,"1")&&(!tune||strcmp(tune,"0"))){
+            unsigned avail=r105_available_mib();
+            double mem=r106_psi_avg10("/proc/pressure/memory","some");
+            double cpu=r106_psi_avg10("/proc/pressure/cpu","some");
+            struct mc7_p33_budget budget=mc7_p33_budget(avail,mem,cpu);
+            bool balanced=!power||strcmp(power,"performance");
+            /* M6F validated boundary-only chunks of 150 draws; do not
+             * split active render passes. Preserve app hazard handling. */
+            setenv("DM_VK_CHUNK","150",0);
+            setenv("DM_VK_CHUNK_PASS","0",1);
+            setenv("DM_THERMAL_CAP","1",1);
+            setenv("DM_VK_ADPF","1",0);
+            setenv("DM_VK_ADPF_GPU","1",0);
+            setenv("DM_VK_ADPF_PIPELINE",totk?"1":"0",0);
+            setenv("DM_VK_ENC_BATCH",totk?"8192":"16384",0);
+            setenv("DM_VK_ENC_TAIL",totk?"8192":"16384",0);
+            if(balanced)setenv("DM_VK_ENC_SPIN","25",1);
+            setenv("DM_VK_PSO_SLOTS",budget.compile_slots,0);
+            setenv("DM_VK_PREWARM",budget.compile_slots,0);
+            setenv("DM_VK_PSO_PREP_THREADS",budget.compile_slots,0);
+            setenv("DM_VK_PREWARM_OVERLAP","0",0);
+            setenv("DM_VK_PREWARM_HEAVY_MS","500",0);
+            setenv("DM_VK_UPLOAD_MT",budget.upload_workers,0);
+            setenv("DM_VK_UPLOAD_MT_MIN",budget.upload_min,0);
+            setenv("DM_VK_UPLOAD_BATCH_MB",budget.upload_batch,0);
+            setenv("DM_VK_UPLOAD_INFLIGHT_MB",budget.upload_inflight,0);
+            setenv("DM_VK_IMG_PSI","1",0);
+            setenv("DM_VK_PRUNE_MS","2",0);
+            setenv("DM_VK_IMG_DIAG","10",0);
+            setenv("DM_VK_PCACHE_SAVE_S","60",0);
+            setenv("DM_VK_PCACHE_SAVE_SLOW_S","5",0);
+            /* FC's missing draws with async=2 are a correctness risk.
+             * Explicit MC7_P2_FC_SYNC=0 restores the chosen async mode. */
+            const char *sync=getenv("MC7_P2_FC_SYNC");
+            if(fc&&(!sync||strcmp(sync,"0")))setenv("DM_VK_PSO_ASYNC","0",1);
+            /* Native shader cache is tied to custom driver tag. Keep the
+             * exact P32 cache name on the same vendor/host; existing
+             * host UUID + shader stamp checks remain authoritative. */
+            if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
+                char cache[1024];
+                int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R118_P32_M6G_RUNTIME_ID9-fp0.bin",temp);
+                if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
+            }
+            LOGI("P33 M6G p90 policy game=%s avail=%u MiB mem_psi=%.2f cpu_psi=%.2f ample=%d constrained=%d slots=%s prewarm=%s upload_mt=%s batch=%s inflight=%s spin=%s async=%s thermal=%s cache=%s",
+                fc?"FC":"TOTK",avail,mem,cpu,budget.ample,budget.constrained,
+                getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_UPLOAD_MT"),
+                getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),
+                getenv("DM_VK_ENC_SPIN")?getenv("DM_VK_ENC_SPIN"):"host",getenv("DM_VK_PSO_ASYNC"),
+                getenv("DM_THERMAL_CAP"),getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
+        }
+        LOGI("P33 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
             getenv("DM_VK_MALI_STAGING")?getenv("DM_VK_MALI_STAGING"):"auto",
             getenv("DM_VK_MALI_READBACK_OPT"),getenv("DM_VK_MALI_UPLOAD_OPT"),
             getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"));
@@ -2293,7 +2357,7 @@ static void mc7_performance_defaults(void)
          * native shader cache. These switches exist in 0.1.11; Mali fork
          * staging/readback switches require host code and are NOT injected. */
         const char *strict_order=getenv("MC7_FC_STRICT_ORDER");
-        if(!strict_order||strcmp(strict_order,"0")){
+        if(strict_order&&!strcmp(strict_order,"1")){
             setenv("DM_VK_BAR_SCOPED","0",1);
             setenv("DM_VK_BAR_KEEP","0",1);
             setenv("DM_VK_BAR_NARROW","0",1);
@@ -2631,7 +2695,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P32 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P33 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2676,7 +2740,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P32 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P33 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
