@@ -220,7 +220,12 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
      * is low; no increase to the 64 MiB retention cutoff or live cap.
      * Retention never occurs before successful native reset/begin. */
     uint64_t limit=live<(24ull<<20)?(4ull<<20):live<(32ull<<20)?(2ull<<20):(1ull<<20);
-    if(retain && live<(64ull<<20)){
+    unsigned pressure=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
+    /* Keep small hot allocations at low headroom, avoiding a recreate
+     * storm. Under critical pressure release only at safe reset points.
+     * Do not touch active allocations or the hard allocation cap. */
+    if(pressure&&limit>(1ull<<20))limit=1ull<<20;
+    if(retain && pressure<2u && live<(64ull<<20)){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
             if((*p)->capacity<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
@@ -832,8 +837,12 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=capacity,.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     VkResult r=cb(dev,&bi,NULL,&t->buf);if(r)goto fail;
     VkMemoryRequirements mr;req(dev,t->buf,&mr);if(mr.size>BC_MAX_BYTES){r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
-    uint64_t old=atomic_fetch_add(&bc_bytes,mr.size);
-    if(old+mr.size>BC_LIVE_BYTES){atomic_fetch_sub(&bc_bytes,mr.size);r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
+    /* Reserve atomically without transient over-cap counters, including
+     * when multiple upload workers create scratch simultaneously. */
+    uint64_t old=atomic_load_explicit(&bc_bytes,memory_order_relaxed);
+    do {
+        if(old>BC_LIVE_BYTES||mr.size>BC_LIVE_BYTES-old){r=VK_ERROR_OUT_OF_DEVICE_MEMORY;goto fail;}
+    } while(!atomic_compare_exchange_weak_explicit(&bc_bytes,&old,old+mr.size,memory_order_relaxed,memory_order_relaxed));
     t->bytes=mr.size;
     const VkPhysicalDeviceMemoryProperties *mp=&d->memory;
     uint32_t type=UINT32_MAX;
