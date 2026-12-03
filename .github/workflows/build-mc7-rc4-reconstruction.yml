@@ -1,9 +1,9 @@
-name: MC7 PanVK Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64
+name: MC7 PanVK Mesa P39 Vulkan 1.4.363 FC60 Experimental ID9 Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r103-vulkan14363-id9]
+    branches: [panvk/mc7-p39-vulkan14363-fc60-id9]
 
 permissions:
   contents: read
@@ -333,6 +333,13 @@ jobs:
           git -C source/work/mesa diff --check
           python3 PORTING/tests/test-mc7-r102-vulkan-texel.py source/work/mesa
 
+      - name: Port P38 FC frame policy to native PanVK
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/apply-mc7-p39-fc.py source/work/mesa | tee dist/p39-fc-audit.txt
+          git -C source/work/mesa diff --check
+          python3 PORTING/tests/test-mc7-r102-vulkan-texel.py source/work/mesa
+
       - name: Build Storage64 ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -379,10 +386,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64" \
-            "1.1.9-mc7-r103-vulkan14363-id9-storage64" \
-            "Experimental ARM ID9 identity on native Mesa PanVK (not ARM proprietary); Vulkan 1.4.363 source, native CSF, Storage64. Identical backend to R102; device tests pending."
-          archive=MC7-PanVK-Mesa-R103-Vulkan14363-Texel-ID9-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa P39 Vulkan 1.4.363 FC60 Experimental ID9 Storage64" \
+            "1.1.9-mc7-p39-vulkan14363-fc60-id9-storage64" \
+            "Native PanVK Vulkan 1.4.363, experimental ID9 (not ARM proprietary), native CSF, Storage64, P38 stock NXNative FC frame and memory defaults; hardware tests pending."
+          archive=MC7-PanVK-Mesa-P39-Vulkan14363-FC60-ID9-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -410,10 +417,17 @@ jobs:
           name: R103-id9-audit
           path: dist/r103-id9-audit.txt
           if-no-files-found: ignore
+      - name: Upload P39 frame policy audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: P39-fc-audit
+          path: dist/p39-fc-audit.txt
+          if-no-files-found: ignore
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa P39 Vulkan 1.4.363 FC60 Experimental ID9 Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
