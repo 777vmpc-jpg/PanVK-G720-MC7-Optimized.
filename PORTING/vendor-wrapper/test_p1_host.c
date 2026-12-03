@@ -19,6 +19,18 @@ int main(void){
     assert(!p1_new_host("663e598b3c93"));
     assert(unsetenv("DM_TEMP")==0);
     assert(!p1_new_host("663e598b3c93"));
-    puts("P25 reviewed revision and game boundary tests passed");
+    assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.gpt:game"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.lab"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.lab:renderer"));
+    assert(!p30_mali_package("dev.nxnative.android.peanuts"));
+    assert(!p30_mali_package("dev.nxnative.peanutmali.gpt.other"));
+    assert(!p30_mali_package("other.dev.nxnative.peanutmali.gpt"));
+    assert(!p30_mali_package(NULL));
+    assert(p30_mali_reviewed("723fe0b3e8f9"));
+    assert(p30_mali_reviewed("723fe0b3e8f9f29fbc22143031ea562be8e27860"));
+    assert(!p30_mali_reviewed("723fe0b3e8f9-other"));
+    assert(!p1_reviewed_host("723fe0b3e8f9"));
+    puts("P30 host revision, package boundary and profile separation tests passed");
     return 0;
 }
