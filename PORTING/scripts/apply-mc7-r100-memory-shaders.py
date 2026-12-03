@@ -214,6 +214,9 @@ edit(base + "panvk_physical_device.c",
       setenv("DM_VK_PREWARM_SEED", "1", 0);
       setenv("DM_VK_ADPF", "1", 0);
       setenv("DM_VK_ADPF_GPU", "1", 0);
+      /* Ask the existing host session to use the API 36 graphics mode.
+       * The host falls back to a plain session if Android rejects it. */
+      setenv("DM_VK_ADPF_PIPELINE", "1", 0);
       setenv("DM_VK_REPLAY_NICE", "-8", 0);
       setenv("DM_VK_UPLOAD_MT_MIN", "1048576", 0);
       setenv("MESA_SHADER_CACHE_MAX_SIZE", "1G", 0);
