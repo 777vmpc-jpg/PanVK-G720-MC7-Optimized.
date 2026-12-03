@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P26-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P28-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2206,6 +2206,19 @@ static void mc7_performance_defaults(void)
         char dual[1024];
         int dl=snprintf(dual,sizeof(dual),"%s/mc7-fc-dual-want.tsv",dir);
         if(dl>0&&(size_t)dl<sizeof(dual))setenv("DM_NVN_DUAL_WANT",dual,0);
+        /* P28: isolate deferred inline uniform reconstruction for the FC
+         * stadium flicker. Issue #1035 reports the symptom on another GPU
+         * but does not establish its cause. Immediate writes preserve host
+         * ordering at the potential cost of additional tile pass breaks.
+         * Keep texture representation and shader cache unchanged. */
+        const char *crowd=getenv("MC7_FC_CROWD_STRICT");
+        if(!crowd||strcmp(crowd,"0")){
+            setenv("DM_VK_UB_DEFER","0",1);
+            setenv("DM_VK_UB_DEFER_OUTSIDE","0",1);
+        }
+        LOGI("P28 FC crowd A/B inline uniforms defer=%s outside=%s; texture representation unchanged",
+            getenv("DM_VK_UB_DEFER")?getenv("DM_VK_UB_DEFER"):"host",
+            getenv("DM_VK_UB_DEFER_OUTSIDE")?getenv("DM_VK_UB_DEFER_OUTSIDE"):"host");
         LOGI("R118-P2 FC pipeline policy async=%s dual_want=%s (capture request, not shader generation)",
             getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
             getenv("DM_NVN_DUAL_WANT")?getenv("DM_NVN_DUAL_WANT"):"off");
@@ -2444,7 +2457,7 @@ static void mc7_performance_defaults(void)
                 /* P24: thread policy is initialized once for both titles above. */
                 LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P26 NATIVE EFFICIENCY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P28 P26 BASE: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",balanced?"1792":"1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2532,7 +2545,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P26 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P28 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2575,7 +2588,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P26 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P28 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
