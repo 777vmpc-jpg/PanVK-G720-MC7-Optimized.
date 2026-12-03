@@ -1541,9 +1541,34 @@ static void p22_thread_policy(void){
     if(!sched_getaffinity(0,sizeof(effective),&effective))for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&effective)){effective_count++;if(i<64)mask|=1ull<<i;}
     LOGI("P23 thread=%s effective_cpus=%u mask_low64=%llx cpu_now=%d capacity_min=%u max=%u",name,effective_count,mask,sched_getcpu(),min,max);
     errno=0;int nice=getpriority(PRIO_PROCESS,0),nice_err=errno;
-    LOGI("P22 thread=%s nice=%d nice_errno=%d allowed_cpus=%u preferred_cpus=%u capacity_known=%d affinity_applied=%d errno=%d",
+    LOGI("P24 thread=%s nice=%d nice_errno=%d allowed_cpus=%u preferred_cpus=%u capacity_known=%d affinity_applied=%d errno=%d",
          name,nice,nice_err,before,after,complete,applied,err);
     errno=saved;
+}
+/* Record each hot thread independently, using the existing command-end
+ * timestamp. No sampling in draw wrappers, no background sampler. */
+static void p24_thread_sample(uint64_t now){
+    static _Thread_local uint64_t last;
+    static _Thread_local struct rusage prior;
+    static _Thread_local bool valid;
+    if(!p24_record_name[0]||!now||now<last||now-last<5000000u)return;
+    struct rusage ru={0};
+    if(getrusage(RUSAGE_THREAD,&ru))return;
+    uint64_t interval=last?now-last:0;
+    long long cpu=(long long)ru.ru_utime.tv_sec*1000000ll+ru.ru_utime.tv_usec+
+                  (long long)ru.ru_stime.tv_sec*1000000ll+ru.ru_stime.tv_usec;
+    long long old=(long long)prior.ru_utime.tv_sec*1000000ll+prior.ru_utime.tv_usec+
+                  (long long)prior.ru_stime.tv_sec*1000000ll+prior.ru_stime.tv_usec;
+    cpu_set_t mask;CPU_ZERO(&mask);
+    unsigned count=0;unsigned long long low=0;
+    int affinity_ok=sched_getaffinity(0,sizeof(mask),&mask)==0;
+    if(affinity_ok)for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&mask)){count++;if(i<64)low|=1ull<<i;}
+    LOGI("P24 thread sample role=%s interval_us=%llu delta_valid=%d cpu_us=%lld major_delta=%ld minor_delta=%ld voluntary_delta=%ld involuntary_delta=%ld affinity_valid=%d allowed=%u mask=%llx cpu_now=%d",
+         p24_record_name,(unsigned long long)interval,valid,valid?cpu-old:0ll,
+         valid?ru.ru_majflt-prior.ru_majflt:0l,valid?ru.ru_minflt-prior.ru_minflt:0l,
+         valid?ru.ru_nvcsw-prior.ru_nvcsw:0l,valid?ru.ru_nivcsw-prior.ru_nivcsw:0l,
+         affinity_ok,count,low,sched_getcpu());
+    last=now;prior=ru;valid=true;
 }
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
@@ -1553,7 +1578,9 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
     atomic_fetch_add_explicit(&p23_cmd_us,elapsed,memory_order_relaxed);
     if(result<0)atomic_fetch_add_explicit(&p23_cmd_errors,1,memory_order_relaxed);
-    uint64_t now=r101_now_us(),last=atomic_load_explicit(&p23_last_summary,memory_order_relaxed);
+    uint64_t now=r101_now_us();
+    p24_thread_sample(now);
+    uint64_t last=atomic_load_explicit(&p23_last_summary,memory_order_relaxed);
     if(!now||now<last||now-last<5000000u||
        !atomic_compare_exchange_strong_explicit(&p23_last_summary,&last,now,memory_order_relaxed,memory_order_relaxed))return;
     struct rusage ru={0};
