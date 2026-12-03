@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P26 NATIVE EFFICIENCY ID9
+name: MC7 Mali Vendor HAL Bridge R118 P28 FC CROWD ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p26-native-efficiency]
+    branches: [mali/mc7-r118-p28-fc-crowd]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -222,20 +222,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P26 NATIVE EFFICIENCY ID9",
-                      description="P26: adaptive scratch retention under memory pressure, bounded atomic scratch reservation, read-only r49 native config audit, balanced prefetch; strict VMA and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p26-native-efficiency/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.26",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P28 FC CROWD ID9",
+                      description="P28: P26 baseline with FC-only immediate inline uniform updates for crowd flicker A/B; texture formats, adaptive memory, balanced power and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p28-fc-crowd/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.28",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P26-NATIVE-EFFICIENCY-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P26-NATIVE-EFFICIENCY-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P26-NATIVE-EFFICIENCY-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P26-NATIVE-EFFICIENCY-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P28-FC-CROWD-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P28-FC-CROWD-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P28-FC-CROWD-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P28-FC-CROWD-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P26-NATIVE-EFFICIENCY-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P28-FC-CROWD-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
