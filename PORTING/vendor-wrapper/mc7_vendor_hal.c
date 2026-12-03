@@ -58,7 +58,7 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
     char name[256];
     int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"mc7_display_%s_%s_P35_%ld_%u.txt",app,date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P36_%ld_%u.txt",app,date,(long)getpid(),n);
         fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(fd>=0||errno!=EEXIST)break;
     }
@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P35 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P36 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2284,6 +2284,20 @@ static void p30_mali_defaults(void){
              * because no proof yet that the crowd bug originates here. */
             const char *crowd=getenv("MC7_FC_CROWD");
             if(fc&&(!crowd||strcmp(crowd,"0")))setenv("DM_VK_TEX_MEMO","0",0);
+            /* P36: native r49p1 converts a mismatched integer texel
+             * buffer numerically. Use the reviewed host's binding-aware
+             * shader retyping (not a global VkFormat substitution).
+             * Host defaults already enable these; preserve explicit A/B
+             * overrides. Optional bounded diagnostics only. */
+            if(fc){
+                setenv("DM_VK_TEX_RETYPE","1",0);
+                setenv("DM_VK_IMG_RETYPE","1",0);
+                const char *diag=getenv("MC7_FC_TEXEL_DIAG");
+                if(diag&&!strcmp(diag,"1"))setenv("DM_VK_TBUF_LOG","64",0);
+                LOGI("P36 FC texel compatibility: graphics_retype=%s compute_retype=%s texel_log=%s; native mismatched-type behavior unchanged",
+                    getenv("DM_VK_TEX_RETYPE"),getenv("DM_VK_IMG_RETYPE"),
+                    getenv("DM_VK_TBUF_LOG")?getenv("DM_VK_TBUF_LOG"):"off");
+            }
             if(fc)LOGI("P34 FC60 enabled=%d batch=%s tail=%s graphics_adpf=%s crowd_tex_memo=%s",
                 fc60,getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ADPF_PIPELINE"),
                 getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host");
@@ -2758,7 +2772,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P35 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P36 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2803,7 +2817,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P35 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P36 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
