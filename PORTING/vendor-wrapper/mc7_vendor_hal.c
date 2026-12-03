@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P24-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P25-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2093,8 +2093,21 @@ static void mc7_performance_defaults(void)
     pthread_mutex_lock(&perf_mu);
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
-    if(build&&*build&&!p1_reviewed_host(build)){
-        LOGI("R118 defaults skipped: host commit differs");
+    /* Unknown revisions keep native feature checks and no forced host
+     * command rewriting. Report the exact revision instead of silently
+     * pretending the tuned path was active. */
+    if(!p1_reviewed_host(build)){
+        const char *profile=getenv("MC7_POWER_PROFILE");
+        if(!profile||strcmp(profile,"performance")){
+            setenv("DM_VK_GPU_FLOOR","0",1);
+            setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
+            setenv("DM_VK_ADPF_SPAN","0",1);
+        }
+        setenv("DM_THERMAL_CAP","1",0);
+        setenv("DM_VK_PACE_LOG","5000",0);
+        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
+             build?build:"unknown",!profile||strcmp(profile,"performance"));
+        perf_applied=true;
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
@@ -2102,6 +2115,19 @@ static void mc7_performance_defaults(void)
         LOGI("R118 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
+    const char *power=getenv("MC7_POWER_PROFILE");
+    bool balanced=!power||strcmp(power,"performance");
+    /* Explicit MC7 performance opt-in is the only way to restore the
+     * aggressive floor. Launcher defaults may otherwise request it. */
+    if(balanced){
+        setenv("DM_VK_GPU_FLOOR","0",1);
+        setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
+        setenv("DM_VK_ADPF_SPAN","0",1);
+        setenv("DM_VK_ENC_SPIN","25",1);
+        setenv("DM_VK_CHUNK_PASS","0",1);
+        setenv("DM_THERMAL_CAP","1",1);
+    }
+    LOGI("P25 compatibility reviewed revision=%.64s power=%s floor=%s; native resolution retained",build,balanced?"balanced":"performance",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
     if(p1_new_host(build)&&(p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"))){
         const char *aff=getenv("MC7_THREAD_POLICY");
         atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
@@ -2204,7 +2230,7 @@ static void mc7_performance_defaults(void)
              * Preserve explicit host/user settings and FC policy. */
             bool p14_totk_floor=p1_new_host(build)&&p1_title("/0100F2C0115B6000");
             const char *floor_opt=getenv("MC7_GPU_HINT");
-            bool request_floor=p14_totk_floor&&(!floor_opt||strcmp(floor_opt,"0"));
+            bool request_floor=!balanced&&p14_totk_floor&&(!floor_opt||strcmp(floor_opt,"0"));
             setenv("DM_VK_GPU_FLOOR",request_floor?"100":"0",0);
             setenv("DM_VK_GPU_FLOOR_ADPF",request_floor?"1":"0",0);
             setenv("DM_VK_GPU_FLOOR_PERIOD","33.3",0);
@@ -2225,8 +2251,8 @@ static void mc7_performance_defaults(void)
             bool ample=available>=3584u&&!constrained&&mem_psi>=0.0&&cpu_psi>=0.0&&cpu_psi<10.0;
             /* P24: compile_pair was equivalent to ample: its unknown-PSI
              * exception was immediately canceled. One source of truth. */
-            setenv("DM_VK_PSO_SLOTS",ample?"2":"1",0);
-            setenv("DM_VK_PREWARM",ample?"2":"1",0);
+            setenv("DM_VK_PSO_SLOTS",!balanced&&ample?"2":"1",0);
+            setenv("DM_VK_PREWARM",!balanced&&ample?"2":"1",0);
             bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
             setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
@@ -2307,7 +2333,7 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_IMGMEM","1",0);
             LOGI("R118 memory profile: startup MemAvailable=%u MiB constrained=%d upload=%s prune=%s",
                 available,constrained,getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PRUNE_MS"));
-            setenv("DM_VK_UPLOAD_MT",(ample||(!constrained&&!low_headroom&&p1_new_host(build)))?"3":"2",0);
+            setenv("DM_VK_UPLOAD_MT",(!balanced&&(ample||(!constrained&&!low_headroom&&p1_new_host(build))))?"3":"2",0);
             /* Avoid waking both upload helpers for smaller jobs on the cool profile. */
             /* P20: retain three helpers for large textures, but avoid waking
              * them on medium jobs when CPU pressure is unknown. */
@@ -2359,7 +2385,7 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_UB_DEFER_OUTSIDE","1",0);
             setenv("DM_VK_PSO_LINK_NOW","1",0);
             setenv("DM_VK_PSO_PREFETCH","1",0);
-            setenv("DM_VK_PSO_PREP_THREADS","2",0);
+            setenv("DM_VK_PSO_PREP_THREADS",balanced?"1":"2",0);
             /* P15: exact reviewed host only. Force existing guarded state
              * filters in TOTK, while retaining opt-out and all ordering rules. */
             const char *max_opt=getenv("MC7_MAX_PROFILE");
@@ -2383,7 +2409,7 @@ static void mc7_performance_defaults(void)
                 /* P24: thread policy is initialized once for both titles above. */
                 LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P24 DEDUP SCHEDULER: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P25 BALANCED COMPAT: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2411,7 +2437,7 @@ static void mc7_performance_defaults(void)
         LOGI("R118 NX upload helpers=%s PSO slots=%s",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
         LOGI("R118 NX upload batch=%s MiB in-flight=%s MiB",
              getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
-        LOGI("P20 replay balance: P18 boundary-only chunk=128 default; bounded texture uploads; no new synchronization shortcuts");
+        LOGI("P25 replay balance: actual chunk=%s in-pass=%s; native synchronization retained",getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"pending default",getenv("DM_VK_CHUNK_PASS")?getenv("DM_VK_CHUNK_PASS"):"pending default");
         LOGI("R118 NX encoder batch=%s tail=%s spin=%s",
              getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ENC_SPIN"));
     }
@@ -2471,7 +2497,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P24 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P25 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2514,7 +2540,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P24 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P25 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
