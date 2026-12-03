@@ -1539,7 +1539,55 @@ static void p22_thread_policy(void){
          name,nice,nice_err,before,after,complete,applied,err);
     errno=saved;
 }
+static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
+static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
+static void p23_cmd_sample(uint64_t elapsed,VkResult result){
+    if(!atomic_load_explicit(&p22_thread_audit,memory_order_relaxed))return;
+    atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
+    atomic_fetch_add_explicit(&p23_cmd_us,elapsed,memory_order_relaxed);
+    if(result<0)atomic_fetch_add_explicit(&p23_cmd_errors,1,memory_order_relaxed);
+    uint64_t now=r101_now_us(),last=atomic_load_explicit(&p23_last_summary,memory_order_relaxed);
+    if(!now||now<last||now-last<5000000u||
+       !atomic_compare_exchange_strong_explicit(&p23_last_summary,&last,now,memory_order_relaxed,memory_order_relaxed))return;
+    struct rusage ru={0};
+    int ok=getrusage(RUSAGE_SELF,&ru)==0;
+    LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
+      p1_title("/0100F2C0115B6000")?"TOTK":"FC",
+      (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p23_cmd_us,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p23_cmd_errors,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p23_wait_count,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p23_wait_us,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p23_wait_errors,memory_order_relaxed));
+    LOGI("P23 memory available_mib=%u rusage_valid=%d major_faults=%ld minor_faults=%ld maxrss_kib=%ld user_cpu_s=%ld system_cpu_s=%ld maps_scans=%llu maps_bytes=%llu maps_reads=%llu",
+      r105_available_mib(),ok,ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss,(long)ru.ru_utime.tv_sec,(long)ru.ru_stime.tv_sec,
+      (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
+    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
+      (unsigned long long)atomic_load_explicit(&bc_uploads,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed),
+      (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),
+      (unsigned long long)atomic_load_explicit(&bc_new,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&bc_reuse,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed),
+      atomic_load_explicit(&bc_errors,memory_order_relaxed));
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p23_wait_fences(VkDevice dev,uint32_t n,const VkFence *fences,VkBool32 all,uint64_t timeout){
+    PFN_vkWaitForFences fn=(PFN_vkWaitForFences)r56_cached_proc(dev,"vkWaitForFences");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    uint64_t start=r101_now_us();
+    VkResult r=fn(dev,n,fences,all,timeout);
+    uint64_t stop=r101_now_us(),elapsed=stop>=start?stop-start:0;
+    atomic_fetch_add_explicit(&p23_wait_count,1,memory_order_relaxed);
+    atomic_fetch_add_explicit(&p23_wait_us,elapsed,memory_order_relaxed);
+    if(r<0)atomic_fetch_add_explicit(&p23_wait_errors,1,memory_order_relaxed);
+    static atomic_uint slow;
+    if(r<0||(elapsed>=100000u&&!(atomic_fetch_add_explicit(&slow,1,memory_order_relaxed)&31u)))
+        LOGI("P23 fence wait wall_us=%llu count=%u result=%d",(unsigned long long)elapsed,n,r);
+    return r;
+}
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
@@ -1766,6 +1814,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     }
     /* No custom memory ownership or command rewriting in Samples/CTS. */
     if(!nx_compat_mode())return real;
+    if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     if(nx_compat_mode()){
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
