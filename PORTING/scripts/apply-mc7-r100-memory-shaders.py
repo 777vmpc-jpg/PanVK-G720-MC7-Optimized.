@@ -132,8 +132,8 @@ new = r'''
    }
 
    /* No steady-state free/reallocate cycle. Retain the peak of two
-    * 64-reset windows and trim only at their boundary. */
-   const bool boundary = ++pool->mc7_trim.resets >= 64;
+    * 128-reset windows and trim only at their boundary. */
+   const bool boundary = ++pool->mc7_trim.resets >= 128;
    uint64_t trimmed = 0;
    for (unsigned i = 0; i < MC7_R100_POOLS; i++) {
       const unsigned after = mc7_r100_free_count(pools[i]);
@@ -181,8 +181,20 @@ edit(base + "panvk_physical_device.c",
       /* Preserve explicit app cache configuration; cache is not shared
        * between incompatible compiler builds. */
       setenv("MESA_SHADER_CACHE_DISABLE", "false", 0);
+      /* R101: existing host optimization switches, without enabling the
+       * previously failing async/encoder/GPL paths. Host checks still apply. */
+      setenv("DM_VK_DYN_FILTER", "1", 0);
+      setenv("DM_VK_VB_FILTER", "1", 0);
+      setenv("DM_VK_DRV_MEMO", "1", 0);
+      setenv("DM_VK_VIN_SKIP", "1", 0);
+      setenv("DM_VK_PSO_PREFETCH", "1", 0);
+      setenv("DM_VK_PREWARM_SEED", "1", 0);
+      setenv("DM_VK_ADPF", "1", 0);
+      setenv("DM_VK_ADPF_GPU", "1", 0);
+      setenv("DM_VK_REPLAY_NICE", "-8", 0);
+      setenv("DM_VK_UPLOAD_MT_MIN", "1048576", 0);
       setenv("MESA_SHADER_CACHE_MAX_SIZE", "1G", 0);
-      setenv("MESA_SHADER_CACHE_SHOW_STATS", "true", 0);
+      setenv("MESA_SHADER_CACHE_SHOW_STATS", "false", 0);
       /* Mesa-DB bounds on-disk usage and avoids one file per cache entry.
        * Honour explicitly selected single-file and database modes. */
       if (!getenv("MESA_DISK_CACHE_SINGLE_FILE"))
@@ -190,9 +202,9 @@ edit(base + "panvk_physical_device.c",
 # Make thread attribution and stage meaning explicit without adding per-submit I/O.
 diag = "src/util/mc7_r99_diag.h"
 edit(diag, "MC7 R99 stage=%s monotonic_us=%llu samples=%llu errors=%llu ",
-     "MC7 R100 stage=%s tid=%ld monotonic_us=%llu samples=%llu errors=%llu ")
+     "MC7 R101 stage=%s tid=%ld monotonic_us=%llu samples=%llu errors=%llu ")
 edit(diag, "stage, (unsigned long long)now, (unsigned long long)s->count,",
      "stage, (long)gettid(), (unsigned long long)now, (unsigned long long)s->count,")
 p = root / diag
-p.write_text(p.read_text().replace("MC7-R99-%ld.log", "MC7-R100-%ld.log"))
-print(f"R100: {n} reusable command BO pools, two 64-reset windows, cache defaults, thread-tagged diagnostics")
+p.write_text(p.read_text().replace("MC7-R99-%ld.log", "MC7-R101-%ld.log"))
+print(f"R100: {n} reusable command BO pools, two 128-reset windows, cache defaults, thread-tagged diagnostics")
