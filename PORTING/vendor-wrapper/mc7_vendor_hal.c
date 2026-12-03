@@ -31,36 +31,76 @@
 /* Best-effort public diagnostic log; respect Android scoped storage.
  * Never redirect the host's stdout/stderr or request storage privileges.
  * Keep logcat intact, and bound disk writes per process. */
-static pthread_once_t log_once=PTHREAD_ONCE_INIT;
 static pthread_mutex_t log_lock=PTHREAD_MUTEX_INITIALIZER;
 static int log_fd=-1;
 static size_t log_bytes;
-static void open_public_log(void)
+static unsigned log_attempts;
+static time_t log_retry_at;
+/* Read the process name, never include a path or shell metacharacters. */
+static void mc7_log_app(char *app,size_t cap)
 {
-    const char *dir="/storage/emulated/0/Download/MC7-Logs";
-    if(mkdir(dir,0755)&&errno!=EEXIST){
-        __android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log directory unavailable: errno=%d",errno);
-        return;
+    int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
+    ssize_t n=fd>=0?read(fd,app,cap-1):-1;
+    if(fd>=0)close(fd);
+    if(n<=0){snprintf(app,cap,"unknown");return;}
+    app[n]='\0';
+    for(size_t i=0;app[i];i++){
+        unsigned char ch=(unsigned char)app[i];
+        if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||
+             (ch>='0'&&ch<='9')||ch=='.'||ch=='-'||ch=='_'))app[i]='_';
     }
+    if(!app[0])snprintf(app,cap,"unknown");
+}
+static int mc7_open_log_at(const char *dir,const char *app,const char *date)
+{
     int d=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
-    if(d<0){
-        __android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log directory open failed: errno=%d",errno);
-        return;
-    }
-    time_t now=time(NULL);
-    struct tm tm={0};
-    localtime_r(&now,&tm);
-    char date[32]={0},name[100]={0};
-    strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
+    if(d<0)return -1;
+    char name[256];
+    int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P34-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
-        log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
-        if(log_fd>=0||errno!=EEXIST)break;
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P35_%ld_%u.txt",app,date,(long)getpid(),n);
+        fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+        if(fd>=0||errno!=EEXIST)break;
     }
     int err=errno;
     close(d);
-    if(log_fd<0)__android_log_print(ANDROID_LOG_WARN,"MC7Vendor","Download log unavailable: errno=%d; logcat retained",err);
-    else __android_log_print(ANDROID_LOG_INFO,"MC7Vendor","Writing diagnostics to %s/%s",dir,name);
+    if(fd>=0)__android_log_print(ANDROID_LOG_INFO,"MC7Vendor","Writing diagnostics to %s/%s",dir,name);
+    errno=err;
+    return fd;
+}
+/* Called with log_lock held. Retry if early loading precedes available
+ * storage; do not request privileges or change Android storage policy. */
+static void open_public_log(void)
+{
+    time_t now=time(NULL);
+    if(log_fd>=0||log_attempts>=4||(log_attempts&&now<log_retry_at))return;
+    log_attempts++;
+    log_retry_at=now+5;
+    char app[128]={0},date[32]={0};
+    struct tm tm={0};
+    mc7_log_app(app,sizeof(app));
+    localtime_r(&now,&tm);
+    strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
+    const char *public_dir="/storage/emulated/0/Download";
+    const char *legacy="/storage/emulated/0/Download/MC7-Logs";
+    log_fd=mc7_open_log_at(public_dir,app,date);
+    if(log_fd<0){
+        if(!mkdir(legacy,0755)||errno==EEXIST)log_fd=mc7_open_log_at(legacy,app,date);
+    }
+    if(log_fd<0){
+        const char *temp=getenv("DM_TEMP");
+        if(temp&&temp[0]=='/'&&strlen(temp)<1024)log_fd=mc7_open_log_at(temp,app,date);
+    }
+    if(log_fd<0){
+        __android_log_print(ANDROID_LOG_WARN,"MC7Vendor","File log unavailable: errno=%d attempt=%u; logcat retained",errno,log_attempts);
+        return;
+    }
+    char header[512];
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P35 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    if(n>0&&(size_t)n<sizeof(header)){
+        ssize_t wr=write(log_fd,header,(size_t)n);
+        if(wr>0)log_bytes+=(size_t)wr;
+    }
 }
 static void bridge_log(int priority,const char *fmt,...)
     __attribute__((format(printf,2,3)));
@@ -73,7 +113,8 @@ static void bridge_log(int priority,const char *fmt,...)
     vsnprintf(msg,sizeof(msg),fmt,ap);
     va_end(ap);
     __android_log_print(priority,"MC7Vendor","%s",msg);
-    pthread_once(&log_once,open_public_log);
+    pthread_mutex_lock(&log_lock);
+    if(log_fd<0)open_public_log();
     if(log_fd>=0){
         char line[1024];
         struct timespec ts={0};
@@ -82,13 +123,12 @@ static void bridge_log(int priority,const char *fmt,...)
                        priority==ANDROID_LOG_ERROR?"E":"I",msg);
         size_t len=n>0?(size_t)n:0;
         if(len>=sizeof(line))len=sizeof(line)-1;
-        pthread_mutex_lock(&log_lock);
         if(len&&log_bytes<8u*1024u*1024u&&len<=8u*1024u*1024u-log_bytes){
             ssize_t w=write(log_fd,line,len);
             if(w>0)log_bytes+=(size_t)w;
         }
-        pthread_mutex_unlock(&log_lock);
     }
+    pthread_mutex_unlock(&log_lock);
     errno=saved_errno;
 }
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
@@ -194,6 +234,7 @@ static _Atomic(PFN_vkGetPhysicalDeviceMemoryProperties) native_memory_props;
 static _Atomic(PFN_vkGetInstanceProcAddr) native_gipa;
 static _Atomic(PFN_vkGetDeviceProcAddr) native_gdpa;
 static _Atomic(PFN_vkGetPhysicalDeviceProperties2) native_props2;
+static _Atomic(PFN_vkGetPhysicalDeviceProperties) p35_native_props;
 static _Atomic(PFN_vkEnumerateDeviceExtensionProperties) native_enum_ext;
 static _Atomic(PFN_vkGetPhysicalDeviceExternalBufferProperties) native_extbuf;
 static atomic_int placed_stage, placed_errno, ahb_stage, ahb_result;
@@ -2040,6 +2081,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     p30_mali_defaults();
     VkResult result=fn(pd,info,alloc,out);
+    PFN_vkGetPhysicalDeviceProperties query=atomic_load(&p35_native_props);
+    if(query&&result==VK_SUCCESS){
+        VkPhysicalDeviceProperties props={0};
+        query(pd,&props);
+        LOGI("P35 native GPU=%.255s vendor=0x%x device=0x%x Vulkan=%u.%u.%u driver=0x%x enabled_extensions=%u",
+            props.deviceName,props.vendorID,props.deviceID,VK_VERSION_MAJOR(props.apiVersion),
+            VK_VERSION_MINOR(props.apiVersion),VK_VERSION_PATCH(props.apiVersion),props.driverVersion,info->enabledExtensionCount);
+    }
     const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
 #define P32_ENV(k) (getenv(k)?getenv(k):"unset")
     LOGI("P34 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
@@ -2066,6 +2115,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         if(!strcmp(name,"vkGetInstanceProcAddr"))return (PFN_vkVoidFunction)bridge_gipa;
         if(!strcmp(name,"vkCreateDevice")){
             atomic_store(&native_create_device,(PFN_vkCreateDevice)native);
+            if(inst)atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
             return (PFN_vkVoidFunction)p32_mali_create_device;
         }
         return native;
@@ -2708,7 +2758,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P34 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P35 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2753,7 +2803,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P34 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P35 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 

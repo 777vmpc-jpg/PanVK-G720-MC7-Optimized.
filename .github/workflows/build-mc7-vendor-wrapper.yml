@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P34 FC60 PERFORMANCE ID9
+name: MC7 Mali Vendor HAL Bridge R118 P35 FC60 DISPLAY LOG ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p34-fc60-performance]
+    branches: [mali/mc7-r118-p35-display-log]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -226,20 +226,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P34 FC60 PERFORMANCE ID9",
-                      description="P34: FC-only reviewed M6G encoder 8/32 KiB, graphics ADPF with fallback, crowd texture memo A/B, synchronous pipeline misses, P33 thermal policy and P32 cache; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p34-fc60-performance/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.34",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P35 FC60 DISPLAY LOG ID9",
+                      description="P35: Download display log with permission-aware fallback; P34 FC-only reviewed M6G encoder 8/32 KiB, graphics ADPF with fallback, crowd texture memo A/B, synchronous pipeline misses, P33 thermal policy and P32 cache; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p35-display-log/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.35",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P34-FC60-PERFORMANCE-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P34-FC60-PERFORMANCE-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P34-FC60-PERFORMANCE-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P34-FC60-PERFORMANCE-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P35-FC60-DISPLAY-LOG-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P35-FC60-DISPLAY-LOG-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P35-FC60-DISPLAY-LOG-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P35-FC60-DISPLAY-LOG-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P34-FC60-PERFORMANCE-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P35-FC60-DISPLAY-LOG-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
