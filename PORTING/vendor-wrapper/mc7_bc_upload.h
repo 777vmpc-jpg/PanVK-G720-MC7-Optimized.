@@ -216,7 +216,10 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
      * Never retain on explicit RELEASE_RESOURCES, destruction or free. */
     uint64_t live=atomic_load_explicit(&bc_bytes,memory_order_relaxed);
-    uint64_t limit=live<(32ull<<20)?(2ull<<20):(1ull<<20);
+    /* P21: retain a larger upload scratch only when aggregate occupancy
+     * is low; no increase to the 64 MiB retention cutoff or live cap.
+     * Retention never occurs before successful native reset/begin. */
+    uint64_t limit=live<(24ull<<20)?(4ull<<20):live<(32ull<<20)?(2ull<<20):(1ull<<20);
     if(retain && live<(64ull<<20)){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
@@ -803,7 +806,7 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     struct bc_temp *best=NULL;
     for(struct bc_temp *t=c->temps;t;t=t->next)
         if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
-    if(best){*out=best;atomic_fetch_add(&bc_reuse,1);return VK_SUCCESS;}
+    if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     uint64_t capacity=4096;
     while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
     if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -847,7 +850,7 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     VkWriteDescriptorSet wr={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=t->descriptor_set,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&dbi};
     up(dev,1,&wr,0,NULL);
     t->capacity=capacity;
-    t->next=c->temps;c->temps=t;*out=t;atomic_fetch_add(&bc_new,1);return VK_SUCCESS;
+    t->next=c->temps;c->temps=t;*out=t;atomic_fetch_add_explicit(&bc_new,1,memory_order_relaxed);return VK_SUCCESS;
 fail:
     if(t->descriptor_pool)dd(dev,t->descriptor_pool,NULL);
     if(t->buf)db(dev,t->buf,NULL);
@@ -981,7 +984,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         atomic_fetch_add_explicit(&r32_etc_blocks,etc_blocks,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
-        uint64_t done=atomic_fetch_add(&r32_etc_uploads,1)+1;
+        uint64_t done=atomic_fetch_add_explicit(&r32_etc_uploads,1,memory_order_relaxed)+1;
         if(done<=8||done%1024==0)LOGI("R42 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
             (unsigned long long)done,(unsigned long long)atomic_load(&r32_etc_blocks),
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
@@ -992,7 +995,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             (unsigned long long)atomic_load_explicit(&r47_copy_regions_saved,memory_order_relaxed));
         return;
     }
-    uint64_t done=atomic_fetch_add(&bc_uploads,1)+1;
+    uint64_t done=atomic_fetch_add_explicit(&bc_uploads,1,memory_order_relaxed)+1;
     if(done<=8||done%1024==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
