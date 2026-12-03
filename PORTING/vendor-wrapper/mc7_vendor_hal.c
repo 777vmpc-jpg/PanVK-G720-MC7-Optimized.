@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P30-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P31-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2131,13 +2131,22 @@ static double r106_psi_avg10(const char *path,const char *kind){
  * backends active simultaneously. The real driver reports its features. */
 static void p30_mali_defaults(void){
     if(atomic_load_explicit(&p30_defaults_done,memory_order_acquire))return;
-    const char *build=getenv("DM_BUILD_COMMIT");
-    if(!build||!*build)return;
     pthread_mutex_lock(&perf_mu);
     if(atomic_load_explicit(&p30_defaults_done,memory_order_relaxed))goto done;
-    if(p30_mali_reviewed(build)){
+    const char *build=getenv("DM_BUILD_COMMIT");
+    /* P31: the fork's native readiness reports staging only from the
+     * explicit environment, not from the runtime auto-selection.
+     * Readiness may run before DM_BUILD_COMMIT exists. Known Mali fork
+     * packages on the installed vendor path default to their own
+     * shadow/staging backend; do not fake Vulkan placed-map support.
+     * Respect explicit overrides for diagnostic comparisons. */
+    if(!build||!*build||p30_mali_reviewed(build)){
+        setenv("DM_VK_MALI_STAGING","1",0);
         setenv("DM_VK_PLACED_PROBE","0",0);
         setenv("DM_VK_FD_ALIAS","0",0);
+    }
+    if(!build||!*build)goto done;
+    if(p30_mali_reviewed(build)){
         setenv("DM_VK_MALI_ROBUST_ACCESS","1",0);
         setenv("DM_VK_MALI_READBACK_OPT","1",0);
         setenv("DM_VK_MALI_UPLOAD_OPT","1",0);
@@ -2152,7 +2161,7 @@ static void p30_mali_defaults(void){
             setenv("DM_VK_ADPF_SPAN","0",1);
             setenv("DM_VK_ENC_SPIN","25",0);
         }
-        LOGI("P30 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
+        LOGI("P31 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
             getenv("DM_VK_MALI_STAGING")?getenv("DM_VK_MALI_STAGING"):"auto",
             getenv("DM_VK_MALI_READBACK_OPT"),getenv("DM_VK_MALI_UPLOAD_OPT"),
             getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"));
@@ -2589,7 +2598,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P30 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P31 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2634,7 +2643,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P30 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P31 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
