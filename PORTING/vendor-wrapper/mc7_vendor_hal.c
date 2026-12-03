@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P18-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P19-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2232,8 +2232,16 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_PSO_PREFETCH","1",1);
                 setenv("DM_VK_PREWARM_SEED","1",1);
                 setenv("DM_VK_UPLOAD_BATCH","1",0);
+                /* Preserve host hazard checks and explicit user overrides. */
+                setenv("DM_VK_BAR_KEEP","1",0);
+                setenv("DM_VK_PASS_CLEARS","1",0);
+                setenv("DM_VK_DISPATCH_ORDER","0",0);
+                setenv("DM_VK_GW_SORT_KEEP","1",0);
+                setenv("DM_VK_PACE_PANEL","1",0);
+                setenv("DM_VK_PRESENT_GRID","1",0);
+                LOGI("P19 tile/pacing defaults: bar_keep=%s clears=%s dispatch_order=%s sort_keep=%s panel=%s grid=%s",getenv("DM_VK_BAR_KEEP"),getenv("DM_VK_PASS_CLEARS"),getenv("DM_VK_DISPATCH_ORDER"),getenv("DM_VK_GW_SORT_KEEP"),getenv("DM_VK_PACE_PANEL"),getenv("DM_VK_PRESENT_GRID"));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P18 MOTION: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P19 GPU LATENCY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2275,7 +2283,9 @@ static void mc7_performance_defaults(void)
      * pass: on a tile-based Mali, an in-pass split stores and reloads targets.
      * Keep the host's hazard checks, render-pass ordering, and early submits. */
     if(p1_reviewed_host(build)){
-        if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"128":"150",0);
+        /* P19: P18 logs show 8 queue submits/frame and >300 passes. Test
+         * a moderate coarser boundary-only chunk, never split a live pass. */
+        if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"192":"150",0);
         if(!getenv("DM_VK_CHUNK_PASS"))setenv("DM_VK_CHUNK_PASS","0",0);
         LOGI("R118 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
              getenv("DM_VK_CHUNK"),getenv("DM_VK_CHUNK_PASS"));
@@ -2320,7 +2330,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P18 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P19 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2363,7 +2373,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P18 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P19 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
