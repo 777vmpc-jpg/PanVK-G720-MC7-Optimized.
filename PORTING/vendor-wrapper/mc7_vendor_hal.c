@@ -146,6 +146,23 @@ static int try_vendor(const char *path)
     vendor_module = m;
     LOGI("Using installed vendor HAL %s (%s)", path,
          m->common.name ? m->common.name : "unknown");
+    /* P26: read-only inspection of configuration keys confirmed in the
+     * extracted r49p1 libarm_mali_config_sysprops.so. The integer class
+     * values are not documented byte budgets; do not write any property. */
+    static const char *const keys[]={
+        "vendor.mali.cctx_memory_class_gfx_descriptor_pool",
+        "vendor.mali.cctx_memory_class_gfx_command_allocator",
+        "vendor.mali.cctx_memory_class_gfx_command_allocator_host",
+        "vendor.mali.cctx_memory_class_vk_bound_image",
+        "vendor.mali.cctx_memory_class_vk_bound_buffer",
+        "vendor.mali.cctx_memory_class_cmem_hoard",
+        "vendor.mali.hal_serialize_run_commands"
+    };
+    for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++){
+        char value[PROP_VALUE_MAX]={0};
+        int n=__system_property_get(keys[i],value);
+        LOGI("P26 native config %s=%s (read only; unset/denied indistinguishable)",keys[i],n>0?value:"NA");
+    }
     return 1;
 }
 
