@@ -10,6 +10,13 @@ static uint32_t rnd(void){seed=seed*1664525u+1013904223u;return seed;}
 int main(void){
     VkBufferCopy fixed[]={{0,0,8},{8,8,8},{16,24,8},{32,32,8}};
     assert(mc7_coalesce_copies(fixed,4)==3&&fixed[0].size==16);
+    /* P27: decoder offsets must survive compacting the copy array. */
+    VkBufferCopy expanded[]={{0,0,64},{64,64,64},{128,192,64},{192,256,64}};
+    uint64_t decode_offset[4];
+    for(unsigned i=0;i<4;i++)decode_offset[i]=expanded[i].dstOffset;
+    assert(mc7_coalesce_copies(expanded,4)==2);
+    assert(expanded[0].size==128&&expanded[1].dstOffset==192&&expanded[1].size==128);
+    assert(decode_offset[0]==0&&decode_offset[1]==64&&decode_offset[2]==192&&decode_offset[3]==256);
     VkBufferCopy overflow[]={{UINT64_MAX-3,0,8},{4,8,8}};
     assert(mc7_coalesce_copies(overflow,2)==2);
     unsigned char source[4096],a[4096],b[4096];
