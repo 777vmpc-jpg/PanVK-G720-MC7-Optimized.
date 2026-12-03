@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P24 MAX ID9
+name: MC7 Mali Vendor HAL Bridge R118 P25 MAX ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p24-dedup-scheduler]
+    branches: [mali/mc7-r118-p25-nx011]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -143,6 +143,29 @@ jobs:
           /tmp/test-native-extensions
       - name: Test command memo collisions and epochs
         run: |
+          cat >/tmp/test-mc7-host.c <<'MC7TEST'
+          #define _POSIX_C_SOURCE 200809L
+          #include <assert.h>
+          #include "mc7_p1_host.h"
+          int main(void){
+              assert(setenv("DM_TEMP","/tmp/0100F2C0115B6000",1)==0);
+              assert(p1_new_host("663e598b3c93"));
+              assert(p1_reviewed_host("663e598b3c93"));
+              assert(p1_new_host("e446caefbb24"));
+              assert(!p1_reviewed_host("663e598b3c94"));
+              assert(!p5_push_allowed("663e598b3c93",NULL));
+              assert(setenv("DM_TEMP","/tmp/0100C49025D3E000",1)==0);
+              assert(p1_new_host("663e598b3c93"));
+              assert(setenv("DM_TEMP","/tmp/0100F2C0115B60000",1)==0);
+              assert(!p1_new_host("663e598b3c93"));
+              assert(setenv("DM_TEMP","/tmp/other-title",1)==0);
+              assert(!p1_reviewed_host("663e598b3c93"));
+              assert(p1_reviewed_host("21d8242068b9"));
+              return 0;
+          }
+          MC7TEST
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/test-mc7-host.c -o /tmp/test-mc7-host
+          /tmp/test-mc7-host
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
           /tmp/test-cmd-memo
       - name: Test CSF-inspired compute state predicate
@@ -220,20 +243,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P24 MAX ID9",
-                      description="P24: preserve replay affinity, automatic non-peak encoder placement, deduplicated compile gate and initialization, per-thread CPU/fault/switch telemetry; ADPF boost, strict VMA and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p24-dedup-scheduler/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.24",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P25 MAX ID9",
+                      description="P25: reviewed NXNative 0.1.11 commit 663e598b3c93 support, restore scoped TOTK/FC profiles and P24 scheduler/telemetry; strict VMA and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p25-nx011/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.25",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P25-MAX-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P25-MAX-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P25-MAX-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P25-MAX-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P25-MAX-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
