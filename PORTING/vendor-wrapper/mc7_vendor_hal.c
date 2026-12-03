@@ -2093,6 +2093,7 @@ static void mc7_performance_defaults(void)
     pthread_mutex_lock(&perf_mu);
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
+    if(!build||!*build){LOGI("P25 defaults deferred: host revision unavailable");goto done;}
     /* Unknown revisions keep native feature checks and no forced host
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
@@ -2107,7 +2108,8 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_PACE_LOG","5000",0);
         LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
              build?build:"unknown",!profile||strcmp(profile,"performance"));
-        perf_applied=true;
+        const char *fallback_temp=getenv("DM_TEMP");
+        if(fallback_temp&&fallback_temp[0]=='/')perf_applied=true;
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
