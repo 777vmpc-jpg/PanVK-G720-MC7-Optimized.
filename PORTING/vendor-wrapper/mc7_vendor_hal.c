@@ -58,7 +58,7 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
     char name[256];
     int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"mc7_display_%s_%s_P38_%ld_%u.txt",app,date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P39_%ld_%u.txt",app,date,(long)getpid(),n);
         fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(fd>=0||errno!=EEXIST)break;
     }
@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P38 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P39 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -436,6 +436,44 @@ struct tracked_memory {
 static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
+static void p39_fc_defaults_fallback(void);
+/* P39: read-only inventory of Vulkan 1.4 promoted extensions on the
+ * actual vendor physical device. A listed extension is NOT a core 1.4
+ * feature or proof of conformance. No feature-chain mutation. */
+static void p39_native_audit(VkPhysicalDevice pd,
+    PFN_vkGetPhysicalDeviceProperties prop,
+    PFN_vkEnumerateDeviceExtensionProperties en){
+    static atomic_uint reports;
+    if(!prop||!en||atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)>=2)return;
+    VkPhysicalDeviceProperties p={0};prop(pd,&p);
+    LOGI("P39 native API=%u.%u.%u headers_patch=%u gpu=%.255s; no core promotion",
+        VK_VERSION_MAJOR(p.apiVersion),VK_VERSION_MINOR(p.apiVersion),
+        VK_VERSION_PATCH(p.apiVersion),VK_HEADER_VERSION,p.deviceName);
+    uint32_t n=0;
+    if(en(pd,NULL,&n,NULL)!=VK_SUCCESS||!n||n>4096)return;
+    VkExtensionProperties *ex=calloc(n,sizeof(*ex));
+    if(!ex)return;
+    if(en(pd,NULL,&n,ex)==VK_SUCCESS){
+        const char *const names[]={
+            "VK_KHR_maintenance5","VK_KHR_maintenance6",
+            "VK_KHR_map_memory2","VK_KHR_dynamic_rendering_local_read",
+            "VK_KHR_shader_float_controls2","VK_KHR_shader_subgroup_rotate",
+            "VK_KHR_shader_expect_assume","VK_KHR_push_descriptor",
+            "VK_KHR_pipeline_binary","VK_KHR_line_rasterization",
+            "VK_KHR_index_type_uint8","VK_KHR_vertex_attribute_divisor",
+            "VK_KHR_load_store_op_none","VK_EXT_host_image_copy",
+            "VK_EXT_pipeline_robustness","VK_EXT_pipeline_protected_access",
+            "VK_KHR_global_priority"
+        };
+        for(size_t j=0;j<sizeof(names)/sizeof(names[0]);j++){
+            bool present=false;
+            for(uint32_t i=0;i<n;i++)if(!strcmp(names[j],ex[i].extensionName)){present=true;break;}
+            LOGI("P39 native extension %s listed=%d (feature enablement not implied)",names[j],present);
+        }
+    }
+    free(ex);
+}
+
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
 #include "mc7_p33_budget.h"
@@ -783,6 +821,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
+    else p39_fc_defaults_fallback();
+    p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     /* Only the actual inspected NX host, not the launcher's readiness device. */
     const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
@@ -1931,8 +1971,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
     const VkAllocationCallbacks *a,VkShaderModule *out){
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)vendor_device_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    /* Unmatched shaders must retain the existing graphics optimizer and
+     * shader cache on standard NXNative; raw native elsewhere. */
+    PFN_vkCreateShaderModule fallback=nx_compat_mode()?r63_create_shader:fn;
     if(!p37_enabled()||!ci||ci->pNext||ci->flags||a||!ci->pCode||ci->codeSize%4||
-       ci->codeSize<20||ci->codeSize>262144)return fn(dev,ci,a,out);
+       ci->codeSize<20||ci->codeSize>262144)return fallback(dev,ci,a,out);
     uint64_t hash=UINT64_C(14695981039346656037);
     for(size_t i=0;i<ci->codeSize/4;i++){hash^=ci->pCode[i];hash*=UINT64_C(1099511628211);}
     uint64_t wanted=0,um=0,sm=0;
@@ -1941,15 +1984,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
         LOGI("P37 shader fingerprint=%016llx words=%zu",(unsigned long long)hash,ci->codeSize/4);
     if(!p37_hex("MC7_TEXEL_SHADER",&wanted)||wanted!=hash||
        !p37_hex("MC7_TEXEL_UINT_MASK",&um)||!p37_hex("MC7_TEXEL_SINT_MASK",&sm))
-        return fn(dev,ci,a,out);
+        return fallback(dev,ci,a,out);
     uint32_t *code=NULL;size_t n=0;
     if(!mc7_p37_retype(ci->pCode,ci->codeSize/4,um,sm,&code,&n)){
-        LOGI("P37 texel retype rejected; original shader retained");return fn(dev,ci,a,out);
+        LOGI("P37 texel retype rejected; original shader retained");return fallback(dev,ci,a,out);
     }
     VkShaderModuleCreateInfo changed=*ci;changed.pCode=code;changed.codeSize=n*4;
     VkResult r=fn(dev,&changed,a,out);free(code);
     LOGI("P37 texel retype native result=%d uint=%llx sint=%llx",r,(unsigned long long)um,(unsigned long long)sm);
-    return r==VK_SUCCESS?r:fn(dev,ci,a,out);
+    /* A native device loss or OOM is not a rejected shader transform. */
+    if(r==VK_SUCCESS||r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_HOST_MEMORY||r==VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
+    return fallback(dev,ci,a,out);
 }
 
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
@@ -2124,6 +2169,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd
     p30_mali_defaults();
     VkResult result=fn(pd,info,alloc,out);
     PFN_vkGetPhysicalDeviceProperties query=atomic_load(&p35_native_props);
+    if(result==VK_SUCCESS)p39_native_audit(pd,query,atomic_load(&native_enum_ext));
     if(query&&result==VK_SUCCESS){
         VkPhysicalDeviceProperties props={0};
         query(pd,&props);
@@ -2165,7 +2211,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         }
         if(!strcmp(name,"vkCreateDevice")){
             atomic_store(&native_create_device,(PFN_vkCreateDevice)native);
-            if(inst)atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
+            if(inst){
+                atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
+                atomic_store(&native_enum_ext,(PFN_vkEnumerateDeviceExtensionProperties)gipa(inst,"vkEnumerateDeviceExtensionProperties"));
+            }
             return (PFN_vkVoidFunction)p32_mali_create_device;
         }
         return native;
@@ -2199,6 +2248,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     }
     if (!strcmp(name, "vkCreateDevice")) {
         atomic_store(&native_create_device, (PFN_vkCreateDevice)real);
+        if(inst)atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
         PFN_vkGetPhysicalDeviceFeatures2 f2=(PFN_vkGetPhysicalDeviceFeatures2)gipa(inst,"vkGetPhysicalDeviceFeatures2");
         if(!f2)f2=(PFN_vkGetPhysicalDeviceFeatures2)gipa(inst,"vkGetPhysicalDeviceFeatures2KHR");
         atomic_store(&native_features2,f2);
@@ -2436,6 +2486,20 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         getenv("DM_VK_ADPF_PIPELINE"),getenv("DM_VK_TEX_RETYPE"),getenv("DM_VK_IMG_RETYPE"));
 }
 
+/* Do not depend on successful optional robustness enablement just to
+ * activate the reviewed FC host defaults. Never enable other bridge
+ * features on this path. Retry later when the real game env exists. */
+static void p39_fc_defaults_fallback(void){
+    static bool applied;
+    pthread_mutex_lock(&perf_mu);
+    const char *build=getenv("DM_BUILD_COMMIT");
+    if(!perf_applied&&!applied&&build&&*build&&p1_title("/0100C49025D3E000")){
+        p38_fc_defaults(build,p1_reviewed_host(build));
+        applied=true;
+        LOGI("P39 FC profile fallback: native device succeeded without optional robustness chain");
+    }
+    pthread_mutex_unlock(&perf_mu);
+}
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -2868,7 +2932,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P38 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P39 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2913,7 +2977,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P38 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P39 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
