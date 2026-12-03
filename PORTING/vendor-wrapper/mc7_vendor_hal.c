@@ -58,7 +58,7 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
     char name[256];
     int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"mc7_display_%s_%s_P36_%ld_%u.txt",app,date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P37_%ld_%u.txt",app,date,(long)getpid(),n);
         fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(fd>=0||errno!=EEXIST)break;
     }
@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P36 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P37 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1911,10 +1911,48 @@ static VKAPI_ATTR VkResult VKAPI_CALL p7_create_graphics(VkDevice dev,VkPipeline
     }
     return r;
 }
+
+extern int mc7_p37_retype(const uint32_t *,size_t,uint64_t,uint64_t,uint32_t **,size_t *);
+static bool p37_enabled(void){
+    const char *e=getenv("MC7_TEXEL_COMPAT");
+    return e&&!strcmp(e,"1");
+}
+static bool p37_hex(const char *key,uint64_t *out){
+    const char *s=getenv(key);if(!s||!*s||*s=='-'||*s=='+')return false;
+    char *end=NULL;errno=0;unsigned long long v=strtoull(s,&end,16);
+    if(errno||end==s||*end)return false;
+    *out=(uint64_t)v;return true;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out){
+    PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)vendor_device_proc(dev,"vkCreateShaderModule");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    if(!p37_enabled()||!ci||ci->pNext||ci->flags||a||!ci->pCode||ci->codeSize%4||
+       ci->codeSize<20||ci->codeSize>262144)return fn(dev,ci,a,out);
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for(size_t i=0;i<ci->codeSize/4;i++){hash^=ci->pCode[i];hash*=UINT64_C(1099511628211);}
+    uint64_t wanted=0,um=0,sm=0;
+    static atomic_uint trace_count;
+    if(atomic_fetch_add_explicit(&trace_count,1,memory_order_relaxed)<64)
+        LOGI("P37 shader fingerprint=%016llx words=%zu",(unsigned long long)hash,ci->codeSize/4);
+    if(!p37_hex("MC7_TEXEL_SHADER",&wanted)||wanted!=hash||
+       !p37_hex("MC7_TEXEL_UINT_MASK",&um)||!p37_hex("MC7_TEXEL_SINT_MASK",&sm))
+        return fn(dev,ci,a,out);
+    uint32_t *code=NULL;size_t n=0;
+    if(!mc7_p37_retype(ci->pCode,ci->codeSize/4,um,sm,&code,&n)){
+        LOGI("P37 texel retype rejected; original shader retained");return fn(dev,ci,a,out);
+    }
+    VkShaderModuleCreateInfo changed=*ci;changed.pCode=code;changed.codeSize=n*4;
+    VkResult r=fn(dev,&changed,a,out);free(code);
+    LOGI("P37 texel retype native result=%d uint=%llx sint=%llx",r,(unsigned long long)um,(unsigned long long)sm);
+    return r==VK_SUCCESS?r:fn(dev,ci,a,out);
+}
+
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
+    if(p37_enabled()&&!strcmp(name,"vkCreateShaderModule"))return (PFN_vkVoidFunction)p37_shader;
     if(p3_sample_mode()){
         if(!strcmp(name,"vkCreateGraphicsPipelines"))return (PFN_vkVoidFunction)p3_graphics;
         if(!strcmp(name,"vkCreatePipelineCache"))return (PFN_vkVoidFunction)p3_cache_create;
@@ -2113,6 +2151,14 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         PFN_vkVoidFunction native=gipa(inst,name);
         if(!native)return NULL;
         if(!strcmp(name,"vkGetInstanceProcAddr"))return (PFN_vkVoidFunction)bridge_gipa;
+        if(p37_enabled()){
+            if(inst){
+                PFN_vkGetDeviceProcAddr gdpa=(PFN_vkGetDeviceProcAddr)gipa(inst,"vkGetDeviceProcAddr");
+                if(gdpa)atomic_store(&native_gdpa,gdpa);
+            }
+            if(!strcmp(name,"vkGetDeviceProcAddr"))return (PFN_vkVoidFunction)bridge_gdpa;
+            if(!strcmp(name,"vkCreateShaderModule"))return (PFN_vkVoidFunction)p37_shader;
+        }
         if(!strcmp(name,"vkCreateDevice")){
             atomic_store(&native_create_device,(PFN_vkCreateDevice)native);
             if(inst)atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
@@ -2130,7 +2176,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     /* For every non-Native application, preserve native instance dispatch.
      * Explicitly requested diagnostic tracing is the only exception. */
-    if(!nx_compat_mode())return p3_sample_mode()?intercept_device(name,real):real;
+    if(!nx_compat_mode())return (p3_sample_mode()||p37_enabled())?intercept_device(name,real):real;
     if(!strcmp(name,"vkGetPhysicalDeviceFormatProperties")){
         atomic_store(&bc_native_format,(PFN_vkGetPhysicalDeviceFormatProperties)real);
         return (PFN_vkVoidFunction)bc_format;
@@ -2772,7 +2818,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P36 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P37 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2817,7 +2863,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P36 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P37 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 

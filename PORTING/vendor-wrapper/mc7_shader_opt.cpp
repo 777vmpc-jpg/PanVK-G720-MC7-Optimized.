@@ -56,3 +56,43 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         return 1;
     }catch(const std::bad_alloc&){return -1;}
 }
+
+/* P37: explicit set-0 binding contract, uniform texel buffers only.
+ * Validate both modules. Never infer the runtime numeric format from SPIR-V. */
+extern "C" uint32_t *vka_spv_img_retype(const uint32_t *,size_t,uint32_t,uint64_t,uint64_t,size_t *,char *,size_t);
+extern "C" int mc7_p37_retype(const uint32_t *words,size_t n,uint64_t um,uint64_t sm,uint32_t **out,size_t *out_n){
+    *out=nullptr; *out_n=0;
+    if(!words||n<5||n>65536||words[0]!=0x07230203u||words[3]<1||words[3]>65536||!(um|sm)||(um&sm))return 0;
+    try {
+        spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);
+        if(!val.Validate(words,n))return 0;
+        const auto b=words[3];
+        std::vector<uint32_t> set(b,~0u),binding(b,~0u),ptr(b),combined(b),dim(b,~0u),sampled(b),var(b);
+        for(size_t i=5;i<n;){
+            const auto *p=words+i; unsigned len=p[0]>>16,op=p[0]&65535u;
+            if(!len||len>n-i)return 0;
+            if(op==71&&len>=4&&p[1]<b){if(p[2]==33)binding[p[1]]=p[3];if(p[2]==34)set[p[1]]=p[3];}
+            if(op==25&&len>=9&&p[1]<b){dim[p[1]]=p[3];sampled[p[1]]=p[7];}
+            if(op==27&&len==3&&p[1]<b)combined[p[1]]=p[2];
+            if(op==32&&len==4&&p[1]<b&&p[2]==0)ptr[p[1]]=p[3];
+            if(op==59&&len>=4&&p[2]<b&&p[3]==0)var[p[2]]=p[1];
+            i+=len;
+        }
+        uint64_t found=0;
+        for(uint32_t id=1;id<b;id++){
+            if(set[id]!=0||binding[id]>=64||!(((um|sm)>>binding[id])&1))continue;
+            if(!var[id]||var[id]>=b)return 0;
+            uint32_t t=ptr[var[id]];
+            if(!t||t>=b)return 0;
+            if(combined[t])t=combined[t];
+            if(!t||t>=b||dim[t]!=5||sampled[t]!=1)return 0;
+            found|=UINT64_C(1)<<binding[id];
+        }
+        if(found!=(um|sm))return 0;
+        char err[256]={};
+        size_t nn=0; uint32_t *p=vka_spv_img_retype(words,n,0,um,sm,&nn,err,sizeof(err));
+        if(!p)return 0;
+        if(!val.Validate(p,nn)){std::free(p);return 0;}
+        *out=p;*out_n=nn;return 1;
+    }catch(const std::bad_alloc&){return 0;}
+}

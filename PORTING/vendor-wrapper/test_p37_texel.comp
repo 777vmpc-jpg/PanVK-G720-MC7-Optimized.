@@ -1,0 +1,7 @@
+#version 450
+layout(set=0,binding=0) uniform samplerBuffer a;
+layout(set=0,binding=1) uniform samplerBuffer b;
+layout(set=0,binding=2) uniform samplerBuffer c;
+layout(set=0,binding=3,std430) buffer Out { uvec4 data[]; } o;
+layout(local_size_x=1) in;
+void main(){int i=int(gl_GlobalInvocationID.x);o.data[3*i]=floatBitsToUint(texelFetch(a,i));o.data[3*i+1]=floatBitsToUint(texelFetch(b,i));o.data[3*i+2]=floatBitsToUint(texelFetch(c,i));}
