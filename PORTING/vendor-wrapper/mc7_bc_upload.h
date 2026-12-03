@@ -102,16 +102,25 @@ static atomic_uint_fast64_t r69_cmd_epoch[1024];
 #include "mc7_cmd_memo.h"
 static _Thread_local struct mc7_cmd_memo_set r56_cmd_cache[MC7_CMD_MEMO_SETS];
 static _Thread_local uint64_t p14_cmd_hits,p14_cmd_misses;
+/* P19: repeated commands normally use the same command buffer. Keep
+ * the last positive lookup in front of the existing two-way cache.
+ * The original per-bucket epoch is still checked on every lookup. */
+static _Thread_local struct mc7_cmd_memo_entry p19_last_cmd;
 static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
     unsigned bucket=bc_cmd_bucket(cb);
     uint64_t epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_acquire);
-    struct bc_cmd *c=mc7_cmd_memo_get(r56_cmd_cache,(uintptr_t)cb,epoch);
-    if(c){++p14_cmd_hits;return c;}
+    uintptr_t key=(uintptr_t)cb;
+    if(p19_last_cmd.value&&p19_last_cmd.key==key&&p19_last_cmd.epoch==epoch){
+        ++p14_cmd_hits;return p19_last_cmd.value;
+    }
+    struct bc_cmd *c=mc7_cmd_memo_get(r56_cmd_cache,key,epoch);
+    if(c){p19_last_cmd=(struct mc7_cmd_memo_entry){key,c,epoch};++p14_cmd_hits;return c;}
     ++p14_cmd_misses;
     pthread_mutex_lock(&bc_mu);c=bc_cmds[bucket];
     while(c&&c->cb!=cb)c=c->next;
-    mc7_cmd_memo_put(r56_cmd_cache,(uintptr_t)cb,
-        atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed),c);
+    uint64_t current_epoch=atomic_load_explicit(&r69_cmd_epoch[bucket],memory_order_relaxed);
+    mc7_cmd_memo_put(r56_cmd_cache,key,current_epoch,c);
+    if(c)p19_last_cmd=(struct mc7_cmd_memo_entry){key,c,current_epoch};
     pthread_mutex_unlock(&bc_mu);
     if(p14_cmd_misses==64||!(p14_cmd_misses&4095u))LOGI("P14 cmd memo TLS hits=%llu misses=%llu",
         (unsigned long long)p14_cmd_hits,(unsigned long long)p14_cmd_misses);
