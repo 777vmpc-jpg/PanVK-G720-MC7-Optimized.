@@ -218,6 +218,45 @@ jobs:
           git -C source/work/mesa add src
           git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'R100: retain recent command BO working set and shader cache defaults'
 
+      - name: Audit public compiler, texture and memory optimizations
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          report="$PWD/dist/r101-upstream-optimization-audit.txt"
+          : > "$report"
+          for name in 152-ra-interference-over-live-nodes-and-one-pass-solve.patch \
+            153-ra-spill-for-every-failing-node-per-pass.patch \
+            154-ra-leave-room-for-spill-reservation-in-ssa-spill-target.patch \
+            160-ra-build-lcra-constraints-once-per-pass-cheaply.patch \
+            161-ra-update-lcra-constraints-after-spilling.patch \
+            162-repair-ssa-flat-definition-map.patch \
+            163-nir-skip-opt-loop-passes-that-cannot-progress.patch \
+            164-ra-keep-lcra-rows-sparse-up-to-a-quarter-of-nodes.patch \
+            171-look-each-android-property-option-up-once.patch \
+            210-decode-bc6h-once-per-block-into-the-shadow.patch \
+            211-decode-bc7-with-constant-bit-offsets.patch \
+            227-free-outgrown-device-tls-bos.patch; do
+            patch="$PWD/texture-port/patches/csf-v11/$name"
+            test -s "$patch"
+            if git -C source/work/mesa apply --reverse --check "$patch" 2>/dev/null; then
+              echo "PRESENT $name" | tee -a "$report"
+            else
+              case "$name" in
+                171*)
+                  if git -C source/work/mesa apply --check "$patch" 2>/dev/null; then
+                    git -C source/work/mesa apply "$patch"
+                    git -C source/work/mesa diff --check
+                    git -C source/work/mesa add src
+                    git -C source/work/mesa -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "R101 upstream: $name"
+                    echo "APPLIED $name" | tee -a "$report"
+                  else
+                    echo "CONFLICT_REVIEW_REQUIRED $name" | tee -a "$report"
+                  fi ;;
+                *) echo "DEPENDENCY_REVIEW_REQUIRED $name" | tee -a "$report" ;;
+              esac
+            fi
+          done
+
       - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
@@ -288,6 +327,13 @@ jobs:
           sha256sum "dist/$archive" dist/package-storage64/libvulkan_panfrost.so dist/package-storage64/meta.json | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head-storage64.txt
 
+      - name: Upload optimization audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R101-upstream-optimization-audit
+          path: dist/r101-upstream-optimization-audit.txt
+          if-no-files-found: ignore
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
