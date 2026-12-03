@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P24 MAX ID9
+name: MC7 Mali Vendor HAL Bridge R118 P25 BALANCED ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p24-dedup-scheduler]
+    branches: [mali/mc7-r118-p25-balanced-compat]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -149,6 +149,8 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
           /tmp/test-csf-state
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
+          /tmp/test-p1-host
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -220,20 +222,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P24 MAX ID9",
-                      description="P24: preserve replay affinity, automatic non-peak encoder placement, deduplicated compile gate and initialization, per-thread CPU/fault/switch telemetry; ADPF boost, strict VMA and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p24-dedup-scheduler/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.24",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P25 BALANCED ID9",
+                      description="P25: reviewed NXNative 0.1.11 support, conservative unknown-host fallback, balanced GPU hints and bounded workers, battery diagnostics and regression tests; strict VMA and native resolution retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p25-balanced-compat/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.25",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P25-BALANCED-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P25-BALANCED-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P25-BALANCED-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P25-BALANCED-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P24-MAX-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P25-BALANCED-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
