@@ -17,6 +17,10 @@ static inline bool p1_reviewed_host(const char *build){
     return build&&(!strcmp(build,"21d8242068b9")||p1_new_host(build));
 }
 
+static inline bool p40_fc_etc_host(const char *build){
+    return build&&!strcmp(build,"663e598b3c93")&&p1_title("/0100C49025D3E000");
+}
+
 /* Native push is an explicit experiment, never a feature fabrication. */
 static inline bool p5_push_allowed(const char *build,const char *opt){
     return p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");

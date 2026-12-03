@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 ETC2 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -674,16 +674,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
-    /* FC title's R107 trace rejected 148 mixed compressed-image copies.
-     * Keep the ordinary BC decoder for this title unless explicitly overridden.
-     * DM_TEMP is the host's per-title directory, not a global app property. */
-    const char *game_temp=getenv("DM_TEMP");
-    const char *fc=game_temp?strstr(game_temp,"/0100C49025D3E000"):NULL;
-    bool fc_copy_guard=fc&&(fc[17]=='\0'||fc[17]=='/');
-    bool etc_requested=host_build&&
-        (!strcmp(host_build,"21d8242068b9")||(p1_new_host(host_build)&&p1_title("/0100F2C0115B6000")))&&
-        (etc_mode?strcmp(etc_mode,"0")!=0:!fc_copy_guard);
-    if(fc_copy_guard&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
+    /* Keep the older FC host's default after R107 mixed-copy rejections.
+     * The 0.1.11 FC trial still requires the native feature and GPU probes. */
+    bool fc_title=p1_title("/0100C49025D3E000");
+    bool fc_etc=p40_fc_etc_host(host_build);
+    bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
+        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"));
+    bool etc_requested=etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);
+    if(fc_title&&!fc_etc&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
     const void *original_chain=ci.pNext;
     if(nx_compat_mode()&&query&&h&&h->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
@@ -824,11 +822,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     else p39_fc_defaults_fallback();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     /* Only the actual inspected NX host, not the launcher's readiness device. */
-    const char *build=getenv("DM_BUILD_COMMIT");
     const char *etc=getenv("MC7_ETC_PROBE");
-    if(robust&&nx_compat_mode()&&d->gpu_probe_allowed&&build&&
-       (!strcmp(build,"21d8242068b9")||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")))&&
-       (etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)))
+    bool probe_etc=robust&&d->gpu_probe_allowed&&etc_host&&
+        (etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled));
+    if(fc_etc)LOGI("P40 FC ETC2/EAC requested=%d enabled=%d probe=%d (MC7_ETC_BC1=0 disables)",
+        etc_requested,d->etc_enabled,probe_etc);
+    if(probe_etc)
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
     return r;
 }
@@ -1719,9 +1718,11 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
-    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
+    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
       (unsigned long long)atomic_load_explicit(&bc_uploads,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&r32_etc_images,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&r32_etc_rejected,memory_order_relaxed),
       (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),
       (unsigned long long)atomic_load_explicit(&bc_new,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&bc_reuse,memory_order_relaxed),

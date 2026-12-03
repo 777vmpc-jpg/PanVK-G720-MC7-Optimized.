@@ -8,6 +8,7 @@ int main(void){
     assert(p1_new_host("e446caefbb24"));
     assert(p1_new_host("ee7947e016f6"));
     assert(p1_new_host("663e598b3c93"));
+    assert(!p40_fc_etc_host("663e598b3c93"));
     assert(p1_reviewed_host("21d8242068b9"));
     assert(!p1_reviewed_host("unreviewed"));
     assert(!p1_reviewed_host(NULL));
@@ -15,10 +16,16 @@ int main(void){
     assert(!p5_push_allowed("unreviewed","1"));
     assert(setenv("DM_TEMP","/data/game/0100C49025D3E000/cache",1)==0);
     assert(p1_new_host("663e598b3c93"));
+    assert(p40_fc_etc_host("663e598b3c93"));
+    assert(!p40_fc_etc_host("21d8242068b9"));
+    assert(!p40_fc_etc_host("ee7947e016f6"));
+    assert(!p40_fc_etc_host(NULL));
     assert(setenv("DM_TEMP","/data/game/0100C49025D3E000x",1)==0);
     assert(!p1_new_host("663e598b3c93"));
+    assert(!p40_fc_etc_host("663e598b3c93"));
     assert(unsetenv("DM_TEMP")==0);
     assert(!p1_new_host("663e598b3c93"));
+    assert(!p40_fc_etc_host("663e598b3c93"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt:game"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab"));

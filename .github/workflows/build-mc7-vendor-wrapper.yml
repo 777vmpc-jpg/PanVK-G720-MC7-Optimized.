@@ -1,4 +1,4 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 FC60 AUTO TEXEL ID9
+name: MC7 Mali Vendor HAL Bridge R118 P40 FC ETC2 ID9
 on:
   workflow_dispatch:
   push:
@@ -253,20 +253,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 FC60 AUTO TEXEL ID9",
-                      description="P40: automatic descriptor-format selected compute texel variants for ordinary generic apps, FC crowd memo diagnostic; P39: native promoted-extension audit, shader optimizer fallback and robustness-independent FC host profile; P38: stock NXNative 0.1.11 FC graphics ADPF and encoder 8/32 KiB, pressure-aware staging, portable future-host defaults; P37: explicit validated texel shader retype; P36: FC binding-aware host shader retype defaults, optional texel diagnostic; P35 Download display log with permission-aware fallback; P34 FC-only reviewed M6G encoder 8/32 KiB, graphics ADPF with fallback, crowd texture memo A/B, synchronous pipeline misses, P33 thermal policy and P32 cache; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 FC ETC2 ID9",
+                      description="Experimental BC to ETC2/EAC conversion for FC on NXNative 0.1.11 after device and format probes. The standard decoder handles ineligible images. P40 retains automatic compute texel variants for generic apps, FC graphics ADPF, pressure-aware staging, and native resolution. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.3",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P40-FC60-AUTO-TEXEL-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P40-FC60-AUTO-TEXEL-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P40-FC60-AUTO-TEXEL-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P40-FC60-AUTO-TEXEL-ID9.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-FC-ETC2-ID9.zip
+          (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
+          unzip -tq "dist/$archive"
+          test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-FC60-AUTO-TEXEL-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P40-FC-ETC2-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
