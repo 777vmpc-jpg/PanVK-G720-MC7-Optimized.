@@ -1,15 +1,15 @@
-name: MC7 PanVK Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64
+name: MC7 PanVK Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-r102-vulkan14363-texel]
+    branches: [panvk/mc7-r103-vulkan14363-id9]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mc7-r102-vulkan14363-texel-${{ github.ref }}
+  group: mc7-r103-vulkan14363-id9-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -326,6 +326,13 @@ jobs:
           python3 PORTING/tests/test-mc7-r102-vulkan-texel.py source/work/mesa | tee dist/r102-vulkan-texel-audit.txt
           git -C source/work/mesa diff --check
 
+      - name: Apply experimental ID9 compatibility identity
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/set-mc7-r103-id9.py source/work/mesa | tee dist/r103-id9-audit.txt
+          git -C source/work/mesa diff --check
+          python3 PORTING/tests/test-mc7-r102-vulkan-texel.py source/work/mesa
+
       - name: Build Storage64 ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -372,10 +379,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64" \
-            "1.1.9-mc7-r102-vulkan14363-texel-storage64" \
-            "Mesa RC4-family; R102 Vulkan 1.4.363 Texel ID20: native CSF, Storage64, guarded replay filters, ADPF hints, longer pool reuse windows and persistent cache. R99/R100 correctness guards retained."
-          archive=MC7-PanVK-Mesa-R102-Vulkan14363-Texel-ID20-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64" \
+            "1.1.9-mc7-r103-vulkan14363-id9-storage64" \
+            "Experimental ARM ID9 identity on native Mesa PanVK (not ARM proprietary); Vulkan 1.4.363 source, native CSF, Storage64. Identical backend to R102; device tests pending."
+          archive=MC7-PanVK-Mesa-R103-Vulkan14363-Texel-ID9-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -396,10 +403,17 @@ jobs:
           name: R102-vulkan-texel-audit
           path: dist/r102-vulkan-texel-audit.txt
           if-no-files-found: ignore
+      - name: Upload experimental identity audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R103-id9-audit
+          path: dist/r103-id9-audit.txt
+          if-no-files-found: ignore
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R103 Vulkan 1.4.363 Texel Experimental ID9 Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
