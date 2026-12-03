@@ -18,7 +18,8 @@ static struct p40_rec *p40_put(struct p40_rec *t,VkDevice dev,uint64_t h){
     if(!h)return NULL;
     struct p40_rec *p=p40_get(t,dev,h);
     if(!p)for(unsigned i=0;i<P40_N;i++)if(!t[i].h){p=t+i;break;}
-    if(p)*p=(struct p40_rec){.dev=dev,.h=h};return p;
+    if(p)*p=(struct p40_rec){.dev=dev,.h=h};
+    return p;
 }
 static void p40_del(struct p40_rec *t,VkDevice dev,uint64_t h){
     struct p40_rec *p=p40_get(t,dev,h);if(p)memset(p,0,sizeof(*p));
@@ -56,7 +57,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_dl(VkDevice dev,const VkDescrip
         const VkDescriptorSetLayoutBinding *p=ci->pBindings+i;
         if(p->descriptorCount!=1)return r;
         if(p->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER){
-            if(b>=0||p->binding>=64||!(p->stageFlags&VK_SHADER_STAGE_COMPUTE_BIT))return r;b=(int)p->binding;
+            if(b>=0||p->binding>=64||!(p->stageFlags&VK_SHADER_STAGE_COMPUTE_BIT))return r;
+            b=(int)p->binding;
         }
     }if(b<0)return r;
     pthread_mutex_lock(&p40_mu);struct p40_rec *p=p40_put(p40_dl,dev,H40(*out));
@@ -125,7 +127,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_sm(VkDevice dev,const VkShaderM
             if(fn(dev,&copy,NULL,&v[i])!=VK_SUCCESS){if(v[i])destroy(dev,v[i],NULL);v[i]=VK_NULL_HANDLE;}free(words);}}
     bool kept=false;if(v[0]||v[1]){pthread_mutex_lock(&p40_mu);struct p40_rec *p=p40_put(p40_sm,dev,H40(*out));
         if(p){p->a=(uint64_t)b;p->b=H40(v[0]);p->c=H40(v[1]);kept=true;}pthread_mutex_unlock(&p40_mu);}
-    if(!kept)for(unsigned i=0;i<2;i++)if(v[i])destroy(dev,v[i],NULL);return r;
+    if(!kept)for(unsigned i=0;i<2;i++)if(v[i])destroy(dev,v[i],NULL);
+    return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_destroy_sm(VkDevice dev,VkShaderModule h,const VkAllocationCallbacks *a){
     P40_FN(vkDestroyShaderModule);struct p40_rec r=p40_copy(p40_sm,dev,H40(h));pthread_mutex_lock(&p40_mu);p40_del(p40_sm,dev,H40(h));pthread_mutex_unlock(&p40_mu);
@@ -141,7 +144,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_pi(VkDevice dev,VkPipelineCache
         if(fn(dev,cache,1,&copy,NULL,&v[i])!=VK_SUCCESS){if(v[i])destroy(dev,v[i],NULL);v[i]=VK_NULL_HANDLE;}}
     bool kept=false;if(v[0]||v[1]){pthread_mutex_lock(&p40_mu);struct p40_rec *p=p40_put(p40_pi,dev,H40(*out));
         if(p){p->a=l.a;p->b=l.b;p->c=H40(v[0]);p->d=H40(v[1]);kept=true;}pthread_mutex_unlock(&p40_mu);}
-    if(!kept)for(unsigned i=0;i<2;i++)if(v[i])destroy(dev,v[i],NULL);return r;
+    if(!kept)for(unsigned i=0;i<2;i++)if(v[i])destroy(dev,v[i],NULL);
+    return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_destroy_pi(VkDevice dev,VkPipeline h,const VkAllocationCallbacks *a){
     P40_FN(vkDestroyPipeline);struct p40_rec r=p40_copy(p40_pi,dev,H40(h));pthread_mutex_lock(&p40_mu);p40_del(p40_pi,dev,H40(h));pthread_mutex_unlock(&p40_mu);
