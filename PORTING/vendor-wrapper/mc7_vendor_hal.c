@@ -24,6 +24,7 @@
 #include <linux/dma-heap.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <time.h>
 
@@ -52,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P21-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P22-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1484,6 +1485,56 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
+/* P22: audit the actual host recording threads once per thread. An
+ * optional capacity-aware affinity policy only narrows the caller's
+ * current allowed mask, leaves at least two CPUs, and never touches
+ * cpusets, root privileges, thermal policy or another process. */
+static atomic_bool p22_thread_audit,p22_thread_affinity;
+static unsigned p22_cpu_capacity(unsigned cpu){
+    char path[128],buf[32];
+    snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu%u/cpu_capacity",cpu);
+    int fd=open(path,O_RDONLY|O_CLOEXEC);
+    if(fd<0)return 0;
+    ssize_t n=read(fd,buf,sizeof(buf)-1);close(fd);
+    if(n<=0)return 0;
+    buf[n]=0;char *end=NULL;unsigned long v=strtoul(buf,&end,10);
+    return end!=buf&&v>0&&v<=1000000ul?(unsigned)v:0;
+}
+static void p22_thread_policy(void){
+    static _Thread_local bool checked;
+    if(checked||!atomic_load_explicit(&p22_thread_audit,memory_order_acquire))return;
+    checked=true;
+    char name[16]={0};
+    if(pthread_getname_np(pthread_self(),name,sizeof(name)))return;
+    bool replay=!strcmp(name,"vk-replay"),encoder=!strcmp(name,"vk-enc");
+    if(!replay&&!encoder)return;
+    cpu_set_t allowed,preferred;
+    CPU_ZERO(&allowed);CPU_ZERO(&preferred);
+    int saved=errno;
+    if(sched_getaffinity(0,sizeof(allowed),&allowed)){LOGI("P22 thread=%s affinity unavailable errno=%d",name,errno);errno=saved;return;}
+    unsigned before=0,after=0,max=0,min=UINT_MAX;
+    unsigned caps[CPU_SETSIZE]={0};
+    bool complete=true;
+    for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&allowed)){
+        before++;caps[i]=p22_cpu_capacity(i);
+        if(!caps[i])complete=false;
+        if(caps[i]>max)max=caps[i];
+        if(caps[i]<min)min=caps[i];
+    }
+    int rc=0,err=0;bool applied=false;
+    if(atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
+        unsigned threshold=max*(replay?80u:65u)/100u;
+        for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold){CPU_SET(i,&preferred);after++;}
+        if(after>=2&&after<before){
+            rc=sched_setaffinity(0,sizeof(preferred),&preferred);err=rc?errno:0;
+            applied=rc==0;
+        }
+    }
+    errno=0;int nice=getpriority(PRIO_PROCESS,0),nice_err=errno;
+    LOGI("P22 thread=%s nice=%d nice_errno=%d allowed_cpus=%u preferred_cpus=%u capacity_known=%d affinity_applied=%d errno=%d",
+         name,nice,nice_err,before,after,complete,applied,err);
+    errno=saved;
+}
 #include "mc7_bc_upload.h"
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
@@ -2240,8 +2291,19 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_PSO_PREFETCH","1",1);
                 setenv("DM_VK_PREWARM_SEED","1",1);
                 setenv("DM_VK_UPLOAD_BATCH","1",0);
+                /* P22: original host implements these guarded paths; do
+                 * not enable fork-only shadow-memory switches on stock NX. */
+                setenv("DM_VK_BAR_SCOPED","1",0);
+                setenv("DM_VK_MDI_GPU","1",0);
+                setenv("DM_VK_POOL_FB","1",0);
+                setenv("DM_VK_POOL_FB_EARLY","1",0);
+                setenv("DM_VK_GW_SORT_KEEP","1",0);
+                const char *aff=getenv("MC7_THREAD_POLICY");
+                atomic_store_explicit(&p22_thread_affinity,aff&&!strcmp(aff,"1"),memory_order_relaxed);
+                atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+                LOGI("P22 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P21 TEXTURE SCRATCH: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P22 MALI ARCHITECTURE: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2329,7 +2391,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P21 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P22 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2372,7 +2434,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P21 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P22 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
