@@ -23,7 +23,10 @@ public final class MaliStagingReadinessTest {
         require(!fail(f),"P32 report must accept the selected Mali staging backend");
         require(!f.containsKey("ext.VK_EXT_map_memory_placed"),"must not fabricate extension");
         require("0".equals(f.get("memory.placedUsable")),"must preserve native probe result");
-        require(Readiness.evaluate(f,List.of()).stream().filter(c->c.title.equals("Placed memory maps")).count()==1,"one placed maps row");
+        List<Readiness.Check> stagingChecks=Readiness.evaluate(f,List.of());
+        require(stagingChecks.stream().filter(c->c.title.equals("Mali staging") && c.status==Readiness.Status.PASS).count()==1,"one explicit Mali staging PASS row: "+stagingChecks);
+        require(stagingChecks.stream().noneMatch(c->c.title.equals("Placed memory maps")),"no obsolete placed-maps row on staging path: "+stagingChecks);
+        f=facts(); f.remove("ext.VK_KHR_map_memory2"); require(fail(f),"missing map2 must retain native check");
         for(String key:List.of("memory.maliStaging","driver.id","gpu.vendor","feature.bufferDeviceAddress","memory.type.0")){
             f=facts(); f.remove(key); require(fail(f),"missing "+key+" must not bypass");
         }
