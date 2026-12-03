@@ -21,3 +21,19 @@ static inline bool p1_reviewed_host(const char *build){
 static inline bool p5_push_allowed(const char *build,const char *opt){
     return p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");
 }
+
+/* P30: these packages implement their own Mali shadow buffers and BCN
+ * decoder. Never route them through the standard NXNative emulation.
+ * Match a complete Android process name or its colon-delimited child. */
+static inline bool p30_process_matches(const char *name,const char *pkg){
+    size_t n=strlen(pkg);
+    return name&&!strncmp(name,pkg,n)&&(name[n]=='\0'||name[n]==':');
+}
+static inline bool p30_mali_package(const char *name){
+    return p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
+           p30_process_matches(name,"dev.nxnative.peanutmali.lab");
+}
+static inline bool p30_mali_reviewed(const char *build){
+    return build&&(!strcmp(build,"723fe0b3e8f9")||
+                  !strcmp(build,"723fe0b3e8f9f29fbc22143031ea562be8e27860"));
+}
