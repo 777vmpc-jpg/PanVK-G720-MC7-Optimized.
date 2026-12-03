@@ -275,7 +275,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     uint64_t scans=atomic_fetch_add_explicit(&p14_vma_scans,1,memory_order_relaxed)+1;
     uint64_t total_bytes=atomic_fetch_add_explicit(&p14_vma_read_bytes,bytes,memory_order_relaxed)+bytes;
     uint64_t total_calls=atomic_fetch_add_explicit(&p14_vma_read_calls,calls,memory_order_relaxed)+calls;
-    if(scans==1||!(scans&127u))LOGI("P14 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
+    if(scans==1||!(scans&127u))LOGI("P15 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
         (unsigned long long)scans,(unsigned long long)total_bytes,(unsigned long long)total_calls);
     *source_ok=scan.source_ok&&!read_failed;
     *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
@@ -1992,7 +1992,7 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_GPU_FLOOR",request_floor?"100":"0",0);
             setenv("DM_VK_GPU_FLOOR_ADPF",request_floor?"1":"0",0);
             setenv("DM_VK_GPU_FLOOR_PERIOD","33.3",0);
-            setenv("DM_VK_REPLAY_NICE","-6",0);
+            setenv("DM_VK_REPLAY_NICE","-8",0);
             setenv("DM_THERMAL_CAP","1",0);
             /* A presentation limit only; do not change guest simulation timing.
              * Launcher/user-supplied limits always take precedence. */
@@ -2015,6 +2015,10 @@ static void mc7_performance_defaults(void)
             /* Unknown memory PSI is not evidence of spare runtime RAM.
              * P3 had major-fault spikes during concurrent compilation. */
             if(mem_psi<0.0||cpu_psi<0.0)compile_pair=false;
+            /* P15: two compile workers only for the reviewed TOTK host with
+             * sufficient measured RAM and the existing live host gates. */
+            if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=3072u&&!constrained&&
+               mem_psi<0.0&&cpu_psi<0.0)compile_pair=true;
             setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
             setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
             bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
@@ -2091,7 +2095,7 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_IMGMEM","1",0);
             LOGI("R118 memory profile: startup MemAvailable=%u MiB constrained=%d upload=%s prune=%s",
                 available,constrained,getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PRUNE_MS"));
-            setenv("DM_VK_UPLOAD_MT",ample?"3":"2",0);
+            setenv("DM_VK_UPLOAD_MT",(ample||(!constrained&&!low_headroom&&p1_new_host(build)))?"3":"2",0);
             /* Avoid waking both upload helpers for smaller jobs on the cool profile. */
             setenv("DM_VK_UPLOAD_MT_MIN",ample?"524288":low_headroom?"2097152":"1048576",0);
             LOGI("R118 boost: ADPF=%s graphics=%s GPU=%s span=%s floor=%s period=%s nice=%s",
@@ -2109,12 +2113,12 @@ static void mc7_performance_defaults(void)
         /* Larger enqueue batches amortize wakeups; a shorter tail and spin
          * test lower feedback latency and CPU contention. Host caps unchanged. */
         /* R118: restore R65 encoder publication granularity to reduce wakeups. */
-        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH",p1_new_host(build)?"4096":"16384",0);
+        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","16384",0);
         if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL","16384",0);
         /* P7 retained encoder batching, but lengthy WFE polling spends
          * CPU time during replay stalls. Test a middle spin on new hosts
          * without changing the command journal or synchronization. */
-        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN",p1_new_host(build)?"100":"25",0);
+        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN","25",0);
         /* R53 map-entry uploads took up to 299 ms with two helpers.
          * Restore three helpers, only split larger jobs to amortize wakes. */
         if(!getenv("DM_VK_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","3",0);
@@ -2142,6 +2146,21 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PSO_LINK_NOW","1",0);
             setenv("DM_VK_PSO_PREFETCH","1",0);
             setenv("DM_VK_PSO_PREP_THREADS","2",0);
+            /* P15: exact reviewed host only. Force existing guarded state
+             * filters in TOTK, while retaining opt-out and all ordering rules. */
+            const char *max_opt=getenv("MC7_MAX_PROFILE");
+            if(p1_title("/0100F2C0115B6000")&&(!max_opt||strcmp(max_opt,"0"))&&!r58_push_requested()){
+                setenv("DM_VK_DYN_FILTER","1",1);
+                setenv("DM_VK_VB_FILTER","1",1);
+                setenv("DM_VK_DRV_MEMO","1",1);
+                setenv("DM_VK_VIN_SKIP","1",1);
+                setenv("DM_VK_WORKER","1",1);
+                setenv("DM_VK_WORKER_FRAMES","1",1);
+                setenv("DM_VK_PSO_PREFETCH","1",1);
+                setenv("DM_VK_PREWARM_SEED","1",1);
+                setenv("DM_VK_ENC","1",1);
+                LOGI("P15 MAX: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+            }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
         }
@@ -2227,7 +2246,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P14 Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P15 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2270,7 +2289,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P14 Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P15 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
