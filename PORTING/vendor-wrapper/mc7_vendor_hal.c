@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P33-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P34-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2042,7 +2042,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd
     VkResult result=fn(pd,info,alloc,out);
     const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
 #define P32_ENV(k) (getenv(k)?getenv(k):"unset")
-    LOGI("P33 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
+    LOGI("P34 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
         result,build?build:"unavailable",temp&&temp[0]=='/',
         P32_ENV("DM_VK_MALI_STAGING"),P32_ENV("DM_VK_MALI_ROBUST_ACCESS"),
         P32_ENV("DM_VK_MALI_READBACK_OPT"),P32_ENV("DM_VK_MALI_UPLOAD_OPT"),
@@ -2221,9 +2221,22 @@ static void p30_mali_defaults(void){
             setenv("DM_THERMAL_CAP","1",1);
             setenv("DM_VK_ADPF","1",0);
             setenv("DM_VK_ADPF_GPU","1",0);
-            setenv("DM_VK_ADPF_PIPELINE",totk?"1":"0",0);
-            setenv("DM_VK_ENC_BATCH",totk?"8192":"16384",0);
-            setenv("DM_VK_ENC_TAIL",totk?"8192":"16384",0);
+            /* P34: exact reviewed M6G host; earlier producer handoff and
+             * fewer consumer fences. API 36 ADPF falls back to plain session.
+             * MC7_FC60=0 restores P33 defaults. */
+            const char *fc60_opt=getenv("MC7_FC60");
+            bool fc60=fc&&(!fc60_opt||strcmp(fc60_opt,"0"));
+            setenv("DM_VK_ADPF_PIPELINE",(totk||fc60)?"1":"0",0);
+            setenv("DM_VK_ENC_BATCH",(totk||fc60)?"8192":"16384",0);
+            setenv("DM_VK_ENC_TAIL",totk?"8192":fc60?"32768":"16384",0);
+            /* Crowd correctness A/B on this fork: bypass image/sampler memo,
+             * without replacing shaders or dropping draws. Separate toggle
+             * because no proof yet that the crowd bug originates here. */
+            const char *crowd=getenv("MC7_FC_CROWD");
+            if(fc&&(!crowd||strcmp(crowd,"0")))setenv("DM_VK_TEX_MEMO","0",0);
+            if(fc)LOGI("P34 FC60 enabled=%d batch=%s tail=%s graphics_adpf=%s crowd_tex_memo=%s",
+                fc60,getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ADPF_PIPELINE"),
+                getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host");
             if(balanced)setenv("DM_VK_ENC_SPIN","25",1);
             setenv("DM_VK_PSO_SLOTS",budget.compile_slots,0);
             setenv("DM_VK_PREWARM",budget.compile_slots,0);
@@ -2251,14 +2264,14 @@ static void p30_mali_defaults(void){
                 int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R118_P32_M6G_RUNTIME_ID9-fp0.bin",temp);
                 if(n>0&&(size_t)n<sizeof(cache))setenv("DM_VK_PCACHE",cache,0);
             }
-            LOGI("P33 M6G p90 policy game=%s avail=%u MiB mem_psi=%.2f cpu_psi=%.2f ample=%d constrained=%d slots=%s prewarm=%s upload_mt=%s batch=%s inflight=%s spin=%s async=%s thermal=%s cache=%s",
+            LOGI("P34 M6G p90 policy game=%s avail=%u MiB mem_psi=%.2f cpu_psi=%.2f ample=%d constrained=%d slots=%s prewarm=%s upload_mt=%s batch=%s inflight=%s spin=%s async=%s thermal=%s cache=%s",
                 fc?"FC":"TOTK",avail,mem,cpu,budget.ample,budget.constrained,
                 getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_PREWARM"),getenv("DM_VK_UPLOAD_MT"),
                 getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"),
                 getenv("DM_VK_ENC_SPIN")?getenv("DM_VK_ENC_SPIN"):"host",getenv("DM_VK_PSO_ASYNC"),
                 getenv("DM_THERMAL_CAP"),getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
         }
-        LOGI("P33 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
+        LOGI("P34 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
             getenv("DM_VK_MALI_STAGING")?getenv("DM_VK_MALI_STAGING"):"auto",
             getenv("DM_VK_MALI_READBACK_OPT"),getenv("DM_VK_MALI_UPLOAD_OPT"),
             getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"));
@@ -2695,7 +2708,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P33 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P34 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2740,7 +2753,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P33 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P34 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
