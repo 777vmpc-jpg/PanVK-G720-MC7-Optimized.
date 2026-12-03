@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P25-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P26-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1570,6 +1570,19 @@ static void p24_thread_sample(uint64_t now){
          affinity_ok,count,low,sched_getcpu());
     last=now;prior=ru;valid=true;
 }
+/* P26: consume the existing five-second memory sample, no procfs I/O
+ * or locks in the scratch reset path. 0=normal/unknown, 1=low, 2=critical.
+ * Hysteresis prevents oscillating retention on successive summaries. */
+static atomic_uint p26_scratch_pressure;
+static void p26_sample_pressure(unsigned available){
+    if(!available)return;
+    unsigned old=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
+    unsigned next=available<384u?2u:available<768u?(old==2u&&available<512u?2u:1u):available>=1024u?0u:old==2u?1u:old;
+    if(next!=old){
+        atomic_store_explicit(&p26_scratch_pressure,next,memory_order_relaxed);
+        LOGI("P26 scratch pressure=%u previous=%u available_mib=%u; completed resets only",next,old,available);
+    }
+}
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
@@ -1585,6 +1598,8 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
        !atomic_compare_exchange_strong_explicit(&p23_last_summary,&last,now,memory_order_relaxed,memory_order_relaxed))return;
     struct rusage ru={0};
     int ok=getrusage(RUSAGE_SELF,&ru)==0;
+    unsigned available=r105_available_mib();
+    p26_sample_pressure(available);
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
       p1_title("/0100F2C0115B6000")?"TOTK":"FC",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
@@ -1594,7 +1609,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p23_wait_us,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_wait_errors,memory_order_relaxed));
     LOGI("P23 memory available_mib=%u rusage_valid=%d major_faults=%ld minor_faults=%ld maxrss_kib=%ld user_cpu_s=%ld system_cpu_s=%ld maps_scans=%llu maps_bytes=%llu maps_reads=%llu",
-      r105_available_mib(),ok,ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss,(long)ru.ru_utime.tv_sec,(long)ru.ru_stime.tv_sec,
+      available,ok,ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss,(long)ru.ru_utime.tv_sec,(long)ru.ru_stime.tv_sec,
       (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
@@ -2243,6 +2258,7 @@ static void mc7_performance_defaults(void)
             LOGI("R118 presentation cap left to launcher: %s",getenv("DM_FPS_LIMIT")?getenv("DM_FPS_LIMIT"):"host");
             setenv("DM_VK_PREWARM_HEAVY_MS","500",0);
             unsigned available=r105_available_mib();
+            p26_sample_pressure(available);
             double mem_psi=r106_psi_avg10("/proc/pressure/memory","some");
             double cpu_psi=r106_psi_avg10("/proc/pressure/cpu","some");
             bool critical=(available>0&&available<1024u)||mem_psi>=10.0;
@@ -2411,9 +2427,9 @@ static void mc7_performance_defaults(void)
                 /* P24: thread policy is initialized once for both titles above. */
                 LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P25 BALANCED COMPAT: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P26 NATIVE EFFICIENCY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
-            setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
+            setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",balanced?"1792":"1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
         }
         /* R58 crashed during encoder record 50 (push descriptors).
@@ -2499,7 +2515,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P25 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P26 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2542,7 +2558,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P25 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P26 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
