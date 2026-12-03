@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P22-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P23-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -83,7 +83,7 @@ static void bridge_log(int priority,const char *fmt,...)
         size_t len=n>0?(size_t)n:0;
         if(len>=sizeof(line))len=sizeof(line)-1;
         pthread_mutex_lock(&log_lock);
-        if(len&&log_bytes<1024*1024&&len<=1024*1024-log_bytes){
+        if(len&&log_bytes<8u*1024u*1024u&&len<=8u*1024u*1024u-log_bytes){
             ssize_t w=write(log_fd,line,len);
             if(w>0)log_bytes+=(size_t)w;
         }
@@ -1530,6 +1530,10 @@ static void p22_thread_policy(void){
             applied=rc==0;
         }
     }
+    cpu_set_t effective;CPU_ZERO(&effective);
+    unsigned effective_count=0;unsigned long long mask=0;
+    if(!sched_getaffinity(0,sizeof(effective),&effective))for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&effective)){effective_count++;if(i<64)mask|=1ull<<i;}
+    LOGI("P23 thread=%s effective_cpus=%u mask_low64=%llx cpu_now=%d capacity_min=%u max=%u",name,effective_count,mask,sched_getcpu(),min,max);
     errno=0;int nice=getpriority(PRIO_PROCESS,0),nice_err=errno;
     LOGI("P22 thread=%s nice=%d nice_errno=%d allowed_cpus=%u preferred_cpus=%u capacity_known=%d affinity_applied=%d errno=%d",
          name,nice,nice_err,before,after,complete,applied,err);
@@ -2016,6 +2020,13 @@ static void mc7_performance_defaults(void)
         LOGI("R118 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
+    if(p1_new_host(build)&&(p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"))){
+        const char *aff=getenv("MC7_THREAD_POLICY");
+        atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
+        atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+        setenv("DM_VK_PACE_LOG","5000",0);
+        LOGI("P23 auto thread policy=%d game=%s; host may subsequently change affinity; summary every 5s on command activity",atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed),p1_title("/0100F2C0115B6000")?"TOTK":"FC");
+    }
     char dir[800];
     int nd=snprintf(dir,sizeof(dir),"%s",temp);
     if(nd<=0||(size_t)nd>=sizeof(dir))goto done;
@@ -2192,7 +2203,7 @@ static void mc7_performance_defaults(void)
              * Preserve the stock memory saver when startup is constrained. */
             /* P16: avoid shader-only storage round trips when measured startup
              * headroom is at least 2304 MiB; explicit RAM saver takes precedence. */
-            if((ample||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=2304u&&!constrained))&&!getenv("DM_MEM_FILEBACK_KINDS"))
+            if((ample||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=2304u&&!constrained)||(p1_new_host(build)&&fc_memory&&available>=3072u&&!constrained))&&!getenv("DM_MEM_FILEBACK_KINDS"))
                 setenv("DM_MEM_FILEBACK","0",0);
             LOGI("R118 memory: reserve=%s dirty_at=%s dirty_kib=%s fileback=%s",
                 getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"host",
@@ -2299,11 +2310,11 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_POOL_FB_EARLY","1",0);
                 setenv("DM_VK_GW_SORT_KEEP","1",0);
                 const char *aff=getenv("MC7_THREAD_POLICY");
-                atomic_store_explicit(&p22_thread_affinity,aff&&!strcmp(aff,"1"),memory_order_relaxed);
+                atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
                 atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
                 LOGI("P22 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P22 MALI ARCHITECTURE: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P23 AUTO TELEMETRY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2391,7 +2402,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P22 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P23 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2434,7 +2445,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P22 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P23 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
