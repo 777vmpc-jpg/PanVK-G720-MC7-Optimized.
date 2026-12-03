@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P14 CSF Performance ID9
+name: MC7 Mali Vendor HAL Bridge R118 P15 MAX ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p14-csf-performance]
+    branches: [mali/mc7-r118-p15-max-id9]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -158,10 +158,10 @@ jobs:
             -Wall -Wextra -Werror -fvisibility=hidden \
             -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
             -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O3 -flto=thin -fPIC -fvisibility=hidden \
             -Wall -Wextra -Werror -Iheaders/include \
             -c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/mc7-mesa-hash.o
-          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O2 -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O3 -flto=thin -fPIC -fvisibility=hidden \
             -Wall -Wextra -Werror -Ispirv-tools/include -Ispirv-tools/external/spirv-headers/include \
             -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
           "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
@@ -220,20 +220,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P14 CSF Performance ID9",
-                      description="P14: P13 CSF state tracking, reviewed TOTK compute bind elision and ADPF hint, two-way command memo, VMA scan telemetry; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p14-csf-performance/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.14",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P15 MAX ID9",
+                      description="P15: maximum guarded TOTK replay profile, 16 KiB encoder batch, reduced spin, conditional compile/upload workers; P14 compute state and VMA safety retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p15-max-id9/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.15",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P14-CSF-Performance-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P14-CSF-Performance-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P14-CSF-Performance-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P14-CSF-Performance-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P15-MAX-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P15-MAX-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P15-MAX-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P15-MAX-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P14-CSF-Performance-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P15-MAX-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
