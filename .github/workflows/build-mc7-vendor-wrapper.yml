@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P37 FC60 TEXEL BITCAST ID9
+name: MC7 Mali Vendor HAL Bridge R118 P38 FC60 MENU FRAME ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p37-texel-bitcast]
+    branches: [mali/mc7-r118-p38-fc-menu-frame]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -155,6 +155,12 @@ jobs:
           /tmp/test-csf-state
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
           /tmp/test-p1-host
+      - name: Test P38 frame and memory budget policy
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_p38_budget.c -o /tmp/test-p38
+          /tmp/test-p38
+
       - name: Validate P37 texel bitcast regression
         run: |
           set -euxo pipefail
@@ -240,20 +246,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P37 FC60 TEXEL BITCAST ID9",
-                      description="P37: explicit validated texel shader retype; P36: FC binding-aware host shader retype defaults, optional texel diagnostic; P35 Download display log with permission-aware fallback; P34 FC-only reviewed M6G encoder 8/32 KiB, graphics ADPF with fallback, crowd texture memo A/B, synchronous pipeline misses, P33 thermal policy and P32 cache; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p37-texel-bitcast/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.37",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P38 FC60 MENU FRAME ID9",
+                      description="P38: stock NXNative 0.1.11 FC graphics ADPF and encoder 8/32 KiB, pressure-aware staging, portable future-host defaults; P37: explicit validated texel shader retype; P36: FC binding-aware host shader retype defaults, optional texel diagnostic; P35 Download display log with permission-aware fallback; P34 FC-only reviewed M6G encoder 8/32 KiB, graphics ADPF with fallback, crowd texture memo A/B, synchronous pipeline misses, P33 thermal policy and P32 cache; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p38-fc-menu-frame/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.38",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P37-FC60-TEXEL-BITCAST-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P37-FC60-TEXEL-BITCAST-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P37-FC60-TEXEL-BITCAST-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P37-FC60-TEXEL-BITCAST-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P38-FC60-MENU-FRAME-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P38-FC60-MENU-FRAME-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P38-FC60-MENU-FRAME-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P38-FC60-MENU-FRAME-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P37-FC60-TEXEL-BITCAST-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P38-FC60-MENU-FRAME-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

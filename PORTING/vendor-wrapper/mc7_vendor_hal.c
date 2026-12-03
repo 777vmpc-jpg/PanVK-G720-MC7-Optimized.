@@ -58,7 +58,7 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
     char name[256];
     int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"mc7_display_%s_%s_P37_%ld_%u.txt",app,date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P38_%ld_%u.txt",app,date,(long)getpid(),n);
         fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(fd>=0||errno!=EEXIST)break;
     }
@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P37 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P38 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -439,6 +439,8 @@ static void mc7_performance_defaults(void);
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
 #include "mc7_p33_budget.h"
+#include "mc7_p38_budget.h"
+static atomic_bool p38_fc_pressure;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -1639,7 +1641,9 @@ static atomic_uint p26_scratch_pressure;
 static void p26_sample_pressure(unsigned available){
     if(!available)return;
     unsigned old=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
-    unsigned next=available<384u?2u:available<768u?(old==2u&&available<512u?2u:1u):available>=1024u?0u:old==2u?1u:old;
+    unsigned next=atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)?
+        mc7_p38_pressure(available,old):
+        available<384u?2u:available<768u?(old==2u&&available<512u?2u:1u):available>=1024u?0u:old==2u?1u:old;
     if(next!=old){
         atomic_store_explicit(&p26_scratch_pressure,next,memory_order_relaxed);
         LOGI("P26 scratch pressure=%u previous=%u available_mib=%u; completed resets only",next,old,available);
@@ -2390,6 +2394,48 @@ static void p30_mali_defaults(void){
 done:
     pthread_mutex_unlock(&perf_mu);
 }
+/* P38: stock NXNative 0.1.11 has these same live encoder and
+ * graphics ADPF options. Do not inject Mali-fork-only staging switches.
+ * Unknown versions may consume the stable optional host defaults but
+ * never enter the native compatibility hooks solely on that basis. */
+static void p38_fc_defaults(const char *build,bool reviewed){
+    const char *off=getenv("MC7_FC_FRAME");
+    if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
+    const bool exact=reviewed&&build&&!strcmp(build,"663e598b3c93");
+    setenv("DM_VK_ADPF","1",0);
+    setenv("DM_VK_ADPF_PIPELINE","1",0);
+    setenv("DM_VK_ADPF_GPU","1",0);
+    setenv("DM_VK_ENC_BATCH","8192",0);
+    setenv("DM_VK_ENC_TAIL","32768",0);
+    setenv("DM_VK_TEX_RETYPE","1",0);
+    setenv("DM_VK_IMG_RETYPE","1",0);
+    setenv("DM_VK_PACE_LOG","5000",0);
+    setenv("DM_THERMAL_CAP","1",0);
+    if(exact){
+        unsigned avail=r105_available_mib();
+        struct mc7_p38_budget b=mc7_p38_budget_for(avail);
+        atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
+        setenv("DM_VK_IMG_RESERVE_MB",b.reserve,0);
+        setenv("DM_VK_UPLOAD_BATCH_MB",b.batch,0);
+        setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
+        setenv("DM_VK_PREWARM_MAX",b.prewarm,0);
+        setenv("DM_VK_PREWARM","1",0);
+        setenv("DM_VK_PSO_SLOTS","1",0);
+        setenv("DM_VK_PREWARM_OVERLAP","0",0);
+        /* A/B the per-draw texture memo. No shader payload or view
+         * format changes here. On by default for performance; diagnostic
+         * switch explicitly disables it to investigate missing crowd. */
+        const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
+        setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
+        LOGI("P38 FC memory menu profile avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
+            avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
+            getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_TEX_MEMO"));
+    }
+    LOGI("P38 FC frame profile revision=%.64s mode=%s batch=%s tail=%s graphics_adpf=%s tex_retype=%s img_retype=%s; guest cadence and thermal policy retained",
+        build,exact?"reviewed-0.1.11":"portable-host-defaults",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
+        getenv("DM_VK_ADPF_PIPELINE"),getenv("DM_VK_TEX_RETYPE"),getenv("DM_VK_IMG_RETYPE"));
+}
+
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -2412,7 +2458,10 @@ static void mc7_performance_defaults(void)
         LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
              build?build:"unknown",!profile||strcmp(profile,"performance"));
         const char *fallback_temp=getenv("DM_TEMP");
-        if(fallback_temp&&fallback_temp[0]=='/')perf_applied=true;
+        if(fallback_temp&&fallback_temp[0]=='/'){
+            p38_fc_defaults(build,false);
+            perf_applied=true;
+        }
         goto done;
     }
     const char *temp=getenv("DM_TEMP");
@@ -2420,6 +2469,7 @@ static void mc7_performance_defaults(void)
         LOGI("R118 defaults deferred: DM_TEMP not available in native environment");
         goto done;
     }
+    p38_fc_defaults(build,true);
     const char *power=getenv("MC7_POWER_PROFILE");
     bool balanced=!power||strcmp(power,"performance");
     /* Explicit MC7 performance opt-in is the only way to restore the
@@ -2818,7 +2868,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P37 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P38 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2863,7 +2913,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P37 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P38 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
