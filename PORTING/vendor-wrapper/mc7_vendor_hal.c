@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P16-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P17-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -196,6 +196,23 @@ struct mc7_vma_query {
     uint64_t vma_name_addr, build_id_addr;
 };
 _Static_assert(sizeof(struct mc7_vma_query)==104,"procmap ABI");
+/* P17: process page size is invariant; avoid querying libc per placement. */
+static pthread_once_t p17_page_once=PTHREAD_ONCE_INIT;
+static long p17_page_size;
+static void p17_read_page_size(void){p17_page_size=sysconf(_SC_PAGESIZE);}
+static pthread_once_t p17_adpf_once=PTHREAD_ONCE_INIT;
+static void p17_adpf_audit(void){
+    void *h=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
+    if(!h){LOGI("P17 ADPF API unavailable");return;}
+    typedef void *(*get_manager_fn)(void);
+    get_manager_fn get=(get_manager_fn)dlsym(h,"APerformanceHint_getManager");
+    LOGI("P17 ADPF capability manager=%d setThreads=%d graphicsConfig=%d workDuration=%d (host owns session; no duplicate)",
+         get&&get()!=NULL,
+         dlsym(h,"APerformanceHint_setThreads")!=NULL,
+         dlsym(h,"ASessionCreationConfig_setGraphicsPipeline")!=NULL&&dlsym(h,"APerformanceHint_createSessionUsingConfig")!=NULL,
+         dlsym(h,"APerformanceHint_reportActualWorkDuration2")!=NULL);
+    dlclose(h);
+}
 static atomic_bool mc7_vma_unavailable;
 static atomic_uint mc7_vma_reports;
 static void mc7_vma_report(const char *stage,int err,uint64_t flags){
@@ -1277,7 +1294,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
         if (next->sType == VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT)
             placed = (const VkMemoryMapPlacedInfoEXT *)next;
     atomic_store(&placed_stage, 4);
-    long page = sysconf(_SC_PAGESIZE);
+    pthread_once(&p17_page_once,p17_read_page_size);
+    long page=p17_page_size;
     if (!placed || !placed->pPlacedAddress || page <= 0 ||
         (uintptr_t)placed->pPlacedAddress % (size_t)page ||
         m->size % (size_t)page) return VK_ERROR_MEMORY_MAP_FAILED;
@@ -1988,6 +2006,7 @@ static void mc7_performance_defaults(void)
         if(boost){
             setenv("DM_VK_ADPF","1",0);
             setenv("DM_VK_ADPF_GPU","1",0);
+            pthread_once(&p17_adpf_once,p17_adpf_audit);
             /* P16: try the host API 36 graphics session on reviewed TOTK only.
              * Host falls back to a plain session if rejected. */
             setenv("DM_VK_ADPF_PIPELINE",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"1":"0",0);
@@ -2266,7 +2285,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P16 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P17 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2309,7 +2328,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P16 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P17 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
