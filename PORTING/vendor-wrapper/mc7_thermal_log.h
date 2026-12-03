@@ -73,6 +73,13 @@ static void r115_clocks(void){
     r115_value(bat,sizeof(bat),r115_read("/sys/class/power_supply/battery/temp"),10.);
     LOGI("R118 thermal clocks cpu0_MHz=%s/%s cpu4_MHz=%s/%s cpu7_MHz=%s/%s gpu_devfreq_MHz=%s/%s gpu_below_min=%d battery_C=%s (current/limit; devfreq not measured hardware clock)",
          cur[0],max[0],cur[1],max[1],cur[2],max[2],g,gm,suspect,bat);
+    /* Read-only standard power_supply attributes; permissions and units
+     * are kernel-defined. NA means unavailable, not zero consumption. */
+    char current[24],voltage[24],capacity[24];
+    r115_value(current,sizeof(current),r115_read("/sys/class/power_supply/battery/current_now"),1000.);
+    r115_value(voltage,sizeof(voltage),r115_read("/sys/class/power_supply/battery/voltage_now"),1000.);
+    r115_value(capacity,sizeof(capacity),r115_read("/sys/class/power_supply/battery/capacity"),1.);
+    LOGI("P25 battery current_mA_signed=%s voltage_mV=%s capacity_pct=%s (instantaneous, sign vendor-specific)",current,voltage,capacity);
 }
 static void *r115_monitor(void *arg){
     (void)arg;
