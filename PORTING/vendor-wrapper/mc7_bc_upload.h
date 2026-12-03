@@ -925,6 +925,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         else total=(total+out+63)&~63ull;
         pc[i]=(struct panvk_bc_decode_push){.src_row_B=(uint32_t)row,.src_slice_B=(uint32_t)slice,
            .dst_row_B=(uint32_t)dst_row,.dst_slice_B=(uint32_t)(dst_row*h),.width=(int32_t)w,.height=(int32_t)h,.depth=(int32_t)z,.format=fmt};
+        /* Preserve original region offsets before the copy list is
+         * compacted. Each decode still sees the same private scratch. */
+        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
+        pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         if(etc){
             uint32_t p[14]={(uint32_t)copies[i].dstOffset,0,(uint32_t)decoded[i].bufferOffset,0,
                 (uint32_t)row,(uint32_t)slice,(uint32_t)dst_row,(uint32_t)(dst_row*rows),
@@ -953,10 +957,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
         0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
     t->used=true;
-    /* pc/decoded already hold offsets for compressed mode. Merge only
-     * adjacent source AND scratch ranges, never copy across padding.
-     * Expanded decoders still consume the original copies[] below. */
-    uint32_t nc=etc?mc7_coalesce_copies(copies,n):n;
+    /* P27: both decoder modes now retain per-region offsets in pc.
+     * Merge exactly adjacent source AND destination ranges only.
+     * No dispatch, image region, padding or dependency is changed. */
+    uint32_t nc=n>1?mc7_coalesce_copies(copies,n):n;
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
@@ -972,8 +976,6 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
             continue;
         }
-        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
-        pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc[i]),&pc[i]);
         uint32_t x=(uint32_t)pc[i].width;
         if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
