@@ -30,7 +30,7 @@ edit(base + "panvk_cmd_pool.h",
    }} mc7_trim;""")
 edit(base + "panvk_cmd_pool.c",
      '#include "panvk_cmd_pool.h"',
-     '#include <stdlib.h>\n#include <string.h>\n#include "util/log.h"\n#include "panvk_cmd_pool.h"')
+     '#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include "util/log.h"\n#include "panvk_cmd_pool.h"')
 edit(base + "panvk_cmd_pool.c",
      "pool = vk_alloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,",
      "pool = vk_zalloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,")
@@ -68,6 +68,27 @@ mc7_r100_pools(struct panvk_cmd_pool *pool,
                struct panvk_bo_pool *out[MC7_R100_POOLS])
 {
 @FIELDS@
+}
+
+/* R101: sample memory only every 32 resets; unavailable data is not
+ * treated as pressure. Never reclaim BOs that are still referenced. */
+static bool
+mc7_r101_memory_pressure(void)
+{
+   FILE *f = fopen("/proc/meminfo", "r");
+   if (!f)
+      return false;
+   char line[128];
+   unsigned long kib = 0;
+   bool low = false;
+   while (fgets(line, sizeof(line), f)) {
+      if (sscanf(line, "MemAvailable: %lu kB", &kib) == 1) {
+         low = kib < 1024ul * 1024ul;
+         break;
+      }
+   }
+   fclose(f);
+   return low;
 }
 
 static unsigned
@@ -133,7 +154,9 @@ new = r'''
 
    /* No steady-state free/reallocate cycle. Retain the peak of two
     * 128-reset windows and trim only at their boundary. */
-   const bool boundary = ++pool->mc7_trim.resets >= 128;
+   const unsigned resets = ++pool->mc7_trim.resets;
+   const bool pressure = (resets % 32 == 0) && mc7_r101_memory_pressure();
+   const bool boundary = pressure || resets >= 128;
    uint64_t trimmed = 0;
    for (unsigned i = 0; i < MC7_R100_POOLS; i++) {
       const unsigned after = mc7_r100_free_count(pools[i]);
@@ -142,7 +165,7 @@ new = r'''
       if (boundary) {
          const unsigned peak = MAX2(pool->mc7_trim.cur[i], pool->mc7_trim.prev[i]);
          /* Keep additional headroom to avoid reallocation on larger frames. */
-         const uint64_t keep = (uint64_t)peak + MAX2(peak / 2, 4);
+         const uint64_t keep = (uint64_t)peak + (pressure ? 2 : MAX2(peak / 2, 4));
          if (keep < after)
             trimmed += mc7_r100_trim_to(pools[i], after, (unsigned)keep);
          pool->mc7_trim.prev[i] = pool->mc7_trim.cur[i];
@@ -194,6 +217,7 @@ edit(base + "panvk_physical_device.c",
       setenv("DM_VK_REPLAY_NICE", "-8", 0);
       setenv("DM_VK_UPLOAD_MT_MIN", "1048576", 0);
       setenv("MESA_SHADER_CACHE_MAX_SIZE", "1G", 0);
+      setenv("DM_VK_PCACHE_SAVE_S", "180", 0);
       setenv("MESA_SHADER_CACHE_SHOW_STATS", "false", 0);
       /* Mesa-DB bounds on-disk usage and avoids one file per cache entry.
        * Honour explicitly selected single-file and database modes. */
