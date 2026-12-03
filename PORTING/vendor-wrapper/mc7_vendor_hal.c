@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P17-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P18-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -260,7 +260,10 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     if(fd<0)return false;
     /* P3's larger window did not improve measured validation latency.
      * Restore P2's bounded stack path, retaining fail-closed validation. */
-    char chunk[32768],line[96];size_t used=0;
+    /* P18: 4 KiB kernel seq_file reads are unavoidable on this kernel.
+     * Keep the small stack buffer and bounded prefix parser; never reuse
+     * a prior snapshot as proof of an externally owned reservation. */
+    char chunk[4096],line[96];size_t used=0;
     bool read_failed=false;
     uint64_t bytes=0,calls=0;
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
@@ -292,7 +295,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     uint64_t scans=atomic_fetch_add_explicit(&p14_vma_scans,1,memory_order_relaxed)+1;
     uint64_t total_bytes=atomic_fetch_add_explicit(&p14_vma_read_bytes,bytes,memory_order_relaxed)+bytes;
     uint64_t total_calls=atomic_fetch_add_explicit(&p14_vma_read_calls,calls,memory_order_relaxed)+calls;
-    if(scans==1||!(scans&127u))LOGI("P16 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
+    if(scans==1||!(scans&127u))LOGI("P18 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
         (unsigned long long)scans,(unsigned long long)total_bytes,(unsigned long long)total_calls);
     *source_ok=scan.source_ok&&!read_failed;
     *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
@@ -2128,7 +2131,7 @@ static void mc7_performance_defaults(void)
             /* CPU PSI is diagnostic only; it is system-wide, not a per-thread stall. */
             /* Budget cache eviction on the replay thread; keep the host's
              * eviction target and lifetime checks, no forced texture scaling. */
-            setenv("DM_VK_PRUNE_MS",(critical||fc_memory)?"3":"2",0);
+            setenv("DM_VK_PRUNE_MS",(critical||fc_memory)?"3":p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"1":"2",0);
             setenv("DM_VK_TEX_MEMO","1",0);
             setenv("DM_VK_IMGMEM","1",0);
             LOGI("R118 memory profile: startup MemAvailable=%u MiB constrained=%d upload=%s prune=%s",
@@ -2152,11 +2155,11 @@ static void mc7_performance_defaults(void)
          * test lower feedback latency and CPU contention. Host caps unchanged. */
         /* R118: restore R65 encoder publication granularity to reduce wakeups. */
         if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"8192":"16384",0);
-        if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL","16384",0);
+        if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"8192":"16384",0);
         /* P7 retained encoder batching, but lengthy WFE polling spends
          * CPU time during replay stalls. Test a middle spin on new hosts
          * without changing the command journal or synchronization. */
-        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN","25",0);
+        if(!getenv("DM_VK_ENC_SPIN"))setenv("DM_VK_ENC_SPIN",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"50":"25",0);
         /* R53 map-entry uploads took up to 299 ms with two helpers.
          * Restore three helpers, only split larger jobs to amortize wakes. */
         if(!getenv("DM_VK_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","3",0);
@@ -2198,7 +2201,7 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_PREWARM_SEED","1",1);
                 setenv("DM_VK_UPLOAD_BATCH","1",0);
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P16 MAX: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P18 MOTION: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2240,7 +2243,7 @@ static void mc7_performance_defaults(void)
      * pass: on a tile-based Mali, an in-pass split stores and reloads targets.
      * Keep the host's hazard checks, render-pass ordering, and early submits. */
     if(p1_reviewed_host(build)){
-        if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK","150",0);
+        if(!getenv("DM_VK_CHUNK"))setenv("DM_VK_CHUNK",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"128":"150",0);
         if(!getenv("DM_VK_CHUNK_PASS"))setenv("DM_VK_CHUNK_PASS","0",0);
         LOGI("R118 NX chunk=%s chunk-pass=%s (in-pass splits disabled)",
              getenv("DM_VK_CHUNK"),getenv("DM_VK_CHUNK_PASS"));
@@ -2285,7 +2288,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P17 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P18 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2328,7 +2331,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P17 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P18 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
