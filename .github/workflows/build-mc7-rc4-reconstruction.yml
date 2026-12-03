@@ -1,13 +1,15 @@
-name: MC7 PanVK Mesa R101 MAX ID20 Storage64
+name: MC7 PanVK Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64
 
 on:
   workflow_dispatch:
+  push:
+    branches: [panvk/mc7-r102-vulkan14363-texel]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mc7-r101-max-id20-${{ github.ref }}
+  group: mc7-r102-vulkan14363-texel-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -318,6 +320,12 @@ jobs:
           git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
           git -C android-build-tools checkout --detach FETCH_HEAD
 
+      - name: Verify real Vulkan 1.4.363 and native texel lowering
+        run: |
+          set -euo pipefail
+          python3 PORTING/tests/test-mc7-r102-vulkan-texel.py source/work/mesa | tee dist/r102-vulkan-texel-audit.txt
+          git -C source/work/mesa diff --check
+
       - name: Build Storage64 ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -356,7 +364,7 @@ jobs:
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "$version",
             "vendor": "Mesa",
-            "driverVersion": "26.3.0-devel-port",
+            "driverVersion": "26.3.0-devel-port (Vulkan 1.4.363 source)",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
@@ -364,10 +372,10 @@ jobs:
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["libraryName"] == "libvulkan_panfrost.so"' "$out/meta.json"
           }
           package_variant storage64 "$PWD/source/dist/android-g720-v12-csf-storage64" 64 \
-            "MC7 PanVK Faux123 1.1.9 Mesa R101 MAX ID20 Storage64" \
-            "1.1.9-mc7-r101-max-id20-storage64" \
-            "Mesa RC4-family; R101 MAX ID20: native CSF, Storage64, guarded replay filters, ADPF hints, longer pool reuse windows and persistent cache. R99/R100 correctness guards retained."
-          archive=MC7-PanVK-Mesa-R101-MAX-ID20-Storage64.zip
+            "MC7 PanVK Faux123 1.1.9 Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64" \
+            "1.1.9-mc7-r102-vulkan14363-texel-storage64" \
+            "Mesa RC4-family; R102 Vulkan 1.4.363 Texel ID20: native CSF, Storage64, guarded replay filters, ADPF hints, longer pool reuse windows and persistent cache. R99/R100 correctness guards retained."
+          archive=MC7-PanVK-Mesa-R102-Vulkan14363-Texel-ID20-Storage64.zip
           (cd dist/package-storage64 && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -381,10 +389,17 @@ jobs:
           name: R101-upstream-optimization-audit
           path: dist/r101-upstream-optimization-audit.txt
           if-no-files-found: ignore
+      - name: Upload Vulkan and texel source audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R102-vulkan-texel-audit
+          path: dist/r102-vulkan-texel-audit.txt
+          if-no-files-found: ignore
       - name: Upload Storage64 baseline files
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK Faux123 1.1.9 Mesa R101 MAX ID20 Storage64
+          name: MC7 PanVK Faux123 1.1.9 Mesa R102 Vulkan 1.4.363 Texel ID20 Storage64
           path: |
             dist/package-storage64/libvulkan_panfrost.so
             dist/package-storage64/meta.json
