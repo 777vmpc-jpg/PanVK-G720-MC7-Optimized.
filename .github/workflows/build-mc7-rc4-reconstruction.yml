@@ -257,6 +257,53 @@ jobs:
             fi
           done
 
+      - name: Integrate compatible compiler optimization series atomically
+        run: |
+          set -euo pipefail
+          mesa="$PWD/source/work/mesa"
+          patches="$PWD/texture-port/patches/csf-v11"
+          report="$PWD/dist/r101-upstream-optimization-audit.txt"
+          work="$RUNNER_TEMP/mc7-compiler-candidate"
+          git -C "$mesa" worktree add --detach "$work" HEAD
+          trap 'git -C "$mesa" worktree remove --force "$work"' EXIT
+          try_group() {
+            local label="$1" start patch name failed=0
+            shift
+            start=$(git -C "$work" rev-parse HEAD)
+            for name in "$@"; do
+              patch="$patches/$name"
+              if git -C "$work" apply --reverse --check "$patch" 2>/dev/null; then
+                echo "GROUP_PRESENT $label $name" | tee -a "$report"
+              elif git -C "$work" apply --check "$patch" 2>/dev/null; then
+                git -C "$work" apply "$patch"
+                git -C "$work" diff --check
+                git -C "$work" add src
+                git -C "$work" -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m "R101 compiler: $name"
+              else
+                echo "GROUP_CONFLICT $label $name" | tee -a "$report"
+                failed=1
+                break
+              fi
+            done
+            if [ "$failed" = 1 ]; then
+              git -C "$work" reset --hard "$start"
+              echo "GROUP_ROLLED_BACK $label" | tee -a "$report"
+            else
+              echo "GROUP_INTEGRATED $label $(git -C "$work" rev-parse HEAD)" | tee -a "$report"
+            fi
+          }
+          try_group ra \
+            152-ra-interference-over-live-nodes-and-one-pass-solve.patch \
+            153-ra-spill-for-every-failing-node-per-pass.patch \
+            154-ra-leave-room-for-spill-reservation-in-ssa-spill-target.patch \
+            160-ra-build-lcra-constraints-once-per-pass-cheaply.patch \
+            161-ra-update-lcra-constraints-after-spilling.patch \
+            164-ra-keep-lcra-rows-sparse-up-to-a-quarter-of-nodes.patch
+          try_group ssa 162-repair-ssa-flat-definition-map.patch
+          try_group nir 163-nir-skip-opt-loop-passes-that-cannot-progress.patch
+          git -C "$mesa" merge --ff-only "$(git -C "$work" rev-parse HEAD)"
+          git -C "$mesa" diff --check HEAD
+
       - name: Verify R92 safety profile and prepare Storage64 source
         run: |
           set -euo pipefail
