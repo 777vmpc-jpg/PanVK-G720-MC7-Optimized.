@@ -91,9 +91,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_free_ds(VkDevice dev,VkDescriptorPool 
     VkResult r=fn(dev,pool,n,sets);if(r==VK_SUCCESS){pthread_mutex_lock(&p40_mu);for(uint32_t i=0;i<n;i++)p40_del(p40_ds,dev,H40(sets[i]));pthread_mutex_unlock(&p40_mu);}return r;
 }
 static void p40_clear_pool(struct p40_rec *t,VkDevice dev,uint64_t pool,bool cmd,bool remove){
-    pthread_mutex_lock(&p40_mu);for(unsigned i=0;i<P40_N;i++)if(t[i].dev==dev&&(cmd?t[i].a:t[i].c)==pool){
-        if(remove||!cmd)memset(t+i,0,sizeof(*t));else t[i].b=t[i].c=t[i].d=0;
-    }pthread_mutex_unlock(&p40_mu);
+    pthread_mutex_lock(&p40_mu);
+    for (unsigned i = 0; i < P40_N; i++) {
+        if (t[i].dev == dev && (cmd ? t[i].a : t[i].c) == pool) {
+            if (remove || !cmd) {
+                memset(t + i, 0, sizeof(*t));
+            } else {
+                t[i].b = t[i].c = t[i].d = 0;
+            }
+        }
+    }
+    pthread_mutex_unlock(&p40_mu);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p40_reset_dp(VkDevice dev,VkDescriptorPool pool,VkDescriptorPoolResetFlags flags){
     P40_FN(vkResetDescriptorPool);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;VkResult r=fn(dev,pool,flags);if(r==VK_SUCCESS)p40_clear_pool(p40_ds,dev,H40(pool),false,true);return r;
