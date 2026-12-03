@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P26-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P29-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2203,6 +2203,21 @@ static void mc7_performance_defaults(void)
     if(p1_new_host(build)&&p1_title("/0100C49025D3E000")){
         const char *sync=getenv("MC7_P2_FC_SYNC");
         if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+        /* P29: restore P26 uniform deferral; the P28 image test failed.
+         * Test ordering at guest render-pass barriers instead. Preserve
+         * the existing texture representation, descriptor lifetime and
+         * native shader cache. These switches exist in 0.1.11; Mali fork
+         * staging/readback switches require host code and are NOT injected. */
+        const char *strict_order=getenv("MC7_FC_STRICT_ORDER");
+        if(!strict_order||strcmp(strict_order,"0")){
+            setenv("DM_VK_BAR_SCOPED","0",1);
+            setenv("DM_VK_BAR_KEEP","0",1);
+            setenv("DM_VK_BAR_NARROW","0",1);
+        }
+        LOGI("P29 FC strict ordering scoped=%s keep=%s narrow=%s; uniform deferral host default; texture format unchanged",
+            getenv("DM_VK_BAR_SCOPED")?getenv("DM_VK_BAR_SCOPED"):"host",
+            getenv("DM_VK_BAR_KEEP")?getenv("DM_VK_BAR_KEEP"):"host",
+            getenv("DM_VK_BAR_NARROW")?getenv("DM_VK_BAR_NARROW"):"host");
         char dual[1024];
         int dl=snprintf(dual,sizeof(dual),"%s/mc7-fc-dual-want.tsv",dir);
         if(dl>0&&(size_t)dl<sizeof(dual))setenv("DM_NVN_DUAL_WANT",dual,0);
@@ -2444,7 +2459,7 @@ static void mc7_performance_defaults(void)
                 /* P24: thread policy is initialized once for both titles above. */
                 LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P26 NATIVE EFFICIENCY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P29 P26 BASE: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",balanced?"1792":"1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2532,7 +2547,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P26 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P29 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2575,7 +2590,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P26 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P29 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
