@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P20-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P21-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -260,14 +260,19 @@ static atomic_uint_fast64_t p14_vma_scans,p14_vma_read_bytes,p14_vma_read_calls;
 static pthread_mutex_t p18_reservation_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct { uintptr_t addr; size_t len; } p18_reservation[P18_RESERVATION_SLOTS];
 static atomic_uint_fast64_t p18_owned_candidates;
+static atomic_bool p21_reservation_seen;
 static void p18_note_reservation(uintptr_t addr,size_t len){
     if(!len||addr>UINTPTR_MAX-len)return;
     unsigned slot=(unsigned)(((addr>>12)^(addr>>24))&(P18_RESERVATION_SLOTS-1));
     pthread_mutex_lock(&p18_reservation_mu);
     p18_reservation[slot].addr=addr;p18_reservation[slot].len=len;
+    atomic_store_explicit(&p21_reservation_seen,true,memory_order_release);
     pthread_mutex_unlock(&p18_reservation_mu);
 }
 static void p18_consume_reservation(uintptr_t addr,size_t len){
+    /* The P18/P19 tests found zero candidates. Avoid locking and walking
+     * a never-populated diagnostic table. Kernel validation is unchanged. */
+    if(!atomic_load_explicit(&p21_reservation_seen,memory_order_acquire))return;
     if(!len||addr>UINTPTR_MAX-len)return;
     bool exact=false;
     pthread_mutex_lock(&p18_reservation_mu);
@@ -2236,7 +2241,7 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_PREWARM_SEED","1",1);
                 setenv("DM_VK_UPLOAD_BATCH","1",0);
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P20 REPLAY BALANCE: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P21 TEXTURE SCRATCH: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2324,7 +2329,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P20 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P21 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2367,7 +2372,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P20 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P21 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
