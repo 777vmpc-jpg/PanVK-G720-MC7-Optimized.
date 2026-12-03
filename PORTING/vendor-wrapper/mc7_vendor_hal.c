@@ -52,7 +52,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P14-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P16-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -275,7 +275,7 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     uint64_t scans=atomic_fetch_add_explicit(&p14_vma_scans,1,memory_order_relaxed)+1;
     uint64_t total_bytes=atomic_fetch_add_explicit(&p14_vma_read_bytes,bytes,memory_order_relaxed)+bytes;
     uint64_t total_calls=atomic_fetch_add_explicit(&p14_vma_read_calls,calls,memory_order_relaxed)+calls;
-    if(scans==1||!(scans&127u))LOGI("P15 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
+    if(scans==1||!(scans&127u))LOGI("P16 VMA scan cost scans=%llu read_bytes=%llu read_calls=%llu (fresh kernel view)",
         (unsigned long long)scans,(unsigned long long)total_bytes,(unsigned long long)total_calls);
     *source_ok=scan.source_ok&&!read_failed;
     *target_ok=scan.target_ok&&!scan.failed&&!read_failed;
@@ -347,20 +347,30 @@ static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
  * invalidates all thread-local entries before a handle can be reused.
  * Dynamic names from the application's GDPA always use the native resolver. */
 static atomic_uint_fast64_t r56_proc_epoch=1;
-static _Thread_local struct {
+struct p16_proc_entry {
     VkDevice dev; const char *name; PFN_vkVoidFunction fn; uint64_t epoch;
+};
+static _Thread_local struct {
+    struct p16_proc_entry way[2];
+    unsigned next;
 } r56_proc_cache[64];
 static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *literal){
     uintptr_t key=(uintptr_t)literal;
     unsigned slot=(unsigned)((key^(key>>6)^(key>>12))&63u);
     uint64_t epoch=atomic_load_explicit(&r56_proc_epoch,memory_order_acquire);
-    if(r56_proc_cache[slot].epoch==epoch&&r56_proc_cache[slot].dev==dev&&
-       r56_proc_cache[slot].name==literal&&r56_proc_cache[slot].fn)
-        return r56_proc_cache[slot].fn;
+    unsigned victim=r56_proc_cache[slot].next;
+    for(unsigned i=0;i<2;i++){
+        struct p16_proc_entry *e=&r56_proc_cache[slot].way[i];
+        if(e->epoch==epoch&&e->dev==dev&&e->name==literal&&e->fn){
+            r56_proc_cache[slot].next=i^1u;
+            return e->fn;
+        }
+        if(e->epoch!=epoch||!e->fn)victim=i;
+    }
     PFN_vkVoidFunction fn=vendor_device_proc(dev,literal);
     if(fn){
-        r56_proc_cache[slot].dev=dev;r56_proc_cache[slot].name=literal;
-        r56_proc_cache[slot].fn=fn;r56_proc_cache[slot].epoch=epoch;
+        r56_proc_cache[slot].way[victim]=(struct p16_proc_entry){dev,literal,fn,epoch};
+        r56_proc_cache[slot].next=victim^1u;
     }
     return fn;
 }
@@ -1978,7 +1988,9 @@ static void mc7_performance_defaults(void)
         if(boost){
             setenv("DM_VK_ADPF","1",0);
             setenv("DM_VK_ADPF_GPU","1",0);
-            setenv("DM_VK_ADPF_PIPELINE","0",0);
+            /* P16: try the host API 36 graphics session on reviewed TOTK only.
+             * Host falls back to a plain session if rejected. */
+            setenv("DM_VK_ADPF_PIPELINE",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"1":"0",0);
             /* R118: use standard ADPF CPU/GPU reports, not the forced
              * 30-fps span target on a workload already missing that target.
              * Let the vendor governor choose clocks; overrides remain possible. */
@@ -2067,7 +2079,9 @@ static void mc7_performance_defaults(void)
             /* Shader pools only used ~71 MiB in the R107 trace; when memory
              * is available avoid file-backed copying and storage page-ins.
              * Preserve the stock memory saver when startup is constrained. */
-            if(ample&&!getenv("DM_MEM_FILEBACK_KINDS"))
+            /* P16: avoid shader-only storage round trips when measured startup
+             * headroom is at least 2304 MiB; explicit RAM saver takes precedence. */
+            if((ample||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=2304u&&!constrained))&&!getenv("DM_MEM_FILEBACK_KINDS"))
                 setenv("DM_MEM_FILEBACK","0",0);
             LOGI("R118 memory: reserve=%s dirty_at=%s dirty_kib=%s fileback=%s",
                 getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"host",
@@ -2102,7 +2116,7 @@ static void mc7_performance_defaults(void)
                 available,constrained,getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PRUNE_MS"));
             setenv("DM_VK_UPLOAD_MT",(ample||(!constrained&&!low_headroom&&p1_new_host(build)))?"3":"2",0);
             /* Avoid waking both upload helpers for smaller jobs on the cool profile. */
-            setenv("DM_VK_UPLOAD_MT_MIN",ample?"524288":low_headroom?"2097152":"1048576",0);
+            setenv("DM_VK_UPLOAD_MT_MIN",(ample||(p1_new_host(build)&&!critical&&available>=2304u))?"524288":low_headroom?"1048576":"1048576",0);
             LOGI("R118 boost: ADPF=%s graphics=%s GPU=%s span=%s floor=%s period=%s nice=%s",
                 getenv("DM_VK_ADPF"),getenv("DM_VK_ADPF_PIPELINE"),getenv("DM_VK_ADPF_GPU"),
                 getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_GPU_FLOOR_PERIOD"),
@@ -2118,7 +2132,7 @@ static void mc7_performance_defaults(void)
         /* Larger enqueue batches amortize wakeups; a shorter tail and spin
          * test lower feedback latency and CPU contention. Host caps unchanged. */
         /* R118: restore R65 encoder publication granularity to reduce wakeups. */
-        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH","16384",0);
+        if(!getenv("DM_VK_ENC_BATCH"))setenv("DM_VK_ENC_BATCH",p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"8192":"16384",0);
         if(!getenv("DM_VK_ENC_TAIL"))setenv("DM_VK_ENC_TAIL","16384",0);
         /* P7 retained encoder batching, but lengthy WFE polling spends
          * CPU time during replay stalls. Test a middle spin on new hosts
@@ -2163,8 +2177,9 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_WORKER_FRAMES","1",1);
                 setenv("DM_VK_PSO_PREFETCH","1",1);
                 setenv("DM_VK_PREWARM_SEED","1",1);
+                setenv("DM_VK_UPLOAD_BATCH","1",0);
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P15 MAX: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P16 MAX: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2251,7 +2266,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P15 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P16 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2294,7 +2309,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P15 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P16 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
