@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P26-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P27-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2335,8 +2335,13 @@ static void mc7_performance_defaults(void)
              * Preserve the stock memory saver when startup is constrained. */
             /* P16: avoid shader-only storage round trips when measured startup
              * headroom is at least 2304 MiB; explicit RAM saver takes precedence. */
-            if((ample||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=2304u&&!constrained)||(p1_new_host(build)&&fc_memory&&available>=3072u&&!constrained))&&!getenv("DM_MEM_FILEBACK_KINDS"))
+            /* P27 FC: P26 started with 3046 MiB, barely below the
+             * 3072 MiB cutoff, reverting to file-backed shader pools.
+             * Trial a modest 256 MiB lower cutoff; keep explicit RAM-saver
+             * choices and constrained-startup fallback untouched. */
+            if((ample||(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&available>=2304u&&!constrained)||(p1_new_host(build)&&fc_memory&&available>=2816u&&!constrained))&&!getenv("DM_MEM_FILEBACK_KINDS"))
                 setenv("DM_MEM_FILEBACK","0",0);
+            if(fc_memory)LOGI("P27 FC shader storage policy available=%u cutoff=2816 MiB fileback=%s",available,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host");
             LOGI("R118 memory: reserve=%s dirty_at=%s dirty_kib=%s fileback=%s",
                 getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"host",
                 getenv("DM_DIRTY_BLOCK_AT"),getenv("DM_DIRTY_BLOCK_KB"),
@@ -2444,7 +2449,7 @@ static void mc7_performance_defaults(void)
                 /* P24: thread policy is initialized once for both titles above. */
                 LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P26 NATIVE EFFICIENCY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P27 EFFICIENT UPLOAD: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",balanced?"1792":"1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2532,7 +2537,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P26 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P27 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2575,7 +2580,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P26 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P27 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
