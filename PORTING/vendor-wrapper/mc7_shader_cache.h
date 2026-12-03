@@ -216,11 +216,11 @@ static inline int r64_open_cache(void){return r64_open_cache_mode(false);}
 /* P9 hybrid: Mesa's pinned src/util/xxhash.h (BSD-2-Clause) supplies
  * the RAM lookup hash, as used by Mesa src/util/hash_table.c.
  * Disk hash and file format stay unchanged, preserving earlier caches.
- * Four-way set associative LRU: still 64 entries, <=8 MiB payload.
+ * Four-way set associative LRU: 128 entries, <16 MiB payload; exact key checks unchanged.
  * Full original input comparison is authoritative, never the hash. */
 #include <pthread.h>
 uint64_t mc7_mesa_hash(const uint32_t *src,size_t n);
-#define R103_RAM_SLOTS 64u
+#define R103_RAM_SLOTS 128u
 #define MC7_RAM_WAYS 4u
 #define MC7_RAM_SETS (R103_RAM_SLOTS/MC7_RAM_WAYS)
 struct r103_ram_entry {
