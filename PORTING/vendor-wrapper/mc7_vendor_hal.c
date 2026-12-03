@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P31-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P32-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -2028,6 +2028,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
     *count=out&&capacity<total?capacity:total;
     return out&&capacity<total?VK_INCOMPLETE:VK_SUCCESS;
 }
+/* P32: observe native device creation without changing the caller's
+ * feature chain, extensions or allocator. This also catches startup
+ * after the launcher has populated the real game environment. */
+static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd,
+    const VkDeviceCreateInfo *info,const VkAllocationCallbacks *alloc,VkDevice *out){
+    PFN_vkCreateDevice fn=atomic_load(&native_create_device);
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    p30_mali_defaults();
+    VkResult result=fn(pd,info,alloc,out);
+    const char *build=getenv("DM_BUILD_COMMIT"),*temp=getenv("DM_TEMP");
+#define P32_ENV(k) (getenv(k)?getenv(k):"unset")
+    LOGI("P32 Mali native CreateDevice result=%d revision=%.64s game_env=%d staging=%s robust=%s readback=%s upload=%s arch=%s cached=%s async=%s floor=%s",
+        result,build?build:"unavailable",temp&&temp[0]=='/',
+        P32_ENV("DM_VK_MALI_STAGING"),P32_ENV("DM_VK_MALI_ROBUST_ACCESS"),
+        P32_ENV("DM_VK_MALI_READBACK_OPT"),P32_ENV("DM_VK_MALI_UPLOAD_OPT"),
+        P32_ENV("DM_VK_MALI_ARCH_OPT"),P32_ENV("DM_VK_MALI_HOST_CACHED"),
+        P32_ENV("DM_VK_PSO_ASYNC"),P32_ENV("DM_VK_GPU_FLOOR"));
+#undef P32_ENV
+    return result;
+}
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, const char *name)
 {
     PFN_vkGetInstanceProcAddr gipa = atomic_load(&native_gipa);
@@ -2036,7 +2056,17 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     /* The Mali fork owns the shadow buffers, GPU authority and BCN
      * conversion. Return raw native dispatch even for format queries,
      * create-device and get-device-proc-addr. No synthetic placed maps. */
-    if(p30_mali_process){p30_mali_defaults();return gipa(inst,name);}
+    if(p30_mali_process){
+        p30_mali_defaults();
+        PFN_vkVoidFunction native=gipa(inst,name);
+        if(!native)return NULL;
+        if(!strcmp(name,"vkGetInstanceProcAddr"))return (PFN_vkVoidFunction)bridge_gipa;
+        if(!strcmp(name,"vkCreateDevice")){
+            atomic_store(&native_create_device,(PFN_vkCreateDevice)native);
+            return (PFN_vkVoidFunction)p32_mali_create_device;
+        }
+        return native;
+    }
     PFN_vkVoidFunction real = gipa(inst, name);
     if (inst) {
         PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
@@ -2144,9 +2174,9 @@ static void p30_mali_defaults(void){
         setenv("DM_VK_MALI_STAGING","1",0);
         setenv("DM_VK_PLACED_PROBE","0",0);
         setenv("DM_VK_FD_ALIAS","0",0);
-    }
-    if(!build||!*build)goto done;
-    if(p30_mali_reviewed(build)){
+        /* Same documented defaults for the known fork package before
+         * revision is available. Existing Basic/FlowState selections
+         * and extra environment overrides win. */
         setenv("DM_VK_MALI_ROBUST_ACCESS","1",0);
         setenv("DM_VK_MALI_READBACK_OPT","1",0);
         setenv("DM_VK_MALI_UPLOAD_OPT","1",0);
@@ -2154,6 +2184,9 @@ static void p30_mali_defaults(void){
         setenv("DM_VK_MALI_HOST_CACHED","0",0);
         setenv("DM_VK_PSO_ASYNC","0",0);
         setenv("DM_VK_PACE_LOG","5000",0);
+    }
+    if(!build||!*build)goto done;
+    if(p30_mali_reviewed(build)){
         const char *power=getenv("MC7_POWER_PROFILE");
         if(!power||strcmp(power,"performance")){
             setenv("DM_VK_GPU_FLOOR","0",1);
@@ -2161,7 +2194,7 @@ static void p30_mali_defaults(void){
             setenv("DM_VK_ADPF_SPAN","0",1);
             setenv("DM_VK_ENC_SPIN","25",0);
         }
-        LOGI("P31 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
+        LOGI("P32 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
             getenv("DM_VK_MALI_STAGING")?getenv("DM_VK_MALI_STAGING"):"auto",
             getenv("DM_VK_MALI_READBACK_OPT"),getenv("DM_VK_MALI_UPLOAD_OPT"),
             getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"));
@@ -2598,7 +2631,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P31 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P32 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2643,7 +2676,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P31 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P32 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
