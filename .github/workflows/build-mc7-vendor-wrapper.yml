@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P31 MALI STAGING ID9
+name: MC7 Mali Vendor HAL Bridge R118 P32 M6G RUNTIME ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p31-staging]
+    branches: [mali/mc7-r118-p32-m6g-runtime]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -222,20 +222,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P31 MALI STAGING ID9",
-                      description="P31: explicit host staging default for Mali GPT/Lab before readiness; native extension reporting, M6G and standard NXNative P29 retained; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p31-staging/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.31",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P32 M6G RUNTIME ID9",
+                      description="P32: early M6G defaults and native CreateDevice telemetry for Mali GPT/Lab; staging and native feature reporting retained; normal NXNative P29 unchanged; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p32-m6g-runtime/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.32",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P31-MALI-STAGING-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P31-MALI-STAGING-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P31-MALI-STAGING-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P31-MALI-STAGING-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P31-MALI-STAGING-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
