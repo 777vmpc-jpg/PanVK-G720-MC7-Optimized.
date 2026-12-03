@@ -1,0 +1,2 @@
+# P39 R2 build repair
+Run 47207937235 failed at source-integration step 27 with P39 shader-cache init anchor mismatch. Source Vulkan 1.4.363 and ID9 audits succeeded. Use the unique Storage64 assignment guaranteed by the preceding successful alignment script, insert after the statement, require MC7 scope, explicitly include stdio if absent. Host profile does not modify shader-cache initialization. No performance policy removal, no API or ID change. Hardware validation still required.

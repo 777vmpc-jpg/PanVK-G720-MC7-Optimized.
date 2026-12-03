@@ -5,9 +5,17 @@ import sys
 root = Path(sys.argv[1])
 p = root / "src/panfrost/vulkan/panvk_physical_device.c"
 s = p.read_text()
-anchor = "   init_shader_caches(device, instance);"
+# The previous exact cache-init call is not stable across RC4 patches.
+# Storage64 assignment is guaranteed unique by the successful preceding
+# set-mc7-storage-alignment.py CI step. Insert AFTER its statement, so
+# neither an unbraced if nor the physical-device property init is changed.
+anchor = "device->vk.properties.minStorageBufferOffsetAlignment = 64;"
 if s.count(anchor) != 1:
-    raise SystemExit("P39 shader-cache init anchor mismatch")
+    raise SystemExit("P39R2 expected exactly one verified Storage64 assignment")
+pos = s.index(anchor) + len(anchor)
+if s[pos:s.find("\n", pos) if "\n" in s[pos:] else len(s)].strip():
+    raise SystemExit("P39R2 unexpected trailing storage assignment content")
+
 block = r'''
 #if DETECT_OS_ANDROID
    /* P39: FC-only P38 policy, native Mesa path. No proprietary dispatch.
@@ -71,8 +79,12 @@ block = r'''
    }
 #endif
 '''
-if "MC7 P39 FC host=" in s or "const bool mc7_storage64" not in s:
-    raise SystemExit("P39 unexpected baseline")
-s = s.replace(anchor, block + "\n" + anchor, 1)
+if "MC7 P39 FC host=" in s or "const bool mc7_storage64" not in s[:pos]:
+    raise SystemExit("P39R2 unexpected MC7 scope")
+s = s[:pos] + "\n" + block + s[pos:]
+if "#include <stdio.h>" not in s:
+    s = "#include <stdio.h>\n" + s
+assert s.count(anchor) == 1
+assert s.count("MC7 P39 FC host=") == 1
 p.write_text(s)
 print("P39 native PanVK: FC host options, pressure-aware budgets, no vendor HAL or API spoof.")
