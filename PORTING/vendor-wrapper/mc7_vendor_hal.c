@@ -253,6 +253,35 @@ static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias
 #include "mc7_maps_prefix.h"
 /* Every invocation opens a fresh kernel view. No cached reservation proof. */
 static atomic_uint_fast64_t p14_vma_scans,p14_vma_read_bytes,p14_vma_read_calls;
+/* P18: bounded advisory registry of reservations created by this bridge.
+ * External code can alter VMAs outside Vulkan. These entries are hints
+ * for profiling only, never authorization to overwrite a mapping. */
+#define P18_RESERVATION_SLOTS 256u
+static pthread_mutex_t p18_reservation_mu=PTHREAD_MUTEX_INITIALIZER;
+static struct { uintptr_t addr; size_t len; } p18_reservation[P18_RESERVATION_SLOTS];
+static atomic_uint_fast64_t p18_owned_candidates;
+static void p18_note_reservation(uintptr_t addr,size_t len){
+    if(!len||addr>UINTPTR_MAX-len)return;
+    unsigned slot=(unsigned)(((addr>>12)^(addr>>24))&(P18_RESERVATION_SLOTS-1));
+    pthread_mutex_lock(&p18_reservation_mu);
+    p18_reservation[slot].addr=addr;p18_reservation[slot].len=len;
+    pthread_mutex_unlock(&p18_reservation_mu);
+}
+static void p18_consume_reservation(uintptr_t addr,size_t len){
+    if(!len||addr>UINTPTR_MAX-len)return;
+    bool exact=false;
+    pthread_mutex_lock(&p18_reservation_mu);
+    for(unsigned i=0;i<P18_RESERVATION_SLOTS;i++){
+        uintptr_t base=p18_reservation[i].addr;
+        size_t size=p18_reservation[i].len;
+        if(size&&base<addr+len&&addr<base+size){
+            if(base==addr&&size==len)exact=true;
+            p18_reservation[i].len=0;
+        }
+    }
+    pthread_mutex_unlock(&p18_reservation_mu);
+    if(exact)atomic_fetch_add_explicit(&p18_owned_candidates,1,memory_order_relaxed);
+}
 static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
                               bool *source_ok,bool *target_ok){
     if(!len||src>UINTPTR_MAX-len||dst>UINTPTR_MAX-len)return false;
@@ -1339,6 +1368,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
      * of unrelated mappings above it. Preserve the original target policy. */
     struct timespec v0={0},v1={0};
     clock_gettime(CLOCK_MONOTONIC,&v0);
+    p18_consume_reservation(dst,len);
     bool fast=mc7_fast_vma(src,dst,len,m->alias_fd>=0);
     if(fast)atomic_fetch_add_explicit(&mc7_fast_hits,1,memory_order_relaxed);
     else atomic_fetch_add_explicit(&mc7_fast_fallbacks,1,memory_order_relaxed);
@@ -1386,6 +1416,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     if(count<=4||count%128==0){
         LOGI("R118 placed maps=%llu validation cumulative=%llu ms; last size=%zu",
             (unsigned long long)count,(unsigned long long)(atomic_load(&validation_ns)/1000000),len);
+        LOGI("P18 VMA own-reservation candidates=%llu (advisory; fresh validation retained)",(unsigned long long)atomic_load_explicit(&p18_owned_candidates,memory_order_relaxed));
         LOGI("R118 VMA fast hits=%llu fallback=%llu unsupported=%d",(unsigned long long)atomic_load(&mc7_fast_hits),(unsigned long long)atomic_load(&mc7_fast_fallbacks),atomic_load(&mc7_vma_unavailable));
         LOGI("P3 VMA text verified=%llu rejected=%llu; average validation_us=%llu",
             (unsigned long long)atomic_load_explicit(&p3_text_ok,memory_order_relaxed),
@@ -1410,6 +1441,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
             if (mmap(m->alias, m->alias_size, PROT_NONE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
                 return VK_ERROR_MEMORY_MAP_FAILED;
+            p18_note_reservation((uintptr_t)m->alias,m->alias_size);
         } else if (munmap(m->alias, m->alias_size)) {
             return VK_ERROR_MEMORY_MAP_FAILED;
         }
