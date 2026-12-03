@@ -683,6 +683,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
     return r?r:c?c->error:VK_SUCCESS;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline p){
+    p22_thread_policy();
     PFN_vkCmdBindPipeline fn=atomic_load(&bc_native_bind);
     if(point==VK_PIPELINE_BIND_POINT_COMPUTE){
         struct bc_cmd *c=bc_find_cmd(cb);
@@ -804,8 +805,10 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
      * Sequential decodes can safely reuse it with a transfer/compute barrier.
      * Keep old allocations until reset because earlier commands reference them. */
     struct bc_temp *best=NULL;
-    for(struct bc_temp *t=c->temps;t;t=t->next)
+    for(struct bc_temp *t=c->temps;t;t=t->next){
         if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
+        if(best&&best->capacity==size)break; /* P22: exact minimum */
+    }
     if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     uint64_t capacity=4096;
     while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
