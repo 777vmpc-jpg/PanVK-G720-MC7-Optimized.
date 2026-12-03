@@ -53,7 +53,7 @@ static void open_public_log(void)
     char date[32]={0},name[100]={0};
     strftime(date,sizeof(date),"%Y%m%d-%H%M%S",&tm);
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"MC7-R118-P23-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"MC7-R118-P24-Hybrid-%s-%ld-%u.log",date,(long)getpid(),n);
         log_fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(log_fd>=0||errno!=EEXIST)break;
     }
@@ -1485,11 +1485,12 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
-/* P22: audit the actual host recording threads once per thread. An
- * optional capacity-aware affinity policy only narrows the caller's
- * current allowed mask, leaves at least two CPUs, and never touches
- * cpusets, root privileges, thermal policy or another process. */
+/* P24: keep the replay parent's allowed mask intact: pthread_create
+ * inherits that mask. Only narrow the encoder's own mask, to at least
+ * two sufficiently fast non-peak CPUs, leaving peak capacity available
+ * to replay. Explicit host affinity settings take precedence. */
 static atomic_bool p22_thread_audit,p22_thread_affinity;
+static _Thread_local char p24_record_name[16];
 static unsigned p22_cpu_capacity(unsigned cpu){
     char path[128],buf[32];
     snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu%u/cpu_capacity",cpu);
@@ -1508,6 +1509,7 @@ static void p22_thread_policy(void){
     if(pthread_getname_np(pthread_self(),name,sizeof(name)))return;
     bool replay=!strcmp(name,"vk-replay"),encoder=!strcmp(name,"vk-enc");
     if(!replay&&!encoder)return;
+    memcpy(p24_record_name,name,sizeof(p24_record_name));
     cpu_set_t allowed,preferred;
     CPU_ZERO(&allowed);CPU_ZERO(&preferred);
     int saved=errno;
@@ -1522,14 +1524,18 @@ static void p22_thread_policy(void){
         if(caps[i]<min)min=caps[i];
     }
     int rc=0,err=0;bool applied=false;
-    if(atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
-        unsigned threshold=max*(replay?80u:65u)/100u;
-        for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold){CPU_SET(i,&preferred);after++;}
+    const char *host_all=getenv("DM_VK_AFF_ALL"),*host_replay=getenv("DM_VK_AFF_REPLAY");
+    bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
+    if(encoder&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
+        unsigned threshold=max*80u/100u;
+        for(unsigned i=0;i<CPU_SETSIZE;i++)
+            if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold&&caps[i]<max){CPU_SET(i,&preferred);after++;}
         if(after>=2&&after<before){
             rc=sched_setaffinity(0,sizeof(preferred),&preferred);err=rc?errno:0;
             applied=rc==0;
         }
     }
+    LOGI("P24 scheduler role=%s host_override=%d replay_mask_preserved=%d",name,host_aff,replay);
     cpu_set_t effective;CPU_ZERO(&effective);
     unsigned effective_count=0;unsigned long long mask=0;
     if(!sched_getaffinity(0,sizeof(effective),&effective))for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&effective)){effective_count++;if(i<64)mask|=1ull<<i;}
@@ -1816,7 +1822,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if(!nx_compat_mode())return real;
     if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
-    if(nx_compat_mode()){
+    {
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
             atomic_store(&r58_native_push_desc,(PFN_vkCmdPushDescriptorSetKHR)real);
@@ -1828,7 +1834,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             return (PFN_vkVoidFunction)r58_push_template;
         }
     }
-    if(nx_compat_mode()){
+    {
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
         BC_ROUTE(vkCreateShaderModule,r63_create_shader);
@@ -2074,7 +2080,7 @@ static void mc7_performance_defaults(void)
         atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
         atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
         setenv("DM_VK_PACE_LOG","5000",0);
-        LOGI("P23 auto thread policy=%d game=%s; host may subsequently change affinity; summary every 5s on command activity",atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed),p1_title("/0100F2C0115B6000")?"TOTK":"FC");
+        LOGI("P24 auto encoder policy=%d game=%s; host may subsequently change affinity; summary every 5s on command activity",atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed),p1_title("/0100F2C0115B6000")?"TOTK":"FC");
     }
     char dir[800];
     int nd=snprintf(dir,sizeof(dir),"%s",temp);
@@ -2190,21 +2196,10 @@ static void mc7_performance_defaults(void)
              * The host's live compile gate can still reduce it. */
             /* Unknown PSI is not evidence of spare CPU/memory capacity. */
             bool ample=available>=3584u&&!constrained&&mem_psi>=0.0&&cpu_psi>=0.0&&cpu_psi<10.0;
-            /* Two prewarm workers only with 3 GiB measured startup headroom;
-             * the host's live map/memory/long-compile gate remains mandatory.
-             * Unknown PSI alone does not imply ample runtime resources. */
-            bool compile_pair=ample||(p1_new_host(build)&&available>=3072u&&!constrained&&
-                                     mem_psi<0.0&&cpu_psi<0.0);
-            /* Unknown memory PSI is not evidence of spare runtime RAM.
-             * P3 had major-fault spikes during concurrent compilation. */
-            if(mem_psi<0.0||cpu_psi<0.0)compile_pair=false;
-            /* P15: two compile workers only for the reviewed TOTK host with
-             * sufficient measured RAM and the existing live host gates. */
-            /* P20: unknown PSI does not establish spare CPU time. Keep the
-             * prewarm pair only with measured ample resources; live host
-             * gate and deliberate user overrides still apply. */
-            setenv("DM_VK_PSO_SLOTS",compile_pair?"2":"1",0);
-            setenv("DM_VK_PREWARM",compile_pair?"2":"1",0);
+            /* P24: compile_pair was equivalent to ample: its unknown-PSI
+             * exception was immediately canceled. One source of truth. */
+            setenv("DM_VK_PSO_SLOTS",ample?"2":"1",0);
+            setenv("DM_VK_PREWARM",ample?"2":"1",0);
             bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
             setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
@@ -2358,12 +2353,10 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_POOL_FB","1",0);
                 setenv("DM_VK_POOL_FB_EARLY","1",0);
                 setenv("DM_VK_GW_SORT_KEEP","1",0);
-                const char *aff=getenv("MC7_THREAD_POLICY");
-                atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
-                atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
-                LOGI("P22 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
+                /* P24: thread policy is initialized once for both titles above. */
+                LOGI("P24 Mali host policy: scoped barriers=%s indirect=%s feedback=%s early=%s sorted=%s affinity_opt_in=%d; texture feedback not eager-all",getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_MDI_GPU"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_FB_EARLY"),getenv("DM_VK_GW_SORT_KEEP"),atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed));
                 setenv("DM_VK_ENC","1",1);
-                LOGI("P23 AUTO TELEMETRY: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
+                LOGI("P24 DEDUP SCHEDULER: reviewed TOTK state filters, worker, PSO prefetch and conventional encoder forced");
             }
             setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","1536",0);
             setenv("DM_VK_PREWARM_SEED","1",0);
@@ -2451,7 +2444,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P23 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P24 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2494,7 +2487,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
-    LOGI("Vendor HAL R118-P23 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
+    LOGI("Vendor HAL R118-P24 MAX Hybrid Mesa CSF forwarding enabled; NXNative conventional descriptor fallback=%d",nx_compat_mode());
     return 0;
 }
 
