@@ -1,0 +1,78 @@
+name: MC7 Mali Lab readiness fix
+on:
+  push:
+    branches: [mali/mc7-m6g-readiness-fix]
+    paths:
+      - .github/workflows/build-mali-lab-readiness.yml
+      - PORTING/mali-lab/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch pinned public Mali Lab source
+        shell: bash
+        run: |
+          git init source
+          git -C source remote add origin https://github.com/Elphari97/peanuts-native-mali.git
+          git -C source fetch --depth=1 origin 723fe0b3e8f9f29fbc22143031ea562be8e27860
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 723fe0b3e8f9f29fbc22143031ea562be8e27860
+      - name: Apply patch and run Java regression tests
+        shell: bash
+        run: |
+          python3 PORTING/mali-lab/apply_readiness_fix.py source
+          mkdir -p classes
+          javac -Xlint:all -Werror -d classes source/android/app/src/main/java/dev/nxnative/android/Readiness.java source/android/app/src/jvmtest/java/dev/nxnative/android/ReadinessJvmTest.java PORTING/mali-lab/MaliStagingReadinessTest.java
+          java -cp classes dev.nxnative.android.ReadinessJvmTest
+          java -cp classes dev.nxnative.android.MaliStagingReadinessTest
+          git -C source diff --check
+          git -C source diff > MC7-Mali-Lab-readiness.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-Mali-Lab-readiness-source-patch
+          path: MC7-Mali-Lab-readiness.patch
+          if-no-files-found: error
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh ninja-build python3-fonttools
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build real on-device pack engine
+        shell: bash
+        run: |
+          zsh source/android/ondevice/build.sh "$RUNNER_TEMP/mali-pack" all
+      - name: Compile separately installable Mali Lab test APK
+        working-directory: source/android/app
+        shell: bash
+        run: |
+          bash gradlew -PnxApp=peanuts -PnxGenericHost=false -PnxGames=0100C49025D3E000,0100F2C0115B6000 -PnxPackEngine=native "-PnxPackStage=$RUNNER_TEMP/mali-pack/stage" -PnxVersion=0.4.1-mc7-readiness -PnxVersionCode=2 assembleDebug --console=plain
+      - name: Verify APK signature and package identity
+        shell: bash
+        run: |
+          mkdir -p dist
+          apk="$(find source/android/app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
+          test -n "$apk"
+          cp "$apk" dist/MC7-Mali-Lab-M6G-readiness-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/*.apk | tee dist/signature.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/*.apk > dist/package.txt
+          grep -q "package: name='dev.nxnative.peanutmali.lab'" dist/package.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-Mali-Lab-M6G-readiness-debug
+          path: dist/
+          if-no-files-found: error
