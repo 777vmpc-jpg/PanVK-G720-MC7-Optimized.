@@ -454,6 +454,7 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     pthread_mutex_unlock(&bc_mu);return true;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
+    p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format))return fn(dev,ci,a,out);
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -651,6 +652,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_destroy_pool(VkDevice dev,VkCommandPool poo
     BC_FN(PFN_vkDestroyCommandPool,fn,"vkDestroyCommandPool",dev);if(fn)fn(dev,pool,a);bc_cleanup_cmds(dev,pool,false,true,false);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
+    p22_thread_policy();
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkBeginCommandBuffer fn=c->native_begin;if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;}return r;
@@ -662,7 +664,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBuffe
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
     PFN_vkEndCommandBuffer fn=atomic_load(&bc_native_end);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    struct bc_cmd *c=bc_find_cmd(cb);VkResult r=fn(cb);
+    struct bc_cmd *c=bc_find_cmd(cb);uint64_t start=r101_now_us();VkResult r=fn(cb);
+    uint64_t stop=r101_now_us();
     if(c&&c->pool_seen){
         uint64_t seen=atomic_fetch_add_explicit(&r48_pool_seen,c->pool_seen,memory_order_relaxed)+c->pool_seen;
         uint64_t skipped=atomic_fetch_add_explicit(&r48_pool_skipped,c->pool_skipped,memory_order_relaxed)+c->pool_skipped;
@@ -680,7 +683,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
             (unsigned long long)ns,(unsigned long long)nr,(unsigned long long)nk);
         c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
     }
-    return r?r:c?c->error:VK_SUCCESS;
+    VkResult result=r?r:c?c->error:VK_SUCCESS;
+    p23_cmd_sample(stop>=start?stop-start:0,result);
+    return result;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline p){
     p22_thread_policy();
