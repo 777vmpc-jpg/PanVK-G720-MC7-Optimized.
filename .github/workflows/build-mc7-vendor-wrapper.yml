@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P32 M6G RUNTIME ID9
+name: MC7 Mali Vendor HAL Bridge R118 P33 P90 THERMAL ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p32-m6g-runtime]
+    branches: [mali/mc7-r118-p33-p90-thermal]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -105,6 +105,10 @@ jobs:
             spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
           done
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
+      - name: Test MC7 M6G memory and CPU pressure budget
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
+          /tmp/test-p33-budget
       - name: Test contiguous copy coalescing
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
@@ -222,20 +226,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P32 M6G RUNTIME ID9",
-                      description="P32: early M6G defaults and native CreateDevice telemetry for Mali GPT/Lab; staging and native feature reporting retained; normal NXNative P29 unchanged; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p32-m6g-runtime/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.32",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P33 P90 THERMAL ID9",
+                      description="P33: MC7 M6G pressure-aware upload and pipeline budgets, native staging, stable P32 cache, thermal cap, normal NXNative FC strict ordering opt-in; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p33-p90-thermal/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.33",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip
-          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9.zip
+          (cd dist/package && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P33-P90-THERMAL-ID9.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P33-P90-THERMAL-ID9.zip
+          test "$(unzip -Z1 dist/MC7-Mali-Vendor-Bridge-R118-P33-P90-THERMAL-ID9.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-Mali-Vendor-Bridge-R118-P33-P90-THERMAL-ID9.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P32-M6G-RUNTIME-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P33-P90-THERMAL-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
