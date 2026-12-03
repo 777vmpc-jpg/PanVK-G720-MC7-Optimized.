@@ -58,7 +58,7 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
     char name[256];
     int fd=-1;
     for(unsigned n=0;n<8;n++){
-        snprintf(name,sizeof(name),"mc7_display_%s_%s_P39_%ld_%u.txt",app,date,(long)getpid(),n);
+        snprintf(name,sizeof(name),"mc7_display_%s_%s_P40_%ld_%u.txt",app,date,(long)getpid(),n);
         fd=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
         if(fd>=0||errno!=EEXIST)break;
     }
@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P39 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1997,11 +1997,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
     return fallback(dev,ci,a,out);
 }
 
+#include "mc7_p40_texel_auto.h"
+
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     if(p37_enabled()&&!strcmp(name,"vkCreateShaderModule"))return (PFN_vkVoidFunction)p37_shader;
+    if(p40_auto())return p40_route(name,real);
     if(p3_sample_mode()){
         if(!strcmp(name,"vkCreateGraphicsPipelines"))return (PFN_vkVoidFunction)p3_graphics;
         if(!strcmp(name,"vkCreatePipelineCache"))return (PFN_vkVoidFunction)p3_cache_create;
@@ -2229,7 +2232,13 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     /* For every non-Native application, preserve native instance dispatch.
      * Explicitly requested diagnostic tracing is the only exception. */
-    if(!nx_compat_mode())return (p3_sample_mode()||p37_enabled())?intercept_device(name,real):real;
+    if(!nx_compat_mode()){
+        if(p40_auto()&&!strcmp(name,"vkCreateDevice")){
+            atomic_store(&native_create_device,(PFN_vkCreateDevice)real);
+            return (PFN_vkVoidFunction)p40_create_dev;
+        }
+        return (p3_sample_mode()||p37_enabled()||p40_auto())?intercept_device(name,real):real;
+    }
     if(!strcmp(name,"vkGetPhysicalDeviceFormatProperties")){
         atomic_store(&bc_native_format,(PFN_vkGetPhysicalDeviceFormatProperties)real);
         return (PFN_vkVoidFunction)bc_format;
@@ -2476,7 +2485,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
          * format changes here. On by default for performance; diagnostic
          * switch explicitly disables it to investigate missing crowd. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
-        setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
+        setenv("DM_VK_TEX_MEMO",(!crowd||strcmp(crowd,"0"))?"0":"1",0);
         LOGI("P38 FC memory menu profile avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
             avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
             getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_TEX_MEMO"));
@@ -2932,7 +2941,7 @@ static void mc7_performance_defaults(void)
         getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host/off",
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
-    if(p1_new_host(build))LOGI("R118-P39 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
+    if(p1_new_host(build))LOGI("R118-P40 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
 done:
     pthread_mutex_unlock(&perf_mu);
@@ -2977,7 +2986,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    LOGI("Vendor HAL R118-P39 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
+    LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
 
