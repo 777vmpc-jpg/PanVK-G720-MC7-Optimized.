@@ -47,7 +47,7 @@ static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImag
     VkImageLayout sl,VkImageLayout dl,uint32_t count,const VkImageCopy *first){
     uint64_t rejected=r32_reject(cb,op,src,dst);
     const struct bc_cmd *cmd=bc_find_cmd(cb);
-    if(rejected>256||!cmd||atomic_load_explicit(&p40_fc_copy_trace_device,memory_order_relaxed)!=cmd->dev)return;
+    if(rejected>256||!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)!=cmd->dev)return;
     pthread_mutex_lock(&r47_image_mu);
     struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
     pthread_mutex_unlock(&r47_image_mu);

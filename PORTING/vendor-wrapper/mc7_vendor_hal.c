@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 ETC2 Copy Trace | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 FC ETC2 Copy Fix | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -480,7 +480,7 @@ static unsigned r47_astc_mask(void);
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
 static _Atomic(VkDevice) r32_etc_passed_device;
-static _Atomic(VkDevice) p40_fc_copy_trace_device;
+static _Atomic(VkDevice) p40_fc_etc_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
@@ -831,7 +831,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(probe_etc){
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
         if(fc_etc&&d->etc_enabled&&atomic_load(&r32_etc_passed_device)==*out)
-            atomic_store(&p40_fc_copy_trace_device,*out);
+            atomic_store(&p40_fc_etc_device,*out);
     }
     return r;
 }
@@ -839,8 +839,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
-    VkDevice trace_dev=dev;
-    atomic_compare_exchange_strong(&p40_fc_copy_trace_device,&trace_dev,VK_NULL_HANDLE);
+    VkDevice fc_etc_dev=dev;
+    atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
@@ -1724,11 +1724,12 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
-    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
+    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu etc_copy_fallback_images=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
       (unsigned long long)atomic_load_explicit(&bc_uploads,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_images,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_rejected,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p40_fc_etc_decoded_images,memory_order_relaxed),
       (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),
       (unsigned long long)atomic_load_explicit(&bc_new,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&bc_reuse,memory_order_relaxed),

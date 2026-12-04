@@ -84,6 +84,7 @@ static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
 static atomic_uint_fast64_t r52_scratch_retained;
 static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
+static atomic_uint_fast64_t p40_fc_etc_decoded_images;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
 static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
@@ -467,6 +468,23 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
+static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci){
+    const uint32_t w=ci->extent.width,h=ci->extent.height,levels=ci->mipLevels;
+    /* FC copies these BC1 shapes from single-layer images into arrays,
+     * and copies both ways between the BC3 atlas and its smaller tile.
+     * Keep a common representation for the whole copy family. */
+    switch(ci->format){
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        return (w==512&&h==256&&levels==10)||
+            (w==256&&h==256&&levels==9)||(w==1024&&h==1024&&levels==11);
+    case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+        return levels==3&&((w==1024&&h==1024)||(w==128&&h==128));
+    default:
+        return false;
+    }
+}
 static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native){
     unsigned bucket=bc_image_bucket(image);
@@ -484,7 +502,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         VkResult r=fn(dev,ci,a,out);
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
-        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_copy_trace_device,memory_order_relaxed)==dev){
+        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
             struct bc_image *i=malloc(sizeof(*i));
             if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
         }
@@ -548,6 +566,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
            props.maxMipLevels<ci->mipLevels||props.maxArrayLayers<ci->arrayLayers||
            !(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=VK_FORMAT_UNDEFINED;
     }
+    const bool fc_copy_fallback=etc&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev&&
+        p40_fc_etc_copy_needs_decoded_image(ci);
+    if(fc_copy_fallback)etc=VK_FORMAT_UNDEFINED;
     if(etc)mod.format=etc;
     VkImageFormatListCreateInfo fl;VkFormat formats[32];
     if(ci->pNext){
@@ -583,6 +604,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         r=fn(dev,&mod,a,out);
     }
     if(r){free(i);return r;}
+    if(fc_copy_fallback){
+        uint64_t n=atomic_fetch_add_explicit(&p40_fc_etc_decoded_images,1,memory_order_relaxed)+1;
+        if(n<=16||n%256==0)LOGI("P40 FC ETC copy fallback images=%llu guest=%d native=%d %ux%u mips=%u layers=%u",
+            (unsigned long long)n,ci->format,mod.format,ci->extent.width,ci->extent.height,ci->mipLevels,ci->arrayLayers);
+    }
     if(etc){
         uint64_t count=atomic_fetch_add(&r32_etc_images,1)+1;
         if(count<=16||count%256==0)LOGI("R42 ETC image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
