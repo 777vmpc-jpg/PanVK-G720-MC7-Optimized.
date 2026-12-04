@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.17 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.18 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2652,7 +2652,6 @@ static void mc7_performance_defaults(void)
     bool boost=!boost_opt||strcmp(boost_opt,"0");
     bool frame_profile=p40_frame_host(build);
     bool totk_pacing=p40_totk_upload_host(build);
-    bool totk_android17=totk_pacing&&android_get_device_api_level()>=37;
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing);
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
@@ -2860,11 +2859,10 @@ static void mc7_performance_defaults(void)
              * the working set or discarding recent/GPU-written resources. */
             const char *fc_path=strstr(temp,"/0100C49025D3E000");
             bool fc_memory=fc_path&&(fc_path[17]=='\0'||fc_path[17]=='/');
-            /* The 896 MiB trial spent the camera turns evicting images
-             * under its live budget. Leave more room for reuse and retain
-             * the working-set guard and mobile allocation limits. */
-            if(totk_android17)
-                setenv("DM_VK_IMG_RESERVE_MB",constrained?"896":"768",0);
+            /* The 768 MiB and earlier helper trial had longer streaming
+             * stalls and reached 303 MiB available. Restore the .16 tier. */
+            if(totk_pacing&&android_get_device_api_level()>=37)
+                setenv("DM_VK_IMG_RESERVE_MB","896",0);
             else if(fc_memory||(mem_psi<0.0&&constrained))
                 setenv("DM_VK_IMG_RESERVE_MB","768",0);
             /* P3 long run fell below 400 MiB and incurred major faults.
@@ -2937,10 +2935,7 @@ static void mc7_performance_defaults(void)
             /* Avoid waking both upload helpers for smaller jobs on the cool profile. */
             /* P20: retain three helpers for large textures, but avoid waking
              * them on medium jobs when CPU pressure is unknown. */
-            /* The camera-turn burst made 229 textures in one frame.
-             * Start parallel deswizzling at 512 KiB on the normal TOTK tier. */
-            bool parallel_uploads=ample||(totk_android17&&!constrained&&available>=2560u);
-            setenv("DM_VK_UPLOAD_MT_MIN",parallel_uploads?"524288":"1048576",0);
+            setenv("DM_VK_UPLOAD_MT_MIN",ample?"524288":"1048576",0);
             LOGI("R118 boost: ADPF=%s graphics=%s GPU=%s span=%s floor=%s period=%s nice=%s",
                 getenv("DM_VK_ADPF"),getenv("DM_VK_ADPF_PIPELINE"),getenv("DM_VK_ADPF_GPU"),
                 getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_GPU_FLOOR_PERIOD"),
