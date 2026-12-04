@@ -8,7 +8,9 @@ struct mc7_p38_budget {
 static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail){
     if(!avail || avail<1536u)
         return (struct mc7_p38_budget){"1024","16","32","1024"};
-    if(avail<3072u)
+    /* The FC ETC2 run started with 3110 MiB but dipped to 528 MiB
+     * around the match. Keep that startup in the smaller upload tier. */
+    if(avail<3584u)
         return (struct mc7_p38_budget){"1024","16","48","2048"};
     return (struct mc7_p38_budget){"896","24","64","3072"};
 }

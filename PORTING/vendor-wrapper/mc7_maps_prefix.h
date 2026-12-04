@@ -10,7 +10,28 @@
 struct mc7_maps_scan {
     uintptr_t src,src_end,covered,dst_end;
     bool alias,source_ok,target_ok,failed;
+    uint64_t limit_prefix;
+    size_t limit_digits;
 };
+static inline void mc7_maps_scan_limit(struct mc7_maps_scan *s){
+    static const char digits[]="0123456789abcdef";
+    char hex[2*sizeof(uintptr_t)];
+    uintptr_t limit=s->src;
+    if(s->source_ok||(!s->target_ok&&s->covered<limit))limit=s->covered;
+    size_t left=sizeof(hex),n=0;
+    do {
+        hex[--left]=digits[limit&15u];
+        limit>>=4;
+        n++;
+    } while(limit);
+    /* Linux maps uses a minimum width of eight digits. The parser
+     * still accepts other widths through the normal numeric path. */
+    while(n<8){hex[--left]='0';n++;}
+    uint64_t prefix=0;
+    for(size_t i=0;i<8;i++)prefix=(prefix<<8)|(unsigned char)hex[left+i];
+    s->limit_prefix=prefix;
+    s->limit_digits=n;
+}
 static inline bool mc7_maps_hex(const char **p,const char *end,uintptr_t *out){
     uintptr_t v=0;const char *start=*p;
     while(*p<end){
@@ -31,6 +52,18 @@ static inline bool mc7_maps_prefix(struct mc7_maps_scan *s,const char *p,size_t 
     const char *dash=memchr(p,'-',max);
     if(!dash)return false;
     const char *q=dash+1;uintptr_t hi=0,lo=0;
+    if(!s->limit_digits)mc7_maps_scan_limit(s);
+    const size_t digits=s->limit_digits;
+    /* For same-width addresses, the first eight ASCII hex digits order
+     * their ranges. Normalize uppercase and leave ties to the parser. */
+    if((size_t)(end-q)>digits&&(q[digits]==' '||q[digits]=='\t')){
+        uint64_t prefix;
+        memcpy(&prefix,q,sizeof(prefix));
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        prefix=__builtin_bswap64(prefix);
+#endif
+        if((prefix|UINT64_C(0x2020202020202020))<s->limit_prefix)return false;
+    }
     if(!mc7_maps_hex(&q,end,&hi)||q>=end||(*q!=' '&&*q!='\t'))return false;
     if((s->source_ok||hi<=s->src)&&(s->target_ok||hi<=s->covered))return false;
     const char *a=p;
@@ -41,12 +74,15 @@ static inline bool mc7_maps_prefix(struct mc7_maps_scan *s,const char *p,size_t 
     /* Do not accept a malformed permissions prefix as a valid reservation. */
     if((q[0]!='r'&&q[0]!='-')||(q[1]!='w'&&q[1]!='-')||
        (q[2]!='x'&&q[2]!='-')||(q[3]!='s'&&q[3]!='p'))return false;
-    if(!s->source_ok&&lo<=s->src&&s->src_end<=hi&&q[0]=='r'&&q[1]=='w'&&q[3]=='s')s->source_ok=true;
+    if(!s->source_ok&&lo<=s->src&&s->src_end<=hi&&q[0]=='r'&&q[1]=='w'&&q[3]=='s'){
+        s->source_ok=true;s->limit_digits=0;
+    }
     if(!s->target_ok&&hi>s->covered){
         if(lo>s->covered||q[2]!='-'||(s->alias?q[3]!='p':(q[0]!='-'||q[1]!='-'))){
             s->failed=true;return true;
         }
-        s->covered=hi;if(hi>=s->dst_end)s->target_ok=true;
+        s->covered=hi;s->limit_digits=0;
+        if(hi>=s->dst_end)s->target_ok=true;
     }
     return s->source_ok&&s->target_ok;
 }

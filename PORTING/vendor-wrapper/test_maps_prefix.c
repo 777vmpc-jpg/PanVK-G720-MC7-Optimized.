@@ -41,6 +41,16 @@ int main(void){
     assert(LINE(s,"9000-a000 rw-s "));
     assert(s.source_ok&&s.target_ok&&!s.failed);
     s=initial(false);
+    assert(!LINE(s,"00001000-00003000 rw-p "));
+    assert(!LINE(s,"00003000-00004000 rw-s "));
+    assert(LINE(s,"00006000-0000a000 ---p "));
+    assert(s.source_ok&&s.target_ok&&!s.failed);
+    s=initial(true);
+    s.covered=0xa000;s.dst_end=0xc000;
+    assert(!LINE(s,"00009000-0000a000 rw-s "));
+    assert(LINE(s,"0000a000-0000c000 rw-p "));
+    assert(s.target_ok&&!s.failed);
+    s=initial(false);
     assert(!LINE(s,"3000-4000 rw-"));
     assert(!s.source_ok);
     assert(!LINE(s,"3000-fffffffffffffffff rw-s "));

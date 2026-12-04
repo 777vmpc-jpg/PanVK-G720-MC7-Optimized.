@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 ETC2 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 ETC2 Copy Trace | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -480,6 +480,7 @@ static unsigned r47_astc_mask(void);
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
 static _Atomic(VkDevice) r32_etc_passed_device;
+static _Atomic(VkDevice) p40_fc_copy_trace_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
@@ -827,14 +828,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled));
     if(fc_etc)LOGI("P40 FC ETC2/EAC requested=%d enabled=%d probe=%d (MC7_ETC_BC1=0 disables)",
         etc_requested,d->etc_enabled,probe_etc);
-    if(probe_etc)
+    if(probe_etc){
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
+        if(fc_etc&&d->etc_enabled&&atomic_load(&r32_etc_passed_device)==*out)
+            atomic_store(&p40_fc_copy_trace_device,*out);
+    }
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+    VkDevice trace_dev=dev;
+    atomic_compare_exchange_strong(&p40_fc_copy_trace_device,&trace_dev,VK_NULL_HANDLE);
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
@@ -2546,12 +2552,15 @@ static void mc7_performance_defaults(void)
     p38_fc_defaults(build,true);
     const char *power=getenv("MC7_POWER_PROFILE");
     bool balanced=!power||strcmp(power,"performance");
+    const char *boost_opt=getenv("MC7_BOOST");
+    bool boost=!boost_opt||strcmp(boost_opt,"0");
+    bool totk_span=boost&&!strcmp(build,"663e598b3c93")&&p1_title("/0100F2C0115B6000");
     /* Explicit MC7 performance opt-in is the only way to restore the
      * aggressive floor. Launcher defaults may otherwise request it. */
     if(balanced){
         setenv("DM_VK_GPU_FLOOR","0",1);
         setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
-        setenv("DM_VK_ADPF_SPAN","0",1);
+        if(!totk_span)setenv("DM_VK_ADPF_SPAN","0",1);
         setenv("DM_VK_ENC_SPIN","25",1);
         setenv("DM_VK_CHUNK_PASS","0",1);
         setenv("DM_THERMAL_CAP","1",1);
@@ -2655,8 +2664,6 @@ static void mc7_performance_defaults(void)
          * thermal policy, SELinux, CPU affinity or system power settings.
          * Use the existing host ADPF session (no competing driver session).
          * All explicit user environment settings take precedence. */
-        const char *boost_opt=getenv("MC7_BOOST");
-        bool boost=!boost_opt||strcmp(boost_opt,"0");
         if(boost){
             setenv("DM_VK_ADPF","1",0);
             setenv("DM_VK_ADPF_GPU","1",0);
@@ -2677,7 +2684,10 @@ static void mc7_performance_defaults(void)
             bool request_floor=!balanced&&p14_totk_floor&&(!floor_opt||strcmp(floor_opt,"0"));
             setenv("DM_VK_GPU_FLOOR",request_floor?"100":"0",0);
             setenv("DM_VK_GPU_FLOOR_ADPF",request_floor?"1":"0",0);
-            setenv("DM_VK_GPU_FLOOR_PERIOD","33.3",0);
+            /* Reviewed 0.1.11 can report completed work spans to ADPF.
+             * Give the 60 fps target to those reports without requesting
+             * a fixed GPU floor or changing guest timing. */
+            setenv("DM_VK_GPU_FLOOR_PERIOD",totk_span?"16.7":"33.3",0);
             setenv("DM_VK_REPLAY_NICE","-8",0);
             setenv("DM_THERMAL_CAP","1",0);
             /* A presentation limit only; do not change guest simulation timing.

@@ -28,7 +28,16 @@ static uint32_t mc7_bc_texel(VkFormat f){
 static uint64_t mc7_bc_row(uint64_t w,uint32_t tex){return (w*tex+3u)&~3ull;}
 #define BC_MAX_BYTES (8ull*1024*1024)
 #define BC_LIVE_BYTES (384ull*1024*1024)
-struct bc_image { VkDevice dev; VkImage image; VkFormat format,etc_format; struct bc_image *next; };
+struct bc_image {
+    VkDevice dev;
+    VkImage image;
+    VkFormat format,etc_format,native_format;
+    VkExtent3D extent;
+    uint32_t mip_levels,array_layers;
+    VkImageUsageFlags usage;
+    VkImageCreateFlags flags;
+    struct bc_image *next;
+};
 struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
@@ -125,7 +134,7 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     }else{
         ++r67_img_misses;
         pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
-        while(i&&i->image!=img)i=i->next;
+        while(i&&(i->image!=img||i->format==VK_FORMAT_UNDEFINED))i=i->next;
         fmt=i?i->format:VK_FORMAT_UNDEFINED;
         ef=i?i->etc_format:VK_FORMAT_UNDEFINED;
         mc7_image_memo_put(r67_image_cache,r67_image_epochs,key,fmt,ef);
@@ -458,10 +467,29 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
+static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
+    const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native){
+    unsigned bucket=bc_image_bucket(image);
+    *i=(struct bc_image){.dev=dev,.image=image,.format=format,.etc_format=etc,.native_format=native,
+        .extent=ci->extent,.mip_levels=ci->mipLevels,.array_layers=ci->arrayLayers,.usage=ci->usage,.flags=ci->flags};
+    pthread_mutex_lock(&r47_image_mu);
+    i->next=bc_images[bucket];bc_images[bucket]=i;
+    if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
+    pthread_mutex_unlock(&r47_image_mu);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!nx_compat_mode()||!panvk_format_is_bc(ci->format))return fn(dev,ci,a,out);
+    if(!nx_compat_mode()||!panvk_format_is_bc(ci->format)){
+        VkResult r=fn(dev,ci,a,out);
+        /* Native images can also participate in mixed copies. Track these
+         * for the FC trace only, without exposing them as emulated BC. */
+        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_copy_trace_device,memory_order_relaxed)==dev){
+            struct bc_image *i=malloc(sizeof(*i));
+            if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
+        }
+        return r;
+    }
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     struct bc_device *decoder=bc_init(dev);
     if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -555,21 +583,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         r=fn(dev,&mod,a,out);
     }
     if(r){free(i);return r;}
-    i->dev=dev;i->image=*out;i->format=ci->format;i->etc_format=etc;
     if(etc){
         uint64_t count=atomic_fetch_add(&r32_etc_images,1)+1;
         if(count<=16||count%256==0)LOGI("R42 ETC image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
           (unsigned long long)count,ci->format,etc,ci->extent.width,ci->extent.height,ci->mipLevels,
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
-    unsigned bucket=bc_image_bucket(*out);
-    pthread_mutex_lock(&r47_image_mu);i->next=bc_images[bucket];bc_images[bucket]=i;mc7_image_memo_invalidate(r67_image_epochs,bucket);pthread_mutex_unlock(&r47_image_mu);
+    bc_register_image(i,dev,*out,ci,ci->format,etc,mod.format);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
-    if(*p){struct bc_image *i=*p;*p=i->next;free(i);mc7_image_memo_invalidate(r67_image_epochs,bc_image_bucket(img));}pthread_mutex_unlock(&r47_image_mu);
+    if(*p){struct bc_image *i=*p;*p=i->next;
+        if(i->format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bc_image_bucket(img));
+        free(i);}
+    pthread_mutex_unlock(&r47_image_mu);
     BC_FN(PFN_vkDestroyImage,fn,"vkDestroyImage",dev);if(fn)fn(dev,img,a);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
