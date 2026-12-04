@@ -679,10 +679,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP"),*keep=getenv("MC7_POOL_KEEP_PIPELINE");
     bool old_host=host&&!strcmp(host,"21d8242068b9");
     bool replay_host=p40_frame_host(host);
-    /* The 0.1.11 games reuse exact bindings only within one graphics
-     * pipeline on a primary command buffer with conventional descriptors. */
-    bool dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&
-        ((old_host&&opt&&!strcmp(opt,"1"))||(replay_host&&!push_tracking&&(!opt||!strcmp(opt,"1"))));
+    /* Keep the replay memo opt-in. The FC and TOTK runs skipped no binds. */
+    bool dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&opt&&!strcmp(opt,"1")&&
+        (old_host||(replay_host&&!push_tracking));
     bool keep_pipeline=dedup&&old_host&&(!keep||strcmp(keep,"0"));
     const char *csf=getenv("MC7_CSF_COMPUTE_ELIDE");
     bool compute_elide=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking&&p1_new_host(host)&&p1_title("/0100F2C0115B6000")&&(!csf||!strcmp(csf,"1"));

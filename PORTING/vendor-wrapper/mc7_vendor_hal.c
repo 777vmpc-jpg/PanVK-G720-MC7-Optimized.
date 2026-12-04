@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.14 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2633,7 +2633,8 @@ static void mc7_performance_defaults(void)
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
     bool frame_profile=p40_frame_host(build);
-    bool frame_work=boost&&frame_profile;
+    bool totk_pacing=p40_totk_upload_host(build);
+    bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing);
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
          * derives the target from its frame limit and game cadence. */
@@ -2673,7 +2674,6 @@ static void mc7_performance_defaults(void)
     p38_fc_defaults(build,true);
     const char *power=getenv("MC7_POWER_PROFILE");
     bool balanced=!power||strcmp(power,"performance");
-    bool totk_pacing=p40_totk_upload_host(build);
     /* Keep the host's map counts and pressure responses, but avoid
      * building its large diagnostic histogram during TOTK replay. */
     if(totk_pacing)setenv("DM_VK_MAPS_HIST","0",0);
@@ -2841,7 +2841,11 @@ static void mc7_performance_defaults(void)
              * the working set or discarding recent/GPU-written resources. */
             const char *fc_path=strstr(temp,"/0100C49025D3E000");
             bool fc_memory=fc_path&&(fc_path[17]=='\0'||fc_path[17]=='/');
-            if(fc_memory||(mem_psi<0.0&&constrained))
+            /* A sustained Android 17 TOTK run fell to 293 MiB available.
+             * Raise the live reserve and let the host protect its working set. */
+            if(totk_pacing&&android_get_device_api_level()>=37)
+                setenv("DM_VK_IMG_RESERVE_MB","896",0);
+            else if(fc_memory||(mem_psi<0.0&&constrained))
                 setenv("DM_VK_IMG_RESERVE_MB","768",0);
             /* P3 long run fell below 400 MiB and incurred major faults.
              * Try a modest 128 MiB extra reserve only on reviewed TOTK
@@ -2894,8 +2898,6 @@ static void mc7_performance_defaults(void)
             if(constrained)setenv("DM_VK_PREWARM_MAX",critical?"1024":"2048",0);
             /* Existing host working-set and lifetime guards remain active.
              * Earlier pressure response, with hysteresis and a bounded prune. */
-            /* With unreadable PSI use the host's explicit static reserve
-             * policy only for FC. Preserve TOTK adaptive budget and ETC. */
             setenv("DM_VK_IMG_PSI","1",0);
             setenv("DM_VK_IMG_PSI_HOLD","5",0);
             setenv("DM_VK_IMG_PSI_EASE","2",0);
@@ -3061,7 +3063,7 @@ static void mc7_performance_defaults(void)
         const char *pool_keep=getenv("MC7_POOL_KEEP_PIPELINE");
         LOGI("R118 graphics descriptor memo across pipeline binds=%s",frame_profile?"0":pool_keep?pool_keep:"1 (only when dedup enabled)");
         LOGI("R118 graphics pool bind dedup=%s (exact host, identical layouts only)",
-             pool_dedup?pool_dedup:frame_profile?"1":"0");
+             pool_dedup?pool_dedup:"0");
         LOGI("R118 NX pace draw profiling sample=%s ASTC requested mask=%s",
              getenv("DM_VK_PACE_PROF")?getenv("DM_VK_PACE_PROF"):"host",
              getenv("MC7_ASTC_MASK")?getenv("MC7_ASTC_MASK"):"0x0");
