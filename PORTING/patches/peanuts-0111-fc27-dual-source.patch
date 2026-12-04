@@ -1,0 +1,59 @@
+Subject: Prepare the FC 27 dual-source variants on Peanuts Native 0.1.11
+
+Base: igawa6/peanuts-native 663e598b3c93.
+Apply at the root of that checkout. Rebuild Peanuts and regenerate the
+FC 27 Vulkan shader library with the new shader chain. This is source
+for a test candidate. The installed 0.1.11 APK still uses its original
+shader library and the crowd render has yet to be verified on Mali.
+
+diff --git a/dm/games/0100C49025D3E000/game.tsv b/dm/games/0100C49025D3E000/game.tsv
+index a422703..1e7a1b3 100644
+--- a/dm/games/0100C49025D3E000/game.tsv
++++ b/dm/games/0100C49025D3E000/game.tsv
+@@ -17,4 +17,6 @@ build	v524288	1.8d.f570	main=464512b32a94dd3b6517a5b5d711d0d0	sdk=fed212d6e09637
+ package	v524288
+ shader_versions	v458752 v524288
++# Prepare eligible fragment variants for SRC1 draws outside the captured dual_want.tsv keys.
++shader_dual_candidates	1
+
+ # ---- Files ----
+diff --git a/dm/gfx/nvn/dmsh_chain_vk.h b/dm/gfx/nvn/dmsh_chain_vk.h
+index 2a31ad9..44d0b50 100644
+--- a/dm/gfx/nvn/dmsh_chain_vk.h
++++ b/dm/gfx/nvn/dmsh_chain_vk.h
+@@ -3,4 +3,4 @@
+ // vk_android_spv_native/spvn.c); the replay loads <library dir>/v-<V>/dmsh_vk.lib.
+ // DMSH_VK_ABI: what the replay reads of a library (vk_android_delta.py abi_digest); a library of another version with this ABI is played while its update runs
+-#define DMSH_VK_CHAIN "67daf7a35f16"
++#define DMSH_VK_CHAIN "eb40ca4c8b5f"
+ #define DMSH_VK_ABI "288a138fa7d1"
+diff --git a/dm/gfx/tools/vk_android_build.py b/dm/gfx/tools/vk_android_build.py
+index df5434a..ea35218 100644
+--- a/dm/gfx/tools/vk_android_build.py
++++ b/dm/gfx/tools/vk_android_build.py
+@@ -379,4 +379,5 @@ PAIRS = NS['load_pairs'](GAME, dm_dir)
+ _dw = GAME.table('dual_want.tsv')   # pixel shaders a pipeline blends with output 1 as the second source (dmsh_build.py DUAL_WANT, from the Mac host's DM_NVN_DUAL_WANT)
+ DUAL_WANT = {l.split()[0] for l in open(_dw) if l.strip() and not l.lstrip().startswith('#')} if _dw.exists() else set()
++DUAL_CANDIDATES = GAME.get('shader_dual_candidates', '0') == '1'
+ VS_OF = collections.defaultdict(set)
+ for _v, _ps in PAIRS.items():
+@@ -788,5 +789,7 @@ def ps_variants(key, m):
+             u = S.Module(m.data()); done = S.retype_outputs(u, from_int)   # PEANUTS: S
+             if done: out.append((VK['MOD_UINT_MIXED'], u.data())); mask = sum(1 << l for l in done if l < 8)
+-    if key in DUAL_WANT:
++    # A profile can also prepare the two-float-output candidates its captured list missed.
++    # The replay still uses the variant only when the draw requests SRC1 on target 0.
++    if key in DUAL_WANT or (DUAL_CANDIDATES and fl == {0, 1}):
+         d = S.Module(m.data())   # PEANUTS: S
+         if S.dual_source(d): out.append((VK['MOD_DUAL'], d.data()))
+diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
+index c861ddf..852a91f 100644
+--- a/dm/gfx/vk_android/vka_draw.c
++++ b/dm/gfx/vk_android/vka_draw.c
+@@ -3218,4 +3218,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
+             blend_st b = adv_blend(d->blend[i]);
+             if (variant != DMSH_VK_MOD_DUAL && (is_src1(b.src_rgb) || is_src1(b.dst_rgb) || is_src1(b.src_a) || is_src1(b.dst_a))) {   // no second source: it reads as zero
++                if (!i && V.dual_src && fs->e->fout_mask == 3 && !vka_shlib_module(fs->lib, fs->e, DMSH_VK_MOD_DUAL))
++                    VRED_ONCE("vk: fragment shader %016llx writes colours 0 and 1 and needs MOD_DUAL for SRC1 blending", (unsigned long long)fs->key);
+                 src1_used = 1; b.src_rgb = zero_src1(b.src_rgb); b.dst_rgb = zero_src1(b.dst_rgb); b.src_a = zero_src1(b.src_a); b.dst_a = zero_src1(b.dst_a); }
+             k.att[i] = (typeof(k.att[i])){1, (uint8_t)bfac(b.src_rgb), (uint8_t)bfac(b.dst_rgb), (uint8_t)bop(b.eq_rgb), (uint8_t)bfac(b.src_a), (uint8_t)bfac(b.dst_a), (uint8_t)bop(b.eq_a), (uint8_t)m};

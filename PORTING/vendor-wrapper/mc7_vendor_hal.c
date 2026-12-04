@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.16 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -796,6 +796,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
+        /* Sample the stock replay's pass list to locate the coastal rendering
+         * defect. Leave the render-pass split and user settings alone. */
+        setenv("DM_VK_GPUPROF","600",0);
+        setenv("DM_VK_GPUPROF_LIST","1",0);
+        LOGI("P40 Hogwarts GPU pass profile every=%s list=%s",
+            getenv("DM_VK_GPUPROF"),getenv("DM_VK_GPUPROF_LIST"));
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
