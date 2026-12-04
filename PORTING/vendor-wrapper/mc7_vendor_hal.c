@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Android 17 Startup 118.40.12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.13 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -790,6 +790,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
+    /* The reviewed Hogwarts shader pools need bounds that can be validated
+     * as placed memory. Anonymous backing avoids the rejected file VMAs. */
+    if(r==VK_SUCCESS&&p40_hogwarts_host(host_build)){
+        setenv("DM_MEM_FILEBACK","0",0);
+        const char *fileback=getenv("DM_MEM_FILEBACK");
+        LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
+    }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -2576,7 +2583,8 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     setenv("DM_THERMAL_CAP","1",0);
     if(exact){
         unsigned avail=r105_available_mib();
-        struct mc7_p38_budget b=mc7_p38_budget_for(avail);
+        int sdk=android_get_device_api_level();
+        struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
         atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
         /* The FC trace moved a saturated replay thread onto the slower
          * cluster. Keep it mobile across the allowed high-capacity cores. */
@@ -2588,13 +2596,12 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","1",0);
         setenv("DM_VK_PSO_SLOTS","1",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
-        /* A/B the per-draw texture memo. No shader payload or view
-         * format changes here. On by default for performance; diagnostic
-         * switch explicitly disables it to investigate missing crowd. */
+        /* Reuse the host's verified sampled-view lookups. The crowd A/B
+         * did not restore the stands with the memo disabled. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
-        setenv("DM_VK_TEX_MEMO",(!crowd||strcmp(crowd,"0"))?"0":"1",0);
-        LOGI("P38 FC memory menu profile avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
-            avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
+        setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
+        LOGI("P38 FC memory menu profile SDK=%d avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
+            sdk,avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
             getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_TEX_MEMO"));
     }
     LOGI("P38 FC frame profile revision=%.64s mode=%s batch=%s tail=%s graphics_adpf=%s tex_retype=%s img_retype=%s; guest cadence and thermal policy retained",
@@ -2870,8 +2877,10 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PCACHE_SAVE_S","180",0);
             setenv("DM_VK_PCACHE_SAVE_SLOW_S","10",0);
             if(critical)setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
-            /* P15: smaller map-entry batches under low RAM; preserve the
-             * live upload limit, ordering and host cache eviction guards. */
+            /* The measured 32 MiB batch shortened the large TOTK upload
+             * when there was headroom for the 64 MiB in-flight tier. */
+            if(totk_pacing&&!constrained&&!low_headroom&&available>=2560u)
+                setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
             if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&(low_headroom||mem_psi<0.0))
                 setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
             if(constrained)setenv("DM_VK_PREWARM_MAX",critical?"1024":"2048",0);

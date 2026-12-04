@@ -1,11 +1,20 @@
 #pragma once
+#include <stdbool.h>
 /* P38: pure bounded policy, tested independently of Vulkan.
  * FC-only, source-reviewed 0.1.11. Future revisions receive only host
  * defaults with no native dispatch / command / memory emulation expansion. */
 struct mc7_p38_budget {
     const char *reserve, *batch, *inflight, *prewarm;
 };
-static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail){
+static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail,bool android17){
+    /* The Android 17 FC trace with the BC decoder fell from 3082 MiB to
+     * 376 MiB during the match. Limit cache growth and upload occupancy
+     * before the working set expands. The host still sizes the cache live. */
+    if(android17){
+        if(avail<3584u)
+            return (struct mc7_p38_budget){"1280","16","32",avail<1536u?"1024":"2048"};
+        return (struct mc7_p38_budget){"1152","24","48","3072"};
+    }
     if(!avail || avail<1536u)
         return (struct mc7_p38_budget){"1024","16","32","1024"};
     /* The FC ETC2 run started with 3110 MiB but dipped to 528 MiB
