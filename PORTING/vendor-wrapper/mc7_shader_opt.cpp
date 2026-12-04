@@ -8,6 +8,14 @@
 #include <cstring>
 #include <vector>
 #include <new>
+extern "C" int mc7_spirv_valid(const uint32_t *words,size_t n) {
+    try {
+        spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_3);
+        return validator.Validate(words,n);
+    } catch (const std::bad_alloc &) {
+        return 0;
+    }
+}
 extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep) {
     *out=nullptr;*out_n=0;
     if(!words||n<256||n>16384||words[0]!=0x07230203u||words[3]>32768)return 0;

@@ -1,0 +1,43 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+OpCapability Shader
+OpCapability SampledImageArrayDynamicIndexing
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %index %color
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %textures DescriptorSet 0
+OpDecorate %textures Binding 0
+OpDecorate %index Location 0
+OpDecorate %index Flat
+OpDecorate %color Location 0
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v2f = OpTypeVector %float 2
+%v4f = OpTypeVector %float 4
+%zero = OpConstant %uint 0
+%four = OpConstant %uint 4
+%origin = OpConstantNull %v2f
+%img = OpTypeImage %float 2D 0 0 0 1 Unknown
+%sampled = OpTypeSampledImage %img
+%array = OpTypeArray %sampled %four
+%ptr_array = OpTypePointer UniformConstant %array
+%ptr_sampled = OpTypePointer UniformConstant %sampled
+%ptr_index = OpTypePointer Input %uint
+%ptr_color = OpTypePointer Output %v4f
+%fn = OpTypeFunction %void
+%textures = OpVariable %ptr_array UniformConstant
+%index = OpVariable %ptr_index Input
+%color = OpVariable %ptr_color Output
+%main = OpFunction %void None %fn
+%start = OpLabel
+%pixel = OpLoad %uint %index
+%dynamic_ptr = OpAccessChain %ptr_sampled %textures %pixel
+%dynamic_load = OpLoad %sampled %dynamic_ptr
+%a = OpImageSampleImplicitLod %v4f %dynamic_load %origin
+%constant_ptr = OpAccessChain %ptr_sampled %textures %zero
+%constant_load = OpLoad %sampled %constant_ptr
+%b = OpImageSampleImplicitLod %v4f %constant_load %origin
+%both = OpFAdd %v4f %a %b
+OpStore %color %both
+OpReturn
+OpFunctionEnd

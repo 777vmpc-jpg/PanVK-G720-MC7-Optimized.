@@ -1,4 +1,4 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 Rendering and Uploads ID9
+name: MC7 Mali Vendor HAL Bridge R118 P40 Shader and Replay ID9
 on:
   workflow_dispatch:
   push:
@@ -180,6 +180,14 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Validate sampled-image descriptor indexing
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_sampled_nonuniform.c -o /tmp/test-sampled-nu
+          spirv-as --target-env vulkan1.1 PORTING/vendor-wrapper/test_sampled_nonuniform.spvasm -o /tmp/sampled-base.spv
+          spirv-val --target-env vulkan1.3 /tmp/sampled-base.spv
+          /tmp/test-sampled-nu /tmp/sampled-base.spv /tmp/sampled-nu.spv
+          spirv-val --target-env vulkan1.3 /tmp/sampled-nu.spv
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -253,21 +261,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 Rendering and Uploads ID9",
-                      description="Hogwarts uses anonymous shader pool backing by default. FC tests immediate compute-to-draw barriers, caches repeated texture lookups and keeps GPU ETC2 copies. TOTK groups texture uploads into larger batches when startup RAM permits and samples graphics recording costs. Profiles target NXNative 0.1.11. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.8",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 Shader and Replay ID9",
+                      description="Hogwarts checks fragment sampled-image array indexing and uses anonymous shader pools. FC restores guarded barrier merging and keeps GPU ETC2 copies. TOTK skips identical graphics descriptor bindings within one pipeline binding and groups uploads as allowed by startup memory. Profiles target NXNative 0.1.11. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-Rendering-Uploads-ID9.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-Shader-Replay-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-Rendering-Uploads-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P40-Shader-Replay-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
