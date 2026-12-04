@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Startup 118.40.11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Upload Pacing | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -786,15 +786,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
-    /* The 0.1.11 Hogwarts profile stores shader pools in shared file
-     * mappings on low-RAM phones. Those ranges fail placed-map validation.
-     * Select the host's anonymous backing before it creates the pools. */
-    if(r==VK_SUCCESS&&nx_compat_mode()&&host_build&&!strcmp(host_build,"663e598b3c93")&&
-       p1_title("/0100F7E00C70E000")){
-        setenv("DM_MEM_FILEBACK","0",0);
-        const char *fileback=getenv("DM_MEM_FILEBACK");
-        LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
-    }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -829,7 +820,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     devices = d;
     pthread_mutex_unlock(&memory_lock);
     if(nx_compat_mode()&&d->ahb_enabled&&d->bc_enabled&&d->gpu_probe_allowed)probe_ahb(*out);
-    LOGI("P40 startup device tracking ready; AHB diagnostic stage=%d",atomic_load(&ahb_stage));
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
@@ -1196,13 +1186,10 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
             (unsigned long long)(free_end-free_start),(long)gettid());
 }
 
-/* This diagnostic can submit GPU work on the launcher's temporary device.
- * Keep it opt-in. The real allocation and placed-map paths verify backing
- * independently and do not consume this diagnostic's result. */
+/* Independent external-buffer probe. Do not change the application's
+ * allocation or advertise placed maps until shared memory is verified. */
 static void probe_ahb(VkDevice dev)
 {
-    const char *enabled_opt=getenv("MC7_AHB_PROBE");
-    if (!enabled_opt || strcmp(enabled_opt,"1")) return;
     int expected = 0;
     if (!atomic_compare_exchange_strong(&ahb_stage, &expected, 1)) return;
     pthread_mutex_lock(&memory_lock);
@@ -2541,15 +2528,11 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","1",0);
         setenv("DM_VK_PSO_SLOTS","1",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
-        /* The wide-angle crowd is still missing with the memo disabled.
-         * Restore the host's validated memo for repeated view lookups. */
+        /* A/B the per-draw texture memo. No shader payload or view
+         * format changes here. On by default for performance; diagnostic
+         * switch explicitly disables it to investigate missing crowd. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
-        setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
-        /* Test immediate barriers between compute, indirect arguments
-         * and draws. The host still keeps safe barriers inside tile passes. */
-        setenv("DM_VK_BAR_NARROW","0",0);
-        const char *trace=getenv("MC7_FC_CROWD_TRACE");
-        if(trace&&!strcmp(trace,"1"))setenv("DM_VK_SHADER_STATS","1",0);
+        setenv("DM_VK_TEX_MEMO",(!crowd||strcmp(crowd,"0"))?"0":"1",0);
         LOGI("P38 FC memory menu profile avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
             avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
             getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_TEX_MEMO"));
@@ -2827,10 +2810,8 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PCACHE_SAVE_S","180",0);
             setenv("DM_VK_PCACHE_SAVE_SLOW_S","10",0);
             if(critical)setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
-            /* Each upload batch ends with a full barrier. Coalesce small
-             * uploads when the 64 MiB or higher in-flight tier is usable. */
-            if(totk_pacing&&!constrained&&!low_headroom&&available>=2560u)
-                setenv("DM_VK_UPLOAD_BATCH_MB","32",0);
+            /* P15: smaller map-entry batches under low RAM; preserve the
+             * live upload limit, ordering and host cache eviction guards. */
             if(p1_new_host(build)&&p1_title("/0100F2C0115B6000")&&(low_headroom||mem_psi<0.0))
                 setenv("DM_VK_UPLOAD_BATCH_MB","16",0);
             if(constrained)setenv("DM_VK_PREWARM_MAX",critical?"1024":"2048",0);
@@ -2990,7 +2971,7 @@ static void mc7_performance_defaults(void)
          * host instrumentation and must be excluded from A/B FPS claims. */
         const char *profile=getenv("MC7_R62_PROFILE");
         bool profile_on=profile&&!strcmp(profile,"1");
-        if(!getenv("DM_VK_PACE_PROF"))setenv("DM_VK_PACE_PROF",profile_on?"64":totk_pacing?"128":"0",0);
+        if(!getenv("DM_VK_PACE_PROF"))setenv("DM_VK_PACE_PROF",profile_on?"64":"0",0);
         if(profile_on&&!getenv("DM_VK_GPUPROF"))setenv("DM_VK_GPUPROF","600",0);
         LOGI("R118 graphics SPIR-V optimizer=%d (bounded vertex/fragment, no fast math)",r63_opt_enabled());
         LOGI("R118 profiling pace_sample=%s gpu_every=%s (profiled frames perturb timing; no forced pass splits)",
