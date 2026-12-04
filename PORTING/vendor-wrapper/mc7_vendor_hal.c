@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 FC ETC2 Copy Fix | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Frame Pacing | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -479,13 +479,16 @@ static unsigned r47_astc_mask(void);
 #include "mc7_p33_budget.h"
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
+static atomic_bool p40_fc_replay_affinity;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) p40_fc_etc_device;
+static atomic_uint p40_fc_etc_blit_modes;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
 static atomic_uint r45_astc_modes,r45_astc_inplace;
 static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
+static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family);
 static struct tracked_device *devices;
 static struct tracked_memory *memories[4096];
 static unsigned memory_bucket(VkDevice dev, VkDeviceMemory mem)
@@ -830,8 +833,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         etc_requested,d->etc_enabled,probe_etc);
     if(probe_etc){
         r31_probe_etc(*out,pd,d->probe_family,&d->memory);
-        if(fc_etc&&d->etc_enabled&&atomic_load(&r32_etc_passed_device)==*out)
+        if(fc_etc&&d->etc_enabled&&atomic_load(&r32_etc_passed_device)==*out){
+            unsigned modes=p40_fc_etc_blit_caps(*out,pd,d->probe_family);
+            atomic_store_explicit(&p40_fc_etc_blit_modes,modes,memory_order_relaxed);
             atomic_store(&p40_fc_etc_device,*out);
+            LOGI("P40 FC ETC decode blit BC1=%d BC3=%d",!!(modes&(1u<<1)),!!(modes&(1u<<3)));
+        }
     }
     return r;
 }
@@ -1635,16 +1642,17 @@ static void p22_thread_policy(void){
     int rc=0,err=0;bool applied=false;
     const char *host_all=getenv("DM_VK_AFF_ALL"),*host_replay=getenv("DM_VK_AFF_REPLAY");
     bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
-    if(encoder&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
+    bool replay_tune=replay&&!host_all&&!host_replay&&atomic_load_explicit(&p40_fc_replay_affinity,memory_order_relaxed);
+    if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
         unsigned threshold=max*80u/100u;
         for(unsigned i=0;i<CPU_SETSIZE;i++)
-            if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold&&caps[i]<max){CPU_SET(i,&preferred);after++;}
+            if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold&&(replay_tune||caps[i]<max)){CPU_SET(i,&preferred);after++;}
         if(after>=2&&after<before){
             rc=sched_setaffinity(0,sizeof(preferred),&preferred);err=rc?errno:0;
             applied=rc==0;
         }
     }
-    LOGI("P24 scheduler role=%s host_override=%d replay_mask_preserved=%d",name,host_aff,replay);
+    LOGI("P24 scheduler role=%s host_override=%d replay_mask_preserved=%d",name,host_aff,replay&&!applied);
     cpu_set_t effective;CPU_ZERO(&effective);
     unsigned effective_count=0;unsigned long long mask=0;
     if(!sched_getaffinity(0,sizeof(effective),&effective))for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&effective)){effective_count++;if(i<64)mask|=1ull<<i;}
@@ -1724,12 +1732,13 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
-    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu etc_copy_fallback_images=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
+    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu etc_copy_fallback_images=%llu etc_decode_blits=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
       (unsigned long long)atomic_load_explicit(&bc_uploads,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_images,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&r32_etc_rejected,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p40_fc_etc_decoded_images,memory_order_relaxed),
+      (unsigned long long)atomic_load_explicit(&p40_fc_etc_decode_blits,memory_order_relaxed),
       (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),
       (unsigned long long)atomic_load_explicit(&bc_new,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&bc_reuse,memory_order_relaxed),
@@ -2482,6 +2491,9 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         unsigned avail=r105_available_mib();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail);
         atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
+        /* The FC trace moved a saturated replay thread onto the slower
+         * cluster. Keep it mobile across the allowed high-capacity cores. */
+        atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
         setenv("DM_VK_IMG_RESERVE_MB",b.reserve,0);
         setenv("DM_VK_UPLOAD_BATCH_MB",b.batch,0);
         setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
@@ -2555,7 +2567,11 @@ static void mc7_performance_defaults(void)
     bool balanced=!power||strcmp(power,"performance");
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
-    bool totk_span=boost&&!strcmp(build,"663e598b3c93")&&p1_title("/0100F2C0115B6000");
+    bool totk_pacing=!strcmp(build,"663e598b3c93")&&p1_title("/0100F2C0115B6000");
+    bool totk_span=boost&&totk_pacing;
+    /* Keep the host's map counts and pressure responses, but avoid
+     * building its large diagnostic histogram during TOTK replay. */
+    if(totk_pacing)setenv("DM_VK_MAPS_HIST","0",0);
     /* Explicit MC7 performance opt-in is the only way to restore the
      * aggressive floor. Launcher defaults may otherwise request it. */
     if(balanced){
@@ -2710,7 +2726,7 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PSO_SLOTS",!balanced&&ample?"2":"1",0);
             setenv("DM_VK_PREWARM",!balanced&&ample?"2":"1",0);
             bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
-            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
+            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom||totk_pacing)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
              * that case without replacing the host's image limit/working set. */
             /* R107: fixed 768 MiB reserve coincided with image churn.

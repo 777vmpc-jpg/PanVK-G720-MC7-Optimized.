@@ -1,4 +1,4 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 FC ETC2 Copy Fix ID9
+name: MC7 Mali Vendor HAL Bridge R118 P40 Frame Pacing ID9
 on:
   workflow_dispatch:
   push:
@@ -253,21 +253,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 FC ETC2 Copy Fix ID9",
-                      description="Uses decoded RGBA8 for the FC BC1 and BC3 image families that are copied into atlases and arrays. Other eligible FC textures use the GPU-validated ETC2/EAC path. Copy diagnostics identify source and destination formats, and compatible ETC2 sRGB/UNORM block copies are supported. Limits FC staging at moderate memory headroom and reduces CPU work in fresh VMA scans. TOTK reports completed work against a 16.7 ms ADPF target. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.5",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 Frame Pacing ID9",
+                      description="FC decodes supported ETC2-to-RGBA8 image copies on the GPU, keeps bidirectional tiles in RGBA8 and prefers high-capacity replay cores. TOTK limits in-flight texture staging and omits the optional maps histogram by default. Both profiles target NXNative 0.1.11. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.6",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-FC-ETC2-Copy-Fix-ID9.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-Frame-Pacing-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-FC-ETC2-Copy-Fix-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P40-Frame-Pacing-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

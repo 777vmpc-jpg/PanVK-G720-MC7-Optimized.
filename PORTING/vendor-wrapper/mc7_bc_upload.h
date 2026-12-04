@@ -33,6 +33,7 @@ struct bc_image {
     VkImage image;
     VkFormat format,etc_format,native_format;
     VkExtent3D extent;
+    VkImageType type;
     uint32_t mip_levels,array_layers;
     VkImageUsageFlags usage;
     VkImageCreateFlags flags;
@@ -84,7 +85,7 @@ static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
 static atomic_uint_fast64_t r52_scratch_retained;
 static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
-static atomic_uint_fast64_t p40_fc_etc_decoded_images;
+static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
 static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
@@ -468,19 +469,26 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
-static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci){
+static unsigned p40_fc_etc_blit_mode(VkFormat format){
+    if(format==VK_FORMAT_BC1_RGBA_UNORM_BLOCK)return 1u<<1;
+    if(format==VK_FORMAT_BC3_UNORM_BLOCK)return 1u<<3;
+    return 0;
+}
+static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci,unsigned blit_modes){
     const uint32_t w=ci->extent.width,h=ci->extent.height,levels=ci->mipLevels;
-    /* FC copies these BC1 shapes from single-layer images into arrays,
-     * and copies both ways between the BC3 atlas and its smaller tile.
-     * Keep a common representation for the whole copy family. */
+    const bool can_blit=blit_modes&p40_fc_etc_blit_mode(ci->format);
     switch(ci->format){
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
-        return (w==512&&h==256&&levels==10)||
-            (w==256&&h==256&&levels==9)||(w==1024&&h==1024&&levels==11);
+        /* The traced copies are from a compressed layer into an RGBA8 array. */
+        return !can_blit&&((w==512&&h==256&&levels==10)||
+            (w==256&&h==256&&levels==9)||(w==1024&&h==1024&&levels==11));
     case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC3_SRGB_BLOCK:
-        return levels==3&&((w==1024&&h==1024)||(w==128&&h==128));
+        /* Multi-mip tiles are copied in both directions. The single-mip
+         * tile is only read in the trace and can use the decode blit. */
+        return (levels==3&&((w==1024&&h==1024)||(w==128&&h==128)||(w==256&&h==256)))||
+            (!can_blit&&levels==1&&w==256&&h==256);
     default:
         return false;
     }
@@ -489,7 +497,8 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native){
     unsigned bucket=bc_image_bucket(image);
     *i=(struct bc_image){.dev=dev,.image=image,.format=format,.etc_format=etc,.native_format=native,
-        .extent=ci->extent,.mip_levels=ci->mipLevels,.array_layers=ci->arrayLayers,.usage=ci->usage,.flags=ci->flags};
+        .extent=ci->extent,.type=ci->imageType,.mip_levels=ci->mipLevels,.array_layers=ci->arrayLayers,
+        .usage=ci->usage,.flags=ci->flags};
     pthread_mutex_lock(&r47_image_mu);
     i->next=bc_images[bucket];bc_images[bucket]=i;
     if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
@@ -566,8 +575,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
            props.maxMipLevels<ci->mipLevels||props.maxArrayLayers<ci->arrayLayers||
            !(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=VK_FORMAT_UNDEFINED;
     }
-    const bool fc_copy_fallback=etc&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev&&
-        p40_fc_etc_copy_needs_decoded_image(ci);
+    const bool fc_copy_fallback=etc&&atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)==dev&&
+        p40_fc_etc_copy_needs_decoded_image(ci,atomic_load_explicit(&p40_fc_etc_blit_modes,memory_order_relaxed));
     if(fc_copy_fallback)etc=VK_FORMAT_UNDEFINED;
     if(etc)mod.format=etc;
     VkImageFormatListCreateInfo fl;VkFormat formats[32];

@@ -43,6 +43,50 @@ static struct bc_image r32_copy_image_info(VkDevice dev,VkImage image){
     while(i&&(i->dev!=dev||i->image!=image))i=i->next;
     return i?*i:(struct bc_image){0};
 }
+static bool p40_fc_blit_end(const struct bc_image *image,VkImageSubresourceLayers sub,
+    VkOffset3D offset,VkExtent3D extent,VkOffset3D *end){
+    if(sub.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||sub.mipLevel>=image->mip_levels||sub.mipLevel>=32||
+       !sub.layerCount||sub.baseArrayLayer>=image->array_layers||
+       sub.layerCount>image->array_layers-sub.baseArrayLayer||offset.x<0||offset.y<0||offset.z||
+       !extent.width||!extent.height||extent.depth!=1)return false;
+    uint32_t w=image->extent.width>>sub.mipLevel,h=image->extent.height>>sub.mipLevel;
+    uint64_t x=(uint64_t)offset.x+extent.width,y=(uint64_t)offset.y+extent.height;
+    if(x>(w?w:1)||y>(h?h:1)||x>INT32_MAX||y>INT32_MAX)return false;
+    *end=(VkOffset3D){(int32_t)x,(int32_t)y,1};
+    return true;
+}
+static bool p40_fc_decode_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,
+    VkImage dst,VkImageLayout dl,uint32_t count,const VkImageCopy *regions){
+    if(!count||count>64||!regions||src==dst||
+       (sl!=VK_IMAGE_LAYOUT_GENERAL&&sl!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)||
+       (dl!=VK_IMAGE_LAYOUT_GENERAL&&dl!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))return false;
+    const struct bc_cmd *cmd=bc_find_cmd(cb);
+    if(!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)!=cmd->dev)return false;
+    pthread_mutex_lock(&r47_image_mu);
+    struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
+    pthread_mutex_unlock(&r47_image_mu);
+    unsigned modes=atomic_load_explicit(&p40_fc_etc_blit_modes,memory_order_relaxed);
+    if(!(modes&p40_fc_etc_blit_mode(a.format))||a.format!=b.format||!a.etc_format||
+       a.native_format!=r32_etc_format(a.format)||b.etc_format||b.native_format!=VK_FORMAT_R8G8B8A8_UNORM||
+       a.type!=VK_IMAGE_TYPE_2D||b.type!=VK_IMAGE_TYPE_2D||
+       !(a.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||!(b.usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT))return false;
+    VkImageBlit blits[64];
+    for(uint32_t i=0;i<count;i++){
+        const VkImageCopy *p=regions+i;
+        VkOffset3D src_end,dst_end;
+        if(p->srcSubresource.layerCount!=p->dstSubresource.layerCount||
+           !p40_fc_blit_end(&a,p->srcSubresource,p->srcOffset,p->extent,&src_end)||
+           !p40_fc_blit_end(&b,p->dstSubresource,p->dstOffset,p->extent,&dst_end))return false;
+        blits[i]=(VkImageBlit){p->srcSubresource,{p->srcOffset,src_end},p->dstSubresource,{p->dstOffset,dst_end}};
+    }
+    /* NXNative 0.1.11 orders these image transfers with the broad transfer
+     * or all-commands scopes, which cover both copy and blit. */
+    PFN_vkCmdBlitImage fn=(PFN_vkCmdBlitImage)r56_cached_proc(cmd->dev,"vkCmdBlitImage");
+    if(!fn)return false;
+    fn(cb,src,sl,dst,dl,count,blits,VK_FILTER_NEAREST);
+    atomic_fetch_add_explicit(&p40_fc_etc_decode_blits,count,memory_order_relaxed);
+    return true;
+}
 static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImage dst,
     VkImageLayout sl,VkImageLayout dl,uint32_t count,const VkImageCopy *first){
     uint64_t rejected=r32_reject(cb,op,src,dst);
@@ -68,7 +112,10 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
     PFN_vkCmdCopyImageToBuffer fn=atomic_load(&r32_native_readback);if(fn)fn(cb,src,layout,dst,n,regions);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_copy_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
-    if(!r32_copy_compatible(src,dst)){r32_reject_copy(cb,"copy image",src,dst,sl,dl,n,regions);return;}
+    if(!r32_copy_compatible(src,dst)){
+        if(!p40_fc_decode_blit(cb,src,sl,dst,dl,n,regions))r32_reject_copy(cb,"copy image",src,dst,sl,dl,n,regions);
+        return;
+    }
     PFN_vkCmdCopyImage fn=atomic_load(&r32_native_copy_image);if(fn)fn(cb,src,sl,dst,dl,n,regions);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageBlit *regions,VkFilter filter){
@@ -107,6 +154,17 @@ static VKAPI_ATTR void VKAPI_CALL r32_copy_image2(VkCommandBuffer cb,const VkCop
         VkImageCopy first={0};
         const VkImageCopy2 *p=info->regionCount?info->pRegions:NULL;
         if(p)first=(VkImageCopy){p->srcSubresource,p->srcOffset,p->dstSubresource,p->dstOffset,p->extent};
+        if(p&&!info->pNext&&info->regionCount<=64){
+            VkImageCopy regions[64];
+            uint32_t n=0;
+            for(;n<info->regionCount;n++){
+                const VkImageCopy2 *r=p+n;
+                if(r->pNext)break;
+                regions[n]=(VkImageCopy){r->srcSubresource,r->srcOffset,r->dstSubresource,r->dstOffset,r->extent};
+            }
+            if(n==info->regionCount&&p40_fc_decode_blit(cb,info->srcImage,info->srcImageLayout,
+                info->dstImage,info->dstImageLayout,n,regions))return;
+        }
         r32_reject_copy(cb,"copy image2",info->srcImage,info->dstImage,info->srcImageLayout,
             info->dstImageLayout,info->regionCount,p?&first:NULL);
         return;

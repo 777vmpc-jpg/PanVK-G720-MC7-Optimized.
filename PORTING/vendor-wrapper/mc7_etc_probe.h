@@ -7,6 +7,24 @@
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;
 static atomic_bool r31_etc_tested;
 static _Atomic(VkDevice) r32_etc_passed_device;
+static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family){
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties queue_props=atomic_load(&r31_queue_props);
+    PFN_vkGetPhysicalDeviceFormatProperties format_props=atomic_load(&bc_native_format);
+    if(!queue_props||!format_props||!vendor_device_proc(dev,"vkCmdBlitImage"))return 0;
+    uint32_t count=0;
+    queue_props(pd,&count,NULL);
+    VkQueueFamilyProperties queues[256];
+    if(count>256||family>=count)return 0;
+    queue_props(pd,&count,queues);
+    if(family>=count||!(queues[family].queueFlags&VK_QUEUE_GRAPHICS_BIT))return 0;
+    VkFormatProperties rgba={0},bc1={0},bc3={0};
+    format_props(pd,VK_FORMAT_R8G8B8A8_UNORM,&rgba);
+    if(!(rgba.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT))return 0;
+    format_props(pd,VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,&bc1);
+    format_props(pd,VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,&bc3);
+    return (bc1.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<1:0u)|
+        (bc3.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<3:0u);
+}
 struct r31_etc_push {
     uint32_t src[2],dst[2],src_row_B,src_slice_B,dst_row_B,dst_slice_B,bx0,by0,bw,bh,mode,opts;
 };
