@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Rendering and Uploads | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Startup 118.40.11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -829,6 +829,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     devices = d;
     pthread_mutex_unlock(&memory_lock);
     if(nx_compat_mode()&&d->ahb_enabled&&d->bc_enabled&&d->gpu_probe_allowed)probe_ahb(*out);
+    LOGI("P40 startup device tracking ready; AHB diagnostic stage=%d",atomic_load(&ahb_stage));
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
@@ -1195,10 +1196,13 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
             (unsigned long long)(free_end-free_start),(long)gettid());
 }
 
-/* Independent external-buffer probe. Do not change the application's
- * allocation or advertise placed maps until shared memory is verified. */
+/* This diagnostic can submit GPU work on the launcher's temporary device.
+ * Keep it opt-in. The real allocation and placed-map paths verify backing
+ * independently and do not consume this diagnostic's result. */
 static void probe_ahb(VkDevice dev)
 {
+    const char *enabled_opt=getenv("MC7_AHB_PROBE");
+    if (!enabled_opt || strcmp(enabled_opt,"1")) return;
     int expected = 0;
     if (!atomic_compare_exchange_strong(&ahb_stage, &expected, 1)) return;
     pthread_mutex_lock(&memory_lock);

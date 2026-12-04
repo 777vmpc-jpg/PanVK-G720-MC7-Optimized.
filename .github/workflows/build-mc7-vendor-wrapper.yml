@@ -1,4 +1,4 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 Recovery ID9
+name: MC7 Mali Vendor HAL Bridge R118 P40 Startup ID9
 on:
   workflow_dispatch:
   push:
@@ -254,20 +254,20 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 Rendering and Uploads ID9",
-                      description="118.40.10 recovery build based on 118.40.8 for NXNative 0.1.11. The driver keeps the Rendering and Uploads installation name for the same cache namespace. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.10",
+                      description="118.40.11 for NXNative 0.1.11. The AHB GPU diagnostic is opt-in via MC7_AHB_PROBE=1. The Rendering and Uploads title preserves the cache path. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.11",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-Recovery-ID9-118.40.10.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-Startup-ID9-118.40.11.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-Recovery-ID9-118.40.10
+          name: MC7-Mali-Vendor-Bridge-R118-P40-Startup-ID9-118.40.11
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
