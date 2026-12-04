@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Frame Pacing | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Upload Pacing | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1601,10 +1601,9 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
-/* P24: keep the replay parent's allowed mask intact: pthread_create
- * inherits that mask. Only narrow the encoder's own mask, to at least
- * two sufficiently fast non-peak CPUs, leaving peak capacity available
- * to replay. Explicit host affinity settings take precedence. */
+/* P24: narrow the encoder's own mask to at least two sufficiently fast
+ * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
+ * on replay. Explicit host affinity settings take precedence. */
 static atomic_bool p22_thread_audit,p22_thread_affinity;
 static _Thread_local char p24_record_name[16];
 static unsigned p22_cpu_capacity(unsigned cpu){
@@ -1705,6 +1704,7 @@ static void p26_sample_pressure(unsigned available){
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
+static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
 static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     if(!atomic_load_explicit(&p22_thread_audit,memory_order_relaxed))return;
     atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
@@ -1727,6 +1727,11 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p23_wait_count,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_wait_us,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_wait_errors,memory_order_relaxed));
+    if(p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))
+        LOGI("P40 TIMELINE wait_calls=%llu wait_wall_us=%llu replay_wait_wall_us=%llu",
+             (unsigned long long)atomic_load_explicit(&p40_timeline_calls,memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&p40_timeline_us,memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&p40_timeline_replay_us,memory_order_relaxed));
     LOGI("P23 memory available_mib=%u rusage_valid=%d major_faults=%ld minor_faults=%ld maxrss_kib=%ld user_cpu_s=%ld system_cpu_s=%ld maps_scans=%llu maps_bytes=%llu maps_reads=%llu",
       available,ok,ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss,(long)ru.ru_utime.tv_sec,(long)ru.ru_stime.tv_sec,
       (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
@@ -1757,6 +1762,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL p23_wait_fences(VkDevice dev,uint32_t n,co
     static atomic_uint slow;
     if(r<0||(elapsed>=100000u&&!(atomic_fetch_add_explicit(&slow,1,memory_order_relaxed)&31u)))
         LOGI("P23 fence wait wall_us=%llu count=%u result=%d",(unsigned long long)elapsed,n,r);
+    return r;
+}
+/* NXNative uses the core command for both upload and render timelines.
+ * Time only blocking calls and keep the native result and timeout intact. */
+static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkSemaphoreWaitInfo *info,uint64_t timeout){
+    PFN_vkWaitSemaphores fn=(PFN_vkWaitSemaphores)r56_cached_proc(dev,"vkWaitSemaphores");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    if(!timeout)return fn(dev,info,timeout);
+    uint64_t start=r101_now_us();
+    VkResult r=fn(dev,info,timeout);
+    uint64_t stop=r101_now_us(),elapsed=start&&stop>=start?stop-start:0;
+    atomic_fetch_add_explicit(&p40_timeline_calls,1,memory_order_relaxed);
+    atomic_fetch_add_explicit(&p40_timeline_us,elapsed,memory_order_relaxed);
+    if(!strcmp(p24_record_name,"vk-replay"))
+        atomic_fetch_add_explicit(&p40_timeline_replay_us,elapsed,memory_order_relaxed);
+    static atomic_uint slow;
+    if(r<0||(elapsed>=100000u&&!(atomic_fetch_add_explicit(&slow,1,memory_order_relaxed)&31u))){
+        char role[16]="unknown";
+        pthread_getname_np(pthread_self(),role,sizeof(role));
+        LOGI("P40 TIMELINE slow thread=%s wall_us=%llu result=%d",role,(unsigned long long)elapsed,r);
+    }
     return r;
 }
 #include "mc7_etc_copy_guard.h"
@@ -2032,6 +2058,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     /* No custom memory ownership or command rewriting in Samples/CTS. */
     if(!nx_compat_mode())return real;
     if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
+    if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     {
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
@@ -2567,7 +2594,7 @@ static void mc7_performance_defaults(void)
     bool balanced=!power||strcmp(power,"performance");
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
-    bool totk_pacing=!strcmp(build,"663e598b3c93")&&p1_title("/0100F2C0115B6000");
+    bool totk_pacing=p40_totk_upload_host(build);
     bool totk_span=boost&&totk_pacing;
     /* Keep the host's map counts and pressure responses, but avoid
      * building its large diagnostic histogram during TOTK replay. */
@@ -2726,7 +2753,9 @@ static void mc7_performance_defaults(void)
             setenv("DM_VK_PSO_SLOTS",!balanced&&ample?"2":"1",0);
             setenv("DM_VK_PREWARM",!balanced&&ample?"2":"1",0);
             bool low_headroom=available>0&&available<2560u&&mem_psi<0.0;
-            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom||totk_pacing)?"48":ample?"96":"64",0);
+            /* The fixed 48 MiB TOTK limit did not shorten the loading spike.
+             * Leave the smaller staging caps for genuinely low headroom. */
+            setenv("DM_VK_UPLOAD_INFLIGHT_MB",critical?"32":(constrained||low_headroom)?"48":ample?"96":"64",0);
             /* The app cannot always read PSI. Keep a real RAM reserve in
              * that case without replacing the host's image limit/working set. */
             /* R107: fixed 768 MiB reserve coincided with image churn.
