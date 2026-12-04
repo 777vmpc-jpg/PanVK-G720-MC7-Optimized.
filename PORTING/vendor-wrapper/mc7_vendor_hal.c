@@ -96,7 +96,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Shader and Replay | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Rendering and Uploads | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -418,7 +418,6 @@ struct tracked_device {
     bool thermal_user;
     bool heap_telemetry;
     bool pipeline_feedback;
-    bool sampled_nonuniform;
     uint64_t heap_used[VK_MAX_MEMORY_HEAPS],heap_samples,heap_untracked;
     struct tracked_device *next;
 };
@@ -503,26 +502,6 @@ static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
 {
     PFN_vkGetDeviceProcAddr fn = atomic_load(&native_gdpa);
     return fn ? fn(device, name) : NULL;
-}
-
-static void p40_hogwarts_cache(void)
-{
-    const char *dir=getenv("DM_TEMP");
-    if(!dir||dir[0]!='/'||getenv("DM_VK_PCACHE")||getenv("DM_VK_PREWARM_FILE"))return;
-    char cache[1024],stamp[1100],keys[1024];
-    int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_Mali_Vendor_HAL_Bridge_R118_P40_Rendering_and_Uploads_ID9-fp0.bin",dir);
-    if(n<0||(size_t)n>=sizeof(cache))return;
-    snprintf(stamp,sizeof(stamp),"%s.lib",cache);
-    struct stat data,lib;
-    if(lstat(cache,&data)||!S_ISREG(data.st_mode)||data.st_size<=32||data.st_size>64ll*1024*1024||
-       lstat(stamp,&lib)||!S_ISREG(lib.st_mode)||lib.st_size<=0||lib.st_size>=64ll*1024*1024)return;
-
-    n=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
-    if(n<0||(size_t)n>=sizeof(keys)||setenv("DM_VK_PREWARM_FILE",keys,0))return;
-    /* NXNative still checks the Vulkan device UUID and the library stamp.
-     * Keep the original prewarm list when selecting an explicit cache. */
-    if(setenv("DM_VK_PCACHE",cache,0))unsetenv("DM_VK_PREWARM_FILE");
-    else LOGI("P40 Hogwarts reuse previous pipeline cache");
 }
 /* Cache only internal calls with static string literals. Device destruction
  * invalidates all thread-local entries before a handle can be reused.
@@ -810,12 +789,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* The 0.1.11 Hogwarts profile stores shader pools in shared file
      * mappings on low-RAM phones. Those ranges fail placed-map validation.
      * Select the host's anonymous backing before it creates the pools. */
-    bool hogwarts=nx_compat_mode()&&p40_hogwarts_host(host_build);
-    if(r==VK_SUCCESS&&hogwarts){
+    if(r==VK_SUCCESS&&nx_compat_mode()&&host_build&&!strcmp(host_build,"663e598b3c93")&&
+       p1_title("/0100F7E00C70E000")){
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
-        p40_hogwarts_cache();
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
@@ -835,15 +813,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
-        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES){
-            const VkPhysicalDeviceVulkan12Features *features=(const VkPhysicalDeviceVulkan12Features *)p;
-            d->bc_enabled=features->bufferDeviceAddress;
-            d->sampled_nonuniform=features->shaderSampledImageArrayNonUniformIndexing;
-        }
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+            d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
     }
-    if(hogwarts)LOGI("P40 Hogwarts sampled nonuniform enabled=%d",d->sampled_nonuniform);
     props(pd, &d->memory);
     const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
     d->heap_telemetry=p1_reviewed_host(host_build)&&(!heap_opt||strcmp(heap_opt,"0"));
@@ -1823,40 +1797,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
-#include "mc7_sampled_nonuniform.h"
-extern int mc7_spirv_valid(const uint32_t *words,size_t n);
-static VKAPI_ATTR VkResult VKAPI_CALL p40_hogwarts_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
-    const VkAllocationCallbacks *a,VkShaderModule *out){
-    PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
-    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!ci->pCode||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
-    pthread_mutex_lock(&memory_lock);
-    struct tracked_device *device=devices;
-    while(device&&device->device!=dev)device=device->next;
-    bool enabled=device&&device->sampled_nonuniform;
-    pthread_mutex_unlock(&memory_lock);
-    if(!enabled)return fn(dev,ci,a,out);
-
-    size_t count=0;
-    unsigned marks=0;
-    uint32_t *words=mc7_sampled_nonuniform(ci->pCode,ci->codeSize/4,&count,&marks);
-    if(!words)return fn(dev,ci,a,out);
-    if(!mc7_spirv_valid(words,count)){
-        free(words);
-        return fn(dev,ci,a,out);
-    }
-    VkShaderModuleCreateInfo updated=*ci;
-    updated.pCode=words;
-    updated.codeSize=count*sizeof(*words);
-    VkResult result=fn(dev,&updated,a,out);
-    free(words);
-    static atomic_uint reports;
-    if(atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)<16)
-        LOGI("P40 Hogwarts fragment nonuniform decorations=%u native_result=%d",marks,result);
-    if(result==VK_SUCCESS||result==VK_ERROR_OUT_OF_HOST_MEMORY||
-       result==VK_ERROR_OUT_OF_DEVICE_MEMORY||result==VK_ERROR_DEVICE_LOST)return result;
-    return fn(dev,ci,a,out);
-}
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
 static bool r64_deep;
@@ -2126,7 +2066,6 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     }
     /* No custom memory ownership or command rewriting in Samples/CTS. */
     if(!nx_compat_mode())return real;
-    if(!strcmp(name,"vkCreateShaderModule")&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_hogwarts_shader;
     if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
     if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
@@ -2602,9 +2541,9 @@ static void p38_fc_defaults(const char *build,bool reviewed){
          * Restore the host's validated memo for repeated view lookups. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
         setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
-        /* The all-full trial increased the GPU tail and left the shader
-         * warning. Use the host's guarded compute barrier merging again. */
-        setenv("DM_VK_BAR_NARROW","1",0);
+        /* Test immediate barriers between compute, indirect arguments
+         * and draws. The host still keeps safe barriers inside tile passes. */
+        setenv("DM_VK_BAR_NARROW","0",0);
         const char *trace=getenv("MC7_FC_CROWD_TRACE");
         if(trace&&!strcmp(trace,"1"))setenv("DM_VK_SHADER_STATS","1",0);
         LOGI("P38 FC memory menu profile avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
@@ -3056,10 +2995,9 @@ static void mc7_performance_defaults(void)
          * and retains its slow-pipeline emergency-save policy. */
         if(!getenv("DM_VK_PCACHE_SAVE_S"))setenv("DM_VK_PCACHE_SAVE_S","90",0);
         LOGI("R118 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
-        const char *pool_dedup=getenv("MC7_POOL_BIND_DEDUP");
-        const char *pool_keep=getenv("MC7_POOL_KEEP_PIPELINE");
-        LOGI("R118 graphics descriptor memo across pipeline binds=%s",totk_pacing?"0":pool_keep?pool_keep:"1 (only when dedup enabled)");
-        LOGI("R118 graphics pool bind dedup=%s (exact host, identical layouts only)",pool_dedup?pool_dedup:totk_pacing?"1":"0");
+        LOGI("R118 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
+        LOGI("R118 graphics pool bind dedup=%s (exact host, identical layouts only)",
+             getenv("MC7_POOL_BIND_DEDUP")?getenv("MC7_POOL_BIND_DEDUP"):"0");
         LOGI("R118 NX pace draw profiling sample=%s ASTC requested mask=%s",
              getenv("DM_VK_PACE_PROF")?getenv("DM_VK_PACE_PROF"):"host",
              getenv("MC7_ASTC_MASK")?getenv("MC7_ASTC_MASK"):"0x0");
