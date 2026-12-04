@@ -29,7 +29,7 @@ struct r31_etc_push {
     uint32_t src[2],dst[2],src_row_B,src_slice_B,dst_row_B,dst_slice_B,bx0,by0,bw,bh,mode,opts;
 };
 _Static_assert(sizeof(struct r31_etc_push)==56,"ETC push ABI");
-static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
+static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t family,
                           const VkPhysicalDeviceMemoryProperties *mp)
 {
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
@@ -58,7 +58,6 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
           formats[i],f.optimalTilingFeatures,rr,p.maxExtent.width,p.maxExtent.height);
     }
 #define EGET(type,var,name) type var=(type)vendor_device_proc(dev,name)
-    EGET(PFN_vkGetDeviceQueue,gq,"vkGetDeviceQueue");
     EGET(PFN_vkCreateBuffer,cb,"vkCreateBuffer");
     EGET(PFN_vkDestroyBuffer,db,"vkDestroyBuffer");
     EGET(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements");
@@ -92,13 +91,12 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,
     EGET(PFN_vkQueueSubmit,submit,"vkQueueSubmit");
     EGET(PFN_vkQueueWaitIdle,idle,"vkQueueWaitIdle");
 #undef EGET
-    if(!gq||!cb||!db||!req||!al||!fr||!bm||!map||!unmap||!sl||!dsl||
+    if(!q||!cb||!db||!req||!al||!fr||!bm||!map||!unmap||!sl||!dsl||
       !dp||!ddp||!ads||!uds||!pl||!dpl||!sm||!dsm||!cp||!dcp||!pc||
       !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
         LOGI("R42 ETC probe skipped: missing native entry points");return;
     }
     enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=8*STRIDE,TOTAL=2*HALF };
-    VkQueue q=VK_NULL_HANDLE;gq(dev,family,0,&q);if(!q)return;
     VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory mem=VK_NULL_HANDLE;
     VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
     VkDescriptorSet ds=VK_NULL_HANDLE;VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;

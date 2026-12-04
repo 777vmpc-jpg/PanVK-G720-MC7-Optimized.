@@ -4,6 +4,7 @@
  * Experimental Android HAL forwarding bridge; no vendor binary included.
  */
 #include <hardware/hwvulkan.h>
+#include <android/api-level.h>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -96,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Upload Pacing | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 Android 17 Startup 118.40.12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -410,8 +411,11 @@ struct tracked_device {
     bool bc_enabled;
     bool etc_enabled;
     bool astc_enabled,astc_decode_mode;
-    bool gpu_probe_allowed;
     uint32_t probe_family;
+    bool probe_etc_pending;
+    bool probe_fc_blit;
+    VkQueue probe_queue;
+    pthread_t probe_queue_thread;
     uint64_t allocation_calls;
     unsigned r54_export_known,r54_export_ok;
     bool r58_push_enabled;
@@ -487,7 +491,7 @@ static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
 static atomic_uint r45_astc_modes,r45_astc_inplace;
-static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
+static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue queue,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family);
 static struct tracked_device *devices;
 static struct tracked_memory *memories[4096];
@@ -801,8 +805,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     LOGI("R118 PR118 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
     if(robust)LOGI("R118 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
-    d->gpu_probe_allowed=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
-    if(d->gpu_probe_allowed)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
+    bool single_queue=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
+    if(single_queue)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
+    /* Android 17 can require loader-owned dispatch data for handles used by
+     * the GPU diagnostic. Keep the validated BC decoder as the default there. */
+    const char *etc=getenv("MC7_ETC_PROBE");
+    int sdk=android_get_device_api_level();
+    d->probe_etc_pending=robust&&single_queue&&etc_host&&
+        (sdk>=37?(etc&&!strcmp(etc,"1")):(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)));
+    d->probe_fc_blit=fc_etc&&d->etc_enabled;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
@@ -819,27 +830,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->next = devices;
     devices = d;
     pthread_mutex_unlock(&memory_lock);
-    if(nx_compat_mode()&&d->ahb_enabled&&d->bc_enabled&&d->gpu_probe_allowed)probe_ahb(*out);
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
     else p39_fc_defaults_fallback();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
-    /* Only the actual inspected NX host, not the launcher's readiness device. */
-    const char *etc=getenv("MC7_ETC_PROBE");
-    bool probe_etc=robust&&d->gpu_probe_allowed&&etc_host&&
-        (etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled));
-    if(fc_etc)LOGI("P40 FC ETC2/EAC requested=%d enabled=%d probe=%d (MC7_ETC_BC1=0 disables)",
-        etc_requested,d->etc_enabled,probe_etc);
-    if(probe_etc){
-        r31_probe_etc(*out,pd,d->probe_family,&d->memory);
-        if(fc_etc&&d->etc_enabled&&atomic_load(&r32_etc_passed_device)==*out){
-            unsigned modes=p40_fc_etc_blit_caps(*out,pd,d->probe_family);
-            atomic_store_explicit(&p40_fc_etc_blit_modes,modes,memory_order_relaxed);
-            atomic_store(&p40_fc_etc_device,*out);
-            LOGI("P40 FC ETC decode blit BC1=%d BC3=%d",!!(modes&(1u<<1)),!!(modes&(1u<<3)));
-        }
-    }
+    LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
@@ -1190,14 +1186,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_free(
  * allocation or advertise placed maps until shared memory is verified. */
 static void probe_ahb(VkDevice dev)
 {
+    const char *opt=getenv("MC7_AHB_PROBE");
+    if(android_get_device_api_level()>=37&&(!opt||strcmp(opt,"1")))return;
     int expected = 0;
     if (!atomic_compare_exchange_strong(&ahb_stage, &expected, 1)) return;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d = devices;
     while (d && d->device != dev) d = d->next;
     bool enabled = d && d->ahb_enabled;
-    bool gpu_test=d&&d->gpu_probe_allowed&&d->bc_enabled&&d->allocation_calls==0;
-    uint32_t family=d?d->probe_family:0;
     VkPhysicalDevice pd = d ? d->physical : VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties mp = {0};
     if (d) mp = d->memory;
@@ -1281,7 +1277,6 @@ static void probe_ahb(VkDevice dev)
     a[0]=0xc0ffee00;a[last]=0x5eed1234;
     if (b[0]!=0xc0ffee00 || b[last]!=0x5eed1234) goto done;
     atomic_store(&ahb_stage, 14);
-    if(gpu_test)gpu_alias_test(dev,family,buf,a,b,&mp);
 done:
     atomic_store(&ahb_result,r);
     if (alias!=MAP_FAILED) munmap(alias,(size_t)mr.size);
@@ -1788,6 +1783,69 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
+
+/* The loader can still be attaching dispatch state while this callback
+ * runs. Remember the queue for the reviewed host's initialization timeline,
+ * which it creates after its vkGetDeviceQueue call has returned. */
+static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
+    uint32_t family,uint32_t index,VkQueue *queue)
+{
+    PFN_vkGetDeviceQueue get=(PFN_vkGetDeviceQueue)r56_cached_proc(dev,"vkGetDeviceQueue");
+    if(!get){*queue=VK_NULL_HANDLE;return;}
+    get(dev,family,index,queue);
+    if(index||!*queue)return;
+
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_device *d=devices;
+    while(d&&d->device!=dev)d=d->next;
+    if(d&&d->probe_etc_pending&&family==d->probe_family){
+        d->probe_queue=*queue;
+        d->probe_queue_thread=pthread_self();
+    }
+    pthread_mutex_unlock(&memory_lock);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
+    const VkSemaphoreCreateInfo *info,const VkAllocationCallbacks *alloc,VkSemaphore *out)
+{
+    PFN_vkCreateSemaphore create=(PFN_vkCreateSemaphore)r56_cached_proc(dev,"vkCreateSemaphore");
+    if(!create)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result=create(dev,info,alloc,out);
+    if(result!=VK_SUCCESS)return result;
+    const VkBaseInStructure *next=info->pNext;
+    if(!next||next->sType!=VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO||
+       ((const VkSemaphoreTypeCreateInfo *)next)->semaphoreType!=VK_SEMAPHORE_TYPE_TIMELINE)return result;
+
+    VkQueue queue=VK_NULL_HANDLE;
+    VkPhysicalDevice pd=VK_NULL_HANDLE;
+    VkPhysicalDeviceMemoryProperties memory;
+    uint32_t family=0;
+    bool fc_blit=false;
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_device *d=devices;
+    while(d&&d->device!=dev)d=d->next;
+    if(d&&d->probe_etc_pending&&d->probe_queue&&pthread_equal(d->probe_queue_thread,pthread_self())){
+        d->probe_etc_pending=false;
+        queue=d->probe_queue;
+        pd=d->physical;
+        memory=d->memory;
+        family=d->probe_family;
+        fc_blit=d->probe_fc_blit;
+    }
+    pthread_mutex_unlock(&memory_lock);
+    if(!queue)return result;
+
+    LOGI("P40 startup: running texture probe after host queue acquisition");
+    r31_probe_etc(dev,pd,queue,family,&memory);
+    if(fc_blit&&atomic_load(&r32_etc_passed_device)==dev){
+        unsigned modes=p40_fc_etc_blit_caps(dev,pd,family);
+        atomic_store_explicit(&p40_fc_etc_blit_modes,modes,memory_order_relaxed);
+        atomic_store(&p40_fc_etc_device,dev);
+        LOGI("P40 FC ETC decode blit BC1=%d BC3=%d",!!(modes&(1u<<1)),!!(modes&(1u<<3)));
+    }
+    return result;
+}
+
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
 static bool r64_deep;
@@ -2057,6 +2115,8 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     }
     /* No custom memory ownership or command rewriting in Samples/CTS. */
     if(!nx_compat_mode())return real;
+    if(!strcmp(name,"vkGetDeviceQueue"))return (PFN_vkVoidFunction)p40_get_device_queue;
+    if(!strcmp(name,"vkCreateSemaphore"))return (PFN_vkVoidFunction)p40_create_semaphore;
     if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
     if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
