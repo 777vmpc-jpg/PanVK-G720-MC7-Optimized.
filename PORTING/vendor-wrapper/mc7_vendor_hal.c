@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.13 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.14 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2630,6 +2630,20 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!build||!*build){LOGI("P25 defaults deferred: host revision unavailable");goto done;}
+    const char *boost_opt=getenv("MC7_BOOST");
+    bool boost=!boost_opt||strcmp(boost_opt,"0");
+    bool frame_profile=p40_frame_host(build);
+    bool frame_work=boost&&frame_profile;
+    if(frame_work){
+        /* Report actual completed work to Android's governor. The host
+         * derives the target from its frame limit and game cadence. */
+        setenv("DM_VK_ADPF","1",0);
+        setenv("DM_VK_ADPF_GPU","1",0);
+        setenv("DM_VK_ADPF_SPAN","100",0);
+        setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
+        LOGI("P40 frame timing: ADPF span=%s period=%s (0 uses the host frame limit)",
+            getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
+    }
     /* Unknown revisions keep native feature checks and no forced host
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
@@ -2638,7 +2652,7 @@ static void mc7_performance_defaults(void)
         if(!profile||strcmp(profile,"performance")){
             setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
-            setenv("DM_VK_ADPF_SPAN","0",1);
+            if(!frame_work)setenv("DM_VK_ADPF_SPAN","0",1);
         }
         setenv("DM_THERMAL_CAP","1",0);
         setenv("DM_VK_PACE_LOG","5000",0);
@@ -2659,10 +2673,7 @@ static void mc7_performance_defaults(void)
     p38_fc_defaults(build,true);
     const char *power=getenv("MC7_POWER_PROFILE");
     bool balanced=!power||strcmp(power,"performance");
-    const char *boost_opt=getenv("MC7_BOOST");
-    bool boost=!boost_opt||strcmp(boost_opt,"0");
     bool totk_pacing=p40_totk_upload_host(build);
-    bool totk_span=boost&&totk_pacing;
     /* Keep the host's map counts and pressure responses, but avoid
      * building its large diagnostic histogram during TOTK replay. */
     if(totk_pacing)setenv("DM_VK_MAPS_HIST","0",0);
@@ -2671,7 +2682,7 @@ static void mc7_performance_defaults(void)
     if(balanced){
         setenv("DM_VK_GPU_FLOOR","0",1);
         setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
-        if(!totk_span)setenv("DM_VK_ADPF_SPAN","0",1);
+        if(!frame_work)setenv("DM_VK_ADPF_SPAN","0",1);
         setenv("DM_VK_ENC_SPIN","25",1);
         setenv("DM_VK_CHUNK_PASS","0",1);
         setenv("DM_THERMAL_CAP","1",1);
@@ -2795,10 +2806,7 @@ static void mc7_performance_defaults(void)
             bool request_floor=!balanced&&p14_totk_floor&&(!floor_opt||strcmp(floor_opt,"0"));
             setenv("DM_VK_GPU_FLOOR",request_floor?"100":"0",0);
             setenv("DM_VK_GPU_FLOOR_ADPF",request_floor?"1":"0",0);
-            /* Reviewed 0.1.11 can report completed work spans to ADPF.
-             * Give the 60 fps target to those reports without requesting
-             * a fixed GPU floor or changing guest timing. */
-            setenv("DM_VK_GPU_FLOOR_PERIOD",totk_span?"16.7":"33.3",0);
+            setenv("DM_VK_GPU_FLOOR_PERIOD",frame_work?"0":"33.3",0);
             setenv("DM_VK_REPLAY_NICE","-8",0);
             setenv("DM_THERMAL_CAP","1",0);
             /* A presentation limit only; do not change guest simulation timing.
@@ -3049,9 +3057,11 @@ static void mc7_performance_defaults(void)
          * and retains its slow-pipeline emergency-save policy. */
         if(!getenv("DM_VK_PCACHE_SAVE_S"))setenv("DM_VK_PCACHE_SAVE_S","90",0);
         LOGI("R118 NX pipeline cache normal save interval=%s seconds",getenv("DM_VK_PCACHE_SAVE_S")?getenv("DM_VK_PCACHE_SAVE_S"):"host");
-        LOGI("R118 graphics descriptor memo across pipeline binds=%s",getenv("MC7_POOL_KEEP_PIPELINE")?getenv("MC7_POOL_KEEP_PIPELINE"):"1 (only when dedup enabled)");
+        const char *pool_dedup=getenv("MC7_POOL_BIND_DEDUP");
+        const char *pool_keep=getenv("MC7_POOL_KEEP_PIPELINE");
+        LOGI("R118 graphics descriptor memo across pipeline binds=%s",frame_profile?"0":pool_keep?pool_keep:"1 (only when dedup enabled)");
         LOGI("R118 graphics pool bind dedup=%s (exact host, identical layouts only)",
-             getenv("MC7_POOL_BIND_DEDUP")?getenv("MC7_POOL_BIND_DEDUP"):"0");
+             pool_dedup?pool_dedup:frame_profile?"1":"0");
         LOGI("R118 NX pace draw profiling sample=%s ASTC requested mask=%s",
              getenv("DM_VK_PACE_PROF")?getenv("DM_VK_PACE_PROF"):"host",
              getenv("MC7_ASTC_MASK")?getenv("MC7_ASTC_MASK"):"0x0");

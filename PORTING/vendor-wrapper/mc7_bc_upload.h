@@ -677,8 +677,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)r56_cached_proc(dev,"vkBeginCommandBuffer");
     PFN_vkResetCommandBuffer reset=(PFN_vkResetCommandBuffer)r56_cached_proc(dev,"vkResetCommandBuffer");
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_POOL_BIND_DEDUP"),*keep=getenv("MC7_POOL_KEEP_PIPELINE");
-    bool dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&host&&!strcmp(host,"21d8242068b9")&&opt&&!strcmp(opt,"1");
-    bool keep_pipeline=dedup&&(!keep||strcmp(keep,"0"));
+    bool old_host=host&&!strcmp(host,"21d8242068b9");
+    bool replay_host=p40_frame_host(host);
+    /* The 0.1.11 games reuse exact bindings only within one graphics
+     * pipeline on a primary command buffer with conventional descriptors. */
+    bool dedup=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&
+        ((old_host&&opt&&!strcmp(opt,"1"))||(replay_host&&!push_tracking&&(!opt||!strcmp(opt,"1"))));
+    bool keep_pipeline=dedup&&old_host&&(!keep||strcmp(keep,"0"));
     const char *csf=getenv("MC7_CSF_COMPUTE_ELIDE");
     bool compute_elide=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking&&p1_new_host(host)&&p1_title("/0100F2C0115B6000")&&(!csf||!strcmp(csf,"1"));
     for(uint32_t i=0;i<ai->commandBufferCount;i++){

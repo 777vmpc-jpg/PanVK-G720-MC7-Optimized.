@@ -254,20 +254,20 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9",
-                      description="Android 16 and 17 profile with the 118.40.12 startup ordering. On Android 17, FC reserves more RAM and lowers staging occupancy. FC reuses verified texture lookups, TOTK groups uploads when RAM permits, and Hogwarts defaults to anonymous shader-pool backing. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.13",
+                      description="Android 16 and 17 startup and memory profiles. For Peanuts Native 0.1.11, FC, TOTK and Hogwarts report completed frame work through ADPF and skip identical conventional graphics descriptor binds within one pipeline. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.14",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.13.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.14.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.13
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.14
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
