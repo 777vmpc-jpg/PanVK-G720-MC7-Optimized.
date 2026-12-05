@@ -133,6 +133,14 @@ jobs:
           git diff --check
           grep -n -E 'vk_android_swapchain_cpu_usage|AHB usage query|vk_android_request_linear_swapchain' src/vulkan/runtime/vk_android.c src/panfrost/vulkan/panvk_physical_device.c
 
+      - name: Smaller library (no X11 WSI, no asserts, unused code dropped)
+        run: |
+          set -euo pipefail
+          f=source/scripts/build-android.sh
+          sed -i 's/-Dplatforms=android,x11/-Dplatforms=android/' "$f"
+          sed -i 's/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args=-ffunction-sections\ -fdata-sections -Dcpp_args=-ffunction-sections\ -fdata-sections -Dc_link_args=-Wl,--gc-sections,--icf=all /' "$f"
+          sed -i 's/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args=-static-libstdc++\ -Wl,--gc-sections,--icf=all/' "$f"
+          grep -n 'meson setup' -A6 "$f"
       - name: Build Android ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -174,15 +182,11 @@ jobs:
           sha256sum dist/PanVK-G720-MC7-test.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           cp source/work/mesa/.git/HEAD dist/mesa-head.txt || true
 
-      - name: Upload test package and diagnostics
+      - name: Upload the driver package (flat: library and meta.json)
         uses: actions/upload-artifact@v4
         with:
-          name: panvk-g720-mc7-test
-          path: |
-            dist/PanVK-G720-MC7-test.adpkg.zip
-            dist/SHA256SUMS
-            dist/elf-header.txt
-            dist/elf-dynamic.txt
+          name: PanVK-G720-MC7-ID20
+          path: dist/package/
           if-no-files-found: error
           retention-days: 14
 
