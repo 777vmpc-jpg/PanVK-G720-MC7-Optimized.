@@ -133,6 +133,13 @@ jobs:
           git diff --check
           grep -n -E 'vk_android_swapchain_cpu_usage|AHB usage query|vk_android_request_linear_swapchain' src/vulkan/runtime/vk_android.c src/panfrost/vulkan/panvk_physical_device.c
 
+      - name: "Change 1: release build without asserts"
+        run: |
+          set -euo pipefail
+          f=source/scripts/build-android.sh
+          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true /" "$f"
+          grep -c 'b_ndebug=true' "$f"
+
       - name: Build Android ARM64 Vulkan ICD
         env:
           PANVK_JOBS: 2
@@ -152,10 +159,10 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "PanVK G720 MC7 public-source port (test build)",
+            "name": "PanVK G720 MC7 ID20 base m1 (sem asserts)",
             "description": "Experimental Android Kbase/CSF port from pinned Mesa and public patches, with the MediaTek linear-AHB usage behavior reconstructed from Faux123 1.1.9. Not byte-identical to Faux123 and not hardware-validated for BOTWRecomp.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "0.1.1-mc7-mtk-linear-ahb",
+            "packageVersion": "0.1.1-mc7-mtk-linear-ahb-m1",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
