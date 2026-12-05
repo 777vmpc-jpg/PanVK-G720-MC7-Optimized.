@@ -34,13 +34,11 @@ static inline bool p40_frame_host(const char *build){
 static inline bool p5_push_allowed(const char *build,const char *opt){
     return p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");
 }
-/* P40: FC 27 on the exact 0.1.11 host left 16 buffer-to-texture copies
- * unmirrored for want of push descriptors. Default on for that title and
- * host only; MC7_NATIVE_PUSH=0 restores the conventional path. Every other
- * title still needs an explicit MC7_NATIVE_PUSH=1 on a reviewed host. */
+/* P40: 118.40.22 defaulted native push on for FC 27; the game crashed in
+ * libGLES_mali.so (SIGSEGV, read of 0x4) right after the first native push
+ * (compute, storage buffers), the third reproduction of the R58/R60 crash.
+ * Back to the explicit opt-in for every title. */
 static inline bool p40_push_requested(const char *build,const char *opt){
-    if(opt&&!strcmp(opt,"0"))return false;
-    if(!opt&&p40_fc_etc_host(build))return true;
     return p5_push_allowed(build,opt);
 }
 
