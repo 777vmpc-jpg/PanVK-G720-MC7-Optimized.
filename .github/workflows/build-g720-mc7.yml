@@ -137,6 +137,7 @@ jobs:
         run: |
           cd source/work/mesa
           grep -rn "GetMemoryFdPropertiesKHR failed" src || true
+          sed -n 180,330p src/vulkan/runtime/vk_android.c
           grep -n "panvk_GetMemoryFdPropertiesKHR" -A60 src/panfrost/vulkan/panvk_device_memory.c || true
           grep -n "kbase_kmod_bo_import\|import_dmabuf" -A40 src/panfrost/lib/kmod/kbase_kmod.c | head -150 || true
 
