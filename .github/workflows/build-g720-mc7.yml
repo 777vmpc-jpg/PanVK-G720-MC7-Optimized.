@@ -145,12 +145,12 @@ jobs:
           python3 PORTING/scripts/add-file-log.py
           grep -c panvk_filelog source/work/mesa/src/panfrost/vulkan/panvk_wsi.c
 
-      - name: Smaller, faster library (no X11, no asserts, Cortex-A720 tuning)
+      - name: Smaller library (no X11, no asserts)
         run: |
           set -euo pipefail
           f=source/scripts/build-android.sh
           sed -i 's/-Dplatforms=android,x11/-Dplatforms=android/' "$f"
-          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args='-mcpu=cortex-a720 -ffunction-sections -fdata-sections' -Dcpp_args='-mcpu=cortex-a720 -ffunction-sections -fdata-sections' -Dc_link_args='-Wl,--gc-sections -Wl,--icf=all' /" "$f"
+          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args='-ffunction-sections -fdata-sections' -Dcpp_args='-ffunction-sections -fdata-sections' -Dc_link_args='-Wl,--gc-sections -Wl,--icf=all' /" "$f"
           sed -i "s/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args='-static-libstdc++ -Wl,--gc-sections -Wl,--icf=all'/" "$f"
           grep -n 'meson setup' -A6 "$f"
       - name: Build Android ARM64 Vulkan ICD
