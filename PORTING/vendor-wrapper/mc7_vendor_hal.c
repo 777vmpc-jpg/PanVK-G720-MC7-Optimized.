@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.18 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.20 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -808,6 +808,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         setenv("DM_VK_BIND_LOG","f80a82b5ea3cbaa6",0);
         LOGI("P40 Hogwarts shadow test table_pool=%s bind_log=%s",
             getenv("DM_VK_TABLE_POOL"),getenv("DM_VK_BIND_LOG"));
+        /* Compile missing pipelines on the frame path instead of skipping
+         * their draws (launcher sets PSO_ASYNC=2). This lives here, not in
+         * mc7_performance_defaults: build 663e598b3c93 is not a reviewed
+         * host for Hogwarts, so that function leaves through the
+         * compatibility fallback before any title block (118.40.19 log).
+         * Escape hatch: MC7_HOGWARTS_SYNC=0 keeps the launcher setting. */
+        const char *hsync=getenv("MC7_HOGWARTS_SYNC");
+        if(!hsync||strcmp(hsync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+        LOGI("P40 Hogwarts pipelines async=%s (MC7_HOGWARTS_SYNC=0 keeps the launcher setting)",
+            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
