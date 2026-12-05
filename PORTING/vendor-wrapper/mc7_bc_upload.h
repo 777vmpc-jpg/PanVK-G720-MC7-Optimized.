@@ -50,7 +50,13 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     bool r58_push_tracking; struct r58_journal r58_journal;
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
-    PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset; };
+    PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
+    VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
+    /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
+    bool fbl_in,fbl_has_depth,fbl_has_stencil; VkRenderingInfo fbl_ri;
+    VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
+static void p40_push_pools_reset(struct bc_cmd *c);
+static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped
  * to the live decoder device. Extent and mip checks still run per image. */
 struct bc_etc_caps {
@@ -222,6 +228,7 @@ static VkFormat r32_image_etc(VkImage img){
 }
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
+    p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -266,7 +273,7 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
     bc_free_temps(c->dev,bc_detach_temps(c,retain));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
-static void bc_free_tracking(struct bc_cmd *c){r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
+static void bc_free_tracking(struct bc_cmd *c){p40_push_pools_free(c);r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
 /* Allocate compute restoration history only when a command buffer uses it. */
 static bool bc_grow_pushes(struct bc_cmd *c){
     if(c->np<c->pcap)return true;
