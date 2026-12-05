@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.48 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.49 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -961,7 +961,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=1 enables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
-    /* P40 (118.40.48): no mid-pass submission splits on this tiler. The host
+    /* P40 (118.40.49): no mid-pass submission splits on this tiler. The host
      * ends an open pass every 150 draws to start the GPU early (DM_VK_CHUNK_PASS,
      * tuned on Adreno); on Mali each split stores and reloads every attachment
      * of the pass. MaliPeanutGPT keeps them off on Mali (DM_VK_MALI_ARCH_OPT).
@@ -990,7 +990,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(r==VK_SUCCESS&&(p40_totk_upload_host(host_build)||p40_fc_etc_host(host_build))){
         const char *saver=getenv("MC7_RAM_SAVER");
         if(!saver||strcmp(saver,"0")){
-            /* 118.40.48: FC 27 file-backs shader code only. Its 1.8d.f570
+            /* 118.40.49: FC 27 file-backs shader code only. Its 1.8d.f570
              * match had texture prepare at 4-10 ms of a 12-38 ms recording,
              * up to 12,100 major faults in a frame, with texture pools
              * paged back from flash. TOTK keeps both kinds. */
@@ -1104,7 +1104,7 @@ static pthread_once_t android_once=PTHREAD_ONCE_INIT;
 static ahb_release_fn ahb_release;
 static ahb_describe_fn ahb_describe;
 static ahb_handle_fn ahb_handle;
-static bool nx_process,p30_mali_process;
+static bool nx_process,p30_mali_process,p30_mc7_process;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
 static void init_android(void)
@@ -1118,7 +1118,7 @@ static void init_android(void)
 #undef SYM
     char name[256]={0};
     int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
-    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mali_process=p30_mali_package(name);nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;}}
+    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mali_process=p30_mali_package(name);p30_mc7_process=p30_mc7_package(name);nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;}}
 }
 static bool nx_compat_mode(void)
 {
@@ -1253,7 +1253,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer bu
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
 }
-/* P40 (118.40.48): new memory reads as zero, as fresh kernel pages do.
+/* P40 (118.40.49): new memory reads as zero, as fresh kernel pages do.
  * Hogwarts' 640x360 RGBA16F history target (serial 31073 in the NaN scan)
  * was 100 % NaN right after a load and recovered over hundreds of frames:
  * it starts from whatever the vendor driver's recycled pool memory held,
@@ -1267,7 +1267,7 @@ static void p40_zero_new_memory(VkDevice dev,const VkMemoryAllocateInfo *info,Vk
         if(!nx_compat_mode())return;
         const char *e=getenv("MC7_ZERO_MEM");
         if(!e&&!getenv("DM_TEMP"))return;
-        o=e?strcmp(e,"0")!=0:0;   /* 118.40.48: opt-in, it did not change the shadows */
+        o=e?strcmp(e,"0")!=0:0;   /* 118.40.49: opt-in, it did not change the shadows */
         atomic_store(&on,o);
         LOGI("P40 zeroed allocations: %s (MC7_ZERO_MEM=0/1)",o?"on":"off");
     }
@@ -2170,14 +2170,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
-    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.48
+    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.49
      * (MC7_NAN_BITS=1). Decided once the title is known. */
     static atomic_int nb_on=-1;
     int on=atomic_load(&nb_on);
     if(on<0&&nx_compat_mode()){
         const char *e=getenv("MC7_NAN_BITS");
         if(e||getenv("DM_TEMP")){
-            on=e?strcmp(e,"0")!=0:0;   /* 118.40.48: opt-in; it did not fix Hogwarts' shadows */
+            on=e?strcmp(e,"0")!=0:0;   /* 118.40.49: opt-in; it did not fix Hogwarts' shadows */
             atomic_store(&nb_on,on);
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
@@ -2203,7 +2203,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderMod
     if(fn)fn(dev,m,a);
 }
 static _Atomic(PFN_vkCreateGraphicsPipelines) p40_io_pipes_next;
-/* P40 (118.40.48): FC 27's crowd blends with a second source (SRC1) whose
+/* P40 (118.40.49): FC 27's crowd blends with a second source (SRC1) whose
  * dual-source module the host's library lacks for 1.8d.f570 ("a SRC1 blend
  * factor with no dual-source module ... the second source reads as zero").
  * With zero, the crowd's coverage factor erases or keeps the background
@@ -2262,7 +2262,7 @@ static VkPipelineColorBlendAttachmentState p40_dual_map(VkPipelineColorBlendAtta
 }
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
-/* P41 (118.40.48): MaliPeanutGPT is the host now. Its device dispatch stays
+/* P41 (118.40.49): MaliPeanutGPT is the host now. Its device dispatch stays
  * native except vkCreateGraphicsPipelines, for FC 27's crowd blend (above).
  * MC7_FORK_HOOKS=0 returns the raw native dispatch as before. */
 static _Atomic(PFN_vkCreateGraphicsPipelines) p41_pipes_native;
@@ -2952,7 +2952,7 @@ static void p30_mali_defaults(void){
      * packages on the installed vendor path default to their own
      * shadow/staging backend; do not fake Vulkan placed-map support.
      * Respect explicit overrides for diagnostic comparisons. */
-    if(!build||!*build||p30_mali_reviewed(build)){
+    if(!build||!*build||p30_mali_reviewed(build)||p30_mc7_process){
         setenv("DM_VK_MALI_STAGING","1",0);
         setenv("DM_VK_PLACED_PROBE","0",0);
         setenv("DM_VK_FD_ALIAS","0",0);
@@ -2968,7 +2968,7 @@ static void p30_mali_defaults(void){
         setenv("DM_VK_PACE_LOG","5000",0);
     }
     if(!build||!*build)goto done;
-    if(p30_mali_reviewed(build)){
+    if(p30_mali_reviewed(build)||p30_mc7_process){
         const char *temp=getenv("DM_TEMP");
         /* Readiness is not gameplay. Defer the policy until the actual
          * title environment is present, even if revision appeared earlier. */

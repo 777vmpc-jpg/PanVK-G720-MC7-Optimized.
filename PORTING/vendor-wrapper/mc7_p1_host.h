@@ -51,8 +51,10 @@ static inline bool p30_process_matches(const char *name,const char *pkg){
 }
 static inline bool p30_mali_package(const char *name){
     return p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
-           p30_process_matches(name,"dev.nxnative.peanutmali.lab");
+           p30_process_matches(name,"dev.nxnative.peanutmali.lab")||
+           p30_process_matches(name,"dev.nxnative.peanutmali.mc7");   /* Peanut Mali GPT MC7: the fork's Mali work on Peanuts 0.1.11 */
 }
+static inline bool p30_mc7_package(const char *name){return p30_process_matches(name,"dev.nxnative.peanutmali.mc7");}
 static inline bool p30_mali_reviewed(const char *build){
     /* 723fe0b3e8f9: the reviewed lab build; a42f0a17fb1a: v0.3-preview;
      * 89d89b63ae39: v0.4-preview (Peanuts Native 0.1.10 base). */
