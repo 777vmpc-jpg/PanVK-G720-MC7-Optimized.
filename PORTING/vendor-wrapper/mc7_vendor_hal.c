@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.28 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.29 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -627,6 +627,17 @@ static bool p40_vtx_spoof(void){
     if(o&&!strcmp(o,"0"))return false;
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
+/* P40: push descriptors emulated by the bridge (mc7_push_emu.h) for the
+ * titles whose logs show copies left unmirrored for want of them: Hogwarts
+ * and FC 27 on host 663e598b3c93. MC7_PUSH_EMU=0 turns it off; the native
+ * push experiment (MC7_NATIVE_PUSH=1) takes precedence. */
+static bool p40_push_emu(void){
+    const char *o=getenv("MC7_PUSH_EMU");
+    if(o&&!strcmp(o,"0"))return false;
+    const char *b=getenv("DM_BUILD_COMMIT"),*np=getenv("MC7_NATIVE_PUSH");
+    if(np&&!strcmp(np,"1"))return false;
+    return nx_compat_mode()&&(p40_hogwarts_host(b)||p40_fc_etc_host(b));
+}
 static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDeviceFeatures2 *f){
     PFN_vkGetPhysicalDeviceFeatures2 q=atomic_load(&p40_native_feat2);
     if(!q)return;
@@ -903,6 +914,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 Hogwarts occlusion=%s (host counts unless MC7_HOGWARTS_OCCLUSION=0)",
             getenv("DM_VK_OCCLUSION")?getenv("DM_VK_OCCLUSION"):"host");
     }
+    /* P40 push emulation: the host's helper passes (texture mirroring among
+     * them) push; draw and compute layouts keep allocated sets. */
+    if(r==VK_SUCCESS&&p40_push_emu()){
+        setenv("DM_VK_PUSH_DESC","0",0);
+        LOGI("P40 push emulation on: helper passes push through the bridge, draw sets as before (push_desc=%s; MC7_PUSH_EMU=0 disables)",
+            getenv("DM_VK_PUSH_DESC"));
+    }
     /* P40 RAM saver for TOTK and FC on the 7 GiB device: the 118.40.23 logs
      * had MemAvailable at 394-570 MiB, 1600 textures evicted and made again,
      * and 160k-250k major page faults inside the long frames of every title.
@@ -942,7 +960,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->ahb_enabled = ahb;
     d->dma_enabled = dma && fd;
     d->map2_enabled = map2;
-    d->r58_push_enabled=push_desc;
+    d->r58_push_enabled=push_desc&&!p40_push_emu();   /* P40: emulated pushes are binds */
     d->pipeline_feedback=feedback;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
@@ -1844,6 +1862,7 @@ static void p26_sample_pressure(unsigned available){
 }
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
+#include "mc7_push_emu.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
 static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
 static void p23_cmd_sample(uint64_t elapsed,VkResult result){
@@ -2267,6 +2286,17 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     {
+        if(p40_push_emu()){
+            if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
+                atomic_store(&r48_other_descriptor_api,true);
+                return (PFN_vkVoidFunction)p40_push_set;
+            }
+            if(!strcmp(name,"vkCmdPushDescriptorSetWithTemplateKHR")||!strcmp(name,"vkCmdPushDescriptorSetWithTemplate"))return NULL;
+            if(!strcmp(name,"vkCreateDescriptorSetLayout"))return (PFN_vkVoidFunction)p40_create_dsl;
+            if(!strcmp(name,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)p40_destroy_dsl;
+            if(!strcmp(name,"vkCreatePipelineLayout"))return (PFN_vkVoidFunction)p40_create_pl;
+            if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p40_destroy_pl;
+        }
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
             atomic_store(&r58_native_push_desc,(PFN_vkCmdPushDescriptorSetKHR)real);
@@ -2399,7 +2429,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
     r=fn(pd,NULL,&n,props);
     if(r!=VK_SUCCESS){free(props);return r;}
     uint32_t total=0,capacity=out?*count:0;
-    bool native_push=false,allow_push=r58_push_requested();
+    bool native_push=false,allow_push=r58_push_requested()||p40_push_emu();
     for(uint32_t i=0;i<n;i++){
         if(!strcmp(props[i].extensionName,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)){native_push=true;if(!allow_push)continue;}
         if(out&&total<capacity)out[total]=props[i];
