@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.24 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.25 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -852,6 +852,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 RAM saver fileback=%s kinds=%s (MC7_RAM_SAVER=0 disables)",
             getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",
             getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host");
+    }
+    /* P40 FC 27: the 118.40.23 log has texture ID 2883 (NVN 0x2c, 256x256,
+     * 9 levels, made as VkFormat 95 R16G16B16A16_UINT) asked for a view as
+     * VkFormat 97 (SFLOAT) that its format list lacks, so the shader read it
+     * as unbound. The host's DM_VK_UBWC=0 makes every colour image
+     * MUTABLE_FORMAT without a format list (any view format), as it did
+     * before its learned format lists. Costs framebuffer compression on
+     * those images. FC only; MC7_FC_MUTABLE=0 keeps the format lists. */
+    if(r==VK_SUCCESS&&p40_fc_etc_host(host_build)){
+        const char *mut=getenv("MC7_FC_MUTABLE");
+        if(!mut||strcmp(mut,"0"))setenv("DM_VK_UBWC","0",0);
+        LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
+            getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
