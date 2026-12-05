@@ -422,6 +422,21 @@ static bool bc_usage_ok(VkImageType type,VkImageTiling tiling,VkImageUsageFlags 
 static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFormatProperties *out){
     PFN_vkGetPhysicalDeviceFormatProperties fn=atomic_load(&bc_native_format);if(!fn)return;
     fn(pd,f,out);
+    /* 118.40.50: the vendor driver lists no linear filtering for 16-bit
+     * normalized formats (Hogwarts: "sampler ID ...: VkFormat 77 does not
+     * support its filter; nearest sampling for this view"), which PanVK
+     * filters; Valhall's texture unit filters them. MC7_R16_FILTER=0 off. */
+    if(nx_compat_mode()&&(f==VK_FORMAT_R16_UNORM||f==VK_FORMAT_R16G16_UNORM||f==VK_FORMAT_R16G16B16A16_UNORM||
+       f==VK_FORMAT_R16_SNORM||f==VK_FORMAT_R16G16_SNORM||f==VK_FORMAT_R16G16B16A16_SNORM)&&
+       (out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)&&
+       !(out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)){
+        const char *e=getenv("MC7_R16_FILTER");
+        if(!e||strcmp(e,"0")){
+            out->optimalTilingFeatures|=VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            static atomic_uint logged;
+            if(atomic_fetch_add(&logged,1)<6)LOGI("P40 linear filtering reported for VkFormat %d (16-bit normalized; MC7_R16_FILTER=0 off)",(int)f);
+        }
+    }
     if(!nx_compat_mode()||!panvk_format_is_bc(f)||out->optimalTilingFeatures)return;
     VkFormatProperties p={0};fn(pd,mc7_bc_format(f),&p);
     VkFormatFeatureFlags need=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;

@@ -57,5 +57,11 @@ int main(void){
     assert(!p30_mali_reviewed("723fe0b3e8f9-other"));
     assert(!p1_reviewed_host("723fe0b3e8f9"));
     puts("P30 host revision, package boundary and profile separation tests passed");
+    p1_mc7_host=true;
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(p40_fc_etc_host(NULL)&&p40_fc_etc_host("89abcdef0123")&&p1_new_host(NULL)&&p1_reviewed_host("89abcdef0123"));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(p40_hogwarts_host("89abcdef0123")&&!p40_fc_etc_host("89abcdef0123"));
+    p1_mc7_host=false;
     return 0;
 }
