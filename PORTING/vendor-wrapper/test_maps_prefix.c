@@ -68,6 +68,32 @@ int main(void){
     s=initial(false);
     char raw[]={'3','0','0','0','-','4','0','0','0',' ','r','w','-','s'};
     assert(!mc7_maps_prefix(&s,raw,sizeof(raw))&&s.source_ok);
+    /* P40: shared non-executable file pieces only with shared_target. */
+    s=initial(false);
+    assert(!LINE(s,"3000-4000 rw-s "));
+    assert(LINE(s,"6000-9000 r--s "));
+    assert(s.failed);
+    s=initial(false);s.shared_target=true;
+    assert(!LINE(s,"3000-4000 rw-s "));
+    assert(!LINE(s,"6000-7000 r--s "));
+    assert(LINE(s,"7000-9000 ---p "));
+    assert(s.source_ok&&s.target_ok&&!s.failed);
+    s=initial(true);s.shared_target=true;
+    assert(LINE(s,"6000-9000 rw-s "));
+    assert(s.target_ok&&!s.failed);
+    s=initial(false);s.shared_target=true;
+    assert(!LINE(s,"3000-4000 rw-s "));
+    assert(LINE(s,"6000-9000 r-xs "));
+    assert(s.failed);
+    s=initial(false);s.shared_target=true;
+    assert(!LINE(s,"3000-4000 rw-s "));
+    assert(LINE(s,"6000-9000 rw-p "));
+    assert(s.failed);
+    s=initial(false);s.shared_target=true;
+    assert(!LINE(s,"3000-4000 rw-s "));
+    assert(!LINE(s,"6000-7000 r--s "));
+    assert(LINE(s,"7800-9000 ---p "));
+    assert(s.failed&&!s.target_ok);
     puts("R70 maps parser: source identity permissions, target coverage, gaps, overflow, bounded reads passed");
     return 0;
 }
