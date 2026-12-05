@@ -3029,6 +3029,17 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     } else if (mdi) { uint32_t cnt = 0; if (!cpu_read(mdi, &cnt, 4) || (uint32_t)mdi_i >= cnt) { vka_rtlog_skip(rt, has_rt, d, "not drawn: past its multi-draw's count as the CPU reads it"); return; }   // past the multi-draw's count (read now: a count the GPU writes in this submission is not seen)
                VRED_ONCE("indirect-count multi-draws read their count on the CPU at replay (no native multi-draw for the topology, device, stride or settings)"); }   // PEANUTS: bounded draw ranges
     d->b.base_instance = (uint32_t)(dw ? dw->base_instance : di->base_instance);
+    // Peanut Mali GPT MC7: an indirect draw's base instance for the driver segment (c0 + 0x644, which stages other than the vertex shader read) comes from its
+    // record as the CPU sees it now, not from the command's own field: FC 27's crowd picks its fans by it and flickered on the MT6899. A record the GPU writes in this
+    // same submission still reads last frame's value. DM_VK_IND_BASE_CPU=0: the command's field, as before
+    if (!mdi && (dw ? dw->ind : di->ind) && VKA_ENV("DM_VK_IND_BASE_CPU", 1)) {
+        uint32_t r[5] = {0};
+        if (cpu_read(dw ? dw->ind : di->ind, r, di ? 20 : 16)) {
+            uint32_t bi = di ? r[4] : r[3];
+            static _Atomic int n; if (bi != d->b.base_instance && atomic_fetch_add(&n, 1) < 4) VLOG("indirect draw: base instance %u from its record (the command said %u) for the driver segment (DM_VK_IND_BASE_CPU)", bi, d->b.base_instance);
+            d->b.base_instance = bi;
+        }
+    }
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
     PT(0);
     // An NVN2 mesh draw (nvnCommandBufferDrawMeshTasks, hle_nvn.c): the task (optional) and mesh shaders of one program, the fragment stage's shader, in a mesh pipeline
