@@ -138,8 +138,8 @@ jobs:
           set -euo pipefail
           f=source/scripts/build-android.sh
           sed -i 's/-Dplatforms=android,x11/-Dplatforms=android/' "$f"
-          sed -i 's/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args=-ffunction-sections\ -fdata-sections -Dcpp_args=-ffunction-sections\ -fdata-sections -Dc_link_args=-Wl,--gc-sections,--icf=all /' "$f"
-          sed -i 's/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args=-static-libstdc++\ -Wl,--gc-sections,--icf=all/' "$f"
+          sed -i 's/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args=-ffunction-sections,-fdata-sections -Dcpp_args=-ffunction-sections,-fdata-sections -Dc_link_args=-Xlinker,--gc-sections,-Xlinker,--icf=all /' "$f"
+          sed -i 's/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args=-static-libstdc++,-Xlinker,--gc-sections,-Xlinker,--icf=all/' "$f"
           grep -n 'meson setup' -A6 "$f"
       - name: Build Android ARM64 Vulkan ICD
         env:
