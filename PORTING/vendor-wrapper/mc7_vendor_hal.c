@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.46 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.47 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -961,7 +961,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=1 enables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
-    /* P40 (118.40.46): no mid-pass submission splits on this tiler. The host
+    /* P40 (118.40.47): no mid-pass submission splits on this tiler. The host
      * ends an open pass every 150 draws to start the GPU early (DM_VK_CHUNK_PASS,
      * tuned on Adreno); on Mali each split stores and reloads every attachment
      * of the pass. MaliPeanutGPT keeps them off on Mali (DM_VK_MALI_ARCH_OPT).
@@ -990,7 +990,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(r==VK_SUCCESS&&(p40_totk_upload_host(host_build)||p40_fc_etc_host(host_build))){
         const char *saver=getenv("MC7_RAM_SAVER");
         if(!saver||strcmp(saver,"0")){
-            setenv("DM_MEM_FILEBACK_KINDS","shader,texture",0);
+            /* 118.40.47: FC 27 file-backs shader code only. Its 1.8d.f570
+             * match had texture prepare at 4-10 ms of a 12-38 ms recording,
+             * up to 12,100 major faults in a frame, with texture pools
+             * paged back from flash. TOTK keeps both kinds. */
+            setenv("DM_MEM_FILEBACK_KINDS",p40_fc_etc_host(host_build)?"shader":"shader,texture",0);
             setenv("DM_MEM_FILEBACK","1",0);
         }
         LOGI("P40 RAM saver fileback=%s kinds=%s (MC7_RAM_SAVER=0 disables)",
@@ -1249,7 +1253,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer bu
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
 }
-/* P40 (118.40.46): new memory reads as zero, as fresh kernel pages do.
+/* P40 (118.40.47): new memory reads as zero, as fresh kernel pages do.
  * Hogwarts' 640x360 RGBA16F history target (serial 31073 in the NaN scan)
  * was 100 % NaN right after a load and recovered over hundreds of frames:
  * it starts from whatever the vendor driver's recycled pool memory held,
@@ -1263,7 +1267,7 @@ static void p40_zero_new_memory(VkDevice dev,const VkMemoryAllocateInfo *info,Vk
         if(!nx_compat_mode())return;
         const char *e=getenv("MC7_ZERO_MEM");
         if(!e&&!getenv("DM_TEMP"))return;
-        o=e?strcmp(e,"0")!=0:0;   /* 118.40.46: opt-in, it did not change the shadows */
+        o=e?strcmp(e,"0")!=0:0;   /* 118.40.47: opt-in, it did not change the shadows */
         atomic_store(&on,o);
         LOGI("P40 zeroed allocations: %s (MC7_ZERO_MEM=0/1)",o?"on":"off");
     }
@@ -2166,14 +2170,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
-    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.46
+    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.47
      * (MC7_NAN_BITS=1). Decided once the title is known. */
     static atomic_int nb_on=-1;
     int on=atomic_load(&nb_on);
     if(on<0&&nx_compat_mode()){
         const char *e=getenv("MC7_NAN_BITS");
         if(e||getenv("DM_TEMP")){
-            on=e?strcmp(e,"0")!=0:0;   /* 118.40.46: opt-in; it did not fix Hogwarts' shadows */
+            on=e?strcmp(e,"0")!=0:0;   /* 118.40.47: opt-in; it did not fix Hogwarts' shadows */
             atomic_store(&nb_on,on);
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
@@ -2199,12 +2203,83 @@ static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderMod
     if(fn)fn(dev,m,a);
 }
 static _Atomic(PFN_vkCreateGraphicsPipelines) p40_io_pipes_next;
+/* P40 (118.40.47): FC 27's crowd blends with a second source (SRC1) whose
+ * dual-source module the host's library lacks for 1.8d.f570 ("a SRC1 blend
+ * factor with no dual-source module ... the second source reads as zero").
+ * With zero, the crowd's coverage factor erases or keeps the background
+ * wrongly. Approximation: the second output taken as the transmittance of
+ * a premultiplied sprite, 1 - alpha of output 0:
+ *   SRC1_COLOR / SRC1_ALPHA -> ONE_MINUS_SRC_ALPHA,
+ *   ONE_MINUS_SRC1_COLOR / ONE_MINUS_SRC1_ALPHA -> SRC_ALPHA.
+ * FC 27 by default; MC7_FC_DUAL=0 off, 1 every title. Each blend seen is
+ * logged once (the first 16) so the real factors can be read back. */
+static bool p40_dual_approx_on(void){
+    static atomic_int on=-1;
+    int o=atomic_load(&on);
+    if(o>=0)return o;
+    if(!nx_compat_mode())return false;
+    const char *e=getenv("MC7_FC_DUAL");
+    if(!e&&!getenv("DM_TEMP"))return false;
+    o=e?strcmp(e,"0")!=0:p40_fc_etc_host(getenv("DM_BUILD_COMMIT"));
+    atomic_store(&on,o);
+    LOGI("P40 dual-source approximation: %s (MC7_FC_DUAL=0/1)",o?"on":"off");
+    return o;
+}
+static bool p40_dual_f(VkBlendFactor f){
+    return f==VK_BLEND_FACTOR_SRC1_COLOR||f==VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR||
+           f==VK_BLEND_FACTOR_SRC1_ALPHA||f==VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
+}
+static bool p40_dual_any(uint32_t n,const VkGraphicsPipelineCreateInfo *ci){
+    for(uint32_t i=0;i<n;i++){
+        const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
+        for(uint32_t k=0;b&&b->pAttachments&&k<b->attachmentCount;k++){
+            const VkPipelineColorBlendAttachmentState *t=&b->pAttachments[k];
+            if(t->blendEnable&&(p40_dual_f(t->srcColorBlendFactor)||p40_dual_f(t->dstColorBlendFactor)||
+               p40_dual_f(t->srcAlphaBlendFactor)||p40_dual_f(t->dstAlphaBlendFactor)))return true;
+        }
+    }
+    return false;
+}
+static VkBlendFactor p40_dual_one(VkBlendFactor f){
+    switch(f){
+    case VK_BLEND_FACTOR_SRC1_COLOR:case VK_BLEND_FACTOR_SRC1_ALPHA:return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    case VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR:case VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA:return VK_BLEND_FACTOR_SRC_ALPHA;
+    default:return f;
+    }
+}
+static VkPipelineColorBlendAttachmentState p40_dual_map(VkPipelineColorBlendAttachmentState t){
+    if(!t.blendEnable||!(p40_dual_f(t.srcColorBlendFactor)||p40_dual_f(t.dstColorBlendFactor)||
+       p40_dual_f(t.srcAlphaBlendFactor)||p40_dual_f(t.dstAlphaBlendFactor)))return t;
+    static atomic_uint logged;
+    if(atomic_fetch_add(&logged,1)<16)
+        LOGI("P40 dual-source approximation: blend color %d,%d op %d alpha %d,%d op %d (SRC1 factors replaced)",
+            t.srcColorBlendFactor,t.dstColorBlendFactor,t.colorBlendOp,t.srcAlphaBlendFactor,t.dstAlphaBlendFactor,t.alphaBlendOp);
+    t.srcColorBlendFactor=p40_dual_one(t.srcColorBlendFactor);t.dstColorBlendFactor=p40_dual_one(t.dstColorBlendFactor);
+    t.srcAlphaBlendFactor=p40_dual_one(t.srcAlphaBlendFactor);t.dstAlphaBlendFactor=p40_dual_one(t.dstAlphaBlendFactor);
+    return t;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
-    return next?next(dev,cache,n,ci,a,out):VK_ERROR_INITIALIZATION_FAILED;
+    if(!next)return VK_ERROR_INITIALIZATION_FAILED;
+    if(!p40_dual_approx_on()||!p40_dual_any(n,ci))return next(dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
+    VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
+    VkPipelineColorBlendAttachmentState *at=malloc((size_t)n*8*sizeof(*at));
+    if(!c||!bs||!at){free(c);free(bs);free(at);return next(dev,cache,n,ci,a,out);}
+    for(uint32_t i=0;i<n;i++){
+        c[i]=ci[i];
+        const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
+        if(!b||!b->pAttachments||b->attachmentCount>8)continue;
+        bs[i]=*b;
+        for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
+        bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
+    }
+    VkResult r=next(dev,cache,n,c,a,out);
+    free(c);free(bs);free(at);
+    return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
