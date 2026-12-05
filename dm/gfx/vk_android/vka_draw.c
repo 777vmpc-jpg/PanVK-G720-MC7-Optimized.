@@ -187,6 +187,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     if (!ph && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, and for sets (set_no_nulls)
         ph = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
         for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0);
+        vka_tex_fill_null_slots();   // Peanut Mali GPT MC7: the pool tables' empty slots hold a zero image on a device without null descriptors
     }
 }
 static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {

@@ -3851,6 +3851,14 @@ static int treg_dead(int id, const treg_ent *e) {
     if (dead) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("texture ID %d (serial %llu, storage %p): its pool %p was finalized after the registration: null view", id, (unsigned long long)e->t.serial, (void *)e->t.mem, (const void *)e->t.pool); }
     return dead;
 }
+VkImageView placeholder(uint8_t dim, int storage);
+// Peanut Mali GPT MC7: what an empty or dead slot of the pool tables holds. With nullDescriptor (robustness2) the null view reads zero; the Mali drivers have none, and a
+// null view written there reads whatever the descriptor memory held (FC 27's crowd flickered as its textures were made late). DM_VK_NULL_SLOT=0: the null view as before
+static VkImageView tex_null_view(int storage) {
+    if (V.null_desc || !VKA_ENV("DM_VK_NULL_SLOT", 1)) return g_null_view;
+    VkImageView v = placeholder(1, storage);
+    return v ? v : g_null_view;
+}
 static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial) {   // caller holds g_tmu; it is let go while the image is made. serial: the image's (0: the null view)
     treg_ent ent = *treg_lookup(id), *e = &ent;   // PEANUTS(upstream-candidate)
     if (e->img && VKA_ENV("DM_VK_IMG_UPGRADE", 1)) e->t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // an image registration is image intent (nvn_mtl.m image_prepare), with or without the texture's IMAGE flag
@@ -3883,11 +3891,12 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
     if (im && e->img && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, VK_FORMAT_UNDEFINED); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img) { VkFormat need = img_view_learn(e, im); if (need) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); } }
     VkImageView view = (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL) : VK_NULL_HANDLE;   // PEANUTS
-    if (!view) view = g_null_view;
-    *serial = view != g_null_view && im ? im->serial : 0;
+    VkImageView nv = tex_null_view(e->img);   // Peanut Mali GPT MC7: a device without null descriptors gets a zero 1x1 image in an empty slot, not VK_NULL_HANDLE (a read of it was garbage)
+    if (!view) view = nv;
+    *serial = view != nv && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
     if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
-        if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+        if (view == nv) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
         if (want && im) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[id] & PFB_MADE) g_pfb_again++; g_pfb_st[id] |= PFB_MADE; }   // (again: an ID whose image a read made before, evicted since)
     }
     im_unhold_locked(im);
@@ -3919,6 +3928,39 @@ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int wh
     if (!vkps_put(&g_sv[b], (uint32_t)id, (const void *)v, serial, &old)) return 0;
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
+}
+// Peanut Mali GPT MC7: on a device without null descriptors every slot of the pool tables no write has reached holds the zero placeholder once, made at the first frame
+// (a partially bound table's unwritten slot is whatever the descriptor memory held: a shader reading a texture before the game's registration of it reached the table
+// drew noise). Slots already written are left alone. DM_VK_NULL_SLOT=0: not done
+void vka_tex_fill_null_slots(void) {
+    static int done;
+    if (done || V.null_desc || !g_set || !VKA_ENV("DM_VK_NULL_SLOT", 1)) return;
+    VkImageView v[3] = {placeholder(1, 0), VK_NULL_HANDLE, placeholder(1, 1)};
+    if (!v[0] || !v[2]) return;
+    done = 1;
+    enum { CH = 2048 };
+    VkDescriptorImageInfo *ii = malloc(CH * sizeof *ii); VkWriteDescriptorSet *w = malloc(CH * sizeof *w);
+    if (!ii || !w) { free(ii); free(w); return; }
+    uint64_t n_put = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int b = 0; b < 3; b += 2) {
+        uint32_t nslots = b == 0 ? g_ntex_slots : g_nimg_slots;
+        for (uint32_t id = 1; id < nslots;) {
+            uint32_t k = 0;
+            for (; id < nslots && k < CH; id++) {
+                if (id < g_sv[b].n && g_sv[b].e[id].v) continue;
+                if (!slot_put_locked(b, (int)id, v[b], 0, 0)) continue;
+                ii[k] = (VkDescriptorImageInfo){VK_NULL_HANDLE, v[b], VK_IMAGE_LAYOUT_GENERAL};
+                w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = (uint32_t)b, .dstArrayElement = id, .descriptorCount = 1,
+                        .descriptorType = b ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[k]};
+                k++;
+            }
+            if (k) { vk.vkUpdateDescriptorSets(V.dev, k, w, 0, NULL); n_put += k; }
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    free(ii); free(w);
+    VLOG("pool tables: %llu empty slots hold a zero image (the device has no null descriptors; DM_VK_NULL_SLOT=0: off)", (unsigned long long)n_put);
 }
 // ---------- Per-draw lookups (vka_draw.c) ----------
 // A shader's binding names the shape it samples (dim: SPIR-V Dim, array, multisample, sampled type): the view is made in that shape when the image allows it, else none
@@ -4387,7 +4429,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (g_set && vw && !force && id > 0 && id < (int)(e0.img ? g_nimg_slots : g_ntex_slots)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL);   // PEANUTS
     pthread_mutex_lock(&g_tmu);
     int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im->serial, 1);
-    if (put && !e0.img && g_pfb_st && sv != g_null_view) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+    if (put && !e0.img && g_pfb_st && sv != tex_null_view(e0.img)) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
     if (bind_view && sv) g_slot_bindw++;
     im_unhold_locked(im);
     pthread_mutex_unlock(&g_tmu);
