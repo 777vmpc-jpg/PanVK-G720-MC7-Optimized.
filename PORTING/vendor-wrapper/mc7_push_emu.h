@@ -25,7 +25,7 @@ struct p40_pl_entry {
     VkDescriptorSetLayout sets[32];
     struct p40_pl_entry *next;
 };
-struct p40_dsl_entry { VkDescriptorSetLayout l; struct p40_dsl_entry *next; };
+struct p40_dsl_entry { VkDescriptorSetLayout l; uint32_t nt; VkDescriptorPoolSize sizes[16]; struct p40_dsl_entry *next; };
 static struct p40_pl_entry *p40_pl_map[256];
 static struct p40_dsl_entry *p40_dsl_map[256];
 static pthread_mutex_t p40_push_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -51,6 +51,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescr
     struct p40_dsl_entry *e=calloc(1,sizeof(*e));
     if(e){
         e->l=*out;
+        /* The pool is sized for this layout: the vendor driver refused a
+         * generic eight-type pool with VK_ERROR_OUT_OF_POOL_MEMORY. */
+        for(uint32_t i=0;i<ci->bindingCount;i++){
+            const VkDescriptorSetLayoutBinding *b=&ci->pBindings[i];
+            if(!b->descriptorCount)continue;
+            uint32_t k=0;while(k<e->nt&&e->sizes[k].type!=b->descriptorType)k++;
+            if(k==e->nt){if(e->nt==16)continue;e->sizes[e->nt++]=(VkDescriptorPoolSize){.type=b->descriptorType,.descriptorCount=0};}
+            e->sizes[k].descriptorCount+=b->descriptorCount;
+        }
         pthread_mutex_lock(&p40_push_mu);
         unsigned k=p40_hash((uint64_t)(uintptr_t)*out);e->next=p40_dsl_map[k];p40_dsl_map[k]=e;
         pthread_mutex_unlock(&p40_push_mu);
@@ -66,6 +75,14 @@ static VKAPI_ATTR void VKAPI_CALL p40e_destroy_dsl(VkDevice dev,VkDescriptorSetL
     if(*p){struct p40_dsl_entry *e=*p;*p=e->next;free(e);}
     pthread_mutex_unlock(&p40_push_mu);
     r60_destroy_desc_layout(dev,l,a);
+}
+static bool p40_dsl_sizes(VkDescriptorSetLayout l,VkDescriptorPoolSize *out,uint32_t *n){
+    bool r=false;
+    pthread_mutex_lock(&p40_push_mu);
+    for(struct p40_dsl_entry *e=p40_dsl_map[p40_hash((uint64_t)(uintptr_t)l)];e;e=e->next)
+        if(e->l==l){memcpy(out,e->sizes,e->nt*sizeof(*out));*n=e->nt;r=true;break;}
+    pthread_mutex_unlock(&p40_push_mu);
+    return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_pl(VkDevice dev,const VkPipelineLayoutCreateInfo *ci,
     const VkAllocationCallbacks *a,VkPipelineLayout *out){
@@ -107,7 +124,7 @@ static void p40_push_pools_reset(struct bc_cmd *c){
     if(!c||!c->p40_npools)return;
     PFN_vkResetDescriptorPool rs=(PFN_vkResetDescriptorPool)r56_cached_proc(c->dev,"vkResetDescriptorPool");
     for(uint32_t i=0;i<c->p40_npools;i++)if(rs)rs(c->dev,c->p40_pools[i],0);
-    c->p40_cur=0;
+    c->p40_cur=0;   /* pools are retried newest first in p40_push_alloc */
 }
 static void p40_push_pools_free(struct bc_cmd *c){
     if(!c||!c->p40_npools)return;
@@ -115,70 +132,39 @@ static void p40_push_pools_free(struct bc_cmd *c){
     for(uint32_t i=0;i<c->p40_npools;i++)if(dp)dp(c->dev,c->p40_pools[i],NULL);
     c->p40_npools=c->p40_cur=0;
 }
-static atomic_int p40_push_pool_flags=-1;   /* the first pool flags that allocated a set */
-static VkDescriptorPool p40_push_pool_try(VkDevice dev,VkDescriptorPoolCreateFlags flags);
-static VkDescriptorPool p40_push_pool_new(VkDevice dev){
-    int f=atomic_load(&p40_push_pool_flags);
-    return p40_push_pool_try(dev,f<0?0:(VkDescriptorPoolCreateFlags)f);
-}
-static VkDescriptorPool p40_push_pool_try(VkDevice dev,VkDescriptorPoolCreateFlags flags){
+static VkDescriptorPool p40_push_pool_for(VkDevice dev,VkDescriptorSetLayout l){
     PFN_vkCreateDescriptorPool cp=(PFN_vkCreateDescriptorPool)r56_cached_proc(dev,"vkCreateDescriptorPool");
-    if(!cp)return VK_NULL_HANDLE;
-    const VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_SAMPLER,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    VkDescriptorPoolSize sz[8];
-    for(unsigned i=0;i<8;i++)sz[i]=(VkDescriptorPoolSize){.type=types[i],.descriptorCount=256};
-    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.flags=flags,.maxSets=64,.poolSizeCount=8,.pPoolSizes=sz};
+    VkDescriptorPoolSize sz[16];uint32_t n=0;
+    if(!cp||!p40_dsl_sizes(l,sz,&n)||!n)return VK_NULL_HANDLE;
+    for(uint32_t i=0;i<n;i++)sz[i].descriptorCount*=64u;
+    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=64,.poolSizeCount=n,.pPoolSizes=sz};
     VkDescriptorPool p=VK_NULL_HANDLE;
     VkResult r=cp(dev,&ci,NULL,&p);
     static atomic_uint logged;
-    if(r!=VK_SUCCESS&&atomic_fetch_add(&logged,1)<4)LOGE("P40 push emulation: descriptor pool flags=0x%x result=%d",flags,r);
+    if(atomic_fetch_add(&logged,1)<4)LOGI("P40 push emulation: layout-sized pool types=%u result=%d",n,r);
     return r==VK_SUCCESS?p:VK_NULL_HANDLE;
 }
 static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     PFN_vkAllocateDescriptorSets al=(PFN_vkAllocateDescriptorSets)r56_cached_proc(c->dev,"vkAllocateDescriptorSets");
     if(!al)return VK_NULL_HANDLE;
     VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorSetCount=1,.pSetLayouts=&l};
-    while(c->p40_cur<16){
-        if(c->p40_cur==c->p40_npools){
-            VkDescriptorPool p=p40_push_pool_new(c->dev);
-            if(!p)return VK_NULL_HANDLE;
-            c->p40_pools[c->p40_npools++]=p;
-        }
-        ai.descriptorPool=c->p40_pools[c->p40_cur];
+    /* Try the pools this command buffer already has, newest first, then a
+     * new one sized for this layout. */
+    for(uint32_t i=c->p40_npools;i>0;i--){
+        ai.descriptorPool=c->p40_pools[i-1];
         VkDescriptorSet s=VK_NULL_HANDLE;
-        VkResult r=al(c->dev,&ai,&s);
-        if(r==VK_SUCCESS){
-            if(atomic_load(&p40_push_pool_flags)<0)atomic_store(&p40_push_pool_flags,0);
-            return s;
-        }
-        static atomic_uint logged;
-        if(atomic_fetch_add(&logged,1)<6)LOGE("P40 push emulation: allocate result=%d pool=%u/%u",r,c->p40_cur,c->p40_npools);
-        if(atomic_load(&p40_push_pool_flags)<0&&c->p40_cur==c->p40_npools-1){
-            /* Try once with update-after-bind and free-set pools before giving up. */
-            const VkDescriptorPoolCreateFlags alt[2]={VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
-                VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT|VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT};
-            for(unsigned k=0;k<2;k++){
-                VkDescriptorPool p=p40_push_pool_try(c->dev,alt[k]);
-                if(!p)continue;
-                ai.descriptorPool=p;s=VK_NULL_HANDLE;r=al(c->dev,&ai,&s);
-                if(r==VK_SUCCESS){
-                    atomic_store(&p40_push_pool_flags,(int)alt[k]);
-                    LOGI("P40 push emulation: sets allocate from pools with flags 0x%x",alt[k]);
-                    if(c->p40_npools<16){c->p40_pools[c->p40_npools]=p;c->p40_cur=c->p40_npools++;}
-                    return s;
-                }
-                PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
-                if(dp)dp(c->dev,p,NULL);
-                LOGE("P40 push emulation: allocate with pool flags 0x%x result=%d",alt[k],r);
-            }
-            return VK_NULL_HANDLE;
-        }
-        if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL)return VK_NULL_HANDLE;
-        c->p40_cur++;
+        if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
     }
-    return VK_NULL_HANDLE;
+    if(c->p40_npools>=16)return VK_NULL_HANDLE;
+    VkDescriptorPool p=p40_push_pool_for(c->dev,l);
+    if(!p)return VK_NULL_HANDLE;
+    c->p40_pools[c->p40_npools++]=p;
+    ai.descriptorPool=p;
+    VkDescriptorSet s=VK_NULL_HANDLE;
+    VkResult r=al(c->dev,&ai,&s);
+    static atomic_uint logged;
+    if(r!=VK_SUCCESS&&atomic_fetch_add(&logged,1)<6)LOGE("P40 push emulation: allocate from a layout-sized pool result=%d",r);
+    return r==VK_SUCCESS?s:VK_NULL_HANDLE;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_push_set(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipelineLayout pl,
     uint32_t set,uint32_t n,const VkWriteDescriptorSet *w){
