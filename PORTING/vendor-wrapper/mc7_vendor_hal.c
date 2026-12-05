@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.33 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.34 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -631,6 +631,15 @@ static bool p40_vtx_spoof(void){
  * titles whose logs show copies left unmirrored for want of them: Hogwarts
  * and FC 27 on host 663e598b3c93. MC7_PUSH_EMU=0 turns it off; the native
  * push experiment (MC7_NATIVE_PUSH=1) takes precedence. */
+/* P40: feedback loop emulation (mc7_fbl_emu.h), Hogwarts only.
+ * MC7_FBL_EMU=0 turns it off. */
+static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
+static bool p40_fbl_name(const char *e);
+static bool p40_fbl_emu(void){
+    const char *o=getenv("MC7_FBL_EMU");
+    if(o&&!strcmp(o,"0"))return false;
+    return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+}
 static bool p40_push_emu(void){
     const char *o=getenv("MC7_PUSH_EMU");
     if(o&&!strcmp(o,"0"))return false;
@@ -647,6 +656,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
         atomic_store(&p40_vtx_real,f->features.vertexPipelineStoresAndAtomics!=VK_FALSE);
         atomic_store(&p40_vtx_real_known,true);
     }
+    if(p40_fbl_emu())p40_fbl_features(f);
     if(!f->features.vertexPipelineStoresAndAtomics&&p40_vtx_spoof()){
         f->features.vertexPipelineStoresAndAtomics=VK_TRUE;
         static atomic_uint reported;
@@ -663,6 +673,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Only NX needs the memory/export compatibility bridge. Other apps
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
+    /* P40: the emulated feedback-loop extensions stay off the vendor device. */
+    VkDeviceCreateInfo fbl_info;const char *fbl_names[256];
+    if(p40_fbl_emu()&&info->enabledExtensionCount<=256){
+        uint32_t m=0;
+        for(uint32_t i=0;i<info->enabledExtensionCount;i++)
+            if(!p40_fbl_name(info->ppEnabledExtensionNames[i]))fbl_names[m++]=info->ppEnabledExtensionNames[i];
+        if(m!=info->enabledExtensionCount){
+            fbl_info=*info;fbl_info.enabledExtensionCount=m;fbl_info.ppEnabledExtensionNames=fbl_names;info=&fbl_info;
+            LOGI("P40 feedback loop emulation on: extensions reported to the host, kept from the vendor device (MC7_FBL_EMU=0 disables)");
+        }
+    }
     /* P40: never hand the vendor driver the reported-only feature. */
     VkDeviceCreateInfo vtx_info;VkPhysicalDeviceFeatures2 vtx_f2;VkPhysicalDeviceFeatures vtx_f1;
     if(p40_vtx_spoof()&&atomic_load(&p40_vtx_real_known)&&!atomic_load(&p40_vtx_real)){
@@ -1863,6 +1884,7 @@ static void p26_sample_pressure(unsigned available){
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bc_upload.h"
 #include "mc7_push_emu.h"
+#include "mc7_fbl_emu.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
 static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
 static void p23_cmd_sample(uint64_t elapsed,VkResult result){
@@ -2379,6 +2401,18 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
+    if(p40_fbl_emu()){
+        if(!strcmp(name,"vkCmdSetAttachmentFeedbackLoopEnableEXT"))return (PFN_vkVoidFunction)p40_fbl_enable;
+        if(real&&(!strcmp(name,"vkCmdBeginRendering")||!strcmp(name,"vkCmdBeginRenderingKHR"))){
+            atomic_store(&p40_fbl_begin_native,(PFN_vkCmdBeginRendering)real);return (PFN_vkVoidFunction)p40_fbl_begin;}
+        if(real&&(!strcmp(name,"vkCmdEndRendering")||!strcmp(name,"vkCmdEndRenderingKHR"))){
+            atomic_store(&p40_fbl_end_native,(PFN_vkCmdEndRendering)real);return (PFN_vkVoidFunction)p40_fbl_end;}
+        if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
+            PFN_vkVoidFunction next=intercept_device(name,real);
+            atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
+            return (PFN_vkVoidFunction)p40_fbl_pipelines;
+        }
+    }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return intercept_device(name, real);
@@ -2434,6 +2468,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
         if(!strcmp(props[i].extensionName,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)){native_push=true;if(!allow_push)continue;}
         if(out&&total<capacity)out[total]=props[i];
         total++;
+    }
+    if(p40_fbl_emu()){
+        const char *add[2]={VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME,VK_EXT_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_EXTENSION_NAME};
+        for(unsigned k=0;k<2;k++){
+            bool have=false;
+            for(uint32_t i=0;i<n&&!have;i++)have=!strcmp(props[i].extensionName,add[k]);
+            if(have)continue;
+            if(out&&total<capacity){memset(&out[total],0,sizeof(out[total]));
+                snprintf(out[total].extensionName,sizeof(out[total].extensionName),"%s",add[k]);out[total].specVersion=1;}
+            total++;
+        }
     }
     static atomic_uint r58_push_reports;
     static atomic_int r58_push_state=-1;
