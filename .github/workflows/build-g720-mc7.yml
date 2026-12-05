@@ -145,12 +145,12 @@ jobs:
           python3 PORTING/scripts/add-file-log.py
           grep -c panvk_filelog source/work/mesa/src/panfrost/vulkan/panvk_wsi.c
 
-      - name: Smaller library (no X11 WSI, no asserts, unused code dropped)
+      - name: Smaller, faster library (no X11, no asserts, thin LTO, Cortex-A720 tuning)
         run: |
           set -euo pipefail
           f=source/scripts/build-android.sh
           sed -i 's/-Dplatforms=android,x11/-Dplatforms=android/' "$f"
-          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args='-ffunction-sections -fdata-sections' -Dcpp_args='-ffunction-sections -fdata-sections' -Dc_link_args='-Wl,--gc-sections -Wl,--icf=all' /" "$f"
+          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Db_lto=true -Db_lto_mode=thin -Dc_args='-mcpu=cortex-a720 -ffunction-sections -fdata-sections' -Dcpp_args='-mcpu=cortex-a720 -ffunction-sections -fdata-sections' -Dc_link_args='-Wl,--gc-sections -Wl,--icf=all' /" "$f"
           sed -i "s/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args='-static-libstdc++ -Wl,--gc-sections -Wl,--icf=all'/" "$f"
           grep -n 'meson setup' -A6 "$f"
       - name: Build Android ARM64 Vulkan ICD
@@ -179,7 +179,7 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "PanVK G720 MC7 Mali Native sw (ID20 test)",
+            "name": "PanVK G720 MC7 Mali Native sw (ID20 HyperOS 4)",
             "description": "Experimental Android Kbase/CSF port from pinned Mesa and public patches, with the MediaTek linear-AHB usage behavior reconstructed from Faux123 1.1.9. Not byte-identical to Faux123 and not hardware-validated for BOTWRecomp.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "0.1.1-mc7-mtk-linear-ahb",

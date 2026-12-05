@@ -181,6 +181,8 @@ ahb_new = """   uint64_t ahb_usage = vk_image_format_info_to_ahb_usage(info);
                    AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY;
    }
 
+   static int usage_logged;
+   if (!usage_logged++)
    mesa_logi("[swapchain] AHB usage query: vkformat %u usage 0x%x -> AHB usage 0x%llx (cpu %d, force-linear %d, linear rule %d)",
              info->format, info->usage, (unsigned long long)ahb_usage,
              force_linear ? 1 : 0, force_linear ? 1 : 0,
