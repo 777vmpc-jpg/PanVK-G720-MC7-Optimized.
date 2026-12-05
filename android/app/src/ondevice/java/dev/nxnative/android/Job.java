@@ -109,10 +109,35 @@ final class Job {
     }
     // PEANUTS end
 
+    /** Peanut Mali GPT MC7: a job made by another app of the family (MaliPeanutGPT, Peanuts Native) beside the same dump names that app's private folders
+     *  (Android/data/&lt;its package&gt;/..., /data/user/0/&lt;its package&gt;/...), which Android does not let this app write ("PermissionError: [Errno 13]
+     *  ... Android/data/dev.nxnative.peanutmali.gpt"): such paths become this app's own. */
+    private static final java.util.regex.Pattern OTHER_APP = java.util.regex.Pattern.compile("(/Android/data/|/data/user/\\d+/|/data/data/)([A-Za-z0-9_.]+)(/|$)");
+    private static void ownPaths(JSONObject o) throws JSONException {
+        String own = BuildConfig.APPLICATION_ID;
+        for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+            String k = it.next();
+            Object v = o.opt(k);
+            if (!(v instanceof String)) continue;
+            String s = (String) v;
+            java.util.regex.Matcher m = OTHER_APP.matcher(s);
+            StringBuffer b = new StringBuffer(); boolean changed = false;
+            while (m.find()) {
+                if (m.group(2).equals(own)) continue;
+                m.appendReplacement(b, java.util.regex.Matcher.quoteReplacement(m.group(1) + own + m.group(3))); changed = true;
+            }
+            if (!changed) continue;
+            m.appendTail(b);
+            o.put(k, b.toString());
+            android.util.Log.i("nxnative", "job " + k + ": another app's folder, this app's instead: " + b);
+        }
+    }
+
     static Job read(File f) throws IOException {
         try {
             JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
+            ownPaths(o);
             return new Job(f, o);
         } catch (JSONException e) {
             throw new IOException(f + ": " + e.getMessage());
@@ -122,7 +147,8 @@ final class Job {
     /** A job as the service sends it (the same JSON) */
     static Job of(File f, String json) {
         try {
-            return new Job(f, new JSONObject(json));
+            JSONObject o = new JSONObject(json); ownPaths(o);
+            return new Job(f, o);
         } catch (JSONException e) {
             return null;
         }
