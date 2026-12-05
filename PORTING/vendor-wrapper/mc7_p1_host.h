@@ -34,6 +34,15 @@ static inline bool p40_frame_host(const char *build){
 static inline bool p5_push_allowed(const char *build,const char *opt){
     return p1_reviewed_host(build)&&opt&&!strcmp(opt,"1");
 }
+/* P40: FC 27 on the exact 0.1.11 host left 16 buffer-to-texture copies
+ * unmirrored for want of push descriptors. Default on for that title and
+ * host only; MC7_NATIVE_PUSH=0 restores the conventional path. Every other
+ * title still needs an explicit MC7_NATIVE_PUSH=1 on a reviewed host. */
+static inline bool p40_push_requested(const char *build,const char *opt){
+    if(opt&&!strcmp(opt,"0"))return false;
+    if(!opt&&p40_fc_etc_host(build))return true;
+    return p5_push_allowed(build,opt);
+}
 
 /* P30: these packages implement their own Mali shadow buffers and BCN
  * decoder. Never route them through the standard NXNative emulation.
