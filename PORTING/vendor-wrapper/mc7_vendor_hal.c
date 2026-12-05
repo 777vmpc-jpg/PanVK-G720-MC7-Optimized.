@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.20 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.21 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -818,6 +818,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(!hsync||strcmp(hsync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
         LOGI("P40 Hogwarts pipelines async=%s (MC7_HOGWARTS_SYNC=0 keeps the launcher setting)",
             getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host");
+        /* Occlusion test: in the 118.40.19 log 86-90 % of the counted
+         * queries read 0 samples (frames 1500-2100) while shadows, lights
+         * and props were missing. The host's DM_VK_OCCLUSION=0 answers the
+         * constant 1, so nothing is culled by query. Costs GPU time; it is
+         * a diagnostic default for this title only.
+         * Escape hatch: MC7_HOGWARTS_OCCLUSION=1 keeps the GPU counts. */
+        const char *hocc=getenv("MC7_HOGWARTS_OCCLUSION");
+        if(!hocc||strcmp(hocc,"1"))setenv("DM_VK_OCCLUSION","0",1);
+        LOGI("P40 Hogwarts occlusion=%s (0 answers visible; MC7_HOGWARTS_OCCLUSION=1 keeps GPU counts)",
+            getenv("DM_VK_OCCLUSION")?getenv("DM_VK_OCCLUSION"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
