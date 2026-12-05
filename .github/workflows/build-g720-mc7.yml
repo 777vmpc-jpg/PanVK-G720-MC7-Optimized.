@@ -133,13 +133,11 @@ jobs:
           git diff --check
           grep -n -E 'vk_android_swapchain_cpu_usage|AHB usage query|vk_android_request_linear_swapchain' src/vulkan/runtime/vk_android.c src/panfrost/vulkan/panvk_physical_device.c
 
-      - name: Show the fd-properties and AHB import code
+      - name: Swapchain images find the dma-buf among the gralloc fds (MediaTek)
         run: |
-          cd source/work/mesa
-          grep -rn "GetMemoryFdPropertiesKHR failed" src || true
-          sed -n 180,330p src/vulkan/runtime/vk_android.c
-          grep -n "panvk_GetMemoryFdPropertiesKHR" -A60 src/panfrost/vulkan/panvk_device_memory.c || true
-          grep -n "kbase_kmod_bo_import\|import_dmabuf" -A40 src/panfrost/lib/kmod/kbase_kmod.c | head -150 || true
+          set -euo pipefail
+          python3 PORTING/scripts/fix-anb-dmabuf.py
+          cd source/work/mesa && git diff --stat
 
       - name: Swapchain and import messages to Download/panvk_diag.txt
         run: |
