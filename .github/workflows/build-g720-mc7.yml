@@ -4,7 +4,7 @@ name: Build PanVK G720 MC7 ID20 otimizado
 on:
   workflow_dispatch:
   push:
-    branches: [port/faux123-1.1.9-g720-mc7, id20-otimizado]
+    branches: [port/faux123-1.1.9-g720-mc7, id20-otimizado, sym185]
     paths:
       - .github/workflows/build-g720-mc7.yml
       - SOURCES.lock.json
@@ -153,6 +153,14 @@ jobs:
         run: |
           cd source
           MESA="$PWD/work/mesa" bash ./scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
+
+      - name: Symbolize the crash addresses
+        run: |
+          SO=$(find source/build -name libvulkan_panfrost.so | head -1)
+          ls -la "$SO"
+          A="$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-addr2line
+          for x in 0x1925f24 0x192694c 0x1925f20 0x1926948; do echo "== $x"; "$A" -f -i -C -e "$SO" $x; done
+          "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -n -C --defined-only "$SO" | awk '$1>="0000000001925000" && $1<="0000000001927000"'
 
       - name: Verify ELF and generate package
         run: |
