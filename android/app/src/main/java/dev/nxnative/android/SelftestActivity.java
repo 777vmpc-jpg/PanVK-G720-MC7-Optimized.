@@ -65,7 +65,19 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
             // driver picked (GitHub #15: Adreno 650 with Turnip)
             GpuDriver.Info drv = GpuDriver.selected(SelftestActivity.this);
             Native.note("graphics selftest: GPU driver: " + (drv == null ? "system" : drv.label() + " (" + drv.dir + ")"));
-            Native.selftestEnv(drv == null ? new String[0] : new String[] {"DM_VK_DRIVER=" + drv.dir.getPath()});
+            java.util.List<String> envList = new java.util.ArrayList<>();
+            if (drv != null) envList.add("DM_VK_DRIVER=" + drv.dir.getPath());
+            java.io.File envFile = new java.io.File(getExternalFilesDir(null), "env.txt");
+            if (envFile.isFile()) {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(envFile))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        line = line.trim();
+                        if (!line.isEmpty() && !line.startsWith("#") && line.contains("=")) envList.add(line);
+                    }
+                } catch (java.io.IOException ignored) {}
+            }
+            Native.selftestEnv(envList.toArray(new String[0]));
             int rc = Native.selftest(h.getSurface(), FRAMES);
             ui.post(() -> {
                 status.setTextColor(rc == 0 ? Color.GREEN : Color.RED);

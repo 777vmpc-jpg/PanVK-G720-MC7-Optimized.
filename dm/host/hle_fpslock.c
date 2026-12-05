@@ -139,6 +139,8 @@ static const lock_t k_locks[] = {
     // for nso_fnmap.py): the setter main+0x5d75d90 is 1.8d.310c's and 1.8d.6523's (GameRenderSettings.Enable at +0x1f5, fmov v1.2d, #30.0; stur q1, [x9, #8] at main+0x5d75db8), and the tick
     // main+0x9a1ddc0 reads the rate as ldr d0, [x8, #8] from the same global
     { "464512b32a94dd3b6517a5b5d711d0d0", "FIFA frame regulator", 0xda5d0f8, 0x8, FPS_F64, 2, 0 },
+    // MaliPeanutGPT M6G: EA SPORTS FC 27 1.8e.50bc (v589824): verified by disassembly of main.patched.bin (0x5d75da4 ldrb +0x1f5, 0x5d75db8 fmov v1.2d #30.0, 0x5d75dc8 stur q1 [x9, #8], tick 0x9a1ddfc ldr d0 [x8, #8] -> global 0xda5d0f8)
+    { "e7dd1e26ca35d3bdacbe6aee17965760", "FIFA frame regulator", 0xda5d0f8, 0x8, FPS_F64, 2, 0 },
 };
 #define NLOCKS ((int)(sizeof k_locks / sizeof k_locks[0]))
 // Fixed steps per frame, the profile's fps_steps rows (dm/games/game.py; one per main build): a framework at [main + global] then [that + each member], whose frame function picks

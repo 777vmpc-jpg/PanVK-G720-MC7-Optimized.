@@ -2045,3 +2045,102 @@ done:
 }
 #undef QX_OP
 // PEANUTS end
+
+// PEANUTS(mali-port M4B): preserve low 8/16 bits (and sign-extend SINT) on integer fragment outputs targeting narrow 8/16-bit RTs (Mali saturates instead of wrapping)
+enum { OpShiftRightArithmetic = 195, OpShiftLeftLogical = 196, OpBitwiseAnd = 199 };
+uint32_t *vka_spv_fout_narrow(const uint32_t *w, size_t nw, uint32_t narrow_mask, size_t *out_nw, char *err, size_t errn) {
+#define FAIL(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    if (!narrow_mask || nw < 5 || w[0] != 0x07230203) return NULL;
+    uint32_t bound = w[3], *loc = calloc(bound, 4), *ty = calloc(bound, 4), *ptee = calloc(bound, 4);
+    uint8_t *vmode = calloc(bound, 1), *vcomp = calloc(bound, 1);
+    vec_t o = {0};
+    if (!loc || !ty || !ptee || !vmode || !vcomp) FAIL("out of memory");
+    for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
+    uint32_t t_int[2] = {0}, t_ivec[2][5] = {{0}};
+    size_t first_fn = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (op == OpDecorate && len >= 4 && w[i + 2] == DecLocation && w[i + 1] < bound) loc[w[i + 1]] = w[i + 3];
+        else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32 && w[i + 1] < bound) { int c = w[i + 3] ? 1 : 0; t_int[c] = w[i + 1]; ty[w[i + 1]] = (uint32_t)((c + 1) << 4 | 1); }
+        else if (op == OpTypeVector && len >= 4 && w[i + 3] >= 2 && w[i + 3] <= 4 && w[i + 1] < bound) {
+            for (int c = 0; c < 2; c++) if (w[i + 2] == t_int[c] && t_int[c]) { t_ivec[c][w[i + 3]] = w[i + 1]; ty[w[i + 1]] = (uint32_t)((c + 1) << 4 | w[i + 3]); }
+        }
+        else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCOutput && w[i + 1] < bound) ptee[w[i + 1]] = w[i + 3];
+        else if (op == OpFunction && first_fn == nw) first_fn = i;
+        i += len;
+    }
+    for (int c = 0; c < 2; c++) t_ivec[c][1] = t_int[c];
+    int any = 0; uint32_t need_vec[2] = {0}, need_val[5] = {0};
+    for (size_t i = 5; i < first_fn;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpVariable && len >= 4 && w[i + 3] == SCOutput && w[i + 1] < bound && w[i + 2] < bound) {
+            uint32_t id = w[i + 2], l = loc[id], pt = ptee[w[i + 1]], inf = pt < bound ? ty[pt] : 0;
+            uint32_t mode = l < 8 ? ((narrow_mask >> (3 * l)) & 7u) : 0;
+            if (mode >= 1 && mode <= 4 && inf) {
+                int c = (inf >> 4) - 1, n = (int)(inf & 15);
+                if ((mode <= 2 && c == 0) || (mode >= 3 && c == 1)) {
+                    vmode[id] = (uint8_t)(mode | 16); vcomp[id] = (uint8_t)n; any = 1;
+                    need_val[mode] |= 1u << n; need_vec[c] |= 1u << n;
+                }
+            }
+        }
+        i += len;
+    }
+    if (!any) { free(loc); free(ty); free(ptee); free(vmode); free(vcomp); return NULL; }
+    static const uint32_t mvals[5] = {0, 0xffu, 0xffffu, 24u, 16u};
+    uint32_t nb = bound, cid[5] = {0}, vid[5][5] = {{0}};
+    for (int m = 1; m <= 4; m++) if (need_val[m]) {
+        int c = m >= 3 ? 1 : 0;
+        if (!t_int[c]) FAIL("missing int32 type");
+        cid[m] = nb++;
+        for (int n = 2; n <= 4; n++) if (need_val[m] >> n & 1) { if (!t_ivec[c][n]) FAIL("missing ivec type"); vid[m][n] = nb++; }
+        vid[m][1] = cid[m];
+    }
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (i == first_fn) {
+            for (int m = 1; m <= 4; m++) if (cid[m]) {
+                int c = m >= 3 ? 1 : 0;
+                uint32_t x[4] = {4u << 16 | OpConstant, t_int[c], cid[m], mvals[m]}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                for (int n = 2; n <= 4; n++) if (vid[m][n]) {
+                    uint32_t cc[7] = {(uint32_t)(3 + n) << 16 | OpConstantComposite, t_ivec[c][n], vid[m][n], cid[m], cid[m], cid[m], cid[m]};
+                    if (!put_n(&o, cc, (size_t)(3 + n))) FAIL("out of memory");
+                }
+            }
+        }
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && (vmode[w[i + 3]] & 16)) {
+            uint32_t r = w[i + 2];
+            if (r < bound) { vmode[r] = vmode[w[i + 3]] & 7; vcomp[r] = 1; need_val[vmode[r]] |= 2u; }
+        }
+        if (op == OpStore && len >= 3 && w[i + 1] < bound && (vmode[w[i + 1]] & 7)) {
+            uint32_t ptr = w[i + 1], mode = vmode[ptr] & 7, n = vcomp[ptr] ? vcomp[ptr] : 1;
+            int c = mode >= 3 ? 1 : 0; uint32_t vt = t_ivec[c][n], kc = vid[mode][n];
+            if (vt && kc) {
+                if (mode <= 2) {
+                    uint32_t t1 = nb++;
+                    uint32_t and_op[5] = {5u << 16 | OpBitwiseAnd, vt, t1, w[i + 2], kc};
+                    if (!put_n(&o, and_op, 5) || !put_n(&o, in, len)) FAIL("out of memory");
+                    o.w[o.n - len + 2] = t1;
+                } else {
+                    uint32_t t1 = nb++, t2 = nb++;
+                    uint32_t shl[5] = {5u << 16 | OpShiftLeftLogical, vt, t1, w[i + 2], kc};
+                    uint32_t sar[5] = {5u << 16 | OpShiftRightArithmetic, vt, t2, t1, kc};
+                    if (!put_n(&o, shl, 5) || !put_n(&o, sar, 5) || !put_n(&o, in, len)) FAIL("out of memory");
+                    o.w[o.n - len + 2] = t2;
+                }
+                i += len; continue;
+            }
+        }
+        if (!put_n(&o, in, len)) FAIL("out of memory");
+        i += len;
+    }
+    o.w[3] = nb;
+    free(loc); free(ty); free(ptee); free(vmode); free(vcomp);
+    *out_nw = o.n; return o.w;
+fail:
+    free(loc); free(ty); free(ptee); free(vmode); free(vcomp); free(o.w);
+    return NULL;
+#undef FAIL
+}

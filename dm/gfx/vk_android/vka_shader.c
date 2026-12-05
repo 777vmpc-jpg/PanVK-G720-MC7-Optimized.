@@ -733,16 +733,84 @@ VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t sma
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
-// The base pixel module with the float outputs of umask / smask retyped for integer attachments (vka_spvpatch.c vka_spv_fout_retype): made once per pair of masks, as the vertex ones
-VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask) {
+// PEANUTS(mali-port M4B): narrow 8/16-bit integer RT masking/sign-extension for Mali (driver saturates wider values instead of keeping low bits)
+struct vka_narrowmod { struct vka_narrowmod *next; int variant; uint32_t u, s, narrow; VkShaderModule mod; };
+int vka_rt_narrow_on(void) {
+    static int on = -1;
+    if (on < 0 && V.dev) {
+        int def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging) ? 1 : 0;
+        on = VKA_ENV("DM_VK_RT_NARROW", def) != 0;
+        if (on) VLOG("Mali: narrow 8/16-bit integer RT output wrapping enabled (DM_VK_RT_NARROW=1)");
+    }
+    return on > 0;
+}
+uint32_t vka_rt_narrow_mask(const VkFormat *cfmt, uint32_t ncolor) {
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < ncolor && i < 8; i++) {
+        uint32_t m = 0;
+        switch (cfmt[i]) {
+        case VK_FORMAT_R8_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8B8_UINT: case VK_FORMAT_R8G8B8A8_UINT: m = 1; break;
+        case VK_FORMAT_R16_UINT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16B16_UINT: case VK_FORMAT_R16G16B16A16_UINT: m = 2; break;
+        case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8_SINT: case VK_FORMAT_R8G8B8A8_SINT: m = 3; break;
+        case VK_FORMAT_R16_SINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16_SINT: case VK_FORMAT_R16G16B16A16_SINT: m = 4; break;
+        default: break;
+        }
+        mask |= m << (3 * i);
+    }
+    return mask;
+}
+VkShaderModule vka_shader_narrow_module(vka_shader *s, int variant, uint32_t narrow) {
+    if (!narrow) return vka_shader_module(s, variant);
     pthread_mutex_lock(&g_mu);
-    for (struct vka_vinmod *v = s->fout; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
+    for (struct vka_narrowmod *v = s->narrow_mods; v; v = v->next)
+        if (v->variant == variant && v->u == 0 && v->s == 0 && v->narrow == narrow) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
+    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant);
+    VkShaderModule mod = VK_NULL_HANDLE; char err[256] = ""; int own = 0;
+    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    if (w) prep_words(s->e, s->key, &w, &nb);
+    size_t on = 0; uint32_t *o = w ? vka_spv_fout_narrow(w, nb / 4, narrow, &on, err, sizeof err) : NULL;
+    if (o) {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
+        VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
+        if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } else own = 1;
+    }
+    free(w); free(o);
+    if (!mod) mod = vka_shader_module(s, variant);
+    pthread_mutex_lock(&g_mu);
+    for (struct vka_narrowmod *x = s->narrow_mods; x; x = x->next)
+        if (x->variant == variant && x->u == 0 && x->s == 0 && x->narrow == narrow) {
+            VkShaderModule had = x->mod; pthread_mutex_unlock(&g_mu);
+            if (own && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
+            return had;
+        }
+    struct vka_narrowmod *v = malloc(sizeof *v);
+    if (v) { *v = (struct vka_narrowmod){s->narrow_mods, variant, 0, 0, narrow, mod}; s->narrow_mods = v; }
+    pthread_mutex_unlock(&g_mu);
+    return mod;
+}
+
+// The base pixel module with the float outputs of umask / smask retyped for integer attachments (vka_spvpatch.c vka_spv_fout_retype): made once per pair of masks, as the vertex ones
+VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask, uint32_t narrow) {
+    if (narrow) {
+        pthread_mutex_lock(&g_mu);
+        for (struct vka_narrowmod *v = s->narrow_mods; v; v = v->next)
+            if (v->variant == VKA_FS_RETYPE && v->u == umask && v->s == smask && v->narrow == narrow) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
+        pthread_mutex_unlock(&g_mu);
+    } else {
+        pthread_mutex_lock(&g_mu);
+        for (struct vka_vinmod *v = s->fout; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
+        pthread_mutex_unlock(&g_mu);
+    }
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = ""; int own = 0;
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = w ? vka_spv_fout_retype(w, nb / 4, umask, smask, &on, err, sizeof err) : NULL;
+    if (o && narrow) {
+        size_t nn = 0; uint32_t *no = vka_spv_fout_narrow(o, on, narrow, &nn, err, sizeof err);
+        if (no) { free(o); o = no; on = nn; }
+    }
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
              VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod); if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } else own = 1; }
     free(w); free(o);
@@ -750,12 +818,23 @@ VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t sm
                 mod = vka_shader_module(s, DMSH_VK_MOD_BASE); }
     else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: float outputs %#x (uint) / %#x (int) retyped for their integer targets (their bits written as they are)", (unsigned long long)s->key, umask, smask); }
     pthread_mutex_lock(&g_mu);
-    for (struct vka_vinmod *x = s->fout; x; x = x->next) if (x->u == umask && x->s == smask) {
-        VkShaderModule had = x->mod; pthread_mutex_unlock(&g_mu);
-        if (own && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
-        return had; }
-    struct vka_vinmod *v = malloc(sizeof *v);
-    if (v) { *v = (struct vka_vinmod){s->fout, umask, smask, mod}; s->fout = v; }
+    if (narrow) {
+        for (struct vka_narrowmod *x = s->narrow_mods; x; x = x->next)
+            if (x->variant == VKA_FS_RETYPE && x->u == umask && x->s == smask && x->narrow == narrow) {
+                VkShaderModule had = x->mod; pthread_mutex_unlock(&g_mu);
+                if (own && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
+                return had;
+            }
+        struct vka_narrowmod *v = malloc(sizeof *v);
+        if (v) { *v = (struct vka_narrowmod){s->narrow_mods, VKA_FS_RETYPE, umask, smask, narrow, mod}; s->narrow_mods = v; }
+    } else {
+        for (struct vka_vinmod *x = s->fout; x; x = x->next) if (x->u == umask && x->s == smask) {
+            VkShaderModule had = x->mod; pthread_mutex_unlock(&g_mu);
+            if (own && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
+            return had; }
+        struct vka_vinmod *v = malloc(sizeof *v);
+        if (v) { *v = (struct vka_vinmod){s->fout, umask, smask, mod}; s->fout = v; }
+    }
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
@@ -810,7 +889,7 @@ int vka_shader_tex_range(const vka_shader *s) {
 }
 VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     vka_texmod_key k; memset(&k, 0, sizeof k); k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s; k.fout_u = key->fout_u; k.fout_s = key->fout_s;
-    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s;
+    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s; k.narrow = key->narrow;
     pthread_mutex_lock(&g_mu);
     for (struct vka_texmod *v = s->tex; v; v = v->next) if (!memcmp(&v->k, &k, sizeof k)) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
@@ -822,6 +901,7 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     size_t on = 0; uint32_t *o;
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && (k.fout_u | k.fout_s)) { o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
+    if (w && k.narrow) { o = vka_spv_fout_narrow(w, nb / 4, k.narrow, &on, err, sizeof err); if (o) { free(w); w = o; nb = on * 4; } }
     if (w && k.frz >= 0) { o = vka_spv_spec_freeze(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)k.frz, &on); if (o) { free(w); w = o; nb = on * 4; } }
     o = w ? vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, err, sizeof err) : NULL;
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -843,7 +923,7 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     return mod;
 }
 int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
-    VkShaderModule m = vka_shader_fout_module(s, umask, smask);
+    VkShaderModule m = vka_shader_fout_module(s, umask, smask, 0);
     return m && m != vka_shader_module(s, DMSH_VK_MOD_BASE);
 }
 // PEANUTS begin: resolution scale (DM_RES_SCALE, vka_tex.c vka_resscale.inc): what a shader made while it is on does with the translator's scale code: rs_fetch

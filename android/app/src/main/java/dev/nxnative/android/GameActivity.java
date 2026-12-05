@@ -750,6 +750,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // PEANUTS: and a game that starts at its default limit (FrameRateCaps.defaultLimit), which its profile's own limit (none for opt-in present pacing) is not
             if (Prefs.chosenFpsCap(this, id) || FrameRateCaps.ownedBefore(prof)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + limitRate(pace)); }   // PEANUTS: limitRate, at most the display's highest rate
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
+        else if ("0100C49025D3E000".equals(id)) {
+            String mainBuild = BuildCheck.builds(pack).get("main");
+            Map<String, String> facts = rFacts != null ? rFacts : Prefs.facts(this, Recommend.SYSTEM);
+            if (mainBuild != null && mainBuild.toLowerCase(Locale.ROOT).startsWith("e7dd1e26ca35d3bd")
+                    && GpuDriver.selected(this, id) == null && "9".equals(facts.get("driver.id"))) {
+                env.add("DM_FPS_TARGET=60");
+            }
+        }
         if (prof != null && prof.thermalCap) env.add("DM_THERMAL_CAP=1");   // PEANUTS: thermal_cap: rates above 30 hold 30 while the phone is hot (opt-in; an env.txt DM_THERMAL_CAP=0 comes later and wins)
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
