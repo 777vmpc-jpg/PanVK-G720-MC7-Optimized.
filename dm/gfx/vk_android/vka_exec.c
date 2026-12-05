@@ -14,7 +14,6 @@
 #include "vka_qsched.h"
 #include "vka_skipwarn.h"
 #include "vka_warmnote.h"   // PEANUTS
-#include "vka_bc_dec.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -412,87 +411,9 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
 // Without timestamps on the queue the frame reads -1 (no GPU time) instead of 0
 static struct { PFN_vkCreateQueryPool create; PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; } qf;
 static VkQueryPool g_qp; static int g_ts_ok = -1; static double g_ts_ns;   // nanoseconds per tick
-enum { M5C_STEPS = 128 };
-static VkQueryPool g_stall_qp;
-typedef struct { char kind; uint8_t closed; uint16_t part; uint32_t a, b, c, val0, val1; uint64_t key, key2; } m5c_step_t;
-static m5c_step_t g_slot_steps[8][M5C_STEPS];
-static uint32_t g_slot_nsteps[8];
-static int g_step_open[8];
-typedef struct { VkCommandBuffer cb; VkPipelineStageFlagBits stage; uint32_t q; } m5c_ts_arg;
-static void m5c_ts_write(const void *p) {
-    m5c_ts_arg a; memcpy(&a, p, sizeof a);
-    if (g_stall_qp) qf.write(a.cb, a.stage, g_stall_qp, a.q);
-}
 enum { GRING = 64 };
 static struct { _Atomic uint64_t frame, ns, t0, t1, span; _Atomic int pending; } g_gpu[GRING];
 static uint64_t g_slot_frame[8]; static uint8_t g_slot_ts[8]; static uint32_t g_slot_parts[8]; static uint32_t g_part_seen;
-typedef struct {
-    uint64_t draws, dispatches, copies, ind_draws, ind_dispatches, flush_waits;
-    uint64_t last_vs, last_fs, last_cs, last_ind;
-} m5b_part_t;
-static m5b_part_t g_part_info[8][NCHUNK + 1];
-static uint32_t g_cur_slot, g_cur_part;
-void vka_m5b_note_draw(uint64_t vs, uint64_t fs, uint64_t ind_addr) {
-    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
-    p->draws++;
-    if (ind_addr) { p->ind_draws++; p->last_ind = ind_addr; }
-    p->last_vs = vs; p->last_fs = fs;
-}
-void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr) {
-    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
-    p->dispatches++;
-    if (ind_addr) { p->ind_dispatches++; p->last_ind = ind_addr; }
-    p->last_cs = cs;
-}
-void vka_m5c_step_begin(VkCommandBuffer cb, char kind, uint32_t a, uint32_t b, uint32_t c, uint64_t key, uint64_t key2) {
-    if (!g_stall_qp || !cb || g_step_open[g_cur_slot]) return;
-    uint32_t n = g_slot_nsteps[g_cur_slot];
-    if (n >= M5C_STEPS) return;
-    g_slot_steps[g_cur_slot][n] = (m5c_step_t){kind, 0, (uint16_t)(g_cur_part + 1), a, b, c, (uint32_t)g_stat_draws, 0, key, key2};
-    g_step_open[g_cur_slot] = 1;
-    m5c_ts_arg ta = {cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_cur_slot * (2 * M5C_STEPS) + 2 * n};
-    if (!vka_enc_call(m5c_ts_write, &ta, sizeof ta)) m5c_ts_write(&ta);
-}
-void vka_m5c_step_end(VkCommandBuffer cb, uint32_t val) {
-    if (!g_stall_qp || !cb || !g_step_open[g_cur_slot]) return;
-    uint32_t n = g_slot_nsteps[g_cur_slot];
-    g_step_open[g_cur_slot] = 0;
-    if (n >= M5C_STEPS) return;
-    g_slot_steps[g_cur_slot][n].closed = 1;
-    g_slot_steps[g_cur_slot][n].val1 = val ? val : (uint32_t)g_stat_draws;
-    g_slot_nsteps[g_cur_slot] = n + 1;
-    m5c_ts_arg ta = {cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_cur_slot * (2 * M5C_STEPS) + 2 * n + 1};
-    if (!vka_enc_call(m5c_ts_write, &ta, sizeof ta)) m5c_ts_write(&ta);
-}
-static _Atomic uint64_t g_m5c_watch[8];
-static _Atomic uint32_t g_m5c_watch_logged[8];
-void vka_m5c_stall_watch(uint64_t key) {
-    if (!key) return;
-    for (int i = 0; i < 8; i++) {
-        uint64_t cur = atomic_load_explicit(&g_m5c_watch[i], memory_order_relaxed);
-        if (cur == key) return;
-        if (cur == 0 && atomic_compare_exchange_strong(&g_m5c_watch[i], &cur, key)) return;
-    }
-}
-int vka_m5c_is_stall_key(uint64_t key) {
-    if (!key) return 0;
-    for (int i = 0; i < 8; i++) {
-        if (atomic_load_explicit(&g_m5c_watch[i], memory_order_relaxed) == key) {
-            return atomic_fetch_add_explicit(&g_m5c_watch_logged[i], 1, memory_order_relaxed) < 1;
-        }
-    }
-    return 0;
-}
-void vka_m5b_stall_dump(uint64_t fence) {
-    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
-    VLOG("M5B stall dump (fence %llu, frame %llu, slot %u, part %u): draws %llu (ind %llu), dispatches %llu (ind %llu), copies %llu, flush_wait_cb %llu, last vs=%016llx fs=%016llx cs=%016llx ind=%#llx",
-         (unsigned long long)fence, (unsigned long long)g_slot_frame[g_cur_slot], g_cur_slot, g_cur_part + 1,
-         (unsigned long long)p->draws, (unsigned long long)p->ind_draws,
-         (unsigned long long)p->dispatches, (unsigned long long)p->ind_dispatches,
-         (unsigned long long)p->copies, (unsigned long long)p->flush_waits,
-         (unsigned long long)p->last_vs, (unsigned long long)p->last_fs,
-         (unsigned long long)p->last_cs, (unsigned long long)p->last_ind);
-}
 enum { QPS = 2 * (NCHUNK + 1) };   // queries a slot: a top and a bottom per part
 static int ts_init(void) {
     if (g_ts_ok >= 0) return g_ts_ok;
@@ -504,10 +425,6 @@ static int ts_init(void) {
     qf.write = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp"); qf.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
     VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * QPS};
     if (!qf.create || !qf.reset || !qf.write || !qf.get || qf.create(V.dev, &ci, NULL, &g_qp)) { VRED("GPU time: no timestamp query pool"); return 0; }
-    if (V.mali_staging && VKA_ENV("DM_VK_M5C_STALL_TS", 1)) {
-        VkQueryPoolCreateInfo sci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * 2 * M5C_STEPS};
-        if (qf.create(V.dev, &sci, NULL, &g_stall_qp)) g_stall_qp = VK_NULL_HANDLE;
-    }
     g_ts_ns = V.props.limits.timestampPeriod; g_ts_ok = 1;
     VLOG("GPU time: timestamps at %.2f ns a tick", g_ts_ns);
     return 1;
@@ -530,51 +447,7 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
         for (uint32_t i = 0; i < np; i++) { uint64_t a = t[2 * i] > prev ? t[2 * i] : prev, b = t[2 * i + 1]; if (b > a) { busy += b - a; if (b - a > pmax) { pmax = b - a; imax = i; } } if (b > prev) prev = b; }
         // A part's GPU time is what a driver's long-command watchdog sees (the kernel ends a submission that runs too long and the device is lost): the longest ones logged
         double pms = pmax * g_ts_ns / 1e6; static double logged = 200;
-        if (pms >= logged) {
-            logged = pms * 1.25;
-            VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f);
-            m5b_part_t *pi = &g_part_info[slot][imax < NCHUNK + 1 ? imax : NCHUNK];
-            VLOG("M5B stall part (frame %llu part %u/%u): t0=%llu t1=%llu (%.2f ns/tick), draws %llu (ind %llu), dispatches %llu (ind %llu), copies %llu, flush_wait_cb %llu, last vs=%016llx fs=%016llx cs=%016llx ind=%#llx",
-                 (unsigned long long)f, imax + 1, np,
-                 (unsigned long long)t[2 * imax], (unsigned long long)t[2 * imax + 1], g_ts_ns,
-                 (unsigned long long)pi->draws, (unsigned long long)pi->ind_draws,
-                 (unsigned long long)pi->dispatches, (unsigned long long)pi->ind_dispatches,
-                 (unsigned long long)pi->copies, (unsigned long long)pi->flush_waits,
-                 (unsigned long long)pi->last_vs, (unsigned long long)pi->last_fs,
-                 (unsigned long long)pi->last_cs, (unsigned long long)pi->last_ind);
-            if (g_stall_qp && g_slot_nsteps[slot] > 0) {
-                uint32_t ns = g_slot_nsteps[slot]; if (ns > M5C_STEPS) ns = M5C_STEPS;
-                uint64_t st[2 * M5C_STEPS];
-                if (!qf.get(V.dev, g_stall_qp, slot * (2 * M5C_STEPS), 2 * ns, sizeof st, st, 8, VK_QUERY_RESULT_64_BIT)) {
-                    uint32_t top_i[12]; double top_ms[12] = {0}; int ntop = 0;
-                    for (uint32_t si = 0; si < ns; si++) {
-                        if (!g_slot_steps[slot][si].closed) continue;
-                        double sms = st[2 * si + 1] > st[2 * si] ? (st[2 * si + 1] - st[2 * si]) * g_ts_ns / 1e6 : 0.0;
-                        if (ntop < 12 || sms > top_ms[ntop - 1]) {
-                            int pos = ntop < 12 ? ntop++ : 11;
-                            while (pos > 0 && top_ms[pos - 1] < sms) { top_ms[pos] = top_ms[pos - 1]; top_i[pos] = top_i[pos - 1]; pos--; }
-                            top_ms[pos] = sms; top_i[pos] = si;
-                        }
-                    }
-                    for (int k_i = 0; k_i < ntop; k_i++) {
-                        m5c_step_t *ms_p = &g_slot_steps[slot][top_i[k_i]];
-                        if (ms_p->kind == 'R')
-                            VLOG("M5C stall step #%d (part %u): %.2f ms RP %ux%u targets=%u depth=%llu classic=%llu",
-                                 k_i + 1, ms_p->part, top_ms[k_i], ms_p->a, ms_p->b, ms_p->c,
-                                 (unsigned long long)ms_p->key, (unsigned long long)ms_p->key2);
-                        else {
-                            VLOG("M5C stall step #%d (part %u): %.2f ms CS key=%016llx groups=%ux%ux%u shared=%llu",
-                                 k_i + 1, ms_p->part, top_ms[k_i], (unsigned long long)ms_p->key,
-                                 ms_p->a, ms_p->b, ms_p->c, (unsigned long long)ms_p->key2);
-                            if (top_ms[k_i] >= 50.0 && ms_p->key) {
-                                extern void vka_m5c_stall_watch(uint64_t key);
-                                vka_m5c_stall_watch(ms_p->key);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f); }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
         atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
         if (s0 < atomic_load(&g_gpu[k].t0)) atomic_store(&g_gpu[k].t0, s0);
@@ -703,10 +576,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     if (ts_init()) {
         qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS);
-        if (g_stall_qp) { qf.reset(g_cb, g_stall_qp, k * (2 * M5C_STEPS), 2 * M5C_STEPS); g_slot_nsteps[k] = 0; g_step_open[k] = 0; }
         g_slot_frame[k] = g_frame; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(g_frame);
-        g_cur_slot = k; g_cur_part = 0; memset(g_part_info[k], 0, sizeof g_part_info[k]);
-        { static uint64_t last_diag_f; if (V.mali_staging && g_frame >= last_diag_f + 300) { last_diag_f = g_frame; vka_m5b_diag_log("frame-300"); } }
         g_sq_n = 0; g_sq_base = (int)k * SEGQ; g_slot_nq[k] = 0; atomic_fetch_add(&g_slot_use[k], 1);
         if (seg_ts() && !g_sqp) {
             VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * SEGQ};
@@ -726,7 +596,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
     // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
     // little worse than 150 (2026-11-21)
-    g_chunk_draws = VKA_ENV("DM_VK_CHUNK", 150);   // keep pass-boundary pipelining; Mali ARCH_OPT only disables mid-pass TBDR splits (cp=0)
+    g_chunk_draws = VKA_ENV("DM_VK_CHUNK", 150);   // live: from the next submission
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -794,7 +664,6 @@ static void chunk(void) {
     else { part_submit(&pe); part_begin(&pb); }
     vka_qtrace(QT_PART, S.serial, g_cur_fence, 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
-    g_cur_part = part < NCHUNK + 1 ? part : NCHUNK;
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
 }
@@ -816,19 +685,8 @@ static inline void chunk_check(void) {
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
-    int arch_opt = vka_mali_arch_opt_on();
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
-    const char *e_cp = getenv("DM_VK_CHUNK_PASS");
-    int cp = (arch_opt && (!e_cp || !*e_cp)) ? 0 : VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
-    if (arch_opt && in >= (uint64_t)VKA_CHUNK_PASS_DEFAULT) {
-        if (vka_rp_open_for(&S.rt, S.has_rt) && !cp) {
-            static uint64_t last_ap;
-            if (vka_n_rp != last_ap) { last_ap = vka_n_rp; atomic_fetch_add_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, 1, memory_order_relaxed); }
-        } else if (!g_chunk_draws) {
-            static uint64_t last_ac;
-            if (g_n_sub != last_ac) { last_ac = g_n_sub; atomic_fetch_add_explicit(&g_m5b_diag.arch_opt_chunk_splits_avoided, 1, memory_order_relaxed); }
-        }
-    }
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking
@@ -939,26 +797,22 @@ uint64_t mtl_last_fence(void) { return vka_fence_last(); }
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes
 static int synclog(void) { static int last; int v = VKA_ENV("DM_VK_SYNCLOG", 0); if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
 int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
-    int r;
     if (timeout_ns && vka_done() < fence && synclog()) {
-        double t0 = ms_now(); r = vka_wait_done(fence, timeout_ns);
+        double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns);
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
-    } else {
-        r = vka_wait_done(fence, timeout_ns);
+        return r;
     }
-    if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
-    return r;
+    return vka_wait_done(fence, timeout_ns);
 }
-int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { int r = vka_wait_done(fence, timeout_ns); if (r && V.mali_staging) vka_tex_gw_sync_done_acq(vka_done()); return r; }
-void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); if (V.mali_staging) vka_tex_gw_sync_done(vka_done()); }
+int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fence, timeout_ns); }
+void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void mtl_present_flush(void);
 void vka_pso_pause(int on);
 void mtl_drain(void) { vka_pso_pause(1); vka_pso_save(1); mtl_present_flush(); mtl_finish(); if (vka_ok()) vka_queue_idle(); }
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    vka_tex_gw_sync_cpu_to_gpu_src(src, n, 1, M6E_SRC_EXEC_COPY);
     vka_tex_gw_copy(src, dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
@@ -1312,48 +1166,8 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
     VRED_ONCE("%s of a packed depth-stencil texture (format %#x) is not on Vulkan yet: NVN's buffer layout interleaves what Vulkan copies by aspect", what, im->d.format);
     return 0;
 }
-static VkFence g_readback_fence;
-static uint64_t g_readback_safe_seq;
-
-static void flush_wait_cb(void) {
-    g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].flush_waits++;
-    vka_gbar_settle(g_cb);
-    vka_up_flush();
-    vka_up_throttle();
-    vka_enc_sync();
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    part_arg pa = {g_cb, UINT32_MAX, gate_take()};
-    if (VKA_ENV("DM_VK_MALI_FENCE_READBACK", 1) && !vka_hung()) {
-        if (!g_readback_fence) {
-            VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-            if (vk.vkCreateFence(V.dev, &fi, NULL, &g_readback_fence)) g_readback_fence = VK_NULL_HANDLE;
-        }
-        if (g_readback_fence) {
-            uint64_t seq_now = vka_tex_gw_seq();
-            vk.vkResetFences(V.dev, 1, &g_readback_fence);
-            VkResult r = vk.vkEndCommandBuffer(pa.cb);
-            if (!r) r = vka_submit_fence(pa.cb, 0, g_readback_fence, pa.gate);
-            if (!r) {
-                r = vk.vkWaitForFences(V.dev, 1, &g_readback_fence, VK_TRUE, vka_hang_ns());
-                if (!r) g_readback_safe_seq = seq_now;
-                else VRED("Mali readback fence wait failed (%d)", r);
-            } else {
-                VRED("Mali readback fence submit failed (%d)", r);
-            }
-            part_begin(&pa);
-            vka_draw_cb_switch(g_cb);
-            return;
-        }
-    }
-    part_submit(&pa);
-    if (vka_queue_idle()) g_readback_safe_seq = vka_tex_gw_seq();
-    part_begin(&pa);
-    vka_draw_cb_switch(g_cb);
-}
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
-    g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].copies++;
     if (!c->tex) return;
     vka_img *im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // PEANUTS: a texture → buffer copy reads it (vka_tex_get_src)
     if (!im) return;
@@ -1367,98 +1181,11 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     vka_tex_soft_copy(im, to_tex ? (int)lv : -1, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
     unsigned lv_game = lv;   // PEANUTS(upstream-candidate): the game's level, for the storage mirror below (vka_img_lv maps it to the image's own)
     if (!vka_img_lv(im, &lv) || c->r.width <= 0 || c->r.height <= 0) return;
-    int native_bw = f->bw, native_bh = f->bh, native_bpb = f->bpb;
-    if (im->mali_bc_dec) {
-        native_bpb = nvn_fmt_bpb(im->d.format, &native_bw, &native_bh);
-    }
-    size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + native_bw - 1) / native_bw) * native_bpb, rows = (size_t)(c->r.height + native_bh - 1) / native_bh;
+    size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb, rows = (size_t)(c->r.height + f->bh - 1) / f->bh;
     size_t img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * rows;
     int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
-    if (row % native_bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, native_bpb); return; }
-    uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + native_bw - 1) / native_bw) * native_bpb;
-    if (im->mali_bc_dec) {
-        if (!to_tex) {
-            VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
-            return;
-        }
-        if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
-            uint64_t rwt0 = now_ns();
-            if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
-                int need_flush = 0; uint64_t wait_fence = 0;
-                if (vka_tex_gw_pending_fence(c->src, span, g_readback_safe_seq, &need_flush, &wait_fence)) {
-                    if (need_flush) flush_wait_cb();
-                    else if (wait_fence) vka_wait_done(wait_fence, vka_hang_ns());
-                }
-            } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
-                flush_wait_cb();
-            }
-            vka_tex_gw_sync_done(vka_done());
-            uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
-            vka_mali_sync_from_gpu(c->src, span);
-            uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_calls, 1, memory_order_relaxed);
-            if (b1 > b0) atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_bytes, b1 - b0, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
-        }
-        uint8_t *bc_src = malloc(span);
-        if (!bc_src) return;
-        /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
-         * vka_addr_run returns how many bytes from c->src are inside the placed segment (at most span).
-         * If the full span is placed, cpu_read succeeds and we are done.  When only part of it is placed
-         * (address near the end of the pool), copy the available bytes and zero-fill the rest so the BCn
-         * decoder always receives a fully-initialised buffer of exactly `span` bytes. */
-        if (!vka_cpu_read(c->src, bc_src, span)) {
-            VkBuffer _b; VkDeviceSize _o;
-            uint64_t safe = vka_addr_run(c->src, span, &_b, &_o);
-            if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
-            if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
-        }
-
-        uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
-        size_t dec_span = (size_t)c->r.width * c->r.height * dst_bpp * (size_t)nz;
-        vka_span s_dec;
-        if (!vka_scratch(dec_span, 16, &s_dec)) {
-            free(bc_src);
-            return;
-        }
-
-        uint32_t grid_w = (c->r.width + native_bw - 1) / native_bw;
-        size_t packed_pitch = (size_t)grid_w * native_bpb;
-        size_t packed_slice = packed_pitch * rows;
-        uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
-
-        for (int z = 0; z < nz; z++) {
-            const uint8_t *slice_src = bc_src + (size_t)z * img;
-            if (packed_buf) {
-                for (size_t y = 0; y < rows; y++) {
-                    memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
-                }
-                slice_src = packed_buf;
-            }
-            uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
-            vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
-        }
-        free(packed_buf);
-        free(bc_src);
-
-        VkBufferImageCopy rg[64]; int n = 0;
-        for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
-            VkDeviceSize off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
-            rg[n++] = (VkBufferImageCopy){
-                off, 0, 0,
-                {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
-                {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0},
-                {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}
-            };
-        }
-        vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
-        vka_img_written(im);
-        g_stat_ops++;
-        vka_barrier(g_cb);
-        return;
-    }
-    if (to_tex) vka_tex_gw_sync_cpu_to_gpu_src(c->src, span, 1, M6E_SRC_EXEC_COPY);
+    if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
+    uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
     VkBuffer b; VkDeviceSize o;
     if (!vka_gpu_addr(c->src, span, &b, &o)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }   // PEANUTS: resolve virtual pool buffers
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
@@ -1572,9 +1299,7 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     if (!p) { VRED_ONCE("scaled depth copy (format %d): no pipeline (push descriptors: %d): not done", d->f.vk, V.push_desc); return 0; }
     uint32_t sw, sh; level_size(s, ss.mipLevel, &sw, &sh);
     float pc[6] = {(float)(x1 - x0) / sw, 0, 0, (float)(y1 - y0) / sh, (float)x0 / sw, (float)y0 / sh};   // uv = m * p + t, p = 0..1 over the viewport
-    float vy = (float)dr.offset.y, vh = (float)dr.extent.height;
-    if (vka_origin_ll()) { vy += vh; vh = -vh; }
-    VkViewport v = {(float)dr.offset.x, vy, (float)dr.extent.width, vh, 0, 1};
+    VkViewport v = {(float)dr.offset.x, (float)dr.offset.y, (float)dr.extent.width, (float)dr.extent.height, 0, 1};
     vka_barrier(g_cb);
     for (uint32_t i = 0; i < ds.layerCount; i++) {
         VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
@@ -1594,167 +1319,6 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     }
     vka_dyn_invalidate();   // its pipeline replaced the draws' state
     static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("scaled depth copy drawn (format %d has no BLIT_DST): serial %llu level %u → serial %llu level %u, %ux%u", d->f.vk,
-                                                            (unsigned long long)s->serial, ss.mipLevel, (unsigned long long)d->serial, ds.mipLevel, dr.extent.width, dr.extent.height);
-    return 1;
-}
-static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c, int nz, int s3, int d3) {
-    int s_d32 = (s->f.vk == VK_FORMAT_D32_SFLOAT || s->f.vk == VK_FORMAT_D32_SFLOAT_S8_UINT);
-    int d_d32 = (d->f.vk == VK_FORMAT_D32_SFLOAT || d->f.vk == VK_FORMAT_D32_SFLOAT_S8_UINT);
-    int s_d24 = (s->f.vk == VK_FORMAT_D24_UNORM_S8_UINT || s->f.vk == VK_FORMAT_X8_D24_UNORM_PACK32);
-    int d_d24 = (d->f.vk == VK_FORMAT_D24_UNORM_S8_UINT || d->f.vk == VK_FORMAT_X8_D24_UNORM_PACK32);
-    if (!((s_d32 && d_d32) || (s_d24 && d_d24) || (s->f.vk == d->f.vk))) return 0;
-    VkDeviceSize span_sz = (VkDeviceSize)c->sr.width * (VkDeviceSize)c->sr.height * 4 * (VkDeviceSize)nz;
-    vka_span sp;
-    if (!vka_scratch(span_sz, 16, &sp)) return 0;
-    VkImageSubresourceLayers ss_d = ss, ds_d = ds;
-    ss_d.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    ds_d.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    VkBufferImageCopy src_bic = {
-        .bufferOffset = sp.off,
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-        .imageSubresource = ss_d,
-        .imageOffset = {c->sr.xoffset, c->sr.yoffset, s3 ? c->sr.zoffset : 0},
-        .imageExtent = {(uint32_t)c->sr.width, (uint32_t)c->sr.height, s3 ? (uint32_t)nz : 1}
-    };
-    VkBufferImageCopy dst_bic = {
-        .bufferOffset = sp.off,
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-        .imageSubresource = ds_d,
-        .imageOffset = {c->dr.xoffset, c->dr.yoffset, d3 ? c->dr.zoffset : 0},
-        .imageExtent = {(uint32_t)c->dr.width, (uint32_t)c->dr.height, d3 ? (uint32_t)nz : 1}
-    };
-    VkImageMemoryBarrier ib_src = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = s->img,
-        .subresourceRange = {s->aspect, ss.mipLevel, 1, ss.baseArrayLayer, ss.layerCount}
-    };
-    vk.vkCmdPipelineBarrier(g_cb,
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, NULL, 0, NULL, 1, &ib_src);
-
-    vk.vkCmdCopyImageToBuffer(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, sp.buf, 1, &src_bic);
-
-    VkBufferMemoryBarrier bb = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .buffer = sp.buf,
-        .offset = sp.off,
-        .size = span_sz
-    };
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1, &bb, 0, NULL);
-
-    vk.vkCmdCopyBufferToImage(g_cb, sp.buf, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &dst_bic);
-
-    VkImageMemoryBarrier ib_dst = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
-        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = d->img,
-        .subresourceRange = {d->aspect, ds.mipLevel, 1, ds.baseArrayLayer, ds.layerCount}
-    };
-    vk.vkCmdPipelineBarrier(g_cb,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        0, 0, NULL, 0, NULL, 1, &ib_dst);
-
-    vka_img_written(d);
-    vka_barrier(g_cb);
-    g_stat_ops++;
-    static _Atomic int noted;
-    if (!atomic_exchange(&noted, 1)) {
-        VLOG("depth plane copy via staging buffer: serial %llu -> serial %llu, %ux%ux%u",
-             (unsigned long long)s->serial, (unsigned long long)d->serial,
-             (uint32_t)c->sr.width, (uint32_t)c->sr.height, (uint32_t)nz);
-    }
-    return 1;
-}
-static struct { VkFormat f; VkPipeline p; } g_ccp[8]; static int g_nccp;
-static VkPipelineLayout g_ccp_lay; static VkDescriptorSetLayout g_ccp_dsl; static VkShaderModule g_ccp_vs, g_ccp_fs; static VkSampler g_ccp_smp;
-static VkPipeline ccp_pipeline(VkFormat f) {
-    for (int i = 0; i < g_nccp; i++) if (g_ccp[i].f == f) return g_ccp[i].p;
-    if (g_nccp == 8 || !V.push_desc) return VK_NULL_HANDLE;
-    VkResult r = 0;
-    if (!g_ccp_lay) {
-        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
-        VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 1, .pBindings = &b};
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
-        VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
-        VkShaderModuleCreateInfo mf = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_frag, .pCode = vka_rot_frag};
-        VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-        if (!(r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &g_ccp_dsl))) {
-            VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_ccp_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
-            r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_ccp_lay);
-        }
-        if (!r) r = vk.vkCreateShaderModule(V.dev, &mv, NULL, &g_ccp_vs);
-        if (!r) r = vk.vkCreateShaderModule(V.dev, &mf, NULL, &g_ccp_fs);
-        if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &g_ccp_smp);
-        if (r) { VRED("scaled color copy: layout / shaders / sampler %d", r); g_nccp = 8; return VK_NULL_HANDLE; }
-    }
-    VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = g_ccp_vs, .pName = "main"},
-                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = g_ccp_fs, .pName = "main"}};
-    VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
-    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
-    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    VkPipelineDepthStencilStateCreateInfo dss = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT};
-    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &cba};
-    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn};
-    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &f};
-    VkGraphicsPipelineCreateInfo gi = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci, .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
-        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &dss, .pColorBlendState = &cb, .pDynamicState = &ds, .layout = g_ccp_lay};
-    VkPipeline p = VK_NULL_HANDLE;
-    if ((r = vk.vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, &gi, NULL, &p))) { VRED_ONCE("scaled color copy pipeline (format %d): %d", f, r); return VK_NULL_HANDLE; }
-    g_ccp[g_nccp++] = (typeof(g_ccp[0])){f, p};
-    return p;
-}
-static int t2t_color_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, int x0, int y0, int x1, int y1, VkRect2D dr) {
-    if (!(s->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || !(d->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || s->depth > 1 || d->depth > 1) {
-        VRED_ONCE("scaled color copy (serial %llu → %llu): the source cannot be sampled or the destination cannot be a color attachment: not done", (unsigned long long)s->serial, (unsigned long long)d->serial); return 0; }
-    if (s->img == d->img && ss.mipLevel == ds.mipLevel) { VRED_ONCE("scaled color copy within one level of one image: not done"); return 0; }
-    VkPipeline p = ccp_pipeline(d->f.vk);
-    if (!p) { VRED_ONCE("scaled color copy (format %d): no pipeline (push descriptors: %d): not done", d->f.vk, V.push_desc); return 0; }
-    uint32_t sw, sh; level_size(s, ss.mipLevel, &sw, &sh);
-    float pc[6] = {(float)(x1 - x0) / sw, 0, 0, (float)(y1 - y0) / sh, (float)x0 / sw, (float)y0 / sh};   // uv = m * p + t, p = 0..1 over the viewport
-    VkViewport v = {(float)dr.offset.x, (float)dr.offset.y, (float)dr.extent.width, (float)dr.extent.height, 0, 1};
-    vka_barrier(g_cb);
-    for (uint32_t i = 0; i < ds.layerCount; i++) {
-        VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
-        VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
-        if (!sv || !dv) return 0;
-        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
-        VkDescriptorImageInfo ii = {g_ccp_smp, sv, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-        vk.vkCmdBeginRendering(g_cb, &ri);
-        vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-        vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ccp_lay, 0, 1, &wr);
-        vk.vkCmdPushConstants(g_cb, g_ccp_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
-        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &dr);
-        vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
-        vk.vkCmdEndRendering(g_cb);
-    }
-    vka_dyn_invalidate();   // its pipeline replaced the draws' state
-    static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("scaled color copy drawn (format %d has no BLIT_DST): serial %llu level %u → serial %llu level %u, %ux%u", d->f.vk,
                                                             (unsigned long long)s->serial, ss.mipLevel, (unsigned long long)d->serial, ds.mipLevel, dr.extent.width, dr.extent.height);
     return 1;
 }
@@ -1841,24 +1405,14 @@ static void copy_t2t(const p_copy_t2t *c) {
         VkFormat bdf = d->f.vk;
         if (sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1 && (fd || (tsf.srgb != tdf.srgb && tdf.srgb))) bdf = tdf.srgb ? tdf.view : tdf.vk;
         VkFormatProperties dp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, bdf, &dp);   // PEANUTS: bdf (upstream: d->f.vk)
-        int exact_depth = (c->sr.width == c->dr.width && c->sr.height == c->dr.height && !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) && s->samples == d->samples && tsf.kind >= 3 && tdf.kind >= 3 && tsf.kind != tdf.kind);
-        int path = t2t_path(exact_depth, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // PEANUTS: tsf / tdf (above), the textures' formats where upstream asks the images'
+        int path = t2t_path(0, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // PEANUTS: tsf / tdf (above), the textures' formats where upstream asks the images'
         if (path == T2T_NONE) {
             VRED_ONCE("texture copy %#x → %#x needs a draw (integer, compressed, multisampled, stencil, or into a format that is no blit destination, VkFormat %d)", c->src->d.format, c->dst->d.format, bdf); return; }   // PEANUTS: bdf
         int x0 = c->sr.xoffset, x1 = x0 + c->sr.width, y0 = c->sr.yoffset, y1 = y0 + c->sr.height, t;
         if (c->flags & NVN_COPY_FLAGS_MIRROR_X_BIT) { t = x0; x0 = x1; x1 = t; }
         if (c->flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) { t = y0; y0 = y1; y1 = t; }
-        if (path == T2T_DEPTH_PLANE) {
-            if (t2t_depth_plane_copy(s, d, ss, ds, c, nz, s3, d3)) return;
-            path = (tsf.kind >= 3 && tdf.kind == 3) ? T2T_DEPTH_DRAW : T2T_NONE;
-            if (path == T2T_NONE) return;
-        }
         if (path == T2T_DEPTH_DRAW) {
             if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
-            vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;
-        }
-        if (path == T2T_COLOR_DRAW) {
-            if (!t2t_color_draw(s, d, ss, ds, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
             vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;
         }
         VkImageBlit r = {ss, {{x0, y0, 0}, {x1, y1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};

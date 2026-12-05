@@ -804,7 +804,7 @@ static int swap_create(void) {
     g_swap = sw; g_swap_fmt = pick.format; g_ext = ext; g_pre = pre; g_sview_fsr = fsr_wanted();
     g_nimg = MAXIMG; vk.vkGetSwapchainImagesKHR(V.dev, sw, &g_nimg, g_simg);
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    rot_ready(pick.format);
+    if (rot_rotates(pre) || vka_swap_rb()) rot_ready(pick.format);
     for (uint32_t i = 0; i < g_nimg; i++) {
         vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_sdone[i]);
         {   // the rotated copy, the FSR passes and the overlay (ovl_draw) draw into the swapchain image
@@ -847,7 +847,7 @@ static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved
 // limiter and the vsync event read the period through g_panel_ns (vka_panel_tick below), and the statistics line reads the counters: atomics, no lock
 static vkpanel g_panel; static vkgrid g_grid;
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
-static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents, g_grid_consec_late, g_grid_consec_late_max;
+static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
 static void timing_poll(void) {
     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
@@ -1120,18 +1120,7 @@ static int present_one(const pq_item *it) {
             // PEANUTS(upstream-candidate): honor the compositor queue deadline, not merely a future desired-present timestamp.
             uint64_t lead = VKA_ENV("DM_VK_PRESENT_DEADLINE", 1) ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;
             grid = vkgrid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
-            if (grid) {
-                want = grid - g_panel.period / 2; g_last_desired = 0;
-                atomic_fetch_add_explicit(&g_grid_timed, 1, memory_order_relaxed);
-                if (late) {
-                    atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed);
-                    uint32_t c = atomic_fetch_add_explicit(&g_grid_consec_late, 1, memory_order_relaxed) + 1;
-                    uint32_t mx = atomic_load_explicit(&g_grid_consec_late_max, memory_order_relaxed);
-                    while (c > mx && !atomic_compare_exchange_weak_explicit(&g_grid_consec_late_max, &mx, c, memory_order_relaxed, memory_order_relaxed)) {}
-                } else {
-                    atomic_store_explicit(&g_grid_consec_late, 0, memory_order_relaxed);
-                }
-            }
+            if (grid) { want = grid - g_panel.period / 2; g_last_desired = 0; atomic_fetch_add_explicit(&g_grid_timed, 1, memory_order_relaxed); if (late) atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed); }
         } else g_grid.last = 0;
         if (it->ticket) atomic_fetch_add_explicit(&g_grid_presents, 1, memory_order_relaxed);
         if (grid) { }   // PEANUTS: timed above
@@ -1296,10 +1285,6 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
          frame, ref, 1000.0 / ref, p ? "measured" : seed ? "the driver's figure, not measured yet" : "not known, 60 Hz assumed", tick_ns / 1e6, src, h[1], h[2], h[3], h[4], none, gone,
          atomic_exchange_explicit(&g_grid_timed, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_presents, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_late, 0, memory_order_relaxed),
          VKA_ENV("DM_VK_PRESENT_GRID", 1) ? "" : " (DM_VK_PRESENT_GRID=0)", comp);
-}
-void vka_panel_late_consec(unsigned *mx) {
-    unsigned v = atomic_exchange_explicit(&g_grid_consec_late_max, 0, memory_order_relaxed);
-    if (mx) *mx = v;
 }
 // PEANUTS end
 int mtl_snap_on(void) { return 0; }

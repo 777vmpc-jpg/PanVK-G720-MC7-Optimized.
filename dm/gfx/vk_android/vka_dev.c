@@ -189,9 +189,6 @@ static int init_once(void) {
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
     int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (x_fd) dext[ndext++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-    int x_host = has_ext(de, nde, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
-    if (x_host) dext[ndext++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
-    int x_ahb = has_ext(de, nde, "VK_ANDROID_external_memory_android_hardware_buffer");
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // PEANUTS: a game that imports EGL may share GL textures with NVN (hle_nvn.c GL interop, vka_gl.c): their AHardwareBuffers are imported as images. Other games leave it off
     V.gl_ahb = dm_game_imports("eglGetDisplay") && has_ext(de, nde, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) && has_ext(de, nde, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
@@ -279,13 +276,7 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    int mali_robust = 0;
-    if (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY) {
-        const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS");
-        mali_robust = (re && *re) ? (atoi(re) > 0 || !strcmp(re, "true")) : 1;
-    }
-    f2.features.robustBufferAccess = mali_robust && f2.features.robustBufferAccess ? VK_TRUE : VK_FALSE;
-    f13.robustImageAccess = VK_FALSE;
+    f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
     ffault.deviceFaultVendorBinary = VK_FALSE; g_fault_on = x_fault && ffault.deviceFault;   // (the vendor's binary dump: not read)
@@ -336,11 +327,6 @@ static int init_once(void) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
-    { const char *mali_env = getenv("DM_VK_MALI_STAGING");
-      if (mali_env && *mali_env) V.mali_staging = atoi(mali_env) > 0 || !strcmp(mali_env, "true");
-      else V.mali_staging = (!V.placed && !V.fd_alias && pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY);
-      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : "default for ARM Mali");
-      if (f2.features.robustBufferAccess) VLOG("Mali robustBufferAccess enabled (DM_VK_MALI_ROBUST_ACCESS=1)"); }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
@@ -450,79 +436,8 @@ static int init_once(void) {
          "uniform alignment %llu (range %llu), storage alignment %llu, subgroups %u (%u-%u)",
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
-    if (!V.placed && !V.fd_alias) {
-        char mt[512]; size_t mtn = 0; mt[0] = 0;
-        for (uint32_t i = 0; i < V.memp.memoryTypeCount && mtn < sizeof mt; i++)
-            mtn += (size_t)snprintf(mt + mtn, sizeof mt - mtn, "%s%u:%#x(h%u)", i ? " " : "", i, V.memp.memoryTypes[i].propertyFlags, V.memp.memoryTypes[i].heapIndex);
-        VLOG("memory types (%u): %s; AHB ext=%d", V.memp.memoryTypeCount, mt, x_ahb);
-        if (!x_host) {
-            VLOG("host pointer zero-copy (VK_EXT_external_memory_host): not on this device");
-        } else {
-            VkPhysicalDeviceExternalMemoryHostPropertiesEXT hp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
-            VkPhysicalDeviceProperties2 p2h = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &hp};
-            vk.vkGetPhysicalDeviceProperties2(V.pd, &p2h);
-            PFN_vkGetMemoryHostPointerPropertiesEXT get_hp = (PFN_vkGetMemoryHostPointerPropertiesEXT)vk.vkGetDeviceProcAddr(V.dev, "vkGetMemoryHostPointerPropertiesEXT");
-            int hp_ok = 0; uint32_t hp_bits = 0; char hp_why[160] = "missing vkGetMemoryHostPointerPropertiesEXT";
-            if (get_hp) {
-                size_t sz = 65536;
-                void *mem = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-                if (mem == MAP_FAILED) {
-                    snprintf(hp_why, sizeof hp_why, "mmap failed");
-                } else {
-                    VkMemoryHostPointerPropertiesEXT mhp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
-                    VkResult hr = get_hp(V.dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, mem, &mhp);
-                    hp_bits = mhp.memoryTypeBits;
-                    if (hr != VK_SUCCESS || !hp_bits) {
-                        snprintf(hp_why, sizeof hp_why, "getProps %d (bits %#x)", hr, hp_bits);
-                    } else {
-                        uint32_t htype = UINT32_MAX;
-                        for (uint32_t i = 0; i < V.memp.memoryTypeCount && htype == UINT32_MAX; i++)
-                            if ((hp_bits & (1u << i)) && (V.memp.memoryTypes[i].propertyFlags & HV) == HV) htype = i;
-                        if (htype == UINT32_MAX)
-                            for (uint32_t i = 0; i < V.memp.memoryTypeCount && htype == UINT32_MAX; i++)
-                                if (hp_bits & (1u << i)) htype = i;
-                        VkExternalMemoryBufferCreateInfo emb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
-                        VkBufferUsageFlags u = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                               VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | (V.bda ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
-                        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &emb, .size = sz, .usage = u};
-                        VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory dmem = VK_NULL_HANDLE;
-                        if ((hr = vk.vkCreateBuffer(V.dev, &bci, NULL, &buf))) {
-                            snprintf(hp_why, sizeof hp_why, "vkCreateBuffer %d", hr);
-                        } else if (htype == UINT32_MAX) {
-                            snprintf(hp_why, sizeof hp_why, "no matching type in %#x", hp_bits);
-                        } else {
-                            VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, buf, &mr);
-                            if (!(mr.memoryTypeBits & (1u << htype))) {
-                                snprintf(hp_why, sizeof hp_why, "buffer rejects type %u (buf %#x, host %#x)", htype, mr.memoryTypeBits, hp_bits);
-                            } else {
-                                VkImportMemoryHostPointerInfoEXT imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = mem};
-                                VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &imp, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
-                                VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? (void *)&af : (void *)&imp, .allocationSize = mr.size, .memoryTypeIndex = htype};
-                                if ((hr = vk.vkAllocateMemory(V.dev, &mai, NULL, &dmem))) {
-                                    snprintf(hp_why, sizeof hp_why, "vkAllocateMemory %d (type %u)", hr, htype);
-                                } else if ((hr = vk.vkBindBufferMemory(V.dev, buf, dmem, 0))) {
-                                    snprintf(hp_why, sizeof hp_why, "vkBindBufferMemory %d", hr);
-                                } else {
-                                    hp_ok = 1;
-                                    snprintf(hp_why, sizeof hp_why, "ok (type %u, flags %#x)", htype, V.memp.memoryTypes[htype].propertyFlags);
-                                }
-                            }
-                        }
-                        if (buf) vk.vkDestroyBuffer(V.dev, buf, NULL);
-                        if (dmem) vk.vkFreeMemory(V.dev, dmem, NULL);
-                    }
-                    munmap(mem, sz);
-                }
-            }
-            VLOG("host pointer zero-copy (VK_EXT_external_memory_host): %s (align %llu, typeBits %#x, %s)",
-                 hp_ok ? "usable" : "unavailable", (unsigned long long)hp.minImportedHostPointerAlignment, hp_bits, hp_why);
-        }
-    }
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
-    if (!V.placed && !V.fd_alias) {
-        if (V.mali_staging) VLOG("no placed maps or exported guest memory alias: running with shadow/staging buffers (DM_VK_MALI_STAGING=1)");
-        else VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
-    }
+    if (!V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // PEANUTS: DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
     vka_present_init();
@@ -691,16 +606,13 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
 // Super Mario Bros. Wonder's program 1 hung when frame generation was switched on and off (the submission behind the gate never ran, the present never came back)
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
-    uint64_t t0 = now_ns();
-    atomic_fetch_add_explicit(&g_m5b_diag.queue_idle_calls, 1, memory_order_relaxed);
     uint64_t q = vka_fence_queued();
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
     int cw = q ? vka_worker_cpu_wait(q) : 0;
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
     vka_worker_cpu_wait_end(cw);
-    if (r) { atomic_fetch_add_explicit(&g_m5b_diag.queue_idle_ns, now_ns() - t0, memory_order_relaxed); VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r); return 0; }
+    if (r) { VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r); return 0; }
     pthread_mutex_lock(&V.qmu); vk.vkQueueWaitIdle(V.q); pthread_mutex_unlock(&V.qmu);
-    atomic_fetch_add_explicit(&g_m5b_diag.queue_idle_ns, now_ns() - t0, memory_order_relaxed);
     return 1;
 }
 uint64_t vka_fence_queued(void) { return __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
@@ -1001,11 +913,10 @@ static void *completion_main(void *arg) {
             if (r == VK_TIMEOUT && v <= done) {   // no progress in this wait
                 if (!stall_t0 || stall_at != done) { stall_t0 = t - 500000000ull; stall_at = done; stall_logged = 0; }
                 double st = (t - stall_t0) / 1e9;
-                if (st >= 2 && !stall_logged) { stall_logged = 1; VRED("GPU: fence %llu not reached after %.1f s (at %llu, %llu handed to the queue)", (unsigned long long)want, st, (unsigned long long)v, (unsigned long long)vka_fence_queued()); vka_m5b_diag_log("fence-stall"); vka_m5b_stall_dump(want); vka_mali_ft_dump("fence-stall", 128); }
+                if (st >= 2 && !stall_logged) { stall_logged = 1; VRED("GPU: fence %llu not reached after %.1f s (at %llu, %llu handed to the queue)", (unsigned long long)want, st, (unsigned long long)v, (unsigned long long)vka_fence_queued()); }
                 if (t - stall_t0 < vka_hang_ns()) continue;
                 hang_declare(want, v, st, "no progress");
             } else if (r && r != VK_TIMEOUT) {
-                vka_mali_ft_dump("device-lost", 128);
                 char w[64]; snprintf(w, sizeof w, "vkWaitSemaphores %d (the device is lost)", r);
                 hang_declare(want, v > done ? v : done, 0, w);   // (a lost device reads its timeline as 0: the last value published done instead)
             } else stall_t0 = 0;

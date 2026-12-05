@@ -13,8 +13,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_skipwarn.h"
 #include "vka_gmem.h"
 #include "../nvn/nvn_mtl.h"
-#include "../nvn/nvn_tex.h"
-#include "vka_bc_dec.h"
 #include "../../host/plat/plat.h"
 #include "vka_gml.h"
 #include "game_profile.h"
@@ -62,7 +60,7 @@ static int g_force_draws;
 void vka_draw_force(int on) { g_force_draws = on; }
 static int draws_on(void) {
     int env = VKA_ENV("DM_VK_DRAW", -1); if (env > 0) env = 1;
-    int on = g_force_draws || (env >= 0 ? env : (V.placed || V.fd_alias || V.mali_staging));
+    int on = g_force_draws || (env >= 0 ? env : (V.placed || V.fd_alias));
     if (!on) VRED_ONCE("draws and dispatches are off (%s): their records are skipped; events, counters and fences still signal", env == 0 ? "DM_VK_DRAW=0" : "no placed guest memory, so the GPU would see no pool; DM_VK_DRAW=1 turns them on");
     return on;
 }
@@ -176,7 +174,6 @@ static void tbc_reset(void);   // PEANUTS: (below)
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     rp_miss_reset();
-    vka_mali_sync_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
     tbc_reset();   // PEANUTS: so do the copies of read-only texel buffers (tbuf_view)
@@ -286,7 +283,6 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     }
     int changed = 0;
     if (!vka_ub_defer(&UB.q, dst, n, data, &changed)) return 0;   // PEANUTS: coalesced inline uniform buffer updates
-    vka_mali_sync_invalidate_range(dst, n);   // MaliPeanutGPT: the staging copy of these bytes is stale
     if (!changed) return 1;
     // PEANUTS: the update log in vka_ub_defer.h replaces UB.seq and UB.m_valid here
     vka_tex_gw_update(dst, n, data);
@@ -446,7 +442,6 @@ void vka_rp_end(void) {
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
     if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
-    vka_m5c_step_end(g_cb, 0);
     // PEANUTS begin: scope pass-end barrier to the stages that wrote in this pass
     VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkAccessFlags acc = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -465,19 +460,7 @@ void vka_rp_end(void) {
     ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
     vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
-    if (vka_nan_on()) {
-        vka_img *fcim[8]; uint32_t fclv[8], fcl0[8]; int fnci = 0;
-        for (int i = 0; i < R.nci; i++) {
-            VkFormat cf = R.cf[i];
-            if (cf == VK_FORMAT_R16_SFLOAT || cf == VK_FORMAT_R16G16_SFLOAT ||
-                cf == VK_FORMAT_R16G16B16A16_SFLOAT || cf == VK_FORMAT_B10G11R11_UFLOAT_PACK32 ||
-                cf == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 || cf == VK_FORMAT_R32_SFLOAT ||
-                cf == VK_FORMAT_R32G32_SFLOAT || cf == VK_FORMAT_R32G32B32A32_SFLOAT) {
-                fcim[fnci] = R.cim[i]; fclv[fnci] = R.clv[i]; fcl0[fnci] = R.cl0[i]; fnci++;
-            }
-        }
-        if (fnci) vka_nan_pass(g_cb, fcim, fclv, fcl0, fnci);
-    }
+    if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
@@ -511,10 +494,7 @@ static VkImageCopy bcrt_region(const vka_img *im, uint32_t lv, uint32_t l0, uint
 }
 // The shadow's view for colour target i of a pass, or VK_NULL_HANDLE (not this case, or it cannot: logged); *f the view's format, *shp the shadow
 static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_fmt *f, uint32_t *w, uint32_t *h, uint32_t *nlo, vka_img **shp) {
-    int is_bc = bc_fmt(&im->f) || (im->mali_bc_dec && vka_bc_is_bcn(im->d.format));
-    int native_bw = im->f.bw, native_bh = im->f.bh, native_bpb = im->f.bpb;
-    if (im->mali_bc_dec) native_bpb = nvn_fmt_bpb(im->d.format, &native_bw, &native_bh);
-    if (!VKA_ENV("DM_VK_BC_RT", 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || !is_bc || f->kind >= 3 || bc_fmt(f) || f->bpb != native_bpb) return VK_NULL_HANDLE;
+    if (!VKA_ENV("DM_VK_BC_RT", 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || !bc_fmt(&im->f) || f->kind >= 3 || bc_fmt(f) || f->bpb != im->f.bpb) return VK_NULL_HANDLE;
     uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl || R.nbc == 8) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
@@ -524,16 +504,14 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     // BC render-target shadow path cover a game's full mip chain, down to 1x1, matching that padding; general fix, not
     // Peanuts-specific (MK8D's attract-mode race replay regenerates such a chain and went almost entirely black for
     // ~20s with the old all-or-nothing check: issue #6).
-    uint32_t bw = (mw + native_bw - 1) / native_bw, bh = (mh + native_bh - 1) / native_bh;
+    uint32_t bw = (mw + im->f.bw - 1) / im->f.bw, bh = (mh + im->f.bh - 1) / im->f.bh;
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
     vka_tex_own(im, g_cb); vka_tex_own(sh, g_cb);
     VkImageView v = vka_view(sh, f->view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, nl, NULL);
     if (!v) return VK_NULL_HANDLE;
-    if (!im->mali_bc_dec) {
-        VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
-        vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
-    }
+    VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
+    vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
     R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl; R.bc[R.nbc].bw = bw; R.bc[R.nbc++].bh = bh;
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("block-compressed render target: texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
         (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
@@ -595,29 +573,9 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
             vka_img_written(R.bc[k].im); R.bc[k].zb = VK_NULL_HANDLE;
             continue;
         }
-        if (!R.bc[k].im->mali_bc_dec) {
-            VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
-            vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
-            vka_img_written(R.bc[k].im);
-        } else if (R.bc[k].im->mem) {
-            uint32_t lv = R.bc[k].lv;
-            uint64_t off = nvn_tex_level_offset(&R.bc[k].im->d, lv);
-            int bw = 4, bh = 4, bpb = nvn_fmt_bpb(R.bc[k].im->d.format, &bw, &bh);
-            size_t sz = (size_t)R.bc[k].bw * (size_t)R.bc[k].bh * bpb * R.bc[k].nl;
-            VkBuffer b; VkDeviceSize o;
-            if (vka_addr((uintptr_t)R.bc[k].im->mem + off, sz, &b, &o, NULL)) {
-                VkBufferImageCopy bic = {
-                    .bufferOffset = o,
-                    .bufferRowLength = 0,
-                    .bufferImageHeight = 0,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, R.bc[k].nl},
-                    .imageOffset = {0, 0, 0},
-                    .imageExtent = {R.bc[k].bw, R.bc[k].bh, 1}
-                };
-                vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &bic);
-            }
-            vka_img_written(R.bc[k].im);
-        }
+        VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
+        vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
+        vka_img_written(R.bc[k].im);
     }
     R.nbc = 0; vka_barrier(g_cb);
 }
@@ -704,7 +662,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
                 continue;
             }
         }
-        if (!(im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || (im->mali_bc_dec && rt->has_cview[i] && rt->cview[i].set_format) || f.kind >= 3) {
+        if (!(im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || f.kind >= 3) {
             uint32_t bw, bh, bnl; vka_img *sh = NULL; VkImageView bv = f.kind < 3 ? bcrt_attach(rt, i, im, &f, &bw, &bh, &bnl, &sh) : VK_NULL_HANDLE;
             if (bv) {   // a block-compressed texture drawn into through an uncompressed view: its shadow (bcrt_attach)
                 ca[i].imageView = bv; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = 1; fb_im[nfb] = sh; fb_lv[nfb++] = 0; s_im[i] = sh; s_lv[i] = 0; s_nl[i] = bnl;
@@ -721,7 +679,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_tex_own(im, g_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
         VkImageView v = vka_view(im, f.view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l0, nl, NULL);
         if (!v) continue;
-        ca[i].imageView = v; R.cf[i] = (im->mali_bc_dec && !rt->has_cview[i]) ? im->f.vk : f.view; R.ckind[i] = (im->mali_bc_dec && !rt->has_cview[i]) ? im->f.kind : f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
+        ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
         R.cim[R.nci] = im; R.clv[R.nci] = lv; R.cl0[R.nci] = l0; R.cnl_ci[R.nci++] = nl;   // PEANUTS: cnl_ci
         rt_peek("colour", i, t, im, lv, l0, nl);
         uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
@@ -831,10 +789,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if ((!(sel & 1) || cur != last) && (!(sel & 2) || dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) && (!(sel & 4) || lastw >= 8192)) vka_xp_ts(g_cb, 4);
         last = cur; lastw = w;
     }
-    if (!R.classic) {
-        vka_m5c_step_begin(g_cb, 'R', w, h, (uint32_t)n, (uint64_t)(R.df ? R.df : R.sf), 0);
-        vk.vkCmdBeginRendering(g_cb, &ri);
-    }
+    if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
     R.on = 1; vka_n_rp++; if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)
     else if (VKA_ENV("DM_VK_DS_PASS", 1)) ds_forget();   // PEANUTS(upstream-candidate): the depth / stencil state set again in each pass (ds_forget)
     g_zdir = 0;
@@ -1033,10 +988,6 @@ static VkPrimitiveTopology topo_class(VkPrimitiveTopology t) {   // the pipeline
 
 // ---------- Guest memory as descriptors ----------
 static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU sees them now, overlaid with any inline updates deferred in the open pass
-    if (V.mali_staging) {
-        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) vka_tex_gw_reconcile_done(addr, n);
-        vka_mali_auth_reconcile(addr, n);
-    }
     int ok = vka_cpu_read_gpu(addr, n, out) ? 1 : !plat_mem_read(addr, out, n);   // PEANUTS: resolve virtual pool UBOs
     if (ok && UB.q.n) ub_apply(addr, out, n);   // PEANUTS
     return ok;
@@ -1125,7 +1076,6 @@ int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
-    vka_tex_gw_sync_cpu_to_gpu_src(addr, size, vka_mali_upload_opt_on() ? 1 : 0, M6E_SRC_UBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
     if (UB.q.n && ub_overlaps(addr, run ? run : size)) {   // PEANUTS
@@ -1399,11 +1349,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
-    uint64_t sync_sz = size ? (size <= run ? size : run) : run;
-    vka_tex_gw_sync_cpu_to_gpu_src(addr, sync_sz, 1, M6E_SRC_SSBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
-    uint64_t desc_range = size ? (size <= run ? size : run) : (V.mali_staging ? sync_sz : run);
-    if (V.mali_staging && desc_range > sync_sz) desc_range = sync_sz;
-    *bi = (VkDescriptorBufferInfo){b, o, desc_range}; return 1;
+    *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
 // bytes binds the same scratch span (DM_VK_DRV_MEMO, live, default 1). Each draw used to fill a fresh 2.5 KB span per segment it reads (memset and fill into scratch, under
@@ -1626,8 +1572,7 @@ static void tbuf_gw_note(const vka_shader *sh, const vka_res *r, uint64_t addr, 
 // are first asked for, draw_body and vka_dispatch), and the copy is bound only when it was made, or found current, as the draw's images were made (fresh)
 static vktb_memo g_tig;
 static int tbuf_img_ask(int tid, uint8_t dim) {
-    int gw_all = V.mali_staging && VKA_ENV("DM_VK_TBUF_GW_ALL", 1);
-    if (!gw_all && !vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
+    if (!vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
     int sw = VKA_ENV("DM_VK_TBUF_GW", 1) && VKA_ENV("DM_VK_TBUF", 1);
     int shape = !(dim & (DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS | DMSH_VK_DIM_DEPTH)) && (dim & DMSH_VK_DIM_MASK) <= 1;
     uint64_t addr; uint32_t elems; int format; vka_fmt f;
@@ -1636,7 +1581,7 @@ static int tbuf_img_ask(int tid, uint8_t dim) {
     int fits = (dim & DMSH_VK_DIM_MASK) != 1 || (elems + 16383) / 16384 <= V.props.limits.maxImageDimension2D;
     uint64_t bytes = (uint64_t)elems * f.bpb; VkBuffer b; VkDeviceSize o = 0;
     int placed = vka_gpu_addr_run(addr, bytes, &b, &o) >= bytes;   // PEANUTS: virtual pool texel buffers
-    int gw = gw_all ? vka_tex_gw_since(addr, bytes, 0) : vka_tex_gw_tbuf_pending(addr, bytes), ch = vka_tbuf_img_choice(sw, shape, want == have, fits, gw, placed, placed && !(o % f.bpb));
+    int gw = vka_tex_gw_tbuf_pending(addr, bytes), ch = vka_tbuf_img_choice(sw, shape, want == have, fits, gw, placed, placed && !(o % f.bpb));
     if (gw) {   // PEANUTS: the first time for each of 16 storage addresses, logged (texture IDs over the same storage come and go every frame)
         static uint64_t seen[16]; static int ns; int k = 0; while (k < ns && seen[k] != addr) k++;
         if (k == ns && ns < 16) { seen[ns++] = addr; VLOG("tbuf gw: texture ID %d (%#llx, %llu bytes) read as an image while GPU stores into it are not done: %s", tid, (unsigned long long)addr,
@@ -1738,7 +1683,6 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
             (unsigned long long)addr, (unsigned long long)bytes, run < bytes ? "not in placed guest memory" : "not aligned to the device's texel buffer offset");
         return VK_NULL_HANDLE; }
     uint64_t mx = (uint64_t)V.props.limits.maxTexelBufferElements; if (texel && bytes / texel > mx) bytes = mx * texel;
-    vka_tex_gw_sync_cpu_to_gpu_src(addr, bytes, 1, M6E_SRC_TBUF);   // Mali staging: sync guest RAM into shadow buffer before GPU reads/RMWs it in place
     if (storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && VKA_ENV("DM_VK_TBUF_GW", 1)) vka_tex_gw_tbuf(addr, bytes);   // PEANUTS: the shader may store into it: the CPU does not have those bytes until this submission is done
     uint64_t gen = vka_mem_gen();
     // PEANUTS: the table is also started again when 7/8 full (each view destroyed once this submission is done, as at a new generation). It used to fill and then return no
@@ -2444,14 +2388,8 @@ static void vin_bind(const vka_dstate *d) {
     for (uint32_t st = 0; st < 16; st++) if (VI.used >> st & 1) {   // each stream at its address, as far as it is bound and placed
         VkBuffer b = g_zero.buf; VkDeviceSize o = g_zero.off, sz = 65536;
         uint64_t addr = d->vbuf[st].address, size = d->vbuf[st].size;
-        if (addr && size) {
-            VkBuffer cb; VkDeviceSize co; uint64_t run = vka_gpu_addr_run(addr, size, &cb, &co);   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
-            if (run) {
-                uint64_t sync_sz = size <= run ? size : run;
-                vka_tex_gw_sync_cpu_to_gpu_src(addr, sync_sz, 1, M6E_SRC_VERTEX);   // Mali staging: epoch-cached sync into shadow buffer before bind
-                b = cb; o = co; sz = run;
-            } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); }
-        }
+        if (addr && size) { VkBuffer cb; VkDeviceSize co; uint64_t run = vka_gpu_addr_run(addr, size, &cb, &co);   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
+                    if (run) { b = cb; o = co; sz = run; } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // PEANUTS: counted
         vb_set(st, b, o, sz, &n0, &nn, rb, ro, rs);
     }
     if (VI.zero) vb_set(VI.zb, g_zero.buf, g_zero.off, 65536, &n0, &nn, rb, ro, rs);
@@ -2650,10 +2588,7 @@ static int inst_ib(const p_draw_idx *di, VkBuffer *ib, VkDeviceSize *io, VkIndex
     size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
     if (*it == VK_INDEX_TYPE_UINT8 && !V.idx8) return 0;
     // PEANUTS: Resolve index buffers through sparse pools too.
-    if (!(di->count > 0 && vka_gpu_addr(di->ibuf, isz * (uint64_t)di->count, ib, io) && !(*io % isz))) return 0;
-    uint64_t idx_sync = isz * (uint64_t)di->count;
-    if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);
-    return 1;
+    return di->count > 0 && vka_gpu_addr(di->ibuf, isz * (uint64_t)di->count, ib, io) && !(*io % isz);
 }
 typedef struct { uint64_t pt[9], ps[6], n, tot; } dprof;
 static void dprof_take(dprof *last, dprof *d) {   // the timed draws since the reader's last reading
@@ -2967,13 +2902,7 @@ int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride) {   // PEANU
 }
 // The multi-draw's records and its count, each in one buffer range: the GPU reads the count and at most n records from them
 static int mdi_ranges(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, uint32_t rec, VkBuffer *b, VkDeviceSize *o, VkBuffer *cb, VkDeviceSize *co) {
-    uint64_t ispan = vkdi_arg_span(n, st, rec);
-    if (!vka_gpu_addr(ind, ispan, b, o) || (*o & 3) || !vka_gpu_addr(cnt, 4, cb, co) || (*co & 3)) return 0;   // PEANUTS: bounded draw ranges + virtual pools
-    if (V.mali_staging) {
-        vka_tex_gw_sync_cpu_to_gpu_src(ind, ispan, 0, M6E_SRC_INDIRECT);
-        vka_tex_gw_sync_cpu_to_gpu_src(cnt, 4, 0, M6E_SRC_INDIRECT);
-    }
-    return 1;
+    return vka_gpu_addr(ind, vkdi_arg_span(n, st, rec), b, o) && !(*o & 3) && vka_gpu_addr(cnt, 4, cb, co) && !(*co & 3);   // PEANUTS: bounded draw ranges + virtual pools
 }
 // They are not: the count as the CPU reads it now (as before), a draw per record below it
 static void mdi_cpu(int indexed, uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st) {
@@ -3029,17 +2958,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     } else if (mdi) { uint32_t cnt = 0; if (!cpu_read(mdi, &cnt, 4) || (uint32_t)mdi_i >= cnt) { vka_rtlog_skip(rt, has_rt, d, "not drawn: past its multi-draw's count as the CPU reads it"); return; }   // past the multi-draw's count (read now: a count the GPU writes in this submission is not seen)
                VRED_ONCE("indirect-count multi-draws read their count on the CPU at replay (no native multi-draw for the topology, device, stride or settings)"); }   // PEANUTS: bounded draw ranges
     d->b.base_instance = (uint32_t)(dw ? dw->base_instance : di->base_instance);
-    // Peanut Mali GPT MC7: an indirect draw's base instance for the driver segment (c0 + 0x644, which stages other than the vertex shader read) comes from its
-    // record as the CPU sees it now, not from the command's own field: FC 27's crowd picks its fans by it and flickered on the MT6899. A record the GPU writes in this
-    // same submission still reads last frame's value. DM_VK_IND_BASE_CPU=0: the command's field, as before
-    if (!mdi && (dw ? dw->ind : di->ind) && VKA_ENV("DM_VK_IND_BASE_CPU", 1)) {
-        uint32_t r[5] = {0};
-        if (cpu_read(dw ? dw->ind : di->ind, r, di ? 20 : 16)) {
-            uint32_t bi = di ? r[4] : r[3];
-            static _Atomic int n; if (bi != d->b.base_instance && atomic_fetch_add(&n, 1) < 4) VLOG("indirect draw: base instance %u from its record (the command said %u) for the driver segment (DM_VK_IND_BASE_CPU)", bi, d->b.base_instance);
-            d->b.base_instance = bi;
-        }
-    }
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
     PT(0);
     // An NVN2 mesh draw (nvnCommandBufferDrawMeshTasks, hle_nvn.c): the task (optional) and mesh shaders of one program, the fragment stage's shader, in a mesh pipeline
@@ -3390,7 +3308,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     } else if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL)) { g_skipped++; return; }
     PT(6);
-    uint32_t fbl_seen = vka_tex_fb_loop_take();   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
+    uint32_t fbl_seen = V.fb_loop ? vka_tex_fb_loop_take() : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
     if (!mesh && !ijoin) {
         if (istart) {   // the run's table as an instance-rate input at INST_LOC
             VI.b[VI.nb++] = (VkVertexInputBindingDescription2EXT){VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, NULL, INST_BIND, 4, VK_VERTEX_INPUT_RATE_INSTANCE, 1};
@@ -3614,8 +3532,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    VRED_ONCE("indirect draws: outside vertex shaders, the driver segment's base instance (c0 + 0x644) reads the record's, not the GPU's");
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 16, &b, &o, &cb, &co)) vk.vkCmdDrawIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(0, ind, mdi, mdi_n, mdi_st); }
-                   else { vka_tex_gw_sync_cpu_to_gpu_src(ind, 16, 0, M6E_SRC_INDIRECT);   // Mali staging: sync indirect draw args before GPU reads them
-                          if (!vka_gpu_addr(ind, 16, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
+                   else { if (!vka_gpu_addr(ind, 16, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16); } }
         else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDraw(g_cb, (uint32_t)dw->count, inst, (uint32_t)dw->first, binst); if (tfc) vka_tf_end(g_cb); }   // PEANUTS: tfc: the transform feedback capture around it (vka_tf.c)
     } else {
@@ -3636,25 +3553,16 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             vin_bind(d); VBC.valid = 0;
             if (!sets_push(&lay, VK_PIPELINE_BIND_POINT_GRAPHICS, 0)) { g_skipped++; return; }
             ijoin = 0; ib = i_ib; io = i_io; it = i_it;
-        } else if (icand) {
-            ib = i_ib; io = i_io; it = i_it;
-            uint64_t idx_sync = ibytes;
-            if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);
-        }
+        } else if (icand) { ib = i_ib; io = i_io; it = i_it; }   // inst_ib checked the direct draw's entire range
         else {
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // PEANUTS: bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
-            uint64_t idx_sync = ind ? run : ibytes;
-            if (idx_sync > run) idx_sync = run;
-            if (run && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);   // Mali staging: sync index buffer region before bind
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
-                   else { vka_mali_ft_rec(M6DF_FT_INDIRECT, 1, ind, 20);
-                          vka_tex_gw_sync_cpu_to_gpu_src(ind, 20, 0, M6E_SRC_INDIRECT);   // Mali staging: sync indexed indirect draw args before GPU reads them
-                          if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
+                   else { if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
         else if (istart) {   // the run's first draw: indirect, its instance count raised by the draws that join
             RUN.args[0] = (uint32_t)di->count; RUN.args[1] = 1; RUN.args[2] = 0; RUN.args[3] = (uint32_t)di->base_vertex; RUN.args[4] = 0;
@@ -3663,7 +3571,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         } else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDrawIndexed(g_cb, (uint32_t)di->count, inst, 0, di->base_vertex, binst); if (tfc) vka_tf_end(g_cb); }   // PEANUTS: tfc: the transform feedback capture around it (vka_tf.c)
     }
     g_draws++;
-    vka_m5b_note_draw(sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0, ind);
     if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) g_ia.mark = vka_enc_total(); } else g_ia.valid = 0;   // a run may start from this draw
     PT(8);
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end();   // DM_VK_NANSCAN=2: a scan inside the game's pass
@@ -4067,9 +3974,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
     if (!p) { g_skipped++; if (vka_pso_last_pending()) g_skip_warm++; else g_skip_dev[VKS_PIPELINE]++; return; }   // PEANUTS: g_skip_warm
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
-    vka_m5b_note_dispatch(sh[5]->key, dp->ind);
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;
-    if (dp->ind) { vka_mali_ft_rec(M6DF_FT_INDIRECT, 2, dp->ind, 12); vka_tex_gw_sync_cpu_to_gpu_src(dp->ind, 12, 0, M6E_SRC_INDIRECT); }   // Mali staging: sync indirect dispatch args before GPU reads them
     if (dp->ind && (!vka_gpu_addr(dp->ind, 12, &ib, &io) || (io & 3))) SKIPU(UNP_INDIRECT, dp->ind, /* PEANUTS: counted + virtual pool */ "indirect dispatch arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)dp->ind);
     uint32_t sb = spill_bytes(sh[5]); uint64_t ns = 0;   // shared memory in the spill buffer: the slices this dispatch binds (spill_buf)
     if (sb) {
@@ -4092,8 +3997,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     {   // DM_VK_BIND_LOG=<hex key>[,…]: the binding records of those compute shaders' dispatches (the first 12 in all) (what each binding is bound to), to follow a pass's inputs and outputs
         const char *bl = getenv("DM_VK_BIND_LOG"); static _Atomic int nb; int hit = 0;
         for (const char *q = bl; q && *q && !hit;) { char *e; unsigned long long k = strtoull(q, &e, 16); if (e == q) break; hit = k == sh[5]->key; q = *e == ',' ? e + 1 : e; }
-        int stall_hit = !hit && vka_m5c_is_stall_key(sh[5]->key);
-        if ((hit && atomic_fetch_add(&nb, 1) < 12) || stall_hit)
+        if (hit && atomic_fetch_add(&nb, 1) < 12)
             for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *x = &g_wk.r[5][i]; char why[320] = "";
                 if ((x->what == VKA_R_TEX || x->what == VKA_R_IMG) && x->tid) vka_tex_id_desc(x->tid, why, sizeof why);
                 VLOG("bindings of %016llx: binding %u elem %u what %u desc %u dim %#x flags %#x tid %d sid %d addr %#llx size %#llx %s", (unsigned long long)sh[5]->key, x->binding, x->elem, x->what, x->desc,
@@ -4197,14 +4101,12 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (skip) { vka_barrier(g_cb); g_dispatches++; return; }
     if (vka_gp_active) vka_gp_note('c', sh[5]->key, 0, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
     vka_rw_pre(g_cb);   // DM_VK_RANGE_WATCH
-    vka_m5c_step_begin(g_cb, 'C', (uint32_t)(dp->x > 0 ? dp->x : 0), (uint32_t)(dp->y > 0 ? dp->y : 0), (uint32_t)(dp->z > 0 ? dp->z : 0), sh[5]->key, sh[5]->e->shared);
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     if (dp->ind) vk.vkCmdDispatchIndirect(g_cb, ib, io);
     else if (dp->x > 0 && dp->y > 0 && dp->z > 0) {
         if (sb && (uint64_t)dp->x * dp->y * dp->z > ns) spill_dispatch((uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z, ns);
         else vk.vkCmdDispatch(g_cb, (uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z);
     }
-    vka_m5c_step_end(g_cb, 1);
     disp_count(sh[5]->key, dp->caller, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
     if (sb || vka_nan_on() || VKA_ENV("DM_VK_DISPATCH_ORDER", 0)) vka_barrier(g_cb);   // (a spill: frees the shared memory spill buffer for the next dispatch)
     else {   // "Dispatch order": recorded before the next GPU work that is not a dispatch, unless a barrier comes first

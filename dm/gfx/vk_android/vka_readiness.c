@@ -36,7 +36,6 @@ static const char *const k_exts[] = {
     VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
     VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME,
     VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, "VK_QCOM_queue_perf_hint",
-    VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, "VK_ANDROID_external_memory_android_hardware_buffer",
 };
 
 // Formats whose sparse residency decides how large sparse texture arrays are made (vka_tex.c: a format without it gets a dense image, capped by DM_VK_SPARSE_DENSE_MB)
@@ -47,7 +46,7 @@ static const struct { const char *name; VkFormat f; } k_sparse_fmt[] = {
 
 // PEANUTS: a temporary device probes guest-buffer remaps, including advertised support (#47), and the exported-alias fallback.
 // Unadvertised placed maps remain supported (vka_dev.c vka_placed_probe: Qualcomm 512.863).
-static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int host_ext, int advertised, outbuf *o, int *fd_alias) {
+static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int advertised, outbuf *o, int *fd_alias) {
     const char *e = getenv("DM_VK_PLACED_PROBE"); int try_placed = !e || strcmp(e, "0");
 #define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
     I(vkCreateDevice) I(vkGetDeviceProcAddr) I(vkGetPhysicalDeviceMemoryProperties)
@@ -55,10 +54,9 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
 #undef I
     if (!vkCreateDevice || !vkGetDeviceProcAddr || !vkGetPhysicalDeviceMemoryProperties) { put(o, "memory.placedUsable=0\nmemory.placedProbe=missing device entry points\n"); return 0; }   // PEANUTS
     float prio = 1; VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &prio};
-    const char *exts[4]; uint32_t next = 0;   // PEANUTS: enable placed maps when advertised
+    const char *exts[3]; uint32_t next = 0;   // PEANUTS: enable placed maps when advertised
     if (map2_ext) exts[next++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (fd_ext) exts[next++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-    if (host_ext) exts[next++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
     if (advertised) exts[next++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;   // PEANUTS
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};   // PEANUTS
     VkPhysicalDeviceBufferDeviceAddressFeatures bda = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
@@ -108,66 +106,6 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
         char why[160]; *fd_alias = vka_fd_probe(&f, pd, dev, &mp, bda.bufferDeviceAddress, why, sizeof why);
         put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", *fd_alias, why);
     }
-    if (!ok && host_ext) {
-        VkPhysicalDeviceExternalMemoryHostPropertiesEXT hp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
-        if (props) { VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &hp}; props(pd, &p2); }
-        put(o, "memory.hostPointerAlign=%llu\n", (unsigned long long)hp.minImportedHostPointerAlignment);
-        PFN_vkGetMemoryHostPointerPropertiesEXT get_hp = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkGetDeviceProcAddr(dev, "vkGetMemoryHostPointerPropertiesEXT");
-        int hp_ok = 0; uint32_t hp_bits = 0; char hp_why[160] = "missing vkGetMemoryHostPointerPropertiesEXT";
-        if (get_hp && probe.vkCreateBuffer && probe.vkDestroyBuffer && probe.vkGetBufferMemoryRequirements && probe.vkBindBufferMemory && probe.vkAllocateMemory && probe.vkFreeMemory) {
-            size_t sz = 65536;
-            void *mem = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (mem == MAP_FAILED) {
-                snprintf(hp_why, sizeof hp_why, "mmap failed");
-            } else {
-                VkMemoryHostPointerPropertiesEXT mhp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
-                VkResult hr = get_hp(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, mem, &mhp);
-                hp_bits = mhp.memoryTypeBits;
-                if (hr != VK_SUCCESS || !hp_bits) {
-                    snprintf(hp_why, sizeof hp_why, "vkGetMemoryHostPointerPropertiesEXT %d (bits %#x)", hr, hp_bits);
-                } else {
-                    uint32_t htype = UINT32_MAX;
-                    for (uint32_t i = 0; i < mp.memoryTypeCount && htype == UINT32_MAX; i++)
-                        if ((hp_bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & hv) == hv) htype = i;
-                    if (htype == UINT32_MAX) {
-                        for (uint32_t i = 0; i < mp.memoryTypeCount && htype == UINT32_MAX; i++)
-                            if (hp_bits & (1u << i)) htype = i;
-                    }
-                    VkExternalMemoryBufferCreateInfo emb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
-                    VkBufferUsageFlags u = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | (bda.bufferDeviceAddress ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
-                    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &emb, .size = sz, .usage = u};
-                    VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory dmem = VK_NULL_HANDLE;
-                    if ((hr = probe.vkCreateBuffer(dev, &bci, NULL, &buf))) {
-                        snprintf(hp_why, sizeof hp_why, "vkCreateBuffer %d", hr);
-                    } else if (htype == UINT32_MAX) {
-                        snprintf(hp_why, sizeof hp_why, "no matching memoryType in %#x", hp_bits);
-                    } else {
-                        VkMemoryRequirements mr; probe.vkGetBufferMemoryRequirements(dev, buf, &mr);
-                        if (!(mr.memoryTypeBits & (1u << htype))) {
-                            snprintf(hp_why, sizeof hp_why, "buffer rejects host type %u (buf bits %#x, host bits %#x)", htype, mr.memoryTypeBits, hp_bits);
-                        } else {
-                            VkImportMemoryHostPointerInfoEXT imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = mem};
-                            VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &imp, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
-                            VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = bda.bufferDeviceAddress ? (void *)&af : (void *)&imp, .allocationSize = mr.size, .memoryTypeIndex = htype};
-                            if ((hr = probe.vkAllocateMemory(dev, &mai, NULL, &dmem))) {
-                                snprintf(hp_why, sizeof hp_why, "vkAllocateMemory %d (type %u)", hr, htype);
-                            } else if ((hr = probe.vkBindBufferMemory(dev, buf, dmem, 0))) {
-                                snprintf(hp_why, sizeof hp_why, "vkBindBufferMemory %d", hr);
-                            } else {
-                                hp_ok = 1;
-                                snprintf(hp_why, sizeof hp_why, "ok (type %u, flags %#x, align %llu)", htype, mp.memoryTypes[htype].propertyFlags, (unsigned long long)hp.minImportedHostPointerAlignment);
-                            }
-                        }
-                    }
-                    if (buf) probe.vkDestroyBuffer(dev, buf, NULL);
-                    if (dmem) probe.vkFreeMemory(dev, dmem, NULL);
-                }
-                munmap(mem, sz);
-            }
-        }
-        put(o, "memory.hostPointerUsable=%d\nmemory.hostPointerTypeBits=%#x\nmemory.hostPointerProbe=%s\n", hp_ok, hp_bits, hp_why);
-    }
     if (vkDestroyDevice) vkDestroyDevice(dev, NULL);
     return ok;
 }
@@ -208,7 +146,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     // Extensions
     uint32_t nde = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
-    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0, host_ext = 0;
+    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0;
     for (size_t k = 0; k < sizeof k_exts / sizeof *k_exts; k++)
         for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
             put(&o, "ext.%s=1\n", k_exts[k]);
@@ -216,13 +154,12 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
             if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) placed = 1;
             if (!strcmp(k_exts[k], VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2_ext = 1;
             if (!strcmp(k_exts[k], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd_ext = 1;
-            if (!strcmp(k_exts[k], VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) host_ext = 1;
             break;
         }
     put(&o, "ext.count=%u\n", nde);
     free(de);
     // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
-    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, map2_ext, fd_ext, host_ext, placed, &o, &fd_alias);   // PEANUTS: probe advertised drivers too
+    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, map2_ext, fd_ext, placed, &o, &fd_alias);   // PEANUTS: probe advertised drivers too
     int placed_hidden = !placed && placed_ok;   // PEANUTS
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
 
@@ -313,11 +250,6 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd, &mp);
     uint64_t local = 0; for (uint32_t i = 0; i < mp.memoryHeapCount; i++) if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local += mp.memoryHeaps[i].size;
     put(&o, "memory.deviceLocalMiB=%llu\n", (unsigned long long)(local >> 20));
-    put(&o, "memory.typeCount=%u\n", mp.memoryTypeCount);
-    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-        put(&o, "memory.type.%u=flags=%#x,heap=%u\n", i, mp.memoryTypes[i].propertyFlags, mp.memoryTypes[i].heapIndex);
-    { const char *me = getenv("DM_VK_MALI_STAGING");
-      put(&o, "memory.maliStaging=%d\n", (me && (atoi(me) > 0 || !strcmp(me, "true"))) ? 1 : 0); }
     vkDestroyInstance(inst, NULL);
     return 0;
 }
