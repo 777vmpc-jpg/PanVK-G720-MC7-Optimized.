@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.26 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.27 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -611,6 +611,37 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
     free(list);
 }
 #include "mc7_native_extensions.h"
+/* P40 Hogwarts: the vendor driver reports vertexPipelineStoresAndAtomics
+ * false, so the host's texture-pool read feedback skips vertex stages and a
+ * texture only a vertex shader reads through the pool is never made (8
+ * "[RED] texture pool reads ... vertexPipelineStoresAndAtomics" modules in
+ * every 118.40.2x Hogwarts log; PanVK, which reports it, drew the scene's
+ * lighting right on this phone). Those stores only OR bits into the read
+ * bitmap, which a repeated vertex invocation cannot change. Report the
+ * feature to the host for Hogwarts and strip it from the vendor device.
+ * MC7_VTX_STORES=0 turns it off. */
+static _Atomic(PFN_vkGetPhysicalDeviceFeatures2) p40_native_feat2;
+static atomic_bool p40_vtx_real_known,p40_vtx_real;
+static bool p40_vtx_spoof(void){
+    const char *o=getenv("MC7_VTX_STORES");
+    if(o&&!strcmp(o,"0"))return false;
+    return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+}
+static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDeviceFeatures2 *f){
+    PFN_vkGetPhysicalDeviceFeatures2 q=atomic_load(&p40_native_feat2);
+    if(!q)return;
+    q(pd,f);
+    if(!f)return;
+    if(!atomic_load(&p40_vtx_real_known)){
+        atomic_store(&p40_vtx_real,f->features.vertexPipelineStoresAndAtomics!=VK_FALSE);
+        atomic_store(&p40_vtx_real_known,true);
+    }
+    if(!f->features.vertexPipelineStoresAndAtomics&&p40_vtx_spoof()){
+        f->features.vertexPipelineStoresAndAtomics=VK_TRUE;
+        static atomic_uint reported;
+        if(atomic_fetch_add(&reported,1)<2)LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics reported to the host (vendor=0; MC7_VTX_STORES=0 disables)");
+    }
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -621,6 +652,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Only NX needs the memory/export compatibility bridge. Other apps
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
+    /* P40: never hand the vendor driver the reported-only feature. */
+    VkDeviceCreateInfo vtx_info;VkPhysicalDeviceFeatures2 vtx_f2;VkPhysicalDeviceFeatures vtx_f1;
+    if(p40_vtx_spoof()&&atomic_load(&p40_vtx_real_known)&&!atomic_load(&p40_vtx_real)){
+        const VkBaseInStructure *head=(const VkBaseInStructure *)info->pNext;
+        bool strip=false;
+        vtx_info=*info;
+        if(head&&head->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
+           ((const VkPhysicalDeviceFeatures2 *)head)->features.vertexPipelineStoresAndAtomics){
+            vtx_f2=*(const VkPhysicalDeviceFeatures2 *)head;
+            vtx_f2.features.vertexPipelineStoresAndAtomics=VK_FALSE;
+            vtx_info.pNext=&vtx_f2;strip=true;
+        }
+        if(info->pEnabledFeatures&&info->pEnabledFeatures->vertexPipelineStoresAndAtomics){
+            vtx_f1=*info->pEnabledFeatures;
+            vtx_f1.vertexPipelineStoresAndAtomics=VK_FALSE;
+            vtx_info.pEnabledFeatures=&vtx_f1;strip=true;
+        }
+        if(strip){info=&vtx_info;LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics kept from the vendor device");}
+    }
     bool ahb=false, dma=false, fd=false, map2=false, push_desc=false,feedback=false;
     bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
@@ -2444,6 +2494,11 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
     if (!strcmp(name,"vkEnumerateDeviceExtensionProperties")) {
         atomic_store(&native_enum_ext,(PFN_vkEnumerateDeviceExtensionProperties)real);
         return (PFN_vkVoidFunction)bridge_enum_ext;
+    }
+    if(!strcmp(name,"vkGetPhysicalDeviceFeatures2")||!strcmp(name,"vkGetPhysicalDeviceFeatures2KHR")){
+        if(!real)return NULL;
+        atomic_store(&p40_native_feat2,(PFN_vkGetPhysicalDeviceFeatures2)real);
+        return (PFN_vkVoidFunction)p40_features2;
     }
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2") || !strcmp(name, "vkGetPhysicalDeviceProperties2KHR")) {
         atomic_store(&native_props2, (PFN_vkGetPhysicalDeviceProperties2)real);
