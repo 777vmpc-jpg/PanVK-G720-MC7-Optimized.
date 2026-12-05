@@ -68,12 +68,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescr
     if(atomic_fetch_add(&reported,1)<4)LOGI("P40 push emulation: set layout with %u bindings made without the push flag",ci->bindingCount);
     return r;
 }
+/* The host destroys a push set layout once its pipeline layout exists,
+ * which push descriptors allow; the emulation still allocates sets of it
+ * (118.40.30-31: every allocation from a destroyed layout failed). Push
+ * layouts are kept alive for the device's lifetime: a few per process. */
 static VKAPI_ATTR void VKAPI_CALL p40e_destroy_dsl(VkDevice dev,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){
-    pthread_mutex_lock(&p40_push_mu);
-    struct p40_dsl_entry **p=&p40_dsl_map[p40_hash((uint64_t)(uintptr_t)l)];
-    while(*p&&(*p)->l!=l)p=&(*p)->next;
-    if(*p){struct p40_dsl_entry *e=*p;*p=e->next;free(e);}
-    pthread_mutex_unlock(&p40_push_mu);
+    if(p40_dsl_is_push(l)){
+        static atomic_uint kept;
+        if(atomic_fetch_add(&kept,1)<4)LOGI("P40 push emulation: push set layout kept alive for its sets");
+        return;
+    }
     r60_destroy_desc_layout(dev,l,a);
 }
 static bool p40_dsl_sizes(VkDescriptorSetLayout l,VkDescriptorPoolSize *out,uint32_t *n){
