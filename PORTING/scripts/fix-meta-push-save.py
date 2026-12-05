@@ -13,11 +13,10 @@ from pathlib import Path
 root = Path("source/work/mesa/src/panfrost/vulkan")
 h = root / "panvk_cmd_meta.h"
 s = h.read_text()
-m = list(re.finditer(r"^([ \t]*)struct panvk_opaque_desc\s+desc_storage\[[^\]]+\];[^\n]*\n", s, re.M))
-if len(m) != 1:
-    print("".join(l for l in s.splitlines(True) if "push_set0" in l or "desc_storage" in l or "panvk_cmd_meta_graphics_save_ctx" in l))
-assert len(m) == 1, f"header anchor: {len(m)}"
-s = s[:m[0].end()] + m[0].group(1) + "struct panvk_opaque_desc *desc_heap;\n" + s[m[0].end():]
+s, nh = re.subn(r"^([ \t]*)(struct panvk_opaque_desc\s+desc_storage\[[^\]]+\];[^\n]*\n)",
+               r"\1\2\1struct panvk_opaque_desc *desc_heap;\n", s, flags=re.M)
+assert nh >= 1, "header anchor"
+print(f"panvk_cmd_meta.h: {nh} save contexts")
 h.write_text(s)
 
 save_re = re.compile(
@@ -41,7 +40,8 @@ restore_re = re.compile(
 restore_new = """memcpy(push_set0->descs.host,
              save_ctx->push_set0.desc_heap ? save_ctx->push_set0.desc_heap
                                            : save_ctx->push_set0.desc_storage,
-             (size_t)save_ctx->push_set0.desc_count * PANVK_DESCRIPTOR_SIZE);"""
+             (size_t)save_ctx->push_set0.desc_count * PANVK_DESCRIPTOR_SIZE);
+      free(save_ctx->push_set0.desc_heap);"""
 
 total_s = total_r = 0
 for f in sorted(root.glob("*.c")):
@@ -53,9 +53,6 @@ for f in sorted(root.glob("*.c")):
         t2 = t2.replace("   save_ctx->set0 = set0;\n",
                         "   save_ctx->set0 = set0;\n   save_ctx->push_set0.desc_heap = NULL;\n")
         # free the heap copy at the end of each restore function
-        t2 = t2.replace(
-            "   cmdbuf->state.gfx.vk_meta = false;\n",
-            "   free(save_ctx->push_set0.desc_heap);\n   cmdbuf->state.gfx.vk_meta = false;\n")
         f.write_text(t2)
         print(f"{f.name}: save {ns}, restore {nr}")
         total_s += ns; total_r += nr
