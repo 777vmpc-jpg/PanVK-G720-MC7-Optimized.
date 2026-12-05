@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.34 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.35 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -636,8 +636,9 @@ static bool p40_vtx_spoof(void){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
+    /* 118.40.34 turned the picture black with it: opt-in only now. */
     const char *o=getenv("MC7_FBL_EMU");
-    if(o&&!strcmp(o,"0"))return false;
+    if(!o||strcmp(o,"1"))return false;
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 static bool p40_push_emu(void){
@@ -934,6 +935,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(hocc&&!strcmp(hocc,"0"))setenv("DM_VK_OCCLUSION","0",1);
         LOGI("P40 Hogwarts occlusion=%s (host counts unless MC7_HOGWARTS_OCCLUSION=0)",
             getenv("DM_VK_OCCLUSION")?getenv("DM_VK_OCCLUSION"):"host");
+        /* 118.40.35 diagnostic: the host's NaN / infinite texel scan after
+         * every pass (needs push descriptors: emulated), from frame 900 so
+         * the title and menus do not use the 200 lines. Finds the pass and
+         * shaders whose output turns the lighting black on this compiler.
+         * MC7_NANSCAN=0 turns it off; it costs frame time. */
+        const char *ns=getenv("MC7_NANSCAN");
+        if(!ns||strcmp(ns,"0")){
+            setenv("DM_VK_NANSCAN","1",0);
+            setenv("DM_VK_NANSCAN_FROM","900",0);
+            setenv("DM_VK_NANSCAN_LINES","300",0);
+        }
+        LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=0 disables)",
+            getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
     /* P40 push emulation: the host's helper passes (texture mirroring among
      * them) push; draw and compute layouts keep allocated sets. */
