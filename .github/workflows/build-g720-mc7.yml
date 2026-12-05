@@ -105,6 +105,16 @@ jobs:
           git config --global user.email "panvk-ci@users.noreply.github.com"
           bash ./scripts/prepare-rc5-tree.sh --mesa "$PWD/work/mesa" --csf-max 233 --wip-max 0175
 
+      - name: Show meta_gfx_start/end
+        run: |
+          cd source/work/mesa
+          f=src/panfrost/vulkan/panvk_vX_cmd_meta.c
+          n=$(grep -n "^meta_gfx_start" $f | cut -d: -f1); sed -n "$((n-3)),$((n+75))p" $f
+          n=$(grep -n "^meta_gfx_end" $f | cut -d: -f1); sed -n "$((n-3)),$((n+80))p" $f
+          grep -rn "struct panvk_cmd_meta_graphics_save_ctx {" -A45 src/panfrost/vulkan/ | head -60
+          grep -n "CmdClearDepthStencilImage" -A40 $f | head -50
+          exit 1
+
       - name: Inspect exact Android WSI source after pinned patches
         run: |
           set -euo pipefail
