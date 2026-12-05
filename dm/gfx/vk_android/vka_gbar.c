@@ -51,9 +51,16 @@ W(vkCmdClearColorImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage im, VkImageLay
 W(vkCmdClearDepthStencilImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage im, VkImageLayout l, const VkClearDepthStencilValue *v, uint32_t n, const VkImageSubresourceRange *r), im, l, v, n, r)
 W(vkCmdBeginRendering, VKGB_C_WORK, (VkCommandBuffer cb, const VkRenderingInfo *ri), ri)
 W(vkCmdBeginRenderPass, VKGB_C_WORK, (VkCommandBuffer cb, const VkRenderPassBeginInfo *rb, VkSubpassContents sc), rb, sc)
-W(vkCmdDispatch, VKGB_C_DISPATCH, (VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z), x, y, z)
-W(vkCmdDispatchIndirect, VKGB_C_DISPATCH_IND, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o), b, o)
-W(vkCmdDispatchBase, VKGB_C_DISPATCH, (VkCommandBuffer cb, uint32_t bx, uint32_t by, uint32_t bz, uint32_t x, uint32_t y, uint32_t z), bx, by, bz, x, y, z)
+// Peanut Mali GPT MC7 diagnostic, DM_VK_SERIALIZE=1 (live): a full barrier (every stage, every write to every read) after each dispatch of the replay's command buffer, so no
+// later dispatch, draw or copy can overlap it or read what it wrote too early. For finding out whether a flicker is a missing ordering between compute and what follows
+static void ser_bar(VkCommandBuffer cb) {
+    if (!cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed) || !VKA_ENV("DM_VK_SERIALIZE", 0)) return;
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    N.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+}
+static void VKAPI_CALL g_vkCmdDispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) { pre(cb, VKGB_C_DISPATCH); N.vkCmdDispatch(cb, x, y, z); ser_bar(cb); }
+static void VKAPI_CALL g_vkCmdDispatchIndirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o) { pre(cb, VKGB_C_DISPATCH_IND); N.vkCmdDispatchIndirect(cb, b, o); ser_bar(cb); }
+static void VKAPI_CALL g_vkCmdDispatchBase(VkCommandBuffer cb, uint32_t bx, uint32_t by, uint32_t bz, uint32_t x, uint32_t y, uint32_t z) { pre(cb, VKGB_C_DISPATCH); N.vkCmdDispatchBase(cb, bx, by, bz, x, y, z); ser_bar(cb); }
 // A full barrier (vka_barrier_at: every stage, every write to every read) covers anything pending; any other barrier (an image's layout change, the submission's end
 // toward the host) is work of its own: what is pending is recorded before it
 static void VKAPI_CALL g_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m,

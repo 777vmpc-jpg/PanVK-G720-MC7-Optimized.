@@ -48,7 +48,7 @@ jobs:
         env:
           MNSW_KEYSTORE: ${{ secrets.MNSW_KEYSTORE }}
           MNSW_KEY_PASS: ${{ secrets.MNSW_KEY_PASS }}
-          MNSW_VERSION: 0.1.11.9
+          MNSW_VERSION: 0.1.11.10
         run: |
           chmod +x gradlew
           ARGS=(-PnxPackStage="$RUNNER_TEMP/ondevice/stage" -PnxApp=peanuts -PnxAppId=peanutmalimc7 -PnxApplicationId=dev.nxnative.peanutmali.mc7 "-PnxLabel=Peanut Mali GPT MC7" -PnxVersion="$MNSW_VERSION")
