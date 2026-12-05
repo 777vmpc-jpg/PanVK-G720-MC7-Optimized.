@@ -54,6 +54,9 @@ static inline bool p30_mali_package(const char *name){
            p30_process_matches(name,"dev.nxnative.peanutmali.lab");
 }
 static inline bool p30_mali_reviewed(const char *build){
+    /* 723fe0b3e8f9: the reviewed lab build; a42f0a17fb1a: v0.3-preview;
+     * 89d89b63ae39: v0.4-preview (Peanuts Native 0.1.10 base). */
     return build&&(!strcmp(build,"723fe0b3e8f9")||
-                  !strcmp(build,"723fe0b3e8f9f29fbc22143031ea562be8e27860"));
+                  !strcmp(build,"723fe0b3e8f9f29fbc22143031ea562be8e27860")||
+                  !strncmp(build,"a42f0a17fb1a",12)||!strncmp(build,"89d89b63ae39",12));
 }

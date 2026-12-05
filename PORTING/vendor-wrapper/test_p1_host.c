@@ -39,6 +39,10 @@ int main(void){
     assert(!p40_push_requested("663e598b3c93",NULL));
     assert(!p40_fc_etc_host("663e598b3c93"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
+    assert(p30_mali_reviewed("89d89b63ae39"));
+    assert(p30_mali_reviewed("89d89b63ae395dd6c7026756c9035d98166a74cf"));
+    assert(p30_mali_reviewed("a42f0a17fb1a"));
+    assert(!p30_mali_reviewed("663e598b3c93"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt:game"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab:renderer"));
