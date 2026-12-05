@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.27 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.28 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -806,10 +806,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 allow_robust=p12.robustBufferAccessUpdateAfterBind;
             }
         }
-        if(allow_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        /* P40 Hogwarts: the host turns core robustness off on purpose
+         * (vka_dev.c: "they cost and nothing needs them"), and translated
+         * Switch shaders may read past a bound range as the console allows;
+         * robust access makes those reads 0. PanVK, which keeps the host's
+         * request, drew Hogwarts' lighting right on this phone while the
+         * forced bridge did not (118.40.23-27). Keep the host's choice for
+         * Hogwarts; MC7_ROBUST=1 forces robustness again. */
+        const char *rob_opt=getenv("MC7_ROBUST");
+        bool host_robust=p40_hogwarts_host(host_build)&&!(rob_opt&&!strcmp(rob_opt,"1"));
+        if(host_robust)LOGI("P40 Hogwarts core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
+            c2.features.robustBufferAccess,c13.robustImageAccess);
+        if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
-        c13.robustImageAccess |= s13.robustImageAccess;
+        if(!host_robust)c13.robustImageAccess |= s13.robustImageAccess;
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
     }
