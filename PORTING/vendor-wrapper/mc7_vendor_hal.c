@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.52 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.53 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -644,6 +644,7 @@ static bool p40_nan_guard_on(void){
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 #include "mc7_shader_io.h"
+#include "mc7_draw_diag.h"
 #include "mc7_nan_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -2194,7 +2195,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     VkResult r=r63_create_shader_inner(dev,ci,a,out);
     free(nb);
     free(p);
-    if(r==VK_SUCCESS&&h&&out&&(atomic_load(&mc7_io_state)&1))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
@@ -2275,7 +2276,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL p41_fork_pipelines(VkDevice dev,VkPipeline
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p41_pipes_native);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    return p40_dual_create(next,dev,cache,n,ci,a,out);
+    VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
+    if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    return dr;
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const char *name){
     PFN_vkGetDeviceProcAddr g=atomic_load(&native_gdpa);
@@ -2287,7 +2290,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const
         atomic_store(&p41_pipes_native,(PFN_vkCreateGraphicsPipelines)real);
         return (PFN_vkVoidFunction)p41_fork_pipelines;
     }
-    return real;
+    return mc7_dd_wrap(name,real);
 }
 static bool p41_fork_hooks(void){
     const char *e=getenv("MC7_FORK_HOOKS");
@@ -2299,7 +2302,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    return p40_dual_create(next,dev,cache,n,ci,a,out);
+    VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
+    if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    return dr;
 }
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
@@ -2698,7 +2703,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
-    return intercept_device(name, real);
+    return mc7_dd_wrap(name,intercept_device(name, real));
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
 {
