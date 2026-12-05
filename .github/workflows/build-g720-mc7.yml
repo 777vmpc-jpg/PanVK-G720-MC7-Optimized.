@@ -133,6 +133,12 @@ jobs:
           git diff --check
           grep -n -E 'vk_android_swapchain_cpu_usage|AHB usage query|vk_android_request_linear_swapchain' src/vulkan/runtime/vk_android.c src/panfrost/vulkan/panvk_physical_device.c
 
+      - name: Swapchain and import messages to Download/panvk_diag.txt
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/add-file-log.py
+          grep -c panvk_filelog source/work/mesa/src/panfrost/vulkan/panvk_wsi.c
+
       - name: Smaller library (no X11 WSI, no asserts, unused code dropped)
         run: |
           set -euo pipefail
