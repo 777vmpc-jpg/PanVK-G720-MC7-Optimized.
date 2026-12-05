@@ -92,7 +92,7 @@ final class ScreensCard {
         words.addView(name);
         LinearLayout chips = PUi.row(a);
         chips.addView(PUi.chip(a, kind.label));
-        tvChip = PUi.chip(a, "TV connected");
+        tvChip = PUi.chip(a, "TV conectada");
         LinearLayout.LayoutParams cl = PUi.wrap();
         cl.setMarginStart(PUi.dp(a, 6));
         chips.addView(tvChip, cl);

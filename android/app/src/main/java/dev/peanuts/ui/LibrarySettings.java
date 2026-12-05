@@ -59,11 +59,11 @@ public final class LibrarySettings {
         rescanRow = new PUi.Setting(a, "🔄", "Rescan", Haptics.on(Haptics.Word.CLICK, v -> { rescanAsked = true; Library.rescan(a); scanned(); })).value(rescanValue(a)).chevron(a);
         card.addView(rescanRow.view);
         // Builds (SettingsSections): when a new build of the queue may start (BuildService.waitFor); the game that builds goes on either way
-        PUi.Setting charge = new PUi.Setting(a, "🔌", "Only while charging", null).value("A new build starts only while the phone charges")
+        PUi.Setting charge = new PUi.Setting(a, "🔌", "Only while charging", null).value("Uma nova preparação só começa com o celular carregando")
                 .toggle(a, PeanutsPrefs.buildOnlyCharging(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.buildOnlyCharging(a, on); dev.peanuts.build.BuildPipeline.lookAgain(a); });
         charge.view.setOnClickListener(v -> charge.toggle.toggle());
         card.addView(charge.view);
-        PUi.Setting night = new PUi.Setting(a, "🌙", "Overnight", null).value("Builds start from " + dev.peanuts.build.BuildQueue.nightHours())
+        PUi.Setting night = new PUi.Setting(a, "🌙", "Overnight", null).value("As preparações começam de " + dev.peanuts.build.BuildQueue.nightHours())
                 .toggle(a, PeanutsPrefs.buildOvernight(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.buildOvernight(a, on); dev.peanuts.build.BuildPipeline.lookAgain(a); if (on) askAlarms(a); });
         night.view.setOnClickListener(v -> night.toggle.toggle());
         card.addView(night.view);
@@ -72,7 +72,7 @@ public final class LibrarySettings {
         directNspRow.view.setOnClickListener(v -> directNspRow.toggle.toggle());
         card.addView(directNspRow.view);
         card.addView(new PUi.Setting(a, "🧹", "Free up space", Haptics.on(Haptics.Word.TICK, v -> freeUpSpace(a)))
-                .value("Delete original dumps of games already built").chevron(a).view);
+                .value("Apagar os dumps originais de jogos já preparados").chevron(a).view);
         String played = dev.peanuts.launch.PlayTime.totalLine(a);   // the total play time of every game (dev.peanuts.launch.PlayTime), once one was played
         if (played != null) { PUi.Setting pr = new PUi.Setting(a, "⏱️", "Played", null).value(played); pr.view.setClickable(false); pr.view.setFocusable(false); card.addView(pr.view); }
         // Home view (Settings › App › Look): how Home shows the games; the five at once, as the View button held on Home (Library.chooseView)
@@ -165,7 +165,7 @@ public final class LibrarySettings {
         card.addView(companionsRow.view);
         // Your own Miis, which games list as the console's (dev.peanuts.mii.MiiActivity, DM_MII_DB)
         card.addView(new PUi.Setting(a, "🙂", "Miis", Haptics.on(Haptics.Word.TICK, v -> a.startActivity(new Intent().setClassName(a.getPackageName(), "dev.peanuts.mii.MiiActivity"))))
-                .value("Make your own Miis for games").chevron(a).view);
+                .value("Crie seus próprios Miis para os jogos").chevron(a).view);
         // Developer-only, no row of its own (PeanutsPrefs.developerReadout): a long press flips whether a title with no companion package shows the raw
         // chains/scan readout on the second display instead of leaving it free for Android's own launcher. The row's own value says so when it's on, so
         // it can't be left on by accident when the device is handed back.
@@ -177,7 +177,7 @@ public final class LibrarySettings {
             return true;
         });
         // The in-game panel's Mods tab for every game (dev.peanuts.mods.ModsTab; SettingsSections puts the row under App › In-game panel)
-        PUi.Setting modsTab = new PUi.Setting(a, "", "Mods tab", null).value("Cheats and mods in the quick menu")
+        PUi.Setting modsTab = new PUi.Setting(a, "", "Mods tab", null).value("Cheats e mods no menu rápido")
                 .toggle(a, PeanutsPrefs.modsTabAll(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.modsTabAll(a, on); });
         modsTab.view.setOnClickListener(v -> modsTab.toggle.toggle());
         card.addView(modsTab.view);
@@ -192,8 +192,8 @@ public final class LibrarySettings {
             card.addView(up.view);
         }
         card.addView(new PUi.Setting(a, "", "Changelog", Haptics.on(Haptics.Word.TICK, v -> UpdatePage.openNotes(a))).chevron(a)
-                .value("What is new in " + dev.nxnative.android.BuildConfig.VERSION_NAME).view);
-        PUi.Setting beta = new PUi.Setting(a, "", "Beta updates", null).value("Also offer a new version on its first day, before it is a full release")
+                .value("O que há de novo em " + dev.nxnative.android.BuildConfig.VERSION_NAME).view);
+        PUi.Setting beta = new PUi.Setting(a, "", "Beta updates", null).value("Também oferecer uma versão nova no primeiro dia, antes de ser versão final")
                 .toggle(a, PeanutsPrefs.betaUpdates(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.betaUpdates(a, on); UpdatePage.betaChanged(a, on); });
         beta.view.setOnClickListener(v -> beta.toggle.toggle());
         card.addView(beta.view);
@@ -234,14 +234,14 @@ public final class LibrarySettings {
         card.addView(devRow.view);
         // amiibo for every game (dev.peanuts.amiibo.AmiiboSwitch; SettingsSections puts the row under Users › amiibo): off by default, a game's own switch
         // in its Game options comes first
-        PUi.Setting amiibo = new PUi.Setting(a, "", "amiibo", null).value("Games find your amiibo on Peanuts' stand, from their next start. Off: they find none, as before.")
+        PUi.Setting amiibo = new PUi.Setting(a, "", "amiibo", null).value("Os jogos encontram seus amiibo no suporte do Peanuts a partir do próximo início. Desligado: não encontram nenhum, como antes.")
                 .toggle(a, dev.peanuts.amiibo.AmiiboSwitch.all(a), (b, on) -> { Feel.toggled(b, on); dev.peanuts.amiibo.AmiiboSwitch.all(a, on); });
         amiibo.view.setOnClickListener(v -> amiibo.toggle.toggle());
         card.addView(amiibo.view);
         // amiibo pictures (dev.peanuts.amiibo.AmiiboPictures, under Users › amiibo with amiibo): off by default, says where the pictures are downloaded
         // from, nothing downloaded until on (and while amiibo is off everywhere: AmiiboSwitch.picturesOn)
         PUi.Setting pics = new PUi.Setting(a, "", "amiibo pictures", null)
-                .value("Turning this on downloads each amiibo's picture from AmiiboAPI on GitHub (raw.githubusercontent.com) when a page shows it. Off: Peanuts' own card, nothing downloaded.")
+                .value("Ligar isto baixa a imagem de cada amiibo da AmiiboAPI no GitHub (raw.githubusercontent.com) quando uma página mostra. Desligado: o cartão do próprio Peanuts, nada é baixado.")
                 .toggle(a, dev.peanuts.amiibo.AmiiboSwitch.pictures(a), (b, on) -> { Feel.toggled(b, on); dev.peanuts.amiibo.AmiiboSwitch.pictures(a, on); });
         pics.view.setOnClickListener(v -> pics.toggle.toggle());
         card.addView(pics.view);
@@ -385,8 +385,8 @@ public final class LibrarySettings {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         PUi.add(box, PUi.body(a, KEYS_FIRMWARE_GUIDANCE), 0);
-        PUi.sheet(a, "Firmware and keys", box)
-                .setPositiveButton("Choose keys", (d, w) -> pickFile(a, REQ_KEYS, "Pick your prod.keys"))
+        PUi.sheet(a, "Firmware e keys", box)
+                .setPositiveButton("Escolher keys", (d, w) -> pickFile(a, REQ_KEYS, "Pick your prod.keys"))
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -487,18 +487,18 @@ public final class LibrarySettings {
      */
     static void askAlarms(Activity a) {
         if (dev.peanuts.build.BuildPipeline.exactAlarms(a)) return;
-        new AlertDialog.Builder(a).setTitle("Allow alarms")
-                .setMessage("Overnight sets an alarm for " + dev.peanuts.build.BuildQueue.NIGHT_FROM + ":00 so the builds start on time. Allow Alarms & reminders for the app. "
+        new AlertDialog.Builder(a).setTitle("Permitir alarmes")
+                .setMessage("Durante a noite põe um alarme para " + dev.peanuts.build.BuildQueue.NIGHT_FROM + ":00 so the builds start on time. Allow Alarms & reminders for the app. "
                         + "Without it the app waits in the background, and Android may stop that wait before the night.")
-                .setPositiveButton("Open settings", (d, w) -> {
+                .setPositiveButton("Abrir configurações", (d, w) -> {
                     try { a.startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + a.getPackageName()))); }
-                    catch (RuntimeException e) { Toast.makeText(a, "Android has no Alarms & reminders page here", Toast.LENGTH_LONG).show(); }
+                    catch (RuntimeException e) { Toast.makeText(a, "O Android não tem aqui a página Alarmes e lembretes", Toast.LENGTH_LONG).show(); }
                 }).setNegativeButton("Later", null).show();
     }
 
     /** "Allow file access": why, and the button to the app's All files access page */
     static void askAccess(Activity a, String why) {
-        new AlertDialog.Builder(a).setTitle("Allow file access").setMessage(why).setPositiveButton("Open settings", (d, w) -> openAccessSettings(a)).setNegativeButton("Later", null).show();
+        new AlertDialog.Builder(a).setTitle("Permitir acesso aos arquivos").setMessage(why).setPositiveButton("Abrir configurações", (d, w) -> openAccessSettings(a)).setNegativeButton("Later", null).show();
     }
 
     /** As upstream's MainActivity.openAccessSettings: the app's own All files access page, else the list */
@@ -549,7 +549,7 @@ public final class LibrarySettings {
                 if (!placed) { keysRefused(a, "keys refused by the importer: " + err); return; }
                 SetupPage.keysRejected = false;
                 Haptics.play(a.getWindow().getDecorView(), Haptics.Word.CLICK);
-                Toast.makeText(a, "Keys loaded", Toast.LENGTH_LONG).show();
+                Toast.makeText(a, "Keys carregadas", Toast.LENGTH_LONG).show();
                 keysLanded(a);
             });
         }, "peanuts-keys").start();
@@ -714,8 +714,8 @@ public final class LibrarySettings {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(PUi.dp(a, 20), PUi.dp(a, 4), PUi.dp(a, 20), 0);
         AlertDialog[] d = new AlertDialog[1];
-        if (ready.isEmpty()) PUi.add(box, PUi.small(a, "Nothing to free: no built game still has its original game files in your folders (or the library is still scanning)."), 0);
-        else PUi.add(box, PUi.small(a, "These games are built, so they play and rebuild without their original dump. Keep the original if you will add a later game update: an update can only be applied to the original."), 8);
+        if (ready.isEmpty()) PUi.add(box, PUi.small(a, "Nada para liberar: nenhum jogo preparado ainda tem os arquivos originais nas suas pastas (ou a biblioteca ainda está procurando)."), 0);
+        else PUi.add(box, PUi.small(a, "Estes jogos estão preparados, então rodam e são preparados de novo sem o dump original. Guarde o original se for adicionar uma atualização do jogo depois: uma atualização só pode ser aplicada ao original."), 8);
         for (LibraryScanner.Title t : ready) {
             for (LibraryScanner.Source s : t.originals) {
                 if (!s.file.isFile() || protectedDirect.contains(dev.peanuts.build.NspDirect.canon(s.file))) continue;
@@ -726,7 +726,7 @@ public final class LibrarySettings {
                         f.getName() + " (" + size + ") is deleted. " + (t.name.isEmpty() ? "The game" : t.name) + " keeps playing from its built copy, with its saves. "
                                 + "To add a later game update you will need this file again.", "Delete", () -> {
                             // seconds for a large file on an SD card: the row says so and takes no second tap, which asked again and then could not delete
-                            row[0].value("Deleting " + f.getName() + "…");
+                            row[0].value("Apagando " + f.getName() + "…");
                             row[0].view.setEnabled(false);
                             row[0].view.setAlpha(0.6f);
                             new Thread(() -> {
@@ -744,7 +744,7 @@ public final class LibrarySettings {
                 box.addView(row[0].view);
             }
         }
-        d[0] = PUi.sheet(a, "Free up space", box).setPositiveButton("Done", null).show();
+        d[0] = PUi.sheet(a, "Liberar espaço", box).setPositiveButton("Done", null).show();
     }
 
     static void error(Activity a, String msg) { if (a.isFinishing() || a.isDestroyed()) return; Haptics.play(a.getWindow().getDecorView(), Haptics.Word.REJECT); new AlertDialog.Builder(a).setTitle("Library").setMessage(msg).setPositiveButton("OK", null).show(); }

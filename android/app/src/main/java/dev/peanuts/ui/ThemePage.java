@@ -73,7 +73,7 @@ public final class ThemePage extends Activity {
         }
         PUi.add(content, grid, 12);
         if (custom) customSettings(content);
-        TextView hint = PUi.small(this, "A tap uses the theme at once. Classic is the app's own look.");
+        TextView hint = PUi.small(this, "Um toque aplica o tema na hora. Clássico é o visual próprio do app.");
         PUi.add(content, hint, 12);
         if (first != null) first.setFocusedByDefault(true);
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
@@ -204,7 +204,7 @@ public final class ThemePage extends Activity {
 
     private void pick(Intent i, int request) {
         try { startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No app on this device can pick a file.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "Nenhum app neste aparelho consegue escolher um arquivo.", Toast.LENGTH_LONG).show(); }
     }
 
     /** Custom's settings under the cards (only while Custom is in use) */
@@ -231,7 +231,7 @@ public final class ThemePage extends Activity {
                     : CustomTheme.missing(c) ? "The picture is no longer here (the app's data was cleared, or a backup came back without it). Choose it again."
                     : "No picture yet.";
             PUi.add(card, PUi.small(c, state), 8);
-            PUi.add(card, PUi.button(c, CustomTheme.picture(c) != null ? "Choose another picture" : "Choose a picture", PUi.Kind.TONAL, v -> choosePicture()), 10, PUi.wrap());
+            PUi.add(card, PUi.button(c, CustomTheme.picture(c) != null ? "Escolher outra imagem" : "Choose a picture", PUi.Kind.TONAL, v -> choosePicture()), 10, PUi.wrap());
             if (CustomTheme.picture(c) != null) {
                 PUi.Setting both = new PUi.Setting(c, "", "Over both screens", null)
                         .toggle(c, CustomTheme.both(c), (b, on) -> CustomTheme.both(c, on));
@@ -249,7 +249,7 @@ public final class ThemePage extends Activity {
         boolean light = CustomTheme.light(c);
         card.addView(label(c, light ? "Lighten" : "Dim"), topGap(c, 16));
         float least = CustomTheme.least(c);
-        PUi.add(card, PUi.small(c, light ? "At least as light as the quiet text needs. The slider only goes lighter."
+        PUi.add(card, PUi.small(c, light ? "Pelo menos tão claro quanto o texto discreto precisa. O controle só deixa mais claro."
                 : "At least as dark as the quiet text needs. The slider only goes darker."), 4);
         SeekBar dim = new SeekBar(c);
         int from = Math.round(least * 100);
@@ -266,7 +266,7 @@ public final class ThemePage extends Activity {
         card.addView(label(c, "Accent"), topGap(c, 16));
         List<String> fromPicture = CustomTheme.suggested(c);
         if (!fromPicture.isEmpty()) {
-            PUi.add(card, PUi.small(c, "From your picture"), 6);
+            PUi.add(card, PUi.small(c, "Da sua imagem"), 6);
             int[] cols = new int[fromPicture.size()];
             String[] names = new String[cols.length];
             for (int i = 0; i < cols.length; i++) { cols[i] = accentColour(fromPicture.get(i)); names[i] = CustomTheme.style(fromPicture.get(i)) + " accent, from your picture"; }

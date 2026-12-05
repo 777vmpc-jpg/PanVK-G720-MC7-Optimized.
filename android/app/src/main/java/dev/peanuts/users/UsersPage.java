@@ -186,12 +186,12 @@ public final class UsersPage {
         ImageView plus = new ImageView(a);
         plus.setImageDrawable(PUi.icon(a, R.drawable.ic_add, R.color.bn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(a, 26), PUi.dp(a, 26)));
-        TextView t = PUi.text(a, "Add a user", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(a, "Adicionar um usuário", 13, R.color.bn_text_2, 600);
         t.setPadding(0, PUi.dp(a, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> name("Add a user", "", n -> {
             UsersPort.User u = UsersPort.add(a, n);
-            if (u == null) { Toast.makeText(a, "There are already " + UsersPort.MAX + " users", Toast.LENGTH_SHORT).show(); return; }
+            if (u == null) { Toast.makeText(a, "Já existem " + UsersPort.MAX + " users", Toast.LENGTH_SHORT).show(); return; }
             focused = u.uid;
             refresh();
         })));
@@ -248,20 +248,20 @@ public final class UsersPage {
         chips.setOrientation(LinearLayout.HORIZONTAL);
         chips.setPadding(0, PUi.dp(c, 8), 0, 0);
         boolean starts = u.uid.equals(UsersPort.defaultUid(a));
-        if (starts && users.size() > 1) chips.addView(PUi.chip(c, "Playing now"), chipLp(c));
+        if (starts && users.size() > 1) chips.addView(PUi.chip(c, "Jogando agora"), chipLp(c));
         List<dev.nxnative.android.UserSaves.Saved> mine = dev.nxnative.android.UserSaves.of(a, u.uid);
         chips.addView(PUi.chip(c, savesText(mine.size())), chipLp(c));
         text.addView(chips);
         card.addView(text, PUi.weight());
         box.addView(card, PUi.fill());
-        PUi.add(box, PUi.button(c, "Change picture", PUi.Kind.PRIMARY, Feel.button(v ->
+        PUi.add(box, PUi.button(c, "Trocar imagem", PUi.Kind.PRIMARY, Feel.button(v ->
                 a.startActivity(new Intent(a, PictureActivity.class).putExtra(PictureActivity.EXTRA_UID, u.uid).putExtra(PictureActivity.EXTRA_INDEX, index)))), 12);
         View rename = PUi.button(c, "Rename", PUi.Kind.TONAL, Feel.button(v -> name("Rename", u.name, nn -> { UsersPort.rename(a, u.uid, nn); refresh(); })));
         if (u.first()) PUi.add(box, rename, 8);
-        else PUi.add(box, PUi.pair(c, rename, PUi.button(c, "Remove user", PUi.Kind.DANGER, Feel.button(v -> remove(u)))), 8);
+        else PUi.add(box, PUi.pair(c, rename, PUi.button(c, "Remover usuário", PUi.Kind.DANGER, Feel.button(v -> remove(u)))), 8);
         if (!starts && users.size() > 1)
-            PUi.add(box, PUi.button(c, "Switch to " + u.name, PUi.Kind.SOFT, Feel.button(v -> { UsersPort.setDefault(a, u.uid); refresh(); })), 8);   // the user playing now: games start as them
-        if (!mine.isEmpty()) PUi.add(box, PUi.button(c, "Show saves", PUi.Kind.TONAL, Feel.button(v -> showSaves(u, mine))), 8);   // each game's Saves tab, this user picked
+            PUi.add(box, PUi.button(c, "Trocar para " + u.name, PUi.Kind.SOFT, Feel.button(v -> { UsersPort.setDefault(a, u.uid); refresh(); })), 8);   // the user playing now: games start as them
+        if (!mine.isEmpty()) PUi.add(box, PUi.button(c, "Mostrar saves", PUi.Kind.TONAL, Feel.button(v -> showSaves(u, mine))), 8);   // each game's Saves tab, this user picked
         return box;
     }
 
@@ -353,7 +353,7 @@ public final class UsersPage {
         }
         AlertDialog d = PUi.sheet(a, title, box).setPositiveButton(ok, Feel.confirm((x, w) -> {
             String n = UsersPort.clean(f.getText().toString());
-            if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, "A user needs a name", Toast.LENGTH_SHORT).show(); return; }
+            if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, "O usuário precisa de um nome", Toast.LENGTH_SHORT).show(); return; }
             done.accept(n);
         })).setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
@@ -369,7 +369,7 @@ public final class UsersPage {
 
     private void whoPlays() {
         String[] items = {"Ask when the app opens and before games from shortcuts or frontends", "Don't ask"};   // one setting for both questions (WhoPlays)
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Who's playing?")
+        AlertDialog d = new AlertDialog.Builder(a).setTitle("Quem está jogando?")
                 .setSingleChoiceItems(items, UsersPrefs.whoMode(a), (x, w) -> { UsersPrefs.whoMode(a, w); Feel.picked(x); x.dismiss(); refresh(); })
                 .setNegativeButton("Cancel", null).create();
         Feel.dialog(d);

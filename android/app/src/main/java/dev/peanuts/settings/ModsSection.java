@@ -426,7 +426,7 @@ public final class ModsSection {
             MAIN.post(() -> {
                 b.setEnabled(true);
                 if (ferr != null) dev.peanuts.ui.Feel.refused(a);
-                if (ferr != null) Toast.makeText(a, "Could not turn " + m.name + (on ? " on: " : " off: ") + ferr, Toast.LENGTH_LONG).show();
+                if (ferr != null) Toast.makeText(a, "Não foi possível mudar " + m.name + (on ? " on: " : " off: ") + ferr, Toast.LENGTH_LONG).show();
                 else if (!m.hasCode()) Toast.makeText(a, m.name + (on ? " is on" : " is off") + " from the game's next start.", Toast.LENGTH_SHORT).show();   // a code mod: the Build with mods row says what comes next
                 if (ferr == null && m.hasCode()) { forget(titleId); autoBuild(); }   // another set of code mods: its build starts by itself when it has none (renders)
                 else renderCurrent();   // from disk: the switch shows what was saved
@@ -443,7 +443,7 @@ public final class ModsSection {
         PUi.add(box, PUi.body(a, "When two mods that are on have the same file, the one higher in the list wins."), 0);
         LinearLayout card = PUi.add(box, PUi.listCard(a), 10);
         orderRows(card, mods, -1, 0);
-        PUi.sheet(a, "Order of the mods", box).setNegativeButton("Cancel", null)
+        PUi.sheet(a, "Ordem dos mods", box).setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", dev.peanuts.ui.Feel.confirm((d, w) -> { if (!folders(mods).equals(was)) setOrder(folders(mods)); })).show();
     }
 
@@ -487,8 +487,8 @@ public final class ModsSection {
             final String ferr = err;
             MAIN.post(() -> {
                 if (ferr != null) dev.peanuts.ui.Feel.refused(a);
-                if (ferr != null) Toast.makeText(a, "Could not save the order: " + ferr, Toast.LENGTH_LONG).show();
-                else if (!code) Toast.makeText(a, "The new order applies from the game's next start.", Toast.LENGTH_SHORT).show();   // code mods: the Build with mods row says what comes next
+                if (ferr != null) Toast.makeText(a, "Não foi possível salvar a ordem: " + ferr, Toast.LENGTH_LONG).show();
+                else if (!code) Toast.makeText(a, "A nova ordem vale a partir do próximo início do jogo.", Toast.LENGTH_SHORT).show();   // code mods: the Build with mods row says what comes next
                 if (code) { forget(titleId); autoBuild(); }   // the code mods in another order are another variant: its build starts by itself when it has none (renders)
                 else renderCurrent();   // from disk: the list shows what was saved
             });
@@ -496,7 +496,7 @@ public final class ModsSection {
     }
 
     private void confirmDelete(ModStore.Mod m) {
-        new AlertDialog.Builder(a).setTitle("Delete this mod?").setMessage(m.name + " and its files are deleted from this device" + (m.hasCode() ? ", and the builds with mods made with it" : "")
+        new AlertDialog.Builder(a).setTitle("Apagar este mod?").setMessage(m.name + " and its files are deleted from this device" + (m.hasCode() ? ", and the builds with mods made with it" : "")
                         + ". The game and its saves are not changed.")
                 .setPositiveButton("Delete", dev.peanuts.ui.Feel.confirm((d, w) -> startDelete(m))).setNegativeButton("Cancel", null).show();
     }
@@ -607,7 +607,7 @@ public final class ModsSection {
         importTitle = null; importText = null;
         if (ok) dev.peanuts.ui.Feel.accepted(a); else dev.peanuts.ui.Feel.refused(a);   // installed, or refused (a mod for another game)
         // after OK, the shaders the mod's files bring are translated (dev.peanuts.build.ModShadersUi; a start catches up on any it did not finish)
-        if (!a.isFinishing() && !a.isDestroyed()) new AlertDialog.Builder(a).setTitle("Install mod").setMessage(message)
+        if (!a.isFinishing() && !a.isDestroyed()) new AlertDialog.Builder(a).setTitle("Instalar mod").setMessage(message)
                 .setPositiveButton("OK", ok ? (d, w) -> dev.peanuts.build.ModShadersUi.before(a, s.titleId, s.pack, s.home, false, null) : null).show();
         if (ok) { forget(s.titleId); s.autoBuild(); } else renderCurrent();
         poll();   // a build that waited for this install
@@ -665,11 +665,11 @@ public final class ModsSection {
     }
 
     private void askConvert(ModStore.Mod m, dev.peanuts.build.ModKits.Mod of, Runnable withoutMods) {
-        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Convert " + of.name)
+        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Converter " + of.name)
                 .setMessage(of.name + " was made for another version of " + gameName + ", so it cannot run as it is. Its mod kit converts it on this device in about a minute, and you do not add it again. "
                         + "Its files stay on this device. Its own code goes, it cannot run here.")
-                .setPositiveButton("Convert", dev.peanuts.ui.Feel.confirm((x, w) -> convert(m, of))).setNegativeButton("Not now", null);
-        if (withoutMods != null) d.setNeutralButton("Play without mods", (x, w) -> withoutMods.run());
+                .setPositiveButton("Convert", dev.peanuts.ui.Feel.confirm((x, w) -> convert(m, of))).setNegativeButton("Agora não", null);
+        if (withoutMods != null) d.setNeutralButton("Jogar sem mods", (x, w) -> withoutMods.run());
         d.show();
     }
 
@@ -701,12 +701,12 @@ public final class ModsSection {
 
     /** A mod a port added before mod kits: its download is needed once more, and the new one takes its place (ModImportUi) */
     private void askAgain(dev.peanuts.build.ModKits.Mod of) {
-        new AlertDialog.Builder(a).setTitle("Add " + of.name + " again")
-                .setMessage("This " + of.name + " was converted by an earlier Peanuts Native, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
+        new AlertDialog.Builder(a).setTitle("Adicionar " + of.name + " again")
+                .setMessage("Este " + of.name + " was converted by an earlier Peanuts Native, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
                         + "its zip or the folder it unpacks to, not a converted copy. The new one takes its place, with the same switch and place in the order.")
-                .setPositiveButton("Add again", dev.peanuts.ui.Feel.confirm((x, w) -> {
+                .setPositiveButton("Adicionar de novo", dev.peanuts.ui.Feel.confirm((x, w) -> {
                     if (ownInstall) install(); else dev.peanuts.mods.CheatImportUi.add(a, titleId);
-                })).setNegativeButton("Not now", null).show();
+                })).setNegativeButton("Agora não", null).show();
     }
 
     /** What changes a mod's version; say: how far it is. Its sentence when it ended well */

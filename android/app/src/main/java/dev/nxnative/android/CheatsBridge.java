@@ -237,7 +237,7 @@ public final class CheatsBridge {
                     again.run();
                 })
                 .setNeutralButton(a.getString(R.string.cheats_remove), (x, y) -> new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + s.name + "?")
-                        .setMessage("Its cheats leave the in-game panel from the next start, and its files are deleted from this device. The game and its saves are not changed.")
+                        .setMessage("Os cheats dele saem do painel do jogo a partir do próximo início, e os arquivos são apagados deste aparelho. O jogo e os saves não mudam.")
                         .setPositiveButton(a.getString(R.string.cheats_remove), (u, v) -> { CheatSources.remove(folder, s.id); again.run(); })
                         .setNegativeButton("Cancel", null).show())
                 .setNegativeButton("Cancel", null).show();
@@ -245,7 +245,7 @@ public final class CheatsBridge {
 
     private static void pick(Activity a, Intent i, int request) {
         try { a.startActivityForResult(i, request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "Este aparelho não tem seletor de arquivos.", Toast.LENGTH_LONG).show(); }
     }
 
     // ---- The pickers' results ----
@@ -327,7 +327,7 @@ public final class CheatsBridge {
             a.error(a.getString(R.string.cheats_refused, "It could not be kept in the app's storage. Free some space and import it again."));
             return;
         }
-        if (added.isEmpty()) { Toast.makeText(a, "Imported already: " + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
+        if (added.isEmpty()) { Toast.makeText(a, "Já importado: " + String.join(", ", same) + ".", Toast.LENGTH_LONG).show(); return; }
         Toast.makeText(a, a.getString(R.string.cheats_imported, String.join(", ", added)), Toast.LENGTH_LONG).show();
     }
 }

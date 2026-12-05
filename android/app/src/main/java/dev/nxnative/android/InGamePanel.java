@@ -519,11 +519,11 @@ public final class InGamePanel {
     private static void backup(Activity a) {
         if (backingUp) return;
         File save = GameActivity.runSave();
-        if (save == null) { backupRow.value("No save yet", false); return; }
+        if (save == null) { backupRow.value("Ainda sem save", false); return; }
         Game g = game(a);
         File to = SaveUi.target(a, g);
         backingUp = true;
-        backupRow.value("Backing up", false);
+        backupRow.value("Fazendo backup", false);
         menu.note(null, false);
         new Thread(() -> {
             String err = null;
@@ -542,8 +542,8 @@ public final class InGamePanel {
             else Native.note("save backed up from the game menu: " + done.files + " files, " + done.bytes + " bytes");
             UI.post(() -> {
                 backingUp = false;
-                if (done != null) { backupRow.value("Just now", false); return; }
-                backupRow.value("Not backed up", true);
+                if (done != null) { backupRow.value("Agora mesmo", false); return; }
+                backupRow.value("Sem backup", true);
                 menu.note(why.contains("no save folder") ? "This game has no save yet."
                         : why.contains("changed while") ? "The game kept saving while it was copied. Try again in a moment."
                         : "The backup did not finish. The save was only read, never changed.", true);
@@ -574,7 +574,7 @@ public final class InGamePanel {
     private static void shareLog(Activity a, String id, String name) {
         dev.peanuts.ui.BuildLogUi.shareLog(a, id, name, null, () -> {
             File log = newestRun(a, id);
-            if (log == null) { android.widget.Toast.makeText(a, "No log of this game yet.", android.widget.Toast.LENGTH_LONG).show(); return; }
+            if (log == null) { android.widget.Toast.makeText(a, "Ainda não há log deste jogo.", android.widget.Toast.LENGTH_LONG).show(); return; }
             Uri uri = LogProvider.uri(log);
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
             send.setClipData(ClipData.newRawUri(log.getName(), uri));
@@ -721,10 +721,10 @@ public final class InGamePanel {
             if (v instanceof TextView && !(v instanceof android.widget.CompoundButton) && "This game".contentEquals(((TextView) v).getText())) { at = i; break; }
         }
         android.widget.CheckBox vib = new android.widget.CheckBox(c), snd = new android.widget.CheckBox(c);
-        vib.setText("Vibrate on each step");
+        vib.setText("Vibrar a cada passo");
         vib.setChecked(dev.peanuts.ui.MenuFeel.haptics(c));
         vib.setOnCheckedChangeListener((b, on) -> { dev.peanuts.ui.MenuFeel.haptics(c, on); if (on) dev.peanuts.ui.MenuFeel.select(b); });
-        snd.setText("Menu sounds");
+        snd.setText("Sons do menu");
         snd.setChecked(dev.peanuts.ui.MenuFeel.sounds(c));
         snd.setOnCheckedChangeListener((b, on) -> { dev.peanuts.ui.MenuFeel.sounds(c, on); if (on) dev.peanuts.ui.MenuFeel.select(b); });
         box.addView(vib, at);

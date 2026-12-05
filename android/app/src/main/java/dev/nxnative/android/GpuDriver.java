@@ -202,7 +202,7 @@ final class GpuDriver {
      *  thread, also after a failure; may be null). Nothing it throws reaches the app: a failed install is a message and changes no pick. */
     static void installInBackground(Activity a, String what, Job job, Runnable after) {
         Context app = a.getApplicationContext();
-        AlertDialog wait = new PadFocus.Builder(a).setMessage("Installing " + what + "…").setCancelable(false).create();
+        AlertDialog wait = new PadFocus.Builder(a).setMessage("Instalando " + what + "…").setCancelable(false).create();
         wait.show();
         new Thread(() -> {
             Info got = null; String fail = null;
@@ -225,7 +225,7 @@ final class GpuDriver {
             Info sel = null;
             for (Info d : installed(a)) if (d.dir.getName().equals(pick)) sel = d;
             select(a, sel);
-            Toast.makeText(a, "GPU driver: " + (sel == null ? "system" : sel.label()), Toast.LENGTH_SHORT).show();
+            Toast.makeText(a, "Driver de GPU: " + (sel == null ? "system" : sel.label()), Toast.LENGTH_SHORT).show();
         };
         if (zip != null) installInBackground(a, new File(zip).getName(), () -> install(a, new File(zip)), doPick);
         else if (doPick != null) doPick.run();
@@ -243,15 +243,15 @@ final class GpuDriver {
             labels.add(inst.get(k).label() + (recommended(inst.get(k)) ? " (recommended)" : "") + (bad != null ? "\n" + bad : ""));   // PEANUTS: bad
             if (sel != null && inst.get(k).dir.equals(sel.dir)) checked = k + 1;
         }
-        new PadFocus.Builder(a).setTitle("GPU driver (takes effect at the next game start)")
+        new PadFocus.Builder(a).setTitle("Driver de GPU (vale no próximo início do jogo)")
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, w) -> { select(a, w == 0 ? null : inst.get(w - 1)); d.dismiss(); })
-                .setPositiveButton("Install…", (d, w) -> installDialog(a, request))
+                .setPositiveButton("Instalar…", (d, w) -> installDialog(a, request))
                 .setNeutralButton(sel != null ? "Remove picked…" : "Close", (d, w) -> {
                     if (sel == null) return;
                     Ui.confirmDanger(a, "Remove " + sel.label() + "?", "Deleted: this driver's copy inside the app (" + sel.dir + ").\n\nKept: the zip you installed it from, "
                             + "your games, packs and saves. The game uses the phone's own driver until you pick another.", "Remove driver", () -> {
                         DriverZip.deleteTree(sel.dir); select(a, null);
-                        Toast.makeText(a, "Removed " + sel.label() + "; the system driver is used", Toast.LENGTH_LONG).show();
+                        Toast.makeText(a, "Removido " + sel.label() + "; the system driver is used", Toast.LENGTH_LONG).show();
                     });
                 })
                 .setNegativeButton("Cancel", null).show();
@@ -263,7 +263,7 @@ final class GpuDriver {
         for (File f : zips) labels.add(f.getName() + "  (the app's gpu_drivers folder)");
         labels.add("Pick a zip…");
         labels.add("Download…");   // DriverFetch: GitHub releases, only on a tap
-        new PadFocus.Builder(a).setTitle("Install a driver zip (with meta.json)")
+        new PadFocus.Builder(a).setTitle("Instalar um zip de driver (com meta.json)")
                 .setItems(labels.toArray(new String[0]), (d, w) -> {
                     if (w == zips.size() + 1) { DriverFetch.dialog(a, request); return; }
                     if (w == zips.size()) {

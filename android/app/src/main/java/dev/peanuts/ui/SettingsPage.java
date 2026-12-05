@@ -942,7 +942,7 @@ public final class SettingsPage {
         LinearLayout results = new LinearLayout(a);
         results.setOrientation(LinearLayout.VERTICAL);
         PUi.add(box, results, 4);
-        android.app.AlertDialog d = PUi.sheet(a, "Search settings", box).setNegativeButton("Close", null).create();
+        android.app.AlertDialog d = PUi.sheet(a, "Buscar configurações", box).setNegativeButton("Close", null).create();
         q.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence x, int st, int c, int af) {}
             @Override public void onTextChanged(CharSequence x, int st, int b, int c) {}
@@ -970,7 +970,7 @@ public final class SettingsPage {
     private static void results(Activity a, android.app.AlertDialog d, LinearLayout out, String query) {
         out.removeAllViews();
         if (SettingsSearch.words(query).length == 0) {
-            PUi.add(out, PUi.small(a, "A row's name, a word of what it does or its value. Advanced's switches are found too."), 8);
+            PUi.add(out, PUi.small(a, "O nome de uma opção, uma palavra do que ela faz ou o valor dela. As chaves do Avançado também são encontradas."), 8);
             return;
         }
         List<View> rows = new ArrayList<>();
@@ -1026,7 +1026,7 @@ public final class SettingsPage {
                 card.addView(more.view);
             }
         }
-        if (hits.isEmpty() && adv.isEmpty()) PUi.add(out, PUi.small(a, "Nothing matches. Try another word, or a word of what the setting does."), 8);
+        if (hits.isEmpty() && adv.isEmpty()) PUi.add(out, PUi.small(a, "Nada encontrado. Tente outra palavra, ou uma palavra do que a opção faz."), 8);
     }
 
     /** A row found by the search: its section shows, scrolled to the row, the focus on it (a controller) or a calm highlight (touch), and it is explained */

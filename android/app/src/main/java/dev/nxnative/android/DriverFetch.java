@@ -132,7 +132,7 @@ final class DriverFetch {
     static void dialog(Activity a, int request) {
         String[] labels = new String[REPOS.length];
         for (int k = 0; k < REPOS.length; k++) labels[k] = REPOS[k][1] + "\n  github.com/" + REPOS[k][0];
-        new PadFocus.Builder(a).setTitle("Download a driver (GitHub releases)")
+        new PadFocus.Builder(a).setTitle("Baixar um driver (releases do GitHub)")
                 .setItems(labels, (d, w) -> releases(a, REPOS[w][0], request))
                 .setNegativeButton("Cancel", null).show();
     }
@@ -167,8 +167,8 @@ final class DriverFetch {
             UI.post(() -> {
                 if (gone(a)) return;
                 wait.dismiss();
-                if (fail != null) { Toast.makeText(a, "Not installed: " + fail, Toast.LENGTH_LONG).show(); return; }
-                Toast.makeText(a, "Installed and picked " + got.label(), Toast.LENGTH_LONG).show();
+                if (fail != null) { Toast.makeText(a, "Não instalado: " + fail, Toast.LENGTH_LONG).show(); return; }
+                Toast.makeText(a, "Instalado e escolhido " + got.label(), Toast.LENGTH_LONG).show();
                 GpuDriver.dialog(a, request);
             });
         }, "driver-download").start();

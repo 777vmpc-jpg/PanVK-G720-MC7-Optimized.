@@ -271,10 +271,10 @@ public final class GameMenu extends FrameLayout {
         ask.setOrientation(LinearLayout.VERTICAL);
         ask.setPadding(Look.dp(c, 8), Look.dp(c, 4), Look.dp(c, 8), Look.dp(c, 2));
         TextView q = label(c, 15, Look.TEXT, Typeface.BOLD);
-        q.setText("Stop the game?");
+        q.setText("Parar o jogo?");
         ask.addView(q);
         TextView w = label(c, 13, Look.QUIET, Typeface.NORMAL);
-        w.setText("Unsaved progress is lost. The log stays for Share log.");
+        w.setText("O progresso não salvo é perdido. O log fica para Compartilhar log.");
         w.setPadding(0, Look.dp(c, 4), 0, Look.dp(c, 8));
         ask.addView(w);
         LinearLayout b = new LinearLayout(c);

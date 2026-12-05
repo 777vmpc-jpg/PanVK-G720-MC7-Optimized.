@@ -28,7 +28,7 @@ final class UsersUi {
         for (int i = 0; i < l.size(); i++) items[i] = l.get(i).name + (l.get(i).uid.equals(def) ? "  ·  games start with this user" : "");
         PadFocus.Builder b = new PadFocus.Builder(a);
         b.setTitle("Users").setItems(items, (d, w) -> user(a, l.get(w), changed)).setNegativeButton("Close", null);
-        if (l.size() < Users.MAX) b.setPositiveButton("Add user", (d, w) -> name(a, "Add user", "", n -> { Users.add(a, n); changed.run(); dialog(a, changed); }));
+        if (l.size() < Users.MAX) b.setPositiveButton("Adicionar usuário", (d, w) -> name(a, "Add user", "", n -> { Users.add(a, n); changed.run(); dialog(a, changed); }));
         b.show();
     }
 
@@ -51,7 +51,7 @@ final class UsersUi {
         int p = Ui.dp(a, 20); box.setPadding(p, Ui.dp(a, 8), p, 0); box.addView(f);
         new PadFocus.Builder(a).setTitle(title).setView(box).setPositiveButton("OK", (d, w) -> {
             String n = Users.clean(f.getText().toString());
-            if (n.isEmpty()) { Toast.makeText(a, "A user needs a name", Toast.LENGTH_SHORT).show(); return; }
+            if (n.isEmpty()) { Toast.makeText(a, "O usuário precisa de um nome", Toast.LENGTH_SHORT).show(); return; }
             done.accept(n);
         }).setNegativeButton("Cancel", null).show();
     }

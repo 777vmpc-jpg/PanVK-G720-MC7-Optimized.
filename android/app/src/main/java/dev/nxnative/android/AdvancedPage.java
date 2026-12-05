@@ -39,7 +39,7 @@ final class AdvancedPage {
         TextView reset = pill(a, "Reset all", v -> Ui.confirmDanger(a, "Reset all", titleId == null ? "Every row you set under Advanced goes back to Auto, for every game." : "Every row you set for " + name + " goes back to Auto.",
                 "Reset all", () -> { AdvancedSettings.resetAll(a, titleId); fill[0].run(); }));
         content.addView(Ui.header(a, Ui.back(a, v -> back.run()), "Advanced", name, reset));
-        Ui.add(content, Ui.small(a, titleId == null ? "Every switch starts at Auto: nothing is written and the app decides. A change applies at the next start; a line in env.txt or Extra environment wins."
+        Ui.add(content, Ui.small(a, titleId == null ? "Toda chave começa em Auto: nada é gravado e o app decide. Uma mudança vale no próximo início; uma linha no env.txt ou no Ambiente extra tem prioridade."
                 : "For " + name + " only; these win over Settings > Advanced. Auto writes nothing. A change applies at the next start."), 6);
         EditText q = new EditText(a);
         q.setHint("Search a name, a symptom or DM_...");
@@ -51,7 +51,7 @@ final class AdvancedPage {
         sw.setOrientation(LinearLayout.HORIZONTAL);
         Switch exp = new Switch(a), dv = new Switch(a);
         exp.setText("Experimental  ");
-        dv.setText("Developer  ");
+        dv.setText("Desenvolvedor  ");
         exp.setChecked(experimental);
         dv.setChecked(dev);
         sw.addView(exp, Ui.wrap());
@@ -146,7 +146,7 @@ final class AdvancedPage {
             t.addView(Ui.tag(a, "Experimental", true), bp);
         }
         box.addView(t, Ui.fill());
-        if (!r.tryIf.isEmpty()) box.addView(Ui.small(a, "Try this if " + r.tryIf + "."), Ui.fill());
+        if (!r.tryIf.isEmpty()) box.addView(Ui.small(a, "Tente isto se " + r.tryIf + "."), Ui.fill());
         box.addView(Ui.small(a, "Auto: " + r.deflt + (glob != null ? ". Settings: " + r.optionLabel(glob) + "." : ".")), Ui.fill());
         if (r.experimental() && !r.warn.isEmpty()) {
             TextView w = Ui.small(a, r.warn);
@@ -220,8 +220,8 @@ final class AdvancedPage {
         Ui.Setting s = new Ui.Setting(a, r.developer() ? "🛠" : "⚙", r.developer() ? r.name : r.title(), null);
         String shown = own != null ? r.optionLabel(own) : glob != null ? r.optionLabel(glob) + " (from Settings)" : "Auto" + (r.deflt.isEmpty() ? "" : ": " + r.deflt);
         if (r.owned()) {
-            s.value("Set in " + r.owner + ".");
-            s.view.setOnClickListener(v -> new PadFocus.Builder(a).setTitle(r.title()).setMessage("This one has its own control: " + r.owner + ".").setPositiveButton("OK", null).show());
+            s.value("Definido em " + r.owner + ".");
+            s.view.setOnClickListener(v -> new PadFocus.Builder(a).setTitle(r.title()).setMessage("Este tem controle próprio: " + r.owner + ".").setPositiveButton("OK", null).show());
         } else {
             s.value(shown).chevron(a);
             s.view.setOnClickListener(v -> edit(a, r, titleId, s));
@@ -256,7 +256,7 @@ final class AdvancedPage {
             String v = t.getText().toString().trim();
             if (v.isEmpty()) AdvancedSettings.set(a, r.name, titleId, null);
             else if (r.accepts(v)) AdvancedSettings.set(a, r.name, titleId, v);
-            else android.widget.Toast.makeText(a, "Not a value this row takes", android.widget.Toast.LENGTH_SHORT).show();
+            else android.widget.Toast.makeText(a, "Valor não aceito por esta opção", android.widget.Toast.LENGTH_SHORT).show();
             after.run();
         }).setNeutralButton("Auto", (x, w) -> { AdvancedSettings.set(a, r.name, titleId, null); after.run(); }).setNegativeButton("Cancel", null).show();
     }

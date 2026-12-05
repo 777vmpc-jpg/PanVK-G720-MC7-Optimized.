@@ -98,7 +98,7 @@ final class PackImportUi {
     /** What to import: a .zip made by Export pack…, or a pack folder (upstream's own question), then the system picker. replaces: the pack folder whose pack
      *  the player agreed to replace, null when none was there */
     private static void choose(Activity a, FirstImport.Game g, File replaces) {
-        new AlertDialog.Builder(a).setTitle("Import " + g.name + "'s pack from…")
+        new AlertDialog.Builder(a).setTitle("Importar " + g.name + "'s pack from…")
                 .setItems(new String[] {"A .zip file (made by Export pack…)", "A pack folder (with pack.tsv and shaders/)"}, (d, w) -> {
                     pending = new FirstImport.Pick(g.titleId, replaces);
                     PeanutsPrefs.packImportPick(a, pending.text());
@@ -179,11 +179,11 @@ final class PackImportUi {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         PUi.add(box, PUi.body(a, "Importing " + g.name + "'s pack…"), 0);
-        PUi.add(box, PUi.small(a, "It is checked before it replaces anything."), 6);
+        PUi.add(box, PUi.small(a, "Ele é verificado antes de substituir qualquer coisa."), 6);
         ProgressBar bar = PUi.progress(a);
         bar.setIndeterminate(true);
         PUi.add(box, bar, 14, PUi.fill());
-        AlertDialog wait = PUi.sheet(a, "Import pack", box).setCancelable(false).create();
+        AlertDialog wait = PUi.sheet(a, "Importar pack", box).setCancelable(false).create();
         wait.show();
         PackImport.Titles titles = titles();
         if (!PackImport.take(g.titleId)) {   // refusal asked PackImport.busy on this thread just now, and only this thread takes: kept so two imports never run

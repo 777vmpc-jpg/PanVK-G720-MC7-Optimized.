@@ -74,12 +74,12 @@ public final class ModKitGet {
                     : !ModKits.fetches() ? mod.name + " was made for another version of the game. Its mod kit converts it, and this app does not download kits. Pick the kit's file."
                     : !may ? mod.name + " was made for another version of the game. Its mod kit converts it for yours and is downloaded once, " + size + "."
                     : "Version " + k.version + " of " + mod.name + "'s mod kit could not be downloaded" + (failed == null ? "." : " (" + failed + ").")), 0);
-            PUi.add(box, PUi.small(a, "Kits come from Peanuts Native's releases on GitHub, and Settings turns downloads off again. The mod itself is never downloaded."), 6);
-            AlertDialog.Builder d = PUi.sheet(a, here != null ? mod.name + "'s mod kit" : may ? "Mod kit not downloaded" : mod.name + " needs its mod kit", box);
+            PUi.add(box, PUi.small(a, "Os kits vêm das releases do Peanuts Native no GitHub, e as Configurações desligam os downloads de novo. O mod em si nunca é baixado."), 6);
+            AlertDialog.Builder d = PUi.sheet(a, here != null ? mod.name + " (kit de mods)" : may ? "Mod kit not downloaded" : mod.name + " needs its mod kit", box);
             if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> answer.offer(may ? Answer.AGAIN : Answer.ALLOW)));
-            if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> answer.offer(Answer.HERE));
+            if (here != null) d.setNegativeButton("Usar " + here.version, (x, w) -> answer.offer(Answer.HERE));
             else {
-                d.setNeutralButton("Use a kit file…", (x, w) -> answer.offer(Answer.FILE));
+                d.setNeutralButton("Usar um arquivo de kit…", (x, w) -> answer.offer(Answer.FILE));
                 d.setNegativeButton("Cancel", (x, w) -> answer.offer(Answer.CANCEL));
             }
             d.setOnDismissListener(x -> answer.offer(here != null ? Answer.HERE : Answer.CANCEL));   // after a button's own answer, which is the first

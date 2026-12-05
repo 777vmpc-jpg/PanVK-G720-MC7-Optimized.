@@ -241,15 +241,15 @@ final class Ondevice {
             play = Ui.action(a, R.drawable.ic_play, "Play", Ui.Kind.PRIMARY, v -> play());
             Ui.add(card, Ui.pair(a, go, play), 16);
             // a heat pause (PackPolicy): the phone may report heat it does not have (a thermal HAL that says SEVERE on a cool handheld, GitHub #38)
-            goOn = Ui.button(a, "Go on anyway", Ui.Kind.SOFT, v -> goOnAnyway("launcher"));
+            goOn = Ui.button(a, "Continuar assim mesmo", Ui.Kind.SOFT, v -> goOnAnyway("launcher"));
             goOn.setVisibility(View.GONE);
             Ui.add(card, goOn, 8);
             // a failed job whose check can be relaxed (PrepareText.FIX_ANYWAY): asked first, with what may go wrong
-            anyway = Ui.button(a, "Try anyway…", Ui.Kind.SOFT, v -> tryAnyway());
+            anyway = Ui.button(a, "Tentar assim mesmo…", Ui.Kind.SOFT, v -> tryAnyway());
             anyway.setVisibility(View.GONE);
             Ui.add(card, anyway, 8);
             // a failed job that this app build cannot finish (PrepareText.FIX_UPDATE): the release app's updater, where it has one
-            update = Ui.button(a, "Check for updates", Ui.Kind.SOFT, v -> Updater.checkNow(a));
+            update = Ui.button(a, "Procurar atualizações", Ui.Kind.SOFT, v -> Updater.checkNow(a));
             update.setVisibility(View.GONE);
             Ui.add(card, update, 8);
             dev.peanuts.ui.BuildLogUi.card(a, card, () -> job == null ? null : new String[] {job.titleId(), job.name(), job.state()});   // PEANUTS: Share log (the build, or the game's newest run) while the job has failed or is paused
@@ -420,8 +420,8 @@ final class Ondevice {
         void tryAnyway() {
             Job j = job;
             if (j == null || alive()) return;
-            new PadFocus.Builder(a).setTitle("Try anyway?").setMessage(PrepareText.ANYWAY_WARNING)
-                    .setPositiveButton("Try anyway", (d, w) -> {
+            new PadFocus.Builder(a).setTitle("Tentar assim mesmo?").setMessage(PrepareText.ANYWAY_WARNING)
+                    .setPositiveButton("Tentar assim mesmo", (d, w) -> {
                         if (a.needAccess(j.dump())) return;
                         try {
                             j.tryAnyway(true);
@@ -510,7 +510,7 @@ final class Ondevice {
         /** anyBuild: Try anyway for a dump of a build this app does not list (asked first: untested); a job beside the dump that was tried anyway keeps it */
         void picked(File dump, boolean start, File packOverride, boolean again, boolean card, boolean anyBuild) {
             if (a.needAccess(dump)) return;
-            android.widget.Toast.makeText(a, "Checking the game files…", android.widget.Toast.LENGTH_SHORT).show();   // PEANUTS: build text in the player's words (0.1.8)
+            android.widget.Toast.makeText(a, "Verificando os arquivos do jogo…", android.widget.Toast.LENGTH_SHORT).show();   // PEANUTS: build text in the player's words (0.1.8)
             new Thread(() -> {
                 Found f = new Found();
                 boolean any = anyBuild;
@@ -601,7 +601,7 @@ final class Ondevice {
                 String why = (f.build != null ? f.build + "\n\n" : again && code ? "The build's game code was made by other tools than this app's.\n\n" : "") + (lp != null ? lp + "\n\n" : "");
                 Ui.explain(a, code ? "Update the build?" : "Make the shaders?", what, why + "Build: " + pd)
                         .setPositiveButton(code ? "Prepare again" : "Prepare", (d, w) -> redo.run())
-                        .setNeutralButton("Pick another pack folder", (d, w) -> Folders.pickPack(a))
+                        .setNeutralButton("Escolher outra pasta de pack", (d, w) -> Folders.pickPack(a))
                         .setNegativeButton("Cancel", null).show();
                 return;
             }
@@ -640,11 +640,11 @@ final class Ondevice {
             box.setOrientation(LinearLayout.VERTICAL);
             Ui.add(box, Ui.body(a, text), 0);
             Ui.add(box, Ui.details(a, where), 8);
-            Ui.add(box, Ui.small(a, "Have a pack made elsewhere (on a computer, or exported from another phone)?"), 16);
+            Ui.add(box, Ui.small(a, "Tem um pack feito em outro lugar (num computador, ou exportado de outro celular)?"), 16);
             AlertDialog[] d = new AlertDialog[1];
-            Ui.add(box, Ui.button(a, "Use an existing pack…", Ui.Kind.SOFT, v -> { d[0].dismiss(); a.pickPackFor(r.dump, r.titleId); }), 8);
-            Ui.add(box, Ui.button(a, "Import pack…", Ui.Kind.SOFT, v -> { d[0].dismiss(); PackUi.importPick(a, a.cardFor(r.dump, r.titleId)); }), 8);
-            d[0] = Ui.sheet(a, "Prepare " + prof.name + "?", box).setPositiveButton("Prepare", (x, w) -> go.run()).setNegativeButton("Cancel", null).show();
+            Ui.add(box, Ui.button(a, "Usar um pack existente…", Ui.Kind.SOFT, v -> { d[0].dismiss(); a.pickPackFor(r.dump, r.titleId); }), 8);
+            Ui.add(box, Ui.button(a, "Importar pack…", Ui.Kind.SOFT, v -> { d[0].dismiss(); PackUi.importPick(a, a.cardFor(r.dump, r.titleId)); }), 8);
+            d[0] = Ui.sheet(a, "Preparar " + prof.name + "?", box).setPositiveButton("Prepare", (x, w) -> go.run()).setNegativeButton("Cancel", null).show();
         }
 
         /** A pack that is already there (PackCheck): ready (a done job pointing at it, the game added to the list), or a job that redoes its code, its shaders or both */
@@ -661,7 +661,7 @@ final class Ondevice {
                 Game.put(a, g);   // one card per game (GameList)
                 a.refresh();
                 show();
-                new PadFocus.Builder(a).setTitle("Ready to play").setMessage("Its build fits these game files: nothing needs building.\n\nBuild: " + packDir).setPositiveButton("OK", null).show();   // PEANUTS: build text in the player's words (0.1.8)
+                new PadFocus.Builder(a).setTitle("Pronto para jogar").setMessage("A preparação dele serve para estes arquivos do jogo: nada precisa ser preparado.\n\nPreparação: " + packDir).setPositiveButton("OK", null).show();   // PEANUTS: build text in the player's words (0.1.8)
             } catch (Exception e) {
                 a.error("The app could not use this build: " + e.getMessage() + "\n\nBuild: " + packDir);
             }
@@ -674,8 +674,8 @@ final class Ondevice {
         void untested(DumpCheck.Result r, boolean start, File packOverride, boolean again) {
             Profile p = Profile.of(r.titleId);
             Ui.explain(a, "Untested game version" + (p != null ? " of " + p.name : ""), r.error + "\n\n" + PrepareText.ANYWAY_WARNING, r.detail)   // PEANUTS: build text in the player's words (0.1.8)
-                    .setPositiveButton("Try anyway", (d, w) -> picked(r.dump, start, packOverride, again, false, true))
-                    .setNeutralButton("Use a pack…", (d, w) -> a.pickPackFor(r.dump, r.titleId))
+                    .setPositiveButton("Tentar assim mesmo", (d, w) -> picked(r.dump, start, packOverride, again, false, true))
+                    .setNeutralButton("Usar um pack…", (d, w) -> a.pickPackFor(r.dump, r.titleId))
                     .setNegativeButton("Cancel", null).show();
         }
 
@@ -747,20 +747,20 @@ final class Ondevice {
             View line = new View(a);
             line.setBackgroundColor(Ui.col(a, R.color.bn_card_stroke));
             Ui.add(box, line, 20, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
-            Ui.add(box, Ui.button(a, "Share log", Ui.Kind.QUIET, v -> { d[0].dismiss(); dev.peanuts.ui.BuildLogUi.shareLog(a, j.titleId(), j.name(), null, null); }), 14, Ui.wrap());   // PEANUTS: Share log, the build or the game's newest run
-            if (running) Ui.add(box, Ui.small(a, "Pause first to forget or delete."), 14);
-            Button f = Ui.button(a, "Forget this job…", Ui.Kind.QUIET, v -> { d[0].dismiss(); forget(); });
+            Ui.add(box, Ui.button(a, "Compartilhar log", Ui.Kind.QUIET, v -> { d[0].dismiss(); dev.peanuts.ui.BuildLogUi.shareLog(a, j.titleId(), j.name(), null, null); }), 14, Ui.wrap());   // PEANUTS: Share log, the build or the game's newest run
+            if (running) Ui.add(box, Ui.small(a, "Pause primeiro para esquecer ou apagar."), 14);
+            Button f = Ui.button(a, "Esquecer este trabalho…", Ui.Kind.QUIET, v -> { d[0].dismiss(); forget(); });
             f.setEnabled(!running);
             Ui.add(box, f, 10, Ui.wrap());
-            Button w = Ui.button(a, "Delete working files…", Ui.Kind.DANGER, v -> { d[0].dismiss(); deleteWork(j, false); });
+            Button w = Ui.button(a, "Apagar arquivos de trabalho…", Ui.Kind.DANGER, v -> { d[0].dismiss(); deleteWork(j, false); });
             w.setEnabled(!running);
             Ui.add(box, w, 8, Ui.wrap());
             if (ownPack(j) != null) {
-                Button pk = Ui.button(a, "Delete the prepared pack too…", Ui.Kind.DANGER, v -> { d[0].dismiss(); deleteWork(j, true); });
+                Button pk = Ui.button(a, "Apagar também o pack preparado…", Ui.Kind.DANGER, v -> { d[0].dismiss(); deleteWork(j, true); });
                 pk.setEnabled(!running);
                 Ui.add(box, pk, 8, Ui.wrap());
             }
-            d[0] = Ui.sheet(a, "Preparing " + j.name(), box).setPositiveButton("Done", null).show();
+            d[0] = Ui.sheet(a, "Preparando " + j.name(), box).setPositiveButton("Done", null).show();
         }
 
         void forget() {
@@ -807,7 +807,7 @@ final class Ondevice {
                     .append(pk == null ? ", and the pack (" + j.pack() + ")" : "").append(". Saves are never deleted here.");
             m.append(pk != null ? "\n\nThe game will not start until it is prepared again (about 30-45 minutes)." : "\n\nA new Prepare starts from the beginning.");
             Ui.confirmDanger(a, pk != null ? "Delete the prepared pack?" : "Delete working files?", m, "Delete", () -> {
-                android.app.AlertDialog wait = new android.app.AlertDialog.Builder(a).setMessage("Deleting…").setCancelable(false).show();
+                android.app.AlertDialog wait = new android.app.AlertDialog.Builder(a).setMessage("Apagando…").setCancelable(false).show();
                 new Thread(() -> {
                     for (File g : gone) Job.deleteTree(g);
                     Job.deleteTree(j.splitScan(a));   // the split's kept scan results, in the app's own storage
@@ -818,7 +818,7 @@ final class Ondevice {
                         job = null;
                         show();
                         a.refresh();
-                        android.widget.Toast.makeText(a, "Deleted. Your game files and saves are untouched.", android.widget.Toast.LENGTH_LONG).show();   // PEANUTS: build text in the player's words (0.1.8)
+                        android.widget.Toast.makeText(a, "Apagado. Seus arquivos de jogo e saves não foram mexidos.", android.widget.Toast.LENGTH_LONG).show();   // PEANUTS: build text in the player's words (0.1.8)
                     });
                 }, "nxpack-delete").start();
             });

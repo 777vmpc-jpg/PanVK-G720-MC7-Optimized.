@@ -100,7 +100,7 @@ public final class GamePictures {
         look(banner.view, "screen_landscape");
         card.addView(banner.view);
         PUi.add(body, PUi.small(a, PeanutsPrefs.mediaDirs(a).isEmpty()
-                ? "Pictures from this device. They stay in the app and only change how the game is shown. Settings › Library › Add folder › Frontend pictures takes them from ES-DE or Cocoon."
+                ? "Imagens deste aparelho. Ficam no app e só mudam como o jogo aparece. Configurações › Biblioteca › Adicionar pasta › Imagens de frontend pega do ES-DE ou Cocoon."
                 : "Your frontend's pictures come first. A picture you choose here stays until you fetch from the frontend again."), 6);
     }
 
@@ -242,7 +242,7 @@ public final class GamePictures {
         pendingAgain = GamePage.again();
         PeanutsPrefs.pictureFor(a, id);   // Android may make the app anew while the picker shows
         try { a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), request); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "No app on this device can pick a picture.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "Nenhum app neste aparelho consegue escolher uma imagem.", Toast.LENGTH_LONG).show(); }
     }
 
     /** MainActivity.onActivityResult through LibrarySettings.result: the picked picture becomes the game's cover or banner */

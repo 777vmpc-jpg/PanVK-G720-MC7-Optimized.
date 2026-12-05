@@ -71,7 +71,7 @@ final class CheatsUi {
             if (w <= imported.size()) {
                 File f = imported.get(w - 1);
                 new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + f.getName() + "?")
-                        .setMessage("Its cheats leave the in-game panel from the next start. The game's own file stays.")
+                        .setMessage("Os cheats dele saem do painel do jogo a partir do próximo início. O arquivo do próprio jogo fica.")
                         .setPositiveButton(a.getString(R.string.cheats_remove), (x, y) -> { Cheats.remove(folder, f.getName()); again.run(); })
                         .setNegativeButton("Cancel", null).show();
                 return;

@@ -85,7 +85,7 @@ public final class ShaderUpgradeUi {
         bar.setIndeterminate(true);
         bar.setMax(1000);
         PUi.add(box, bar, 14, PUi.fill());
-        AlertDialog wait = PUi.sheet(a, "Updating shaders", box).setCancelable(false).create();
+        AlertDialog wait = PUi.sheet(a, "Atualizando shaders", box).setCancelable(false).create();
 
         ServiceConnection[] conn = new ServiceConnection[1];
         // the end, once: the dialog goes, the binding goes, the game's launch goes on

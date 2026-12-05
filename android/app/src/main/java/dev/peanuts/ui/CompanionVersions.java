@@ -163,10 +163,10 @@ public final class CompanionVersions {
         if (loadError != null && versions.isEmpty()) { PUi.add(box, PUi.body(act, "The catalog could not be loaded. Check the connection, then open it again."), 0); return; }
         if (root == null) { PUi.add(box, PUi.body(act, "Build the game first. Its companion is installed next to the build."), 0); return; }
         if (versions.isEmpty()) { PUi.add(box, PUi.body(act, "No dual-screen companion for this game yet."), 0); return; }
-        PUi.add(box, PUi.small(act, busy ? busyText : PUi.joined(versions.size() + (versions.size() == 1 ? " version" : " versions"), "newest first")), 0);
+        PUi.add(box, PUi.small(act, busy ? busyText : PUi.joined(versions.size() + (versions.size() == 1 ? " versão" : " versions"), "newest first")), 0);
         if (activeVersion != null) {
             LinearLayout actions = PUi.row(act);
-            android.widget.Button removeBtn = PUi.button(act, "Remove companion", PUi.Kind.QUIET, v -> removeCompanion());
+            android.widget.Button removeBtn = PUi.button(act, "Remover companion", PUi.Kind.QUIET, v -> removeCompanion());
             removeBtn.setEnabled(!busy);
             actions.addView(removeBtn, PUi.wrap());
             PUi.add(box, actions, 8);
@@ -223,7 +223,7 @@ public final class CompanionVersions {
         page.setOrientation(LinearLayout.VERTICAL);
         LinearLayout notes = PUi.add(page, PUi.card(act), 0);   // what is new first; the details stay small below it
         String body = CompanionNotes.body(item.notes);
-        if (body.isEmpty()) notes.addView(PUi.small(act, "This release has no notes."));
+        if (body.isEmpty()) notes.addView(PUi.small(act, "Esta versão não tem notas."));
         else {
             notes.setPadding(PUi.dp(act, 8), PUi.dp(act, 8), PUi.dp(act, 8), PUi.dp(act, 8));   // the text's own focus ring sits inside
             notes.addView(GitHubTextStyle.view(act, body));
@@ -237,7 +237,7 @@ public final class CompanionVersions {
         fact(facts, "Size", size(item.size));
         fact(facts, "Checksum", isActive ? (activeVerified ? "Verified" : "Not verified, an older version of this app installed it")
                 : installable ? "Checked before it installs" : "None published, so it cannot be installed");
-        AlertDialog.Builder b = PUi.sheet(act, "Version " + item.version, page).setNegativeButton("Close", null);
+        AlertDialog.Builder b = PUi.sheet(act, "Versão " + item.version, page).setNegativeButton("Close", null);
         if (!isActive && installable && !busy) b.setPositiveButton(label(item), (d, w) -> install(item, isLocal));
         b.show();
     }
@@ -278,7 +278,7 @@ public final class CompanionVersions {
                 busy = false;
                 refreshLocalState();
                 Haptics.play(act.getWindow().getDecorView(), ferr != null ? Haptics.Word.REJECT : Haptics.Word.CLICK);   // the install or switch ended: refused, or done
-                if (ferr != null) Toast.makeText(act, "Failed: " + ferr, Toast.LENGTH_LONG).show();
+                if (ferr != null) Toast.makeText(act, "Falhou: " + ferr, Toast.LENGTH_LONG).show();
                 else if (fwarning != null) new AlertDialog.Builder(act).setTitle(item.version + " is active").setMessage(fwarning).setPositiveButton("OK", null).show();
                 else Toast.makeText(act, item.version + " is active. It loads at the game's next start.", Toast.LENGTH_LONG).show();
                 render();
@@ -296,7 +296,7 @@ public final class CompanionVersions {
                 final String ferr = err;
                 main.post(() -> {
                     busy = false;
-                    if (ferr != null) Toast.makeText(act, "Could not forget it: " + ferr, Toast.LENGTH_LONG).show();
+                    if (ferr != null) Toast.makeText(act, "Não foi possível esquecer: " + ferr, Toast.LENGTH_LONG).show();
                     refreshLocalState();
                     render();
                 });
@@ -314,7 +314,7 @@ public final class CompanionVersions {
                 final String ferr = err;
                 main.post(() -> {
                     busy = false;
-                    if (ferr != null) Toast.makeText(act, "Failed: " + ferr, Toast.LENGTH_LONG).show();
+                    if (ferr != null) Toast.makeText(act, "Falhou: " + ferr, Toast.LENGTH_LONG).show();
                     refreshLocalState();
                     render();
                 });

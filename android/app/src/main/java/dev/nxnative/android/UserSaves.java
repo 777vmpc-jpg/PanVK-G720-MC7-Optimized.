@@ -210,7 +210,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
     static void picker(MainActivity a, LinearLayout content, Game g) {
         tab = null;
         if (!several(a, g)) return;
-        TextView label = Ui.add(content, Ui.section(a, "Whose save"), 16);
+        TextView label = Ui.add(content, Ui.section(a, "Save de quem"), 16);
         HorizontalScrollView scroll = new HorizontalScrollView(a);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
@@ -306,7 +306,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
             t.row.addView(c, lp);
             if (w.uid.equals(had)) c.post(c::requestFocus);   // a controller's focus stays on the card it picked
         }
-        if (t.where != null) { File s = save(a, t.g); t.where.setText("The save: " + (s != null ? s.getPath() : "not set")); }
+        if (t.where != null) { File s = save(a, t.g); t.where.setText("O save: " + (s != null ? s.getPath() : "not set")); }
         if (t.copy != null) copyLine(a, t.g, t.copy);
         if (base == null) return;
         new Thread(() -> {
@@ -349,7 +349,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
         String[] labels = new String[to.size()];
         for (int i = 0; i < labels.length; i++)
             labels[i] = to.get(i).name + "\n" + (SaveStore.hasFiles(Users.saveDir(base, to.get(i).uid)) ? "Has a save of this game: it is backed up, then replaced" : "No save of this game yet");
-        new PadFocus.Builder(a).setTitle("Copy " + saveOf(a, g, "save") + " to")
+        new PadFocus.Builder(a).setTitle("Copiar " + saveOf(a, g, "save") + " to")
                 .setItems(labels, (d, w) -> confirmCopy(a, g, src, from, to.get(w)))
                 .setNegativeButton("Cancel", null).show();
     }
@@ -376,7 +376,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
                     return;
                 }
                 SaveStore.Restored x = (SaveStore.Restored) r;
-                Toast.makeText(a, "Copied to " + dst.name + ": " + x.now.files + " files (" + SaveStore.size(x.now.bytes) + ")"
+                Toast.makeText(a, "Copiado para " + dst.name + ": " + x.now.files + " files (" + SaveStore.size(x.now.bytes) + ")"
                         + (x.before != null ? "; their old save is in Restore saves" : ""), Toast.LENGTH_LONG).show();
             });
         });

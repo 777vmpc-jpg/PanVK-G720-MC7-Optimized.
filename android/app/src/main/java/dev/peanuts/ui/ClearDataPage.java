@@ -43,7 +43,7 @@ public final class ClearDataPage extends Activity {
         ProgressBar bar = Strip.card(this);
         bar.setIndeterminate(true);
         PUi.add(box, bar, 14);
-        AlertDialog d = PUi.sheet(this, "Delete the app's data?", box).setNegativeButton("Cancel", (x, w) -> finish()).create();
+        AlertDialog d = PUi.sheet(this, "Apagar os dados do app?", box).setNegativeButton("Cancel", (x, w) -> finish()).create();
         d.setOnCancelListener(x -> finish());
         d.show();
         return d;
@@ -58,9 +58,9 @@ public final class ClearDataPage extends Activity {
         PUi.add(box, PUi.body(this, "Their backups, " + size(backups) + "."), 4);
         PUi.add(box, PUi.body(this, "The builds in the app's storage, " + size(builds) + ". Every game builds again."), 4);
         PUi.add(box, PUi.body(this, "Your keys, firmware, GPU drivers and settings."), 4);
-        PUi.add(box, PUi.small(this, "Your game files and the folders you picked stay. A setup that does not go on after an update needs the next update of the app, not this."), 12);
-        AlertDialog d = PUi.sheet(this, "Delete the app's data?", box)
-                .setPositiveButton("Delete all", (x, w) -> clear())
+        PUi.add(box, PUi.small(this, "Seus arquivos de jogo e as pastas escolhidas ficam. Uma configuração que não segue depois de uma atualização precisa da próxima atualização do app, não disto."), 12);
+        AlertDialog d = PUi.sheet(this, "Apagar os dados do app?", box)
+                .setPositiveButton("Apagar tudo", (x, w) -> clear())
                 .setNegativeButton("Cancel", null).create();
         d.setOnDismissListener(x -> { if (!isChangingConfigurations()) finish(); });
         d.setOnShowListener(x -> {

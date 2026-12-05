@@ -184,7 +184,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // Paused (pause(): the in-game panel's Pause, or the screen coming back with pause-on-return on): the game is suspended until a tap, or A / Start on a gamepad.
         // Under the panel and its handle, so Stop stays reachable
         pausedView = new TextView(this);
-        pausedView.setText("Paused\n\nTap to continue  (A or Start on a gamepad)");
+        pausedView.setText("Pausado\n\nToque para continuar  (A ou Start no controle)");
         pausedView.setTextColor(Color.WHITE);
         pausedView.setTextSize(22);
         pausedView.setGravity(Gravity.CENTER);
@@ -563,11 +563,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             case COPIED:
                 Prefs.migratedFrom(this, id, old.getPath());
                 saveNote = "copied once from " + old + " (" + r.copied.files + " files, " + SaveStore.size(r.copied.bytes) + ", checked); that folder is kept as it was";
-                Toast.makeText(this, "Your save was copied into the app's storage (" + app + "). The old folder " + old + " is kept as it was.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Seu save foi copiado para o armazenamento do app (" + app + "). The old folder " + old + " is kept as it was.", Toast.LENGTH_LONG).show();
                 return app;
             case FAILED:
                 saveNote = "not copied into the app's storage (" + r.message + "): this start plays the save in " + old + "; the next start tries again";
-                Toast.makeText(this, "Your save could not be copied into the app's storage (" + r.message + "). This start plays it where it is, " + old + ".", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Não foi possível copiar seu save para o armazenamento do app (" + r.message + "). This start plays it where it is, " + old + ".", Toast.LENGTH_LONG).show();
                 return old;
             default:   // the app has a save already, or there is none to copy
                 return app;
@@ -599,7 +599,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 throw new IOException("Your save could not be backed up (" + why + "), so the game does not start without its code mods: it could write over the save you made with them. "
                         + "Back up saves on the game's Saves tab, or wait for the build with mods.");
             note = "not backed up before the first start after an update or a pack change (" + why + ")";
-            Toast.makeText(this, "Your save could not be backed up before the first start after an update or a pack change: " + why, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Não foi possível fazer backup do seu save antes do primeiro início depois de uma atualização ou troca de pack: " + why, Toast.LENGTH_LONG).show();
         }
         saveNote = saveNote == null ? note : saveNote + "; " + note;
     }
@@ -949,7 +949,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             t.setText(msg + "\n\nDetails are also in Settings › Readiness check.");
             t.setTextSize(15);
             box.addView(t);
-            again.setText("Don't show this again");
+            again.setText("Não mostrar de novo");
             box.addView(again);
             android.widget.ScrollView sv = new android.widget.ScrollView(this);   // a short screen with several warnings still reaches the box
             sv.addView(box);
@@ -965,7 +965,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         AlertDialog d = b.create();
         // Details opens over the notice and keeps it open; Copy report there keeps Details open
         d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-            AlertDialog dd = new AlertDialog.Builder(this).setTitle("Readiness check").setMessage(details).setPositiveButton("Close", null).setNeutralButton("Copy report", null).create();
+            AlertDialog dd = new AlertDialog.Builder(this).setTitle("Verificação de compatibilidade").setMessage(details).setPositiveButton("Close", null).setNeutralButton("Copiar relatório", null).create();
             dd.setOnShowListener(y -> dd.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(u -> ReadinessActivity.copy(this, report)));
             dd.show();
         }));
@@ -1198,7 +1198,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 String msg = "not taken: " + String.join(", ", refused) + ": the launcher sets the game's paths (DM_SAVE, DM_ROMFS, DM_TEMP, DM_ROOT, DM_AOC_DIR, HOME)"
                         + (testApp() ? "; DM_SAVE is taken from env-<title ID>.txt only" : "");
                 Native.note("[RED] env: " + msg);
-                if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // PEANUTS: Developer view off: the log only
+                if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Linhas de ambiente " + msg, android.widget.Toast.LENGTH_LONG).show();   // PEANUTS: Developer view off: the log only
             }
             if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
             Native.note("frame generation: " + (Lsfg.on(this) ? "on" : "off") + "; " + Lsfg.note);
@@ -1322,7 +1322,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     private void fail(String why) {
         if (dev.peanuts.build.ShaderCapture.active(this)) { dev.peanuts.build.ShaderCapture.failure(this, why); end(); return; }   // PEANUTS: Build owns preparation errors
-        new AlertDialog.Builder(this).setTitle("Cannot start " + getIntent().getStringExtra("name")).setMessage(why)
+        new AlertDialog.Builder(this).setTitle("Não é possível iniciar " + getIntent().getStringExtra("name")).setMessage(why)
                 .setPositiveButton("OK", (d, w) -> end()).setCancelable(false).show();
     }
 
@@ -1371,7 +1371,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String want = i.getStringExtra("title_id"), have = getIntent().getStringExtra("title_id");
         if (want == null || want.equals(have)) return;
         new AlertDialog.Builder(this).setTitle(getIntent().getStringExtra("name") + " is running")
-                .setMessage("Stop it first (the in-game panel › Stop the game), then start " + i.getStringExtra("name") + ". One game runs at a time.")
+                .setMessage("Pare primeiro (painel do jogo › Parar o jogo), depois inicie " + i.getStringExtra("name") + ". One game runs at a time.")
                 .setPositiveButton("OK", null).show();
     }
 
@@ -1630,7 +1630,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (ScreenMode.fixed(titleId()) != null) return false;
                 ScreenMode.set(act, titleId(), m);
                 if (Native.graphicsModeSet(-1, 1 - m)) return true;
-                Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
+                Native.note("Modo do console: não dá para mudar com o jogo rodando; vale no próximo início");
                 return false;
             }
             @Override public int[] caps() { return Prefs.limited(titleId()) ? FrameRateCaps.menu() : FrameRateCaps.targetMenu(); }
@@ -1724,7 +1724,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String pad = how == PadPanel.OPEN_OFF ? "" : how == PadPanel.OPEN_HOME ? "\nController: press Home" : how == PadPanel.OPEN_MINUS_PLUS ? "\nController: hold − and +"
                 : "\nController: press Home, or hold − and +";
         TextView h = new TextView(this);
-        h.setText("Menu: swipe in from the right edge, or press Back" + pad);
+        h.setText("Menu: deslize a partir da borda direita, ou toque em Voltar" + pad);
         h.setTextColor(Color.WHITE);
         h.setTextSize(14);
         float dp = getResources().getDisplayMetrics().density;

@@ -69,7 +69,7 @@ public final class ModShadersUi {
         bar.setIndeterminate(true);
         bar.setMax(1000);
         PUi.add(box, bar, 14, PUi.fill());
-        AlertDialog wait = PUi.sheet(a, "Translating mod shaders", box).setCancelable(false)
+        AlertDialog wait = PUi.sheet(a, "Traduzindo shaders do mod", box).setCancelable(false)
                 .setNegativeButton(play ? "Play without them" : "Not now", (d, w) -> {
                     try { if (service[0] != null) service[0].send(Message.obtain(null, 8)); } catch (RemoteException e) { /* the packer is gone: its answer ends the wait */ }   // PackService.MSG_MOD_SHADERS_STOP
                 }).create();

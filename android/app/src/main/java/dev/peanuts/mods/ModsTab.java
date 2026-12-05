@@ -579,7 +579,7 @@ public final class ModsTab {
         b.field.setTextColor(set ? YELLOW : TEXT);
         b.field.setContentDescription(b.cheat.name + ", number " + b.number + (set ? ", the file has " + b.cheat.value() : ""));
         if (b.mark == null) return;
-        b.mark.setText("File: " + b.cheat.value());
+        b.mark.setText("Arquivo: " + b.cheat.value());
         b.mark.setVisibility(set ? View.VISIBLE : View.GONE);
     }
 
@@ -705,7 +705,7 @@ public final class ModsTab {
         what.setTextSize(15);
         box.addView(what);
         TextView from = new TextView(c);
-        from.setText("From " + b.source + "." + (b.group.isEmpty() ? "" : " In " + b.group + "."));
+        from.setText("De " + b.source + "." + (b.group.isEmpty() ? "" : " In " + b.group + "."));
         from.setTextSize(13);
         from.setPadding(0, Math.round(8 * c.getResources().getDisplayMetrics().density), 0, 0);
         box.addView(from);
@@ -819,13 +819,13 @@ public final class ModsTab {
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(c);
-        t.setText("Restart the game to apply");
+        t.setText("Reinicie o jogo para aplicar");
         t.setTextSize(13);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(0xFF2A1D0C);
         col.addView(t);
         TextView n = new TextView(c);
-        n.setText("Save in the game first");
+        n.setText("Salve no jogo primeiro");
         n.setTextSize(12);
         n.setTextColor(0xFF2A1D0C);
         col.addView(n);
@@ -839,8 +839,8 @@ public final class ModsTab {
         gb.setCornerRadius(999);
         go.setBackground(gb);
         go.setOnClickListener(v -> {
-            AlertDialog d = dialog(s.a).setTitle("Restart the game?").setMessage("The game stops and starts again with the mods as they are now. Progress since the last save is lost.")
-                    .setPositiveButton("Restart", (x, w) -> CheatsBridge.restart(s.a)).setNegativeButton("Keep playing", null).create();
+            AlertDialog d = dialog(s.a).setTitle("Reiniciar o jogo?").setMessage("O jogo para e começa de novo com os mods como estão agora. O progresso desde o último save é perdido.")
+                    .setPositiveButton("Restart", (x, w) -> CheatsBridge.restart(s.a)).setNegativeButton("Continuar jogando", null).create();
             d.setOnKeyListener((di, k, e) -> {
                 if (k != confirmKey && k != backKey) return false;
                 if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {

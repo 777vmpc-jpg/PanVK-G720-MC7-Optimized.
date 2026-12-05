@@ -769,7 +769,7 @@ public final class BottomPanel extends Presentation {
         exNowBox.setVisibility(now ? View.VISIBLE : View.GONE);
         if (now) exNow.setText(e.value);
         exChips.setVisibility(row && e.deflt != null ? View.VISIBLE : View.GONE);
-        if (e.deflt != null) exDefault.setText("App default: " + e.deflt);
+        if (e.deflt != null) exDefault.setText("Padrão do app: " + e.deflt);
         bindKeys(e);
         exList.removeAllViews();
         exList.setVisibility(row ? View.GONE : View.VISIBLE);

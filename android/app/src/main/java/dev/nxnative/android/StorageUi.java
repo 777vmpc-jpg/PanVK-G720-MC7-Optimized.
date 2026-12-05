@@ -65,7 +65,7 @@ final class StorageUi {
         List<Game> games = Game.load(a);
         String why = busy(a, games);
         if (why != null) { a.error(why); return; }
-        AlertDialog wait = new PadFocus.Builder(a).setMessage("Looking at the app's storage…").setCancelable(false).show();
+        AlertDialog wait = new PadFocus.Builder(a).setMessage("Olhando o armazenamento do app…").setCancelable(false).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
             StorageScan.Roots r = roots(app, games);
@@ -89,9 +89,9 @@ final class StorageUi {
         Runnable sum = () -> {
             long n = 0;
             for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isChecked()) n += order.get(i).bytes;
-            total.setText("Found " + StorageScan.bytes(StorageScan.total(items)) + " that can go; " + StorageScan.bytes(n) + " ticked. Saves are never listed or removed.");
+            total.setText("Encontrado " + StorageScan.bytes(StorageScan.total(items)) + " that can go; " + StorageScan.bytes(n) + " ticked. Saves are never listed or removed.");
         };
-        if (items.isEmpty()) Ui.add(box, Ui.small(a, "Nothing to clean up."), 8);
+        if (items.isEmpty()) Ui.add(box, Ui.small(a, "Nada para limpar."), 8);
         for (Map.Entry<StorageScan.Kind, List<StorageScan.Item>> e : StorageScan.byKind(items).entrySet()) {
             StorageScan.Kind k = e.getKey();
             Ui.add(box, Ui.section(a, k.title + " · " + StorageScan.bytes(StorageScan.total(e.getValue()))), 16);
@@ -108,13 +108,13 @@ final class StorageUi {
         }
         sum.run();
         if (!games.isEmpty()) {
-            Ui.add(box, Ui.section(a, "A game's data"), 16);
-            Ui.add(box, Ui.small(a, "A game's pack and shaders are kept while it is in your list. Remove game data… shows what it takes first."), 2);
+            Ui.add(box, Ui.section(a, "Os dados de um jogo"), 16);
+            Ui.add(box, Ui.small(a, "O pack e os shaders de um jogo ficam guardados enquanto ele está na sua lista. Remover dados do jogo… mostra antes o que será apagado."), 2);
         }
         AlertDialog[] d = {null};
-        for (Game g : games) Ui.add(box, Ui.button(a, "Remove " + g.name + " data…", Ui.Kind.TONAL, v -> { d[0].dismiss(); gameData(a, r, games, g); }), 6);
+        for (Game g : games) Ui.add(box, Ui.button(a, "Remover " + g.name + " data…", Ui.Kind.TONAL, v -> { d[0].dismiss(); gameData(a, r, games, g); }), 6);
         AlertDialog.Builder b = Ui.sheet(a, "Storage", box).setNegativeButton("Close", null);
-        if (!items.isEmpty()) b.setPositiveButton("Remove ticked", (x, w) -> {
+        if (!items.isEmpty()) b.setPositiveButton("Remover marcados", (x, w) -> {
             List<StorageScan.Item> pick = new ArrayList<>();
             for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isChecked()) pick.add(order.get(i));
             if (pick.isEmpty()) return;
@@ -140,7 +140,7 @@ final class StorageUi {
         Ui.confirmDanger(a, title, m, "Remove", () -> {
             String why = busy(a, Game.load(a));   // something may have started while the list showed
             if (why != null) { a.error(why); return; }
-            AlertDialog wait = new PadFocus.Builder(a).setMessage("Removing…").setCancelable(false).show();
+            AlertDialog wait = new PadFocus.Builder(a).setMessage("Removendo…").setCancelable(false).show();
             new Thread(() -> {
                 StorageScan.Result res = StorageScan.delete(r, l);
                 a.runOnUiThread(() -> {

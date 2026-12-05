@@ -50,17 +50,17 @@ final class ReleasePage {
         LinearLayout content = Ui.page(a, pageFrame, 640, true);
         Runnable close = () -> host.removeView(overlay);
 
-        content.addView(Ui.header(a, Ui.back(a, v -> close.run()), "Update available", a.getString(R.string.app_name) + " " + UpdateCheck.text(u.version), null));   // PEANUTS: the app's own name on its update page
+        content.addView(Ui.header(a, Ui.back(a, v -> close.run()), "Atualização disponível", a.getString(R.string.app_name) + " " + UpdateCheck.text(u.version), null));   // PEANUTS: the app's own name on its update page
         LinearLayout head = Ui.add(content, Ui.card(a), 8);
         head.addView(Ui.heading(a, "Version " + UpdateCheck.text(u.version) + " is available"));
         Ui.add(head, Ui.body(a, "You have " + have + ". Install over it: saves, packs and settings are kept."), 4);
         Ui.add(head, Ui.small(a, u.apk.name + " · " + UpdateCheck.mb(u.apk.size) + " · from " + u.release.source.name), 8);
 
         List<ReleaseNotes.Block> blocks = ReleaseNotes.parse(u.release.body);
-        Ui.add(content, Ui.section(a, "What's new"), Ui.SECTION_GAP);
+        Ui.add(content, Ui.section(a, "Novidades"), Ui.SECTION_GAP);
         LinearLayout notes = Ui.add(content, Ui.card(a), 8);
         fill(a, notes, blocks, u.release.source);
-        if (notes.getChildCount() == 0) notes.addView(Ui.small(a, "This release has no notes."));
+        if (notes.getChildCount() == 0) notes.addView(Ui.small(a, "Esta versão não tem notas."));
 
         View line = new View(a);
         line.setBackgroundColor(Ui.col(a, R.color.bn_card_stroke));
@@ -119,7 +119,7 @@ final class ReleasePage {
 
     private static void picture(Activity a, LinearLayout card, ReleaseNotes.Block b, UpdateCheck.Source source) {
         String alt = b.text.isEmpty() ? null : b.text;
-        TextView hold = Ui.small(a, alt != null ? alt : "Loading picture…");
+        TextView hold = Ui.small(a, alt != null ? alt : "Carregando imagem…");
         hold.setGravity(Gravity.CENTER);
         hold.setMinHeight(Ui.dp(a, 96));
         hold.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));

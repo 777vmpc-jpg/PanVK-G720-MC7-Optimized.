@@ -90,8 +90,8 @@ final class Folders {
     /** The picked save folder that is gone: the app's own save from now on (the picked one is forgotten), or the folder picker */
     static void saveGoneDialog(MainActivity a, Game g, File gone) {
         Ui.explain(a, "Save folder gone", GameFile.saveGoneText(gone.getName()), gone.getPath())
-                .setPositiveButton("Use the app's save", (x, w) -> { Prefs.folder(a, "save_" + g.titleId, null); a.refresh(); })
-                .setNeutralButton("Pick the folder", (x, w) -> { current = g; a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); })
+                .setPositiveButton("Usar o save do app", (x, w) -> { Prefs.folder(a, "save_" + g.titleId, null); a.refresh(); })
+                .setNeutralButton("Escolher a pasta", (x, w) -> { current = g; a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); })
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -155,7 +155,7 @@ final class Folders {
         if (list.size() == 1) { dialog(a, list.get(0)); return; }
         String[] names = new String[list.size()];
         for (int i = 0; i < names.length; i++) names[i] = list.get(i).name + "  (" + list.get(i).titleId + ")";
-        new PadFocus.Builder(a).setTitle("Folders of which game?").setItems(names, (d, w) -> dialog(a, list.get(w))).setNegativeButton("Cancel", null).show();
+        new PadFocus.Builder(a).setTitle("Pastas de qual jogo?").setItems(names, (d, w) -> dialog(a, list.get(w))).setNegativeButton("Cancel", null).show();
     }
 
     static void dialog(MainActivity a, Game g) {
@@ -186,8 +186,8 @@ final class Folders {
         row(a, box, "Save folder", save.getPath() + (savePicked ? " (picked)" : saveState(a, g, save)),
                 "Pick…", v -> { d[0].dismiss(); a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); },
                 savePicked ? "Default" : null, v -> { d[0].dismiss(); Prefs.folder(a, saveKey, null); dialog(a, g); });
-        Ui.add(box, Ui.small(a, "These are kept when the app is updated. Picking a folder never moves, copies or deletes anything without asking."), 16);
-        d[0] = Ui.sheet(a, "Folders · " + g.name, box).setPositiveButton("Done", null).show();
+        Ui.add(box, Ui.small(a, "Isto é mantido quando o app atualiza. Escolher uma pasta nunca move, copia ou apaga nada sem perguntar."), 16);
+        d[0] = Ui.sheet(a, "Pastas · " + g.name, box).setPositiveButton("Done", null).show();
     }
 
     /** One folder: a soft card with its name, its path (selectable) and its buttons */
@@ -259,9 +259,9 @@ final class Folders {
         File old = save(a, g);
         if (old != null && old.getAbsolutePath().equals(dir.getAbsolutePath())) { dialog(a, g); return; }
         if (isEmpty(dir) && old != null && !isEmpty(old)) {
-            new PadFocus.Builder(a).setTitle("Copy the save?")
-                    .setMessage("The folder you picked is empty. Your current save is in " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
-                    .setPositiveButton("Copy and use", (x, w) -> new Thread(() -> {
+            new PadFocus.Builder(a).setTitle("Copiar o save?")
+                    .setMessage("A pasta escolhida está vazia. Seu save atual está em " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
+                    .setPositiveButton("Copiar e usar", (x, w) -> new Thread(() -> {
                         String err = null;
                         try {
                             copyTree(old, dir);
@@ -275,7 +275,7 @@ final class Folders {
                             dialog(a, g);
                         });
                     }, "nx-save-copy").start())
-                    .setNeutralButton("Use it empty", (x, w) -> { Prefs.folder(a, key, dir.getPath()); dialog(a, g); })
+                    .setNeutralButton("Usar vazio", (x, w) -> { Prefs.folder(a, key, dir.getPath()); dialog(a, g); })
                     .setNegativeButton("Cancel", null).show();
             return;
         }

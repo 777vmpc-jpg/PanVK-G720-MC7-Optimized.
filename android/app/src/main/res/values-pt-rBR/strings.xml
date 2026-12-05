@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Peanut Mali GPT MC7: português do Brasil -->
+<resources>
+    <string name="not_supported_yet">Ainda não suportado</string>
+    <string name="render_res_title">Resolução</string>
+    <string name="render_upscale_title">Qualidade do upscaling</string>
+    <string name="render_gfx_title">Qualidade gráfica</string>
+    <string name="render_res_height">%1$dp</string>
+    <string name="render_res_original">%1$dp (original no dock)</string>
+    <string name="render_heavy">%1$s (pesado)</string>
+    <string-array name="render_upscale">
+        <item>Nativo</item>
+        <item>Qualidade</item>
+        <item>Equilibrado</item>
+        <item>Desempenho</item>
+        <item>Desempenho máximo</item>
+    </string-array>
+    <string-array name="render_gfx">
+        <item>Qualidade</item>
+        <item>Desempenho</item>
+    </string-array>
+    <string name="render_restart_note">Esta mudança vale quando o jogo reiniciar.</string>
+    <string name="cheats_title">Cheats</string>
+    <string name="cheats_caution">Os valores trapaceados ficam gravados quando o jogo salva.</string>
+    <string name="cheats_on">Lista de cheats no painel do jogo (Geral). Os valores trapaceados ficam gravados quando o jogo salva</string>
+    <string name="cheats_off">Sem cheats</string>
+    <string name="cheats_files_title">Arquivos de cheats</string>
+    <string name="cheats_files_note">O arquivo do próprio jogo, e arquivos no formato do Atmosphère que você importar para a preparação deste jogo</string>
+    <string name="cheats_shipped">%1$s (vem com o app)</string>
+    <string name="cheats_shipped_missing">O arquivo do próprio jogo: prepare de novo para colocá-lo no pack deste jogo</string>
+    <string name="cheats_import_file">Importar arquivo de cheats…</string>
+    <string name="cheats_export">Exportar cheats…</string>
+    <string name="cheats_import_zip">Importar cheats…</string>
+    <string name="cheats_remove">Remover</string>
+    <string name="cheats_imported">%1$s importado. Os cheats dele aparecem no painel do jogo a partir do próximo início.</string>
+    <string name="cheats_refused">Não importado: %1$s</string>
+    <string name="cheats_zip_done">%1$d arquivos de cheats e as chaves de cheats importados.</string>
+    <string name="cheats_exported">Cheats exportados.</string>
+</resources>

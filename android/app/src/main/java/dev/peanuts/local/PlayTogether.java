@@ -382,9 +382,9 @@ public final class PlayTogether {
                 if (a.isFinishing() || !p.d.isShowing()) return;
                 p.busy(false);
                 if (reached) { room(a, g, list, RoomsView.find(list, to.host(), to.port), to, closeJoin); return; }
-                AlertDialog q = new AlertDialog.Builder(a).setTitle("Couldn't reach the room").setMessage(LocalText.REACH)
+                AlertDialog q = new AlertDialog.Builder(a).setTitle("Não foi possível alcançar a sala").setMessage(LocalText.REACH)
                         .setPositiveButton(LocalText.TRY_AGAIN, Feel.confirm((x, w) -> probe(a, p, g, to, list, closeJoin)))
-                        .setNeutralButton("Start anyway", (x, w) -> start(a, p, g, to, closeJoin))
+                        .setNeutralButton("Iniciar assim mesmo", (x, w) -> start(a, p, g, to, closeJoin))
                         .setNegativeButton(LocalText.BACK, null).create();
                 Feel.dialog(q);
                 LocalPage.keys(q);
@@ -451,7 +451,7 @@ public final class PlayTogether {
                 if (a.isFinishing()) return;
                 p.busy(false);
                 if (!LocalStart.arm(a, g.titleId, join)) {
-                    AlertDialog d = new AlertDialog.Builder(a).setTitle("The game was not started")
+                    AlertDialog d = new AlertDialog.Builder(a).setTitle("O jogo não foi iniciado")
                             .setMessage(LocalStart.NOT_ARMED.substring(LocalStart.NOT_ARMED.indexOf(". ") + 2)).setNegativeButton("OK", null).create();
                     LocalPage.keys(d);
                     d.show();

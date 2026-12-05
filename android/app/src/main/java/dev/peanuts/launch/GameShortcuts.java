@@ -51,16 +51,16 @@ public final class GameShortcuts {
     public static void pin(Context c, String titleId, String name, Bitmap cover) {
         ShortcutManager sm = c.getSystemService(ShortcutManager.class);
         if (sm == null || !sm.isRequestPinShortcutSupported()) {
-            Toast.makeText(c, "This launcher cannot pin shortcuts.", Toast.LENGTH_LONG).show();
+            Toast.makeText(c, "Este launcher não consegue fixar atalhos.", Toast.LENGTH_LONG).show();
             return;
         }
         ShortcutInfo info = build(c, titleId, name, cover);
         try {
-            if (!sm.requestPinShortcut(info, null)) Toast.makeText(c, "The launcher did not accept the shortcut.", Toast.LENGTH_LONG).show();
+            if (!sm.requestPinShortcut(info, null)) Toast.makeText(c, "O launcher não aceitou o atalho.", Toast.LENGTH_LONG).show();
             else sm.updateShortcuts(Collections.singletonList(info));   // already pinned: a renamed game's label and a newly-found cover follow
         } catch (RuntimeException e) {
             android.util.Log.w("peanuts", "GameShortcuts: pin " + titleId + " failed: " + e);
-            Toast.makeText(c, "Could not add the shortcut: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(c, "Não foi possível adicionar o atalho: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

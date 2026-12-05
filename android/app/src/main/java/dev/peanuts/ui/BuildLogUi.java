@@ -66,7 +66,7 @@ public final class BuildLogUi {
         TextView text = PUi.body(a, "");
         text.setVisibility(View.GONE);
         PUi.add(box, text, 4);
-        AlertDialog d = PUi.sheet(a, "Build log of " + shown, box).setPositiveButton("Share", null).setNeutralButton("Save to a folder", null).setNegativeButton("Cancel", null).show();
+        AlertDialog d = PUi.sheet(a, "Log de preparação de " + shown, box).setPositiveButton("Share", null).setNeutralButton("Salvar numa pasta", null).setNegativeButton("Cancel", null).show();
         Button share = d.getButton(AlertDialog.BUTTON_POSITIVE), save = d.getButton(AlertDialog.BUTTON_NEUTRAL);
         share.setEnabled(false);
         save.setEnabled(false);
@@ -120,8 +120,8 @@ public final class BuildLogUi {
             a.startActivity(chooser, onThisDisplay(a));
         } catch (ActivityNotFoundException | SecurityException e) {
             Log.w(TAG, "share build log: " + e);
-            new AlertDialog.Builder(a).setMessage("No app on this phone can share a file. Save it to a folder instead.")
-                    .setPositiveButton("Save to a folder", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancel", null).show();
+            new AlertDialog.Builder(a).setMessage("Nenhum app neste celular consegue compartilhar um arquivo. Salve numa pasta.")
+                    .setPositiveButton("Salvar numa pasta", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancel", null).show();
         }
     }
 
@@ -135,7 +135,7 @@ public final class BuildLogUi {
         a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVE, zip.getPath()).apply();   // the picker may outlive this process
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, zip.getName());
         try { a.startActivityForResult(i, REQ_SAVE, onThisDisplay(a)); }
-        catch (ActivityNotFoundException e) { Toast.makeText(a, "This phone has no file picker to save with.", Toast.LENGTH_LONG).show(); }
+        catch (ActivityNotFoundException e) { Toast.makeText(a, "Este celular não tem seletor de arquivos para salvar.", Toast.LENGTH_LONG).show(); }
     }
 
     /** The file picker's answer (LibrarySettings.result asks here first); true when it was Save to a folder's */
@@ -262,7 +262,7 @@ public final class BuildLogUi {
     /** The worker could not read what Share log needs (no access to a folder, an unreadable file): said, nothing shared */
     private static void notRead(Activity a, Exception e) {
         Log.w(TAG, "share log: " + e);
-        Toast.makeText(a, "The logs could not be read: " + sentence(e.getMessage()), Toast.LENGTH_LONG).show();
+        Toast.makeText(a, "Não foi possível ler os logs: " + sentence(e.getMessage()), Toast.LENGTH_LONG).show();
     }
 
     /** The choice: two rows, the game run and the build, each with its line */
@@ -334,7 +334,7 @@ public final class BuildLogUi {
             m.invoke(a, log, digest);
         } catch (ReflectiveOperationException | RuntimeException e) {
             Log.w(TAG, "share log: " + e);
-            Toast.makeText(a, "The log could not be shared from here. Settings › Share log sends it.", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Não foi possível compartilhar o log daqui. Configurações › Compartilhar log envia.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -345,7 +345,7 @@ public final class BuildLogUi {
      * without one; the button reads it again every second while it is attached (the card itself is upstream's and draws on its own tick)
      */
     public static void card(Activity a, LinearLayout card, Supplier<String[]> job) {
-        Button b = PUi.button(a, "Share log", PUi.Kind.QUIET, v -> {
+        Button b = PUi.button(a, "Compartilhar log", PUi.Kind.QUIET, v -> {
             String[] j = job.get();
             if (j != null) shareLog(a, j[0], j[1], null, null);
         });

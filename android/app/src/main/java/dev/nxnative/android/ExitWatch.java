@@ -292,11 +292,11 @@ final class ExitWatch {
                 AlertDialog.Builder b = new PadFocus.Builder(a).setTitle(ExitNotice.TITLE).setMessage(text)
                         .setPositiveButton("OK", null);
                 FixOffer.add(a, b, fix, rec);
-                if (log != null) b.setNeutralButton("Share log", (d, w) -> dev.peanuts.ui.BuildLogUi.shareLog(a, rec.get("title"), rec.get("name"), log, () -> a.shareLog(log, dg != null && dg.isFile() ? dg : null)));   // PEANUTS: asks between this run and the game's build when it has one (dev.peanuts.ui.BuildLogUi.shareLog)
+                if (log != null) b.setNeutralButton("Compartilhar log", (d, w) -> dev.peanuts.ui.BuildLogUi.shareLog(a, rec.get("title"), rec.get("name"), log, () -> a.shareLog(log, dg != null && dg.isFile() ? dg : null)));   // PEANUTS: asks between this run and the game's build when it has one (dev.peanuts.ui.BuildLogUi.shareLog)
                 if (v != null && (v.rule != null || err != null)) {
                     // What it means: the catalogue's cause with the technical line below it (small), or the log rule's meaning with its cause
                     String meaning = err != null ? err.cause : v.meaning, detail = err != null ? err.tech : v.cause;
-                    b.setNegativeButton("What it means", (d, w) -> {
+                    b.setNegativeButton("O que significa", (d, w) -> {
                         CharSequence msg = ExitNotice.meaningMessage(meaning, detail);
                         if (detail != null && !detail.isEmpty() && meaning != null && !meaning.isEmpty()) {
                             SpannableString ss = new SpannableString(msg);
@@ -309,7 +309,7 @@ final class ExitWatch {
                         AlertDialog.Builder mb = new PadFocus.Builder(a).setTitle(ExitNotice.MEANING_TITLE).setMessage(msg)
                                 .setPositiveButton("OK", null);
                         FixOffer.add(a, mb, fix, rec);
-                        if (url != null) mb.setNegativeButton("More details", (d2, w2) -> a.openLink(url));
+                        if (url != null) mb.setNegativeButton("Mais detalhes", (d2, w2) -> a.openLink(url));
                         showing = mb.show();
                     });
                 }

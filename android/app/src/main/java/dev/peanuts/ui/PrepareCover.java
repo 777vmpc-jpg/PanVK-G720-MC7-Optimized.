@@ -86,17 +86,17 @@ public final class PrepareCover extends FrameLayout {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(PUi.dp(a, 340), -2);
         bp.topMargin = PUi.dp(a, 16);
         col.addView(bar, bp);
-        count = PUi.text(a, "Preparing shaders", 15, R.color.bn_text, 500);
+        count = PUi.text(a, "Preparando shaders", 15, R.color.bn_text, 500);
         count.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
         cp.topMargin = PUi.dp(a, 10);
         col.addView(count, cp);
-        TextView drv = PUi.text(a, driver == null ? "For the system's graphics driver" : "For the graphics driver " + driver, 14, R.color.bn_text_2, 500);
+        TextView drv = PUi.text(a, driver == null ? "Para o driver gráfico do sistema" : "For the graphics driver " + driver, 14, R.color.bn_text_2, 500);
         drv.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = PUi.dp(a, 6);
         col.addView(drv, dp);
-        TextView once = PUi.small(a, "This happens once for each graphics driver. After that the game starts right away.");
+        TextView once = PUi.small(a, "Isso acontece uma vez para cada driver gráfico. Depois o jogo inicia direto.");
         once.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-2, -2);
         op.topMargin = PUi.dp(a, 14);
@@ -112,7 +112,7 @@ public final class PrepareCover extends FrameLayout {
             if (skipped) return;
             skipped = true;
             play[0].setAlpha(0.4f);
-            count.setText("Finishing the shader in progress, then the game starts");   // (a large one can take most of a minute)
+            count.setText("Terminando o shader em andamento, depois o jogo começa");   // (a large one can take most of a minute)
             playAnyway.run();
         });
         actions.addView(play[0], PUi.wrap());

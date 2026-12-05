@@ -58,7 +58,7 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
     @Override public void surfaceCreated(SurfaceHolder h) {
         if (running || !Native.hasSelftest()) { Native.setSurface(h.getSurface()); return; }
         running = true;
-        status.setText("Graphics self-test running (" + FRAMES + " frames, about " + FRAMES / 60 + " s)");
+        status.setText("Autoteste gráfico rodando (" + FRAMES + " frames, about " + FRAMES / 60 + " s)");
         Thread t = new Thread(null, () -> {
             // PEANUTS: the selftest runs on the GPU driver the player picked, as a game does (GpuDriver.env at a game's start). This process is its own and
             // took nothing from the launcher, so it tested the system's driver: a phone whose own driver is Vulkan 1.1 failed here with a working custom

@@ -454,7 +454,7 @@ public final class CheatsPage {
     private static void cheats(Activity a, LinearLayout content, Model m) {
         Game g = m.g;
         LinearLayout first = PUi.add(content, PUi.listCard(a), 12);
-        PUi.Setting show = new PUi.Setting(a, "", "Show in the game", null).value("The Cheats and Mods tabs in the quick menu")
+        PUi.Setting show = new PUi.Setting(a, "", "Show in the game", null).value("As abas Cheats e Mods no menu rápido")
                 .toggle(a, PeanutsPrefs.modsTab(a, g.titleId), (b, x) -> { Feel.toggled(b, x); PeanutsPrefs.modsTab(a, g.titleId, x); explainShow(a, x, b); });
         rowLook(show.view, "controller");
         show.view.setOnClickListener(v -> show.toggle.toggle());
@@ -474,7 +474,7 @@ public final class CheatsPage {
         if (!any) {
             LinearLayout card = PUi.add(content, PUi.listCard(a), 12);
             PUi.Setting none = new PUi.Setting(a, "", "No cheats yet", Feel.row(v -> CheatImportUi.add(a, g.titleId)))
-                    .value("Add a zip, a text file or a folder with cheats for " + m.versionWords() + " (build " + shortBuild(m.build) + "). Peanuts never downloads any.");
+                    .value("Adicione um zip, um arquivo de texto ou uma pasta com cheats para " + m.versionWords() + " (build " + shortBuild(m.build) + "). Peanuts never downloads any.");
             rowLook(none.view, "folder");
             explainOnFocus(none.view, () -> BottomScreen.explain(a, null));
             card.addView(none.view);
@@ -598,7 +598,7 @@ public final class CheatsPage {
         if (m.onCount() == 0) { Feel.refused(a); return; }
         CheatsBridge.on(a, m.g.titleId, new LinkedHashSet<>());
         Feel.accepted(a);
-        Toast.makeText(a, "All cheats are off.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, "Todos os cheats estão desligados.", Toast.LENGTH_SHORT).show();
         rebuild();
     }
 
@@ -620,10 +620,10 @@ public final class CheatsPage {
         chips(a, chips, b, c);
         box.addView(chips);
         PUi.add(box, PUi.body(a, CheatFile.describe(c)), 12);
-        PUi.add(box, PUi.small(a, "From " + source + (from.startsWith("From ") ? ", " + from.substring(5) : "") + "." + (c.group.isEmpty() ? "" : " In " + c.group + ".")), 8);
+        PUi.add(box, PUi.small(a, "De " + source + (from.startsWith("From ") ? ", " + from.substring(5) : "") + "." + (c.group.isEmpty() ? "" : " In " + c.group + ".")), 8);
         boolean moved = b != null && b.movedFrom != null, own = MncfWords.OWN_ONLY.equals(c.reason);
         String made = moved ? m.versionOf(b.movedFrom) : null;
-        if (moved && c.reason == null) PUi.add(box, PUi.small(a, "Made for " + made + ". Its place was found again in " + m.versionWords() + " by the code around it, and the code there is the code it was made for."), 8);
+        if (moved && c.reason == null) PUi.add(box, PUi.small(a, "Feito para " + made + ". Its place was found again in " + m.versionWords() + " by the code around it, and the code there is the code it was made for."), 8);
         if (!c.lines.isEmpty()) {
             TextView code = PUi.text(a, String.join("\n", c.lines), 13, R.color.bn_text_2, 400);
             code.setTypeface(Typeface.MONOSPACE);
@@ -658,22 +658,22 @@ public final class CheatsPage {
         CheatFile.Parsed p = b == null || b.pending ? null : b.parsed;
         String what = p == null ? "No cheats for " + m.versionWords() + "." : count(p.switchable(), "cheat") + " for " + m.versionWords() + ", build " + shortBuild(m.build) + ".";
         PUi.add(box, PUi.body(a, what + (app ? " They come with the app for this game." : " " + fromWords(s.from) + ".")), 0);
-        if (p != null && !p.credits.isEmpty()) PUi.add(box, PUi.small(a, "Credit: " + CheatFile.credit(p)), 8);
-        if (s != null && !s.checks().isEmpty()) PUi.add(box, PUi.small(a, "Ready for game updates: Peanuts keeps the code around each cheat's place. After an update, each cheat runs at its new place only where the code there is the code it was made for."), 8);
+        if (p != null && !p.credits.isEmpty()) PUi.add(box, PUi.small(a, "Crédito: " + CheatFile.credit(p)), 8);
+        if (s != null && !s.checks().isEmpty()) PUi.add(box, PUi.small(a, "Pronto para atualizações do jogo: o Peanuts guarda o código em volta de cada cheat. Depois de uma atualização, cada cheat só roda no novo lugar quando o código ali é o mesmo para o qual foi feito."), 8);
         if (!otherBuilds.isEmpty()) {
-            PUi.add(box, PUi.section(a, "For another version"), 16);
+            PUi.add(box, PUi.section(a, "Para outra versão"), 16);
             for (String bid : otherBuilds) {
                 String v = CheatsBridge.version(m.g.titleId, bid);
                 int n = 0;
                 try { String text = s.text(bid); if (text != null) n = CheatFile.parse(text, -1).switchable(); } catch (IOException ignored) { }
                 PUi.add(box, PUi.small(a, PUi.joined(count(n, "cheat"), v != null ? v : null, "build " + bid)), 6);
             }
-            PUi.add(box, PUi.small(a, "They start to work when the game is that version."), 6);
+            PUi.add(box, PUi.small(a, "Eles começam a funcionar quando o jogo estiver nessa versão."), 6);
         }
         AlertDialog[] shown = new AlertDialog[1];
         if (s != null && !s.files().isEmpty()) {
             PUi.Setting save = new PUi.Setting(a, "", "Save as a ZIP", Feel.row(v -> { shown[0].dismiss(); CheatImportUi.saveZip(a, s); }))
-                    .value("Its files as you added them, in Atmosphère's folders").chevron(a);
+                    .value("Os arquivos como você adicionou, nas pastas do Atmosphère").chevron(a);
             Icons.tile((TextView) save.view.getChildAt(0), "folder");
             PUi.add(box, save.view, 12);
         }
@@ -683,7 +683,7 @@ public final class CheatsPage {
                 if (s != null) CheatSources.enabled(m.folder, s.id, !on); else CheatSources.appEnabled(m.folder, !on);
             } catch (IOException e) {
                 Feel.refused(a);
-                Toast.makeText(a, "Could not turn " + name + (on ? " off" : " on") + ". Its files are as they were.", Toast.LENGTH_LONG).show();
+                Toast.makeText(a, "Não foi possível mudar " + name + (on ? " off" : " on") + ". Its files are as they were.", Toast.LENGTH_LONG).show();
                 android.util.Log.w("peanuts", "cheats: switch a source: " + e);
             }
             rebuild();
@@ -698,7 +698,7 @@ public final class CheatsPage {
         PUi.confirmDanger(a, "Remove " + s.name + "?", (n > 0 ? "Its " + count(n, "cheat") + " leave the game from the next start. " : "") + "Its files are deleted from this device. The game and its saves are not changed.",
                 "Remove", () -> {
                     CheatSources.Merged before = m.merged;
-                    if (!CheatSources.remove(m.folder, s.id)) { Feel.refused(a); Toast.makeText(a, "Could not remove " + s.name + ".", Toast.LENGTH_LONG).show(); rebuild(); return; }
+                    if (!CheatSources.remove(m.folder, s.id)) { Feel.refused(a); Toast.makeText(a, "Não foi possível remover " + s.name + ".", Toast.LENGTH_LONG).show(); rebuild(); return; }
                     keepToggles(a, m, before, s.id);
                     Feel.accepted(a);
                     rebuild();

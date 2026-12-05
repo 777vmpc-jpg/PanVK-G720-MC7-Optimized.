@@ -180,7 +180,7 @@ public final class CompanionSection {
             if (have != null && packNotice != null) body.addView(ui.setting("⚠️", packNotice[0], packNotice[1], null), SectionUi.lp(0, 0));
             String ss = secondScreen(c, titleId);
             body.addView(ui.setting("📱", "Second screen", ss.equals(OFF) ? "Off: the companion does not load" : dev.peanuts.Companion.hasSecondDisplay(c) ? "On: the companion shows on the second screen" : "On: Companion in the in-game menu opens it",
-                    v -> new AlertDialog.Builder(c).setTitle("Second screen").setSingleChoiceItems(new String[] {"On", "Off"}, ss.equals(OFF) ? 1 : 0, (d, w) -> {
+                    v -> new AlertDialog.Builder(c).setTitle("Segunda tela").setSingleChoiceItems(new String[] {"On", "Off"}, ss.equals(OFF) ? 1 : 0, (d, w) -> {
                         dev.peanuts.ui.Feel.picked(d);
                         secondScreen(c, titleId, w == 1 ? OFF : PHYSICAL);
                         d.dismiss();
@@ -189,7 +189,7 @@ public final class CompanionSection {
         }
 
         void install(Companions.Item item) {
-            if (root == null) { dev.peanuts.ui.Feel.refused(c); Toast.makeText(c, "Build the game first. Its companion is installed next to the build.", Toast.LENGTH_LONG).show(); return; }
+            if (root == null) { dev.peanuts.ui.Feel.refused(c); Toast.makeText(c, "Prepare o jogo primeiro. O companion é instalado junto com a preparação.", Toast.LENGTH_LONG).show(); return; }
             busy = true; busyText = "Downloading version " + item.version + "…";
             render();
             new Thread(() -> {
@@ -223,7 +223,7 @@ public final class CompanionSection {
         }
 
         void remove(String pkg) {
-            new AlertDialog.Builder(c).setTitle("Remove the companion?").setMessage("The dual-screen companion is deleted from this device. The catalog can install it again.")
+            new AlertDialog.Builder(c).setTitle("Remover o companion?").setMessage("O companion de duas telas foi apagado deste aparelho. O catálogo pode instalar de novo.")
                     .setPositiveButton("Remove", dev.peanuts.ui.Feel.confirm((d, w) -> {
                         // off the UI thread: the delete walks shared storage and waits for the package's lock (an install of it may be downloading).
                         // Meanwhile the row says so and its buttons rest, as for an install (it showed nothing, and Remove could be tapped again)

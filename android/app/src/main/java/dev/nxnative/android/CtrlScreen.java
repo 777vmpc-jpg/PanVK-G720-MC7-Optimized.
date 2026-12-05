@@ -130,7 +130,7 @@ final class CtrlScreen {
         GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(10 * dp);
         bg.setColor(joined ? col : 0x00000000); bg.setStroke(Math.round(2 * dp), joined ? col : 0xFF55626C);
         c.setBackground(bg);
-        ((TextView) c.getChildAt(0)).setText("Player " + f[0]);
+        ((TextView) c.getChildAt(0)).setText("Jogador " + f[0]);
         ((TextView) c.getChildAt(1)).setText(joined ? f[2] : "Press L + R");
         ((TextView) c.getChildAt(1)).setAlpha(joined ? 1f : 0.6f);
         ((TextView) c.getChildAt(2)).setText(f[4]);

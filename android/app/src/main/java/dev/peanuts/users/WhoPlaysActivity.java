@@ -135,11 +135,11 @@ public final class WhoPlaysActivity extends Activity {
         int p = PUi.dp(this, 26);
         col.setPadding(p, PUi.dp(this, 20), p, p);
         col.addView(dev.peanuts.ui.Themes.badge(this, 52));   // the app's mark, as at the top of Home
-        TextView title = PUi.text(this, "Who's playing?", 26, R.color.bn_text, 800);
+        TextView title = PUi.text(this, "Quem está jogando?", 26, R.color.bn_text, 800);
         title.setGravity(Gravity.CENTER);
         title.setAccessibilityHeading(true);
         PUi.add(col, title, 10, PUi.wrap());
-        TextView sub = PUi.text(this, game == null ? "Every game you start here plays as this user. Switch with the picture at the top right of Home."
+        TextView sub = PUi.text(this, game == null ? "Todo jogo iniciado aqui joga como este usuário. Troque pela imagem no canto superior direito do Início."
                 : (name != null ? name : "This game") + " keeps a save for each user.", 14, R.color.bn_text_2, 400);
         sub.setGravity(Gravity.CENTER);
         PUi.add(col, sub, 4, PUi.wrap());
@@ -189,7 +189,7 @@ public final class WhoPlaysActivity extends Activity {
         TextView n = PUi.text(this, u.name, 18, R.color.bn_text, 700);
         n.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(n, PUi.wrap());
-        c.addView(PUi.small(this, game == null ? UsersPage.savesText(UsersPage.saves(this, u.uid)) : hasSave(u.uid) ? "Has a save" : "No save yet"), PUi.wrap());
+        c.addView(PUi.small(this, game == null ? UsersPage.savesText(UsersPage.saves(this, u.uid)) : hasSave(u.uid) ? "Tem save" : "No save yet"), PUi.wrap());
         cards.put(u.uid, c);
         if (u.uid.equals(picked)) { c.setScaleX(1.035f); c.setScaleY(1.035f); }
         c.setOnFocusChangeListener((v, has) -> { if (has) pick(u.uid); });
@@ -248,7 +248,7 @@ public final class WhoPlaysActivity extends Activity {
         PUi.Action play = PUi.action(c, R.drawable.ic_play, "Play as " + u.name, PUi.Kind.PRIMARY, Feel.launch(v -> play()));
         PUi.add(col, play, 12);
         LinearLayout box = PUi.add(col, PUi.listCard(c), 12);
-        PUi.Setting s = new PUi.Setting(c, "", "Always " + u.name + " for this game", null).value("Skips this question for this game")
+        PUi.Setting s = new PUi.Setting(c, "", "Always " + u.name + " for this game", null).value("Pula esta pergunta para este jogo")
                 .toggle(c, always, (b, on) -> { Feel.toggled(b, on); always = on; });
         s.view.setOnClickListener(v -> s.toggle.toggle());
         box.addView(s.view);
@@ -281,9 +281,9 @@ public final class WhoPlaysActivity extends Activity {
         text.addView(chips);
         card.addView(text, PUi.weight());
         col.addView(card, PUi.fill());
-        PUi.add(col, PUi.button(c, "Continue as " + u.name, PUi.Kind.PRIMARY, Feel.launch(v -> play())), 12);
+        PUi.add(col, PUi.button(c, "Continuar como " + u.name, PUi.Kind.PRIMARY, Feel.launch(v -> play())), 12);
         LinearLayout box = PUi.add(col, PUi.listCard(c), 12);
-        PUi.Setting s = new PUi.Setting(c, "", "Always " + u.name, null).value("Skips this question and the one before games from shortcuts or frontends")
+        PUi.Setting s = new PUi.Setting(c, "", "Always " + u.name, null).value("Pula esta pergunta e a anterior em jogos abertos por atalhos ou frontends")
                 .toggle(c, always, (b, on) -> { Feel.toggled(b, on); always = on; });
         s.view.setOnClickListener(v -> s.toggle.toggle());
         box.addView(s.view);

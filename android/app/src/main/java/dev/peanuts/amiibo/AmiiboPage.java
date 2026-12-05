@@ -104,7 +104,7 @@ public final class AmiiboPage {
         PUi.add(body, switchRow(a), 14);
         PUi.add(body, PUi.section(a, "Yours"), 18);
         if (mine.isEmpty()) {
-            TextView none = PUi.add(body, PUi.small(a, all.isEmpty() ? "None of yours yet. Import .bin files, a folder or a ZIP pack of your own amiibo, or pick one in the game."
+            TextView none = PUi.add(body, PUi.small(a, all.isEmpty() ? "Nenhum seu ainda. Importe arquivos .bin, uma pasta ou um pacote ZIP dos seus amiibo, ou escolha um no jogo."
                     : "None of yours fits this game yet."), 8);
             none.setPadding(PUi.dp(a, 4), 0, PUi.dp(a, 4), 0);
         } else {
@@ -112,7 +112,7 @@ public final class AmiiboPage {
             for (AmiiboStore.Own o : mine) items.add(new Item(db.get(o.id), o));
             grid(a, body, items);
             int other = all.size() - mine.size();
-            if (other > 0) PUi.add(body, PUi.small(a, other == 1 ? "1 more of yours does not fit this game." : other + " more of yours do not fit this game."), 8)
+            if (other > 0) PUi.add(body, PUi.small(a, other == 1 ? "Mais 1 dos seus não serve para este jogo." : other + " more of yours do not fit this game."), 8)
                     .setPadding(PUi.dp(a, 4), 0, PUi.dp(a, 4), 0);
         }
         Set<String> own = new HashSet<>();
@@ -120,13 +120,13 @@ public final class AmiiboPage {
         List<Item> rest = new ArrayList<>();
         for (AmiiboDb.Amiibo x : fit) if (!own.contains(x.id)) rest.add(new Item(x, null));
         if (!rest.isEmpty()) {
-            PUi.add(body, PUi.section(a, "Fit " + game), 22);
+            PUi.add(body, PUi.section(a, "Ajustar " + game), 22);
             grid(a, body, rest);
         } else if (fit.isEmpty()) {
-            PUi.add(body, PUi.small(a, "AmiiboAPI lists no amiibo for this game. It looked for one, so any of yours can be placed."), 14)
+            PUi.add(body, PUi.small(a, "A AmiiboAPI não lista amiibo para este jogo. Ele procurou um, então qualquer um dos seus pode ser colocado."), 14)
                     .setPadding(PUi.dp(a, 4), 0, PUi.dp(a, 4), 0);
         }
-        PUi.add(body, PUi.small(a, (AmiiboSwitch.picturesOn(a) ? "Pictures and names come from AmiiboAPI."
+        PUi.add(body, PUi.small(a, (AmiiboSwitch.picturesOn(a) ? "Imagens e nomes vêm da AmiiboAPI."
                 : "Names come from AmiiboAPI's list in the app. Its pictures show once you turn them on in Settings › Users › amiibo pictures.")
                 + " Each game keeps its own data on an amiibo; nothing is written to a figure."), 18)
                 .setPadding(PUi.dp(a, 4), 0, PUi.dp(a, 4), 0);
@@ -150,7 +150,7 @@ public final class AmiiboPage {
         List<Item> items = new ArrayList<>();
         for (AmiiboStore.Own o : all) { AmiiboDb.Amiibo x = db.get(o.id); if (matches(db, x, q)) items.add(new Item(x, o)); }
         for (AmiiboDb.Amiibo x : db.all()) if (matches(db, x, q)) items.add(new Item(x, null));
-        PUi.add(body, PUi.section(a, items.isEmpty() ? "No amiibo found" : items.size() == 1 ? "1 amiibo" : items.size() + " amiibo"), 18);
+        PUi.add(body, PUi.section(a, items.isEmpty() ? "Nenhum amiibo encontrado" : items.size() == 1 ? "1 amiibo" : items.size() + " amiibo"), 18);
         grid(a, body, items.subList(0, Math.min(items.size(), 120)));
     }
 
@@ -305,14 +305,14 @@ public final class AmiiboPage {
         for (String s : u) PUi.add(uses, PUi.body(a, s.endsWith(".") ? s : s + "."), 6);
 
         LinearLayout data = PUi.add(info, PUi.card(a), 12);
-        data.addView(PUi.section(a, "Game data on it"));
+        data.addView(PUi.section(a, "Dados de jogo nele"));
         boolean has = own != null && AmiiboStore.hasData(own, titleId), keeps = db.keepsData(titleId, id);
         String words = has ? game + " keeps its data on this amiibo."
                 : own == null ? (keeps ? game + " keeps data on an amiibo. It starts once you place this one." : game + " keeps no data on an amiibo.")
                 : game + " keeps no data on this amiibo.";
         PUi.add(data, PUi.body(a, words), 6);
         if (own != null) {
-            View reset = PUi.button(a, "Reset game data", PUi.Kind.TONAL, Feel.button(v -> resetData(a, own)));
+            View reset = PUi.button(a, "Zerar dados do jogo", PUi.Kind.TONAL, Feel.button(v -> resetData(a, own)));
             reset.setEnabled(has);
             reset.setAlpha(has ? 1f : 0.45f);
             PUi.add(data, reset, 12, PUi.wrap());
@@ -329,7 +329,7 @@ public final class AmiiboPage {
         List<String> others = new ArrayList<>();
         for (String t : db.titles(id)) if (!t.equalsIgnoreCase(titleId) && db.gameName(t) != null && !others.contains(db.gameName(t))) others.add(db.gameName(t));
         if (!others.isEmpty()) {
-            PUi.add(body, PUi.section(a, "Also used by"), 22);
+            PUi.add(body, PUi.section(a, "Também usado por"), 22);
             LinearLayout wrap = new LinearLayout(a);
             wrap.setOrientation(LinearLayout.VERTICAL);
             PUi.add(body, wrap, 8);
@@ -338,18 +338,18 @@ public final class AmiiboPage {
             wrap.addView(list);
         }
         if (own != null) {
-            View remove = PUi.button(a, "Remove from yours", PUi.Kind.QUIET, Feel.button(v -> removeOwn(a, own, x)));
+            View remove = PUi.button(a, "Remover dos seus", PUi.Kind.QUIET, Feel.button(v -> removeOwn(a, own, x)));
             PUi.add(body, remove, 22, PUi.wrap());
         }
         body.post(() -> { View f = body.findFocus(); if (f == null) pic.requestFocus(); });
     }
 
     private static void resetData(Activity a, AmiiboStore.Own o) {
-        AlertDialog d = PUi.sheet(a, "Reset game data?", PUi.body(a, game + " starts over with this amiibo, as the first time it is placed. Other games keep their data on it."))
+        AlertDialog d = PUi.sheet(a, "Zerar dados do jogo?", PUi.body(a, game + " starts over with this amiibo, as the first time it is placed. Other games keep their data on it."))
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Reset", Feel.confirm((x, w) -> {
-                    try { AmiiboStore.reset(o, titleId); Toast.makeText(a, "Game data reset.", Toast.LENGTH_SHORT).show(); }
-                    catch (IOException e) { Toast.makeText(a, "The game data was not reset: the app's storage refused. Try again.", Toast.LENGTH_LONG).show(); }
+                    try { AmiiboStore.reset(o, titleId); Toast.makeText(a, "Dados do jogo zerados.", Toast.LENGTH_SHORT).show(); }
+                    catch (IOException e) { Toast.makeText(a, "Os dados do jogo não foram zerados: o armazenamento do app recusou. Tente de novo.", Toast.LENGTH_LONG).show(); }
                     build();
                 })).create();
         Feel.dialog(d);
@@ -357,11 +357,11 @@ public final class AmiiboPage {
     }
 
     private static void removeOwn(Activity a, AmiiboStore.Own o, AmiiboDb.Amiibo x) {
-        AlertDialog d = PUi.sheet(a, "Remove " + x.title() + "?", PUi.body(a, "It leaves yours with every game's data on it. The file you imported it from stays where it is."))
+        AlertDialog d = PUi.sheet(a, "Remover " + x.title() + "?", PUi.body(a, "It leaves yours with every game's data on it. The file you imported it from stays where it is."))
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", Feel.confirm((y, w) -> {
                     try { AmiiboStore.remove(o); detail = null; }
-                    catch (IOException e) { Toast.makeText(a, "It was not removed: the app's storage refused. Try again.", Toast.LENGTH_LONG).show(); }
+                    catch (IOException e) { Toast.makeText(a, "Não foi removido: o armazenamento do app recusou. Tente de novo.", Toast.LENGTH_LONG).show(); }
                     build();
                 })).create();
         Feel.dialog(d);
@@ -375,13 +375,13 @@ public final class AmiiboPage {
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
         PUi.add(box, PUi.body(a, "Your own amiibo, from this device. Peanuts reads which amiibo each file is; it needs no keys and never downloads any."), 0);
-        PUi.Setting files = new PUi.Setting(a, "", "Files", Feel.row(v -> { d[0].dismiss(); pick(a, false); })).value(".bin files, or ZIP packs of them").chevron(a);
+        PUi.Setting files = new PUi.Setting(a, "", "Files", Feel.row(v -> { d[0].dismiss(); pick(a, false); })).value("Arquivos .bin, ou pacotes ZIP deles").chevron(a);
         Icons.tile((TextView) files.view.getChildAt(0), "list");
         PUi.add(box, files.view, 12);
-        PUi.Setting folder = new PUi.Setting(a, "", "A folder", Feel.row(v -> { d[0].dismiss(); pick(a, true); })).value("Every .bin in it and its folders").chevron(a);
+        PUi.Setting folder = new PUi.Setting(a, "", "A folder", Feel.row(v -> { d[0].dismiss(); pick(a, true); })).value("Todo .bin nela e nas subpastas").chevron(a);
         Icons.tile((TextView) folder.view.getChildAt(0), "folder");
         PUi.add(box, folder.view, 4);
-        d[0] = PUi.sheet(a, "Import amiibo", box).setNegativeButton("Cancel", null).create();
+        d[0] = PUi.sheet(a, "Importar amiibo", box).setNegativeButton("Cancel", null).create();
         Feel.dialog(d[0]);
         d[0].show();
     }
@@ -391,7 +391,7 @@ public final class AmiiboPage {
                 : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));   // the storage, not Recent (a .bin is no media)
         try { waiting = true; a.startActivityForResult(i, folder ? REQ_FOLDER : REQ_FILES); }
-        catch (android.content.ActivityNotFoundException e) { waiting = false; Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { waiting = false; Toast.makeText(a, "Este aparelho não tem seletor de arquivos.", Toast.LENGTH_LONG).show(); }
     }
 
     /** MainActivity.onActivityResult (through LibrarySettings.result): the files or the folder picked for Import; true when it was this page's */

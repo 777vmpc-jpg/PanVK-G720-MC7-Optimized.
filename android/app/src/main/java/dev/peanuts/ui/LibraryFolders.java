@@ -165,7 +165,7 @@ final class LibraryFolders {
                 card.addView(s.view);
             }
             if (!open.isEmpty()) {
-                PUi.add(box, PUi.section(a, "Add another"), 14);
+                PUi.add(box, PUi.section(a, "Adicionar outro"), 14);
                 boolean narrow = a.getResources().getConfiguration().screenWidthDp < 480;   // three labels side by side do not fit a phone held upright: one under the other
                 LinearLayout row = new LinearLayout(a);
                 row.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -182,11 +182,11 @@ final class LibraryFolders {
         if (!Environment.isExternalStorageManager()) {
             LinearLayout card = PUi.add(box, PUi.listCard(a), 12);
             PUi.Setting s = new PUi.Setting(a, "", "Allow file access", Haptics.on(Haptics.Word.TICK, v -> { d[0].dismiss(); LibrarySettings.openAccessSettings(a); }))
-                    .value("The app needs All files access to read the games in these folders").chevron(a);
+                    .value("O app precisa de Acesso a todos os arquivos para ler os jogos nestas pastas").chevron(a);
             Icons.tile((TextView) s.view.getChildAt(0), "lock");
             card.addView(s.view);
         }
-        AlertDialog.Builder b = PUi.sheet(a, "Add a folder", box);
+        AlertDialog.Builder b = PUi.sheet(a, "Adicionar uma pasta", box);
         if (added.isEmpty()) b.setNegativeButton("Cancel", null); else b.setPositiveButton("Done", null);
         d[0] = b.show();
         View f = focus;
@@ -269,7 +269,7 @@ final class LibraryFolders {
         }
         PUi.add(card, PUi.small(a, line), 4);
         if (!new File(path).isDirectory() && Environment.isExternalStorageManager())
-            PUi.add(box, PUi.small(a, "This folder is not there now (an SD card that is out, say). Its games come back when it is."), 12);
+            PUi.add(box, PUi.small(a, "Esta pasta não está disponível agora (um cartão SD removido, por exemplo). Os jogos dela voltam quando ela voltar."), 12);
         CharSequence note = k.hooks.removeNote();
         if (note != null) PUi.add(box, PUi.small(a, note), 12);
         List<String> dirs = k.list(a);
@@ -280,9 +280,9 @@ final class LibraryFolders {
                     changed(a);
                 }));
         if (k.firstIsDefault && dirs.size() > 1 && !FolderList.same(dirs.get(0), path))
-            b.setNegativeButton("Make default", (x, w) -> { k.save(a, FolderList.first(k.list(a), path)); changed(a); });
+            b.setNegativeButton("Tornar padrão", (x, w) -> { k.save(a, FolderList.first(k.list(a), path)); changed(a); });
         else if (k.max == 1)
-            b.setNegativeButton("Pick another", (x, w) -> { replacing = path; pick(a, k, false); });
+            b.setNegativeButton("Escolher outro", (x, w) -> { replacing = path; pick(a, k, false); });
         b.show();
     }
 

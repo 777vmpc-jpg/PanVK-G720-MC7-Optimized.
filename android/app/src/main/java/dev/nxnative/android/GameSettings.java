@@ -72,8 +72,8 @@ final class GameSettings {
         if (shown == null || !shown) return;
         LinearLayout card = Ui.add(content, Ui.card(a), 12);
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-        card.addView(Ui.text(a, "Shader update available", 15, R.color.bn_text, 700));
-        TextView t = Ui.add(card, Ui.small(a, "Optional: the game plays as it does now. This version of " + a.getString(R.string.app_name) + " makes shaders with an updated translator. "   // PEANUTS: the app's own name (upstream: "Banana Native")
+        card.addView(Ui.text(a, "Atualização de shaders disponível", 15, R.color.bn_text, 700));
+        TextView t = Ui.add(card, Ui.small(a, "Opcional: o jogo roda como agora. Esta versão de " + a.getString(R.string.app_name) + " makes shaders with an updated translator. "   // PEANUTS: the app's own name (upstream: "Banana Native")
                 + "Updating makes this game's shaders again on the phone, which can take a long time for a big game: keep the phone charging."), 6);
         t.setTextSize(13);
         Ui.add(card, Ui.action(a, 0, "Update shaders", Ui.Kind.PRIMARY, v -> a.updateShaders(g)), 10);
@@ -132,7 +132,7 @@ final class GameSettings {
         if (!tab.equals(PERFORMANCE) && !tab.equals(GAME)) { a.gameTab(content, g, tab.equals(SAVES)); return; }
         boolean perf = tab.equals(PERFORMANCE);
         if (perf) Ui.add(content, Ui.statusChip(a, chipText(a, id)), 12, Ui.wrap());
-        TextView hint = Ui.add(content, Ui.small(a, "For this game only. Default follows Settings."), 6);
+        TextView hint = Ui.add(content, Ui.small(a, "Só para este jogo. Padrão segue as Configurações."), 6);
         hint.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
 
         // Recommended settings for this phone (game.tsv recommend rows: Recommend, Prefs.recommended): Recommended / Custom over the recommended values in a line, and on each
@@ -145,14 +145,14 @@ final class GameSettings {
             // the card shows on Performance; on Game it is built off the page, so the rows it tags (Full vegetation) keep their Recommended / Changed tags
             LinearLayout card = Ui.add(perf ? content : new LinearLayout(a), Ui.card(a), 12);
             card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-            card.addView(Ui.text(a, "Recommended for this phone", 15, R.color.bn_text, 700));
+            card.addView(Ui.text(a, "Recomendado para este celular", 15, R.color.bn_text, 700));
             Ui.Segmented[] seg = new Ui.Segmented[1];
             seg[0] = Ui.add(card, new Ui.Segmented(a, new String[] {"Recommended", "Custom"}, 0, k -> {
                 if (k == 1) { custom = true; refresh[0].run(); return; }   // Custom keeps the player's values: nothing to change
                 if (Recommend.changedCount(Prefs.recStates(a, id)) == 0) { custom = false; refresh[0].run(); return; }
-                new PadFocus.Builder(a).setTitle("Use recommended · " + g.name)
-                        .setMessage("The settings you changed for this game that have a recommendation for this phone take it again. Your other settings stay.")
-                        .setPositiveButton("Use recommended", (x, w) -> { Prefs.backToRecommended(a, id); custom = false; again.run(); })
+                new PadFocus.Builder(a).setTitle("Usar recomendado · " + g.name)
+                        .setMessage("As configurações que você mudou neste jogo e que têm recomendação para este celular voltam ao recomendado. As outras continuam.")
+                        .setPositiveButton("Usar recomendado", (x, w) -> { Prefs.backToRecommended(a, id); custom = false; again.run(); })
                         .setNegativeButton("Cancel", (x, w) -> seg[0].select(1)).setOnCancelListener(x -> seg[0].select(1)).show();
             }), 10);
             TextView values = Ui.add(card, Ui.body(a, recLine), 8);
@@ -313,14 +313,14 @@ final class GameSettings {
         // ---- Controls ----
         controls.add(new Ui.Setting(a, "📳", "Rumble", null).toggle(a, Prefs.rumble(a, id), (b, on) -> Prefs.rumble(a, id, on)).says("The controller, or the phone without one", "No rumble"));
         controls.add(new Ui.Setting(a, "🕹️", "Button mapping", v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
-        controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("How far the phone's gyro turns the aim; from the next start").chevron(a));
+        controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("Quanto o giroscópio do celular gira a mira; a partir do próximo início").chevron(a));
         // PEANUTS: the Xbox button labels row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
 
         // ---- Advanced: for testers ----
         advanced.add(new Ui.Setting(a, "🧪", "Mali backend profile", v -> maliBackend(a, g, again))
                 .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)])
-                .note("Select Basic Mali, FlowState, or M6G optimization profile").chevron(a));
-        advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
+                .note("Escolha o perfil de otimização Basic Mali, FlowState ou M6G").chevron(a));
+        advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("O que os timestamps de GPU do jogo medem: por segmento deixa a resolução dinâmica ver o tempo real da GPU").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
         advanced.add(new Ui.Setting(a, "🧩", "Instanced draws", null).toggle(a, Prefs.instancedDraws(a, id), (b, on) -> Prefs.instancedDraws(a, id, on))
@@ -348,8 +348,8 @@ final class GameSettings {
         options.rows.addView(dev.peanuts.mods.CheatsPage.entry(a, id, g.name, g.gameDir, g.packDir, again));   // PEANUTS: Mods & Cheats, above Companion: its page has the cheats and the Mods section (install, on/off, delete; a code mod's build with mods)
         options.rows.addView(dev.peanuts.settings.CompanionSection.view(a, id, dev.peanuts.settings.CompanionSection.root(g.packDir)));   // PEANUTS: the Companion section (install/update/remove, second screen)
         Section[] all = GamePagePort.harvesting() ? new Section[] {picture, speed, options, controls, advanced} : perf ? new Section[] {picture, speed, advanced} : new Section[] {options, controls};   // Performance: what changes speed and picture; Game: the game's own options, language and controls   // PEANUTS: the page in areas takes every section's rows from one build
-        View reset = recLine != null ? null : Ui.button(a, "Reset to defaults", Ui.Kind.SOFT, v -> new PadFocus.Builder(a).setTitle("Reset to defaults · " + g.name)
-                .setMessage("The game will follow global settings. Extra environment lines are kept.")
+        View reset = recLine != null ? null : Ui.button(a, "Voltar ao padrão", Ui.Kind.SOFT, v -> new PadFocus.Builder(a).setTitle("Voltar ao padrão · " + g.name)
+                .setMessage("O jogo vai seguir as configurações gerais. As linhas do Ambiente extra são mantidas.")
                 .setPositiveButton("Reset", (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton("Cancel", null).show());
         if (wide) rail(a, content, all, reset, again);
         else column(a, content, all, reset);
@@ -587,7 +587,7 @@ final class GameSettings {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
-        box.addView(Ui.small(a, "Per segment: the game's timestamps see the real GPU time, so its dynamic resolution can adapt. Per submission: one time for the whole "
+        box.addView(Ui.small(a, "Por segmento: os timestamps do jogo veem o tempo real da GPU, então a resolução dinâmica pode se ajustar. Por envio: um tempo para todo o "
                 + "submission (the older behaviour). A DM_NVN_GPU_TS line in env.txt wins."));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
@@ -603,7 +603,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "GPU timing · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Tempo da GPU · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     private static void maliBackend(MainActivity a, Game g, Runnable done) {
@@ -615,7 +615,7 @@ final class GameSettings {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
-        box.addView(Ui.small(a, "Select the Mali staging backend profile (HOST_CACHED=0 in all profiles). Extra environment lines still win."));
+        box.addView(Ui.small(a, "Escolha o perfil do backend de staging Mali (HOST_CACHED=0 em todos). Linhas do Ambiente extra têm prioridade."));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
@@ -630,7 +630,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Mali backend profile · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Perfil de backend Mali · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */
@@ -672,7 +672,7 @@ final class GameSettings {
                 ResPresets.Preset p = ps.get(k);
                 boolean missing = p.overlay() && SceneRes.overlay(rows, pd, p.id) == null;
                 rb.setText(ResPresets.itemText(p, k == 0, p.id.equals(recPreset)) + (missing ? " \u00b7 needs Prepare again" : ""));
-            } else rb.setText("Advanced (for testers)\nwindow and 3D scene set apart");
+            } else rb.setText("Avançado (para testadores)\njanela e cena 3D separadas");
             rb.setId(k + 1);
             rg.addView(rb);
         }
@@ -686,7 +686,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Resolution \u00b7 " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Resolução \u00b7 " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     /** Game settings' value of Advanced › 3D scene: the choice's label, and when the pack has no overlay for it (made before the option, or the pack step refused the palette), what to do */
@@ -715,7 +715,7 @@ final class GameSettings {
         AlertDialog[] d = new AlertDialog[1];
         boolean args = ps.stream().allMatch(SceneRes.Preset::arg);
         box.addView(Ui.small(a, args
-                ? "The 3D scene as a share of the picture, set through the game's own settings: higher is sharper and slower, menus and text stay sharp. "
+                ? "A cena 3D como parte da imagem, ajustada pelas configurações do próprio jogo: maior é mais nítido e mais lento, menus e texto continuam nítidos. "
                   + "Sizes are the most the game draws; under load its dynamic resolution lowers them. Applies at the next start. A DM_GAME_ARGS_ADD line in env.txt wins."
                 : "The 3D scene as a scale of the window's upscaler output, before the upscaler takes it to the window: lower is faster and softer. Menus and text stay sharp. "
                   + "Made from your game files when the game is prepared; applies at the next start. A DM_ROMFS_OVERLAY line in env.txt wins."));
@@ -734,7 +734,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "3D scene · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Cena 3D · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     static String phoneTag() { return java.util.Locale.getDefault().toLanguageTag(); }
@@ -746,7 +746,7 @@ final class GameSettings {
         System.arraycopy(GameLanguage.NAMES, 0, labels, 1, GameLanguage.NAMES.length);
         String m = Prefs.gameLang(a, g.titleId);
         int checked = m == null ? 0 : 1 + Math.max(0, Arrays.asList(GameLanguage.CODES).indexOf(m));
-        new PadFocus.Builder(a).setTitle("Game language · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
+        new PadFocus.Builder(a).setTitle("Idioma do jogo · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
             Prefs.gameLang(a, g.titleId, w == 0 ? null : GameLanguage.CODES[w - 1]);
             x.dismiss();
             done.run();
@@ -822,7 +822,7 @@ final class GameSettings {
         boolean fill = fillable(Profile.of(g.titleId), mainBuild(g));   // PEANUTS: a third choice for a game that can fill (this pack's build, #362)
         boolean guess = fill && Profile.of(g.titleId).aspectUntested;   // PEANUTS: rows nobody has seen on a device (game.tsv aspect_plan_untested)
         String[] names = fill ? new String[] {Prefs.DISPLAY_NAMES[0], Prefs.DISPLAY_NAMES[1], FILL_NAME + (guess ? ". Untested on this game: it may look wrong or not start; pick Fit to go back" : "")} : Prefs.DISPLAY_NAMES;   // PEANUTS
-        new PadFocus.Builder(a).setTitle("Display · " + g.name).setSingleChoiceItems(names, filling(a, g.titleId) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {   // PEANUTS: names, Fill
+        new PadFocus.Builder(a).setTitle("Tela · " + g.name).setSingleChoiceItems(names, filling(a, g.titleId) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {   // PEANUTS: names, Fill
             setDisplay(a, g.titleId, w);   // PEANUTS: setDisplay (Fill)
             x.dismiss();
             done.run();
@@ -892,7 +892,7 @@ final class GameSettings {
                 labels[k + 1] = Prefs.paceLabel(choices[k]) + (enabled[k + 1] ? "" : has ? ", this screen shows up to " + FrameRateCaps.screenMax(hz) + " fps" : ", unavailable for this game");   // PEANUTS: a comma, not a middle dot (build-text-style.md)
                 if (Prefs.ownFpsCap(a, g.titleId) && choices[k] == cur) checked = k + 1;
             }
-            new PadFocus.Builder(a).setTitle("Frame rate cap · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
+            new PadFocus.Builder(a).setTitle("Limite de FPS · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
                 if (!enabled[w]) return;
                 Prefs.fpsCap(a, g.titleId, w == 0 ? null : choices[w - 1]);
                 x.dismiss(); done.run();
@@ -919,7 +919,7 @@ final class GameSettings {
             if (!enabled[k + 2]) labels[k + 2] += ", unavailable for this game";
             if (own && choices[k] == cur) checked = k + 2;
         }
-        new PadFocus.Builder(a).setTitle("Frame rate cap · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
+        new PadFocus.Builder(a).setTitle("Limite de FPS · " + g.name).setSingleChoiceItems(capItems(a, labels, enabled), checked, (x, w) -> {
             if (!enabled[w]) return;
             Prefs.fpsCap(a, g.titleId, w == 0 ? null : w == 1 ? -1 : choices[w - 2]);
             x.dismiss();
@@ -937,9 +937,9 @@ final class GameSettings {
         t.setText(Prefs.gameEnv(a, g.titleId));
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Ui.small(a, "KEY=VALUE lines for the host, one a line (# starts a comment). They come after env.txt and win over it, for " + g.name + " only."));
+        box.addView(Ui.small(a, "Linhas CHAVE=VALOR para o host, uma por linha (# começa um comentário). Vêm depois do env.txt e têm prioridade sobre ele, para " + g.name + " only."));
         Ui.add(box, t, 8);
-        Ui.sheet(a, "Extra environment · " + g.name, box).setPositiveButton("Save", (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
+        Ui.sheet(a, "Ambiente extra · " + g.name, box).setPositiveButton("Save", (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
                 .setNeutralButton("Clear", (x, w) -> { Prefs.gameEnv(a, g.titleId, null); done.run(); }).setNegativeButton("Cancel", null).show();
     }
 
@@ -1025,7 +1025,7 @@ final class GameSettings {
                     : " (3D view follows it; HUD and menus keep their 16:9 layout)");
         String cur = Prefs.aspect(a, g.titleId);
         int checked = cur == null ? 0 : Math.max(0, as.indexOf(cur) + 1);
-        new PadFocus.Builder(a).setTitle("Aspect ratio · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
+        new PadFocus.Builder(a).setTitle("Proporção da tela · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
             Prefs.aspect(a, g.titleId, w == 0 ? null : as.get(w - 1));
             x.dismiss();
             done.run();

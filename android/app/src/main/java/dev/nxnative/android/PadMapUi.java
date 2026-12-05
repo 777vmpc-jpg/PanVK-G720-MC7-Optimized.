@@ -44,7 +44,7 @@ final class PadMapUi {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(Ui.small(a, note + " Tap a Switch button, then press the controller button for it."));
         Ui.Setting[] rows = new Ui.Setting[PadMap.SWITCH.length];
-        Runnable refresh = () -> { for (int sw : PadMap.EDIT_ORDER) rows[sw].value("Controller: " + m.pressedBy(sw)); };
+        Runnable refresh = () -> { for (int sw : PadMap.EDIT_ORDER) rows[sw].value("Controle: " + m.pressedBy(sw)); };
         for (int sw : PadMap.EDIT_ORDER) {
             rows[sw] = new Ui.Setting(a, "🎮", "Switch " + PadMap.SWITCH_NAMES[sw], v -> capture(a, sw, src -> { m.assign(src, sw); refresh.run(); })).chevron(a);
             Ui.add(box, rows[sw].view, 0);
@@ -57,7 +57,7 @@ final class PadMapUi {
     /** Waits for one controller button (a key, an analog trigger past half way, or the hat) and hands its source on; Back or Cancel ends it */
     private static void capture(Activity a, int sw, java.util.function.IntConsumer picked) {
         FrameLayout f = new FrameLayout(a);
-        TextView t = Ui.small(a, "Press the controller button for Switch " + PadMap.SWITCH_NAMES[sw] + ".");
+        TextView t = Ui.small(a, "Aperte o botão do controle para o Switch " + PadMap.SWITCH_NAMES[sw] + ".");
         t.setTextSize(16);
         f.addView(t);
         f.setFocusable(true);

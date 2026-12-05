@@ -75,7 +75,7 @@ final class KitsUi {
             PUi.add(n++ < SHOWN ? wrap : older, e, 10);
         }
         if (n > SHOWN) {
-            android.widget.Button more = PUi.button(a, n == SHOWN + 1 ? "Show the older version" : "Show " + (n - SHOWN) + " older versions", PUi.Kind.QUIET, null);
+            android.widget.Button more = PUi.button(a, n == SHOWN + 1 ? "Mostrar a versão mais antiga" : "Show " + (n - SHOWN) + " older versions", PUi.Kind.QUIET, null);
             more.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> {
                 more.setVisibility(View.GONE);
                 older.setVisibility(View.VISIBLE);
@@ -87,7 +87,7 @@ final class KitsUi {
             wrap.addView(older, PUi.fill());
         }
         if (h.isEmpty()) PUi.add(wrap, PUi.body(a, "No history for this game's build kit yet."), 10);
-        PUi.sheet(a, "What's new in the build kit", wrap).setPositiveButton("Close", null).show();
+        PUi.sheet(a, "Novidades no kit de preparação", wrap).setPositiveButton("Close", null).show();
     }
 
     private static final int SHOWN = 3;
@@ -188,10 +188,10 @@ final class KitsUi {
         Icons.tile((TextView) check.view.getChildAt(0), "update");
         PUi.add(wrap, check.view, 8);
         PUi.Setting file = new PUi.Setting(a, "", "Use a kit file…", Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, null)))
-                .value("A mod kit downloaded on another device").chevron(a);
+                .value("Um kit de mods baixado em outro aparelho").chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "folder");
         PUi.add(wrap, file.view, 4);
-        PUi.sheet(a, "Mod kits", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Kits de mods", wrap).setPositiveButton("Done", null).show();
     }
 
     private static void sheet(Activity a, Runnable changed) {
@@ -219,7 +219,7 @@ final class KitsUi {
         }
         PUi.add(wrap, g, 8);
         android.widget.Switch mobile = new android.widget.Switch(a);
-        mobile.setText("Use mobile data");
+        mobile.setText("Usar dados móveis");
         mobile.setChecked(PeanutsPrefs.kitsMobile(a));
         mobile.setMinHeight(PUi.dp(a, 48));
         PUi.add(wrap, mobile, 8);
@@ -269,7 +269,7 @@ final class KitsUi {
         Icons.tile((TextView) check.view.getChildAt(0), "update");
         PUi.add(wrap, check.view, 8);
         PUi.Setting file = new PUi.Setting(a, "", "Use a kit file…", Haptics.on(Haptics.Word.TICK, v -> KitImportUi.pick(a, show)))
-                .value("A kit downloaded on another device, for building without internet").chevron(a);
+                .value("Um kit baixado em outro aparelho, para preparar sem internet").chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "folder");
         PUi.add(wrap, file.view, 4);
         if (Kits.uncheckedCount(a) > 0) {
@@ -279,7 +279,7 @@ final class KitsUi {
             stop.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> { Kits.removeUnchecked(a); stop.view.setVisibility(View.GONE); show.run(); }));
             PUi.add(wrap, stop.view, 4);
         }
-        PUi.sheet(a, "Build kits", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Kits de preparação", wrap).setPositiveButton("Done", null).show();
         if (KitsAhead.running()) progress(a, after[0]);   // a download goes on: its dialog again, as it is now
     }
 
@@ -309,7 +309,7 @@ final class KitsUi {
         TextView amount = PUi.small(a, ""), game = PUi.small(a, "");
         PUi.add(box, amount, 8);
         PUi.add(box, game, 2);
-        android.app.AlertDialog d = PUi.sheet(a, "Downloading build kits", box).setPositiveButton("Hide", null).setNegativeButton("Cancel", null).show();
+        android.app.AlertDialog d = PUi.sheet(a, "Baixando kits de preparação", box).setPositiveButton("Hide", null).setNegativeButton("Cancel", null).show();
         shown = d;
         android.widget.Button yes = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE), no = d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         Runnable[] fill = new Runnable[1];
@@ -326,7 +326,7 @@ final class KitsUi {
             if (on) {
                 head.setText(t.stop ? "Stopping." : t.of == 0 ? "Checking which build kits are missing." : t.have + " of " + t.of + " build kits on this phone");
                 amount.setText(BuildLogBundle.size(t.bytes()) + " of " + BuildLogBundle.size(t.ofBytes));
-                if (t.now != null) game.setText("Downloading " + Upstream.profiles().getOrDefault(t.now, t.now));
+                if (t.now != null) game.setText("Baixando " + Upstream.profiles().getOrDefault(t.now, t.now));
                 button(yes, "Hide", d::dismiss);
                 button(no, "Cancel", t.stop ? null : () -> { KitsAhead.stop(a); fill[0].run(); });
             } else {
@@ -339,20 +339,20 @@ final class KitsUi {
                         button(yes, "Done", d::dismiss); button(no, null, null);
                         break;
                     case METERED:
-                        head.setText("There is no Wi-Fi, and Use mobile data is off, so the build kits wait for Wi-Fi. " + here);
+                        head.setText("Não há Wi-Fi e Usar dados móveis está desligado, então os kits de preparação esperam o Wi-Fi. " + here);
                         button(yes, "Use mobile data this time", () -> { KitsAhead.start(a, true); fill[0].run(); });
                         button(no, "Wait for Wi-Fi", () -> { KitsAhead.now(a); d.dismiss(); });
                         break;
                     case OFFLINE:
-                        head.setText("GitHub could not be reached, so nothing more was downloaded. Check the connection, then try again. " + here);
+                        head.setText("Não foi possível acessar o GitHub, então nada mais foi baixado. Verifique a conexão e tente de novo. " + here);
                         button(yes, "Try again", again); button(no, "Close", d::dismiss);
                         break;
                     case STOPPED:
-                        head.setText("Stopped. " + here + " The one that was downloading was not kept.");
+                        head.setText("Parado. " + here + " The one that was downloading was not kept.");
                         button(yes, "Go on", again); button(no, "Close", d::dismiss);
                         break;
                     case OFF:
-                        head.setText("Download build kits is off, so nothing is downloaded.");
+                        head.setText("Baixar kits de preparação está desligado, então nada é baixado.");
                         button(yes, "Close", d::dismiss); button(no, null, null);
                         break;
                     default:

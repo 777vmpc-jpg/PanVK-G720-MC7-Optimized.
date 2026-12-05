@@ -656,7 +656,7 @@ public final class StatsView extends FrameLayout {
         vLow.setText(Float.isNaN(low) ? "—" : String.format(Locale.ROOT, "%.0f", low));
         vRun.setText(GameStats.clock(SystemClock.elapsedRealtime() - startedAt));
         graph.aim(tgt, Float.isNaN(low) ? Float.NaN : 1000f / low);
-        if (graph.longView) graphNote.setText("Last 30 s");
+        if (graph.longView) graphNote.setText("Últimos 30 s");
         else {
             int shownBars = Math.min(BARS, n);
             float span = 0f;
@@ -893,7 +893,7 @@ public final class StatsView extends FrameLayout {
             int cur = h.consoleMode();
             PUi.add(box, choices(c, new String[] {"Docked", "Handheld"}, cur, new boolean[] {cur >= 0, cur >= 0},
                     m -> { h.consoleMode(m); modeText.setText((m == 0 ? "Docked" : "Handheld") + " \u25BE"); closeControl(); }), 8);
-            if (cur < 0) { TextView n = PUi.small(c, "This game's Resolution sets the mode (Game settings)."); n.setTextColor(labelCol); PUi.add(box, n, 8); }
+            if (cur < 0) { TextView n = PUi.small(c, "A Resolução deste jogo define o modo (Configurações do jogo)."); n.setTextColor(labelCol); PUi.add(box, n, 8); }
         } else {
             int[] caps = h.caps();
             int cur = h.cap(), at = -1;
@@ -1005,7 +1005,7 @@ public final class StatsView extends FrameLayout {
         // the screen: its brightness (a veil over this page only) and the black page; then the burn-in guards. Dim fixed labels and black after 30 min
         // are no longer offered (build)
         PUi.add(col, section(c, "Screen"), 16);
-        TextView bl = PUi.text(c, "Brightness " + PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.bn_text, 400);   // PanelPolish: name left, value right
+        TextView bl = PUi.text(c, "Brilho " + PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.bn_text, 400);   // PanelPolish: name left, value right
         bl.setTextColor(text);
         PUi.add(col, bl, 4);
         android.widget.SeekBar bright = new android.widget.SeekBar(c);
@@ -1015,7 +1015,7 @@ public final class StatsView extends FrameLayout {
             @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
                 if (!user) return;
                 PeanutsPrefs.statsBrightness(getContext(), p + 30);
-                bl.setText("Brightness " + (p + 30) + " %");
+                bl.setText("Brilho " + (p + 30) + " %");
                 if (stage == 0) dim.setAlpha(veil());
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
@@ -1048,7 +1048,7 @@ public final class StatsView extends FrameLayout {
         gr.addView(chev, PUi.wrap());
         gr.setOnClickListener(v -> { Haptics.play(v, Haptics.Word.CLICK); sv.setVisibility(View.GONE); guide.setVisibility(View.VISIBLE); });
         PUi.add(col, gr, 4);
-        TextView note = PUi.small(c, "Tip: hold any number to see what it means. Kept for every game; a touch wakes a dimmed screen.");
+        TextView note = PUi.small(c, "Dica: segure qualquer número para ver o que significa. Vale para todos os jogos; um toque acorda a tela escurecida.");
         note.setTextColor(labelCol);
         PUi.add(col, note, 6);
         PanelPolish.apply(col);

@@ -182,7 +182,7 @@ public final class MiiEditor extends Activity {
         int g = PUi.dp(this, 16);
         page.setPadding(g, PUi.dp(this, 12), g, PUi.dp(this, 8));
         frame.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        LinearLayout head = PUi.header(this, PUi.back(this, v -> leave()), index >= 0 ? "Edit " + m.name : "New Mii", null);
+        LinearLayout head = PUi.header(this, PUi.back(this, v -> leave()), index >= 0 ? "Editar " + m.name : "New Mii", null);
         // Random, Undo and Done as icons (a die, an arrow turning back, a check), so the title keeps its room on a phone; the controller's Y and X do the same
         head.addView(headIcon("random", "Random", PUi.Kind.TONAL, Feel.button(v -> random())), square(8));
         undoButton = headIcon("undo", "Undo", PUi.Kind.TONAL, Feel.button(v -> undo()));
@@ -201,7 +201,7 @@ public final class MiiEditor extends Activity {
             stage.addView(preview, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             preview.show(m);
         } else {
-            TextView t = PUi.small(this, "Your firmware's Mii parts are missing, so there is no picture. Add your firmware under Console in Settings to see your Mii here.");
+            TextView t = PUi.small(this, "Faltam as partes de Mii do seu firmware, então não há imagem. Adicione o firmware em Console nas Configurações para ver seu Mii aqui.");
             t.setGravity(Gravity.CENTER);
             int p = PUi.dp(this, 16);
             t.setPadding(p, p, p, p);
@@ -265,7 +265,7 @@ public final class MiiEditor extends Activity {
         sv.addView(col);
         View first = null;
         if (t.groups.length == 0) {   // Body: the favourite colour as big swatches
-            col.addView(PUi.section(this, "Favourite colour"));
+            col.addView(PUi.section(this, "Cor favorita"));
             GridLayout grid = grid(6);
             for (int k = 0; k < 12; k++) {
                 int kk = k;
@@ -432,10 +432,10 @@ public final class MiiEditor extends Activity {
     private boolean changed() { return !java.util.Arrays.equals(original, MiiStore.charInfo(m)) || index < 0; }
 
     private void done() {
-        if (index < 0 && all.size() >= MiiStore.MAX_MIIS) { Toast.makeText(this, "There are already " + MiiStore.MAX_MIIS + " Miis. Delete one first.", Toast.LENGTH_LONG).show(); return; }
+        if (index < 0 && all.size() >= MiiStore.MAX_MIIS) { Toast.makeText(this, "Já existem " + MiiStore.MAX_MIIS + " Miis. Delete one first.", Toast.LENGTH_LONG).show(); return; }
         if (index >= 0) all.set(index, m); else all.add(m);
         try { MiiStore.save(getFilesDir(), all); }
-        catch (IOException e) { Toast.makeText(this, "The Mii was not saved: the app could not write its files. Try again.", Toast.LENGTH_LONG).show(); return; }
+        catch (IOException e) { Toast.makeText(this, "O Mii não foi salvo: o app não conseguiu gravar os arquivos. Tente de novo.", Toast.LENGTH_LONG).show(); return; }
         Feel.done(this);
         if (index < 0) dev.peanuts.ui.Cracked.mii(this);   // Peanuts cracked: the first Mii of the player's own
         if (index >= 0) dev.peanuts.users.UserImages.miiChanged(this, MiiStore.hex(m.createId));   // a user whose picture it is gets the new face, in games too
@@ -445,8 +445,8 @@ public final class MiiEditor extends Activity {
 
     private void leave() {
         if (!changed() || index < 0 && undo.isEmpty()) { setResult(RESULT_CANCELED); finish(); return; }
-        AlertDialog d = new AlertDialog.Builder(this).setTitle("Leave without saving?").setMessage("The changes to this Mii are not kept.")
-                .setPositiveButton("Leave", (x, w) -> { setResult(RESULT_CANCELED); finish(); }).setNegativeButton("Keep editing", null).create();
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("Sair sem salvar?").setMessage("As mudanças neste Mii não foram mantidas.")
+                .setPositiveButton("Leave", (x, w) -> { setResult(RESULT_CANCELED); finish(); }).setNegativeButton("Continuar editando", null).create();
         Feel.dialog(d);
         d.show();
     }
@@ -516,7 +516,7 @@ public final class MiiEditor extends Activity {
         }
         for (String[] s : steps) col.addView(stepper(c, s[0], s[1], s[2], s[3]));
         if (parts && (across != null || down != null)) {
-            TextView hint = PUi.small(c, "Pick the style above with the D-pad. Place it here by touch.");
+            TextView hint = PUi.small(c, "Escolha o estilo acima com o direcional. Posicione aqui pelo toque.");
             PUi.add(col, hint, 12);
         }
         return sv;
@@ -561,7 +561,7 @@ public final class MiiEditor extends Activity {
                 int[] all = new int[100];
                 for (int k = 0; k < 100; k++) all[k] = k;
                 PUi.add(col, grid(c, field, all, 10, 28), 8);
-            } else col.addView(PUi.button(c, "More colours", PUi.Kind.QUIET, Feel.button(v -> { more = true; bottom.refresh(); })), PUi.wrap());
+            } else col.addView(PUi.button(c, "Mais cores", PUi.Kind.QUIET, Feel.button(v -> { more = true; bottom.refresh(); })), PUi.wrap());
             return col;
         }
         int[] all = new int[palette == SKIN ? 10 : 12];
@@ -604,7 +604,7 @@ public final class MiiEditor extends Activity {
         r.setPadding(0, PUi.dp(c, 8), 0, 0);
         TextView l = PUi.text(c, label, 14, R.color.bn_text, 600);
         r.addView(l, new LinearLayout.LayoutParams(PUi.dp(c, 64), ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView value = PUi.text(c, (m.get(field) - fd.min + 1) + " of " + (fd.max - fd.min + 1), 14, R.color.bn_text_2, 700);
+        TextView value = PUi.text(c, (m.get(field) - fd.min + 1) + " de " + (fd.max - fd.min + 1), 14, R.color.bn_text_2, 700);
         value.setGravity(Gravity.CENTER);
         r.addView(PUi.button(c, less, PUi.Kind.TONAL, Feel.button(v -> { change(field, m.get(field) - 1, true); value.setText((m.get(field) - fd.min + 1) + " of " + (fd.max - fd.min + 1)); })), PUi.weight());
         r.addView(value, new LinearLayout.LayoutParams(PUi.dp(c, 64), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -620,7 +620,7 @@ public final class MiiEditor extends Activity {
     private View pad(Context c, String across, String down) {
         FrameLayout f = new FrameLayout(c);
         f.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 16), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 1)));
-        TextView t = PUi.small(c, across != null && down != null ? "Drag up and down to move it, sideways to space it" : "Drag up and down to move it");
+        TextView t = PUi.small(c, across != null && down != null ? "Arraste para cima e para baixo para mover, para os lados para espaçar" : "Drag up and down to move it");
         t.setGravity(Gravity.CENTER);
         f.addView(t, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         float step = PUi.dp(c, 10);
@@ -673,7 +673,7 @@ public final class MiiEditor extends Activity {
         e.setText(m.name);
         e.setSingleLine(true);
         e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(MiiStore.NAME_MAX)});
-        AlertDialog d = PUi.sheet(this, "Name (up to " + MiiStore.NAME_MAX + " characters)", e)
+        AlertDialog d = PUi.sheet(this, "Nome (até " + MiiStore.NAME_MAX + " characters)", e)
                 .setPositiveButton("OK", Feel.confirm((x, w) -> { m.name = MiiStore.cleanName(e.getText().toString()); bottom.refresh(); }))
                 .setNegativeButton("Cancel", null).create();
         Feel.dialog(d);

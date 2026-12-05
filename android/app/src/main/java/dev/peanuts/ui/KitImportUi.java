@@ -30,7 +30,7 @@ public final class KitImportUi {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"});
         try { after = afterTaken; a.startActivityForResult(i, REQ_KIT); }
-        catch (android.content.ActivityNotFoundException e) { after = null; Toast.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show(); end(); }
+        catch (android.content.ActivityNotFoundException e) { after = null; Toast.makeText(a, "Este aparelho não tem seletor de arquivos.", Toast.LENGTH_LONG).show(); end(); }
     }
 
     private static void end() { Runnable r = ended; ended = null; if (r != null) r.run(); }
@@ -58,11 +58,11 @@ public final class KitImportUi {
             dev.peanuts.build.ModKits.Kit mod = taken == null ? null : taken.mod;
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) { end(); return; }
-                if (why != null) { Feel.refused(a); new AlertDialog.Builder(a).setTitle("Kit file not used").setMessage(why).setPositiveButton("OK", null).setOnDismissListener(d -> end()).show(); return; }
-                if (mod != null) Toast.makeText(a, "Mod kit " + mod.version + " checked. The game's Mods & Cheats offers it for the mod.", Toast.LENGTH_LONG).show();
-                else if (checked) Toast.makeText(a, "Build kit checked. Builds of this game use it.", Toast.LENGTH_LONG).show();
-                else new AlertDialog.Builder(a).setTitle("Not checked")
-                        .setMessage("No release names this build kit, so the app could not check where it comes from. It holds no code and only changes the game's "
+                if (why != null) { Feel.refused(a); new AlertDialog.Builder(a).setTitle("Arquivo de kit não usado").setMessage(why).setPositiveButton("OK", null).setOnDismissListener(d -> end()).show(); return; }
+                if (mod != null) Toast.makeText(a, "Kit de mods " + mod.version + " checked. The game's Mods & Cheats offers it for the mod.", Toast.LENGTH_LONG).show();
+                else if (checked) Toast.makeText(a, "Kit de preparação verificado. As preparações deste jogo usam ele.", Toast.LENGTH_LONG).show();
+                else new AlertDialog.Builder(a).setTitle("Não verificado")
+                        .setMessage("Nenhuma release cita este kit de preparação, então o app não conseguiu verificar de onde ele vem. Ele não tem código e só muda o "
                                 + "tables, so builds of the game use it, and their card and log say so. Settings › App › Build kits stops using it.")
                         .setPositiveButton("OK", null).show();
                 if (then != null) then.run();

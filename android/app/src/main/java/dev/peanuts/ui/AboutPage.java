@@ -106,9 +106,9 @@ final class AboutPage {
         what.setLineSpacing(0, 1.3f);
         PUi.add(info, what, 12);
         Flow buttons = new Flow(a, PUi.dp(a, 8));
-        buttons.addView(PUi.button(a, "Check for updates", PUi.Kind.PRIMARY, v -> update.run()));
+        buttons.addView(PUi.button(a, "Procurar atualizações", PUi.Kind.PRIMARY, v -> update.run()));
         buttons.addView(PUi.button(a, "GitHub", PUi.Kind.TONAL, v -> open(a, AboutData.REPO)));
-        buttons.addView(PUi.button(a, "Questions and answers", PUi.Kind.TONAL, v -> faq.run()));
+        buttons.addView(PUi.button(a, "Perguntas e respostas", PUi.Kind.TONAL, v -> faq.run()));
         PUi.add(info, buttons, 14);
         View cracked = crackedCard(a, wide);
         if (wide) {
@@ -192,7 +192,7 @@ final class AboutPage {
 
     private static void games(Activity a, LinearLayout body, boolean wide) {
         List<Game> all = catalog(a);
-        if (all.isEmpty()) { body.addView(PUi.small(a, "The list of games is not in this build.")); return; }
+        if (all.isEmpty()) { body.addView(PUi.small(a, "A lista de jogos não está nesta versão.")); return; }
         List<Game> fresh = new ArrayList<>(), comp = new ArrayList<>();
         for (Game g : all) { if (g.isNew) fresh.add(g); if (g.companion) comp.add(g); }
         String[] labels = {"All", "New in " + appVersion, "With a dual-screen companion"};
@@ -308,11 +308,11 @@ final class AboutPage {
         int p = PUi.dp(a, 8);
         pad.setPadding(p, PUi.dp(a, 4), p, p);
         pad.addView(names, PUi.fill());
-        TextView everyone = PUi.button(a, "Everyone on GitHub", PUi.Kind.QUIET, v -> open(a, AboutData.CONTRIBUTORS));
+        TextView everyone = PUi.button(a, "Todo mundo no GitHub", PUi.Kind.QUIET, v -> open(a, AboutData.CONTRIBUTORS));
         everyone.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, Icons.get(a, "external", Icons.Ink.NORMAL), null);
         everyone.setCompoundDrawablePadding(PUi.dp(a, 6));
         PUi.add(pad, everyone, 8, PUi.wrap());
-        TextView thanks = PUi.small(a, "Thanks to everyone who tested a game on their device and wrote what they saw.");
+        TextView thanks = PUi.small(a, "Obrigado a todos que testaram um jogo no aparelho e escreveram o que viram.");
         PUi.add(pad, thanks, 6);
         people.addView(pad);
         pair(a, body, wide, made, people);
@@ -416,7 +416,7 @@ final class AboutPage {
     /** A page in the browser */
     static void open(Activity a, String url) {
         try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "No browser to open " + url, Toast.LENGTH_LONG).show(); }
+        catch (android.content.ActivityNotFoundException e) { Toast.makeText(a, "Nenhum navegador para abrir " + url, Toast.LENGTH_LONG).show(); }
     }
 
     /** Views side by side, wrapping to the next line when one does not fit (AdvancedPage's chips do the same) */

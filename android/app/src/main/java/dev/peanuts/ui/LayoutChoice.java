@@ -61,9 +61,9 @@ public final class LayoutChoice {
         int pad = Math.round(22 * dp);
         box.setPadding(pad, Math.round(20 * dp), pad, Math.round(10 * dp));
         box.setBackground(PUi.round(PUi.col(a, R.color.bn_card), 28 * dp, 0, 0));
-        TextView title = PUi.text(a, "How should the in-game menus look?", 22, R.color.bn_text, 700);
+        TextView title = PUi.text(a, "Como devem ser os menus dentro do jogo?", 22, R.color.bn_text, 700);
         box.addView(title);
-        TextView intro = PUi.text(a, "Pick how the menus look in a game. The menu's own settings change it later.", 14, R.color.bn_text_2, 400);
+        TextView intro = PUi.text(a, "Escolha como os menus aparecem num jogo. As configurações do próprio menu mudam isso depois.", 14, R.color.bn_text_2, 400);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ip.topMargin = Math.round(6 * dp);
         box.addView(intro, ip);
@@ -149,7 +149,7 @@ public final class LayoutChoice {
         android.widget.FrameLayout top = new android.widget.FrameLayout(a);   // the picture, with the two screens' badge in its corner
         top.addView(pic, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (twoScreens) {
-            TextView tag = PUi.text(a, "For two screens", 12, R.color.bn_on_banana, 600);
+            TextView tag = PUi.text(a, "Para duas telas", 12, R.color.bn_on_banana, 600);
             int h = Math.round(8 * dp), v = Math.round(3 * dp);
             tag.setPadding(h, v, h, v);
             tag.setBackground(PUi.round(PUi.col(a, R.color.bn_banana), 99 * dp, 0, 0));

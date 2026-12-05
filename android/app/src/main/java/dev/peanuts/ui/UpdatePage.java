@@ -90,7 +90,7 @@ public final class UpdatePage extends Activity {
         try { build(); }
         catch (RuntimeException | LinkageError e) {   // the page comes at a start: nothing in it may close the app
             Log.e(TAG, "the update page did not open", e);
-            android.widget.Toast.makeText(this, "The update page could not be shown. The newest version is on the project's releases page.", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, "Não foi possível mostrar a página de atualização. A versão mais nova está na página de releases do projeto.", android.widget.Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -153,7 +153,7 @@ public final class UpdatePage extends Activity {
         View back = PUi.back(this, v -> finish());
         if (notesOnly) back.setFocusedByDefault(true);   // else a controller starts on the first text and the page has scrolled to it
         LinearLayout header = PUi.header(this, back, notesOnly ? "Changelog" : "Update", notesOnly ? "Peanuts Native " + BuildConfig.VERSION_NAME : null, null);
-        TextView whats = PUi.section(this, "What's new");
+        TextView whats = PUi.section(this, "Novidades");
         notes = PUi.card(this);
         int p = PUi.dp(this, 10);
         notes.setPadding(p, p, p, p);
@@ -243,7 +243,7 @@ public final class UpdatePage extends Activity {
         LinearLayout c = PUi.inner(this, R.color.bn_warn_tint);
         c.setPadding(PUi.dp(this, 14), PUi.dp(this, 12), PUi.dp(this, 14), PUi.dp(this, 12));
         c.addView(PUi.text(this, "Beta", 15, R.color.bn_text, 700));
-        PUi.add(c, PUi.small(this, "A pre-release: it becomes a full release after about a day without problems, and until then it may still have a fault. "
+        PUi.add(c, PUi.small(this, "Uma pré-versão: vira versão final depois de cerca de um dia sem problemas, e até lá ainda pode ter algum defeito. "
                 + "You get it because Beta updates is on in Settings, App."), 4);
         c.setFocusable(false);
         return c;
@@ -306,7 +306,7 @@ public final class UpdatePage extends Activity {
             case RUNNING:
                 words("Downloading " + o.version, null);
                 progress();
-                PUi.add(state, PUi.small(this, "You can leave this page. The download goes on while the app is open."), 10);
+                PUi.add(state, PUi.small(this, "Você pode sair desta página. O download continua enquanto o app estiver aberto."), 10);
                 buttons(other("Pause", Updates::pause));
                 primaryWord = "Pause";
                 break;
@@ -475,7 +475,7 @@ public final class UpdatePage extends Activity {
     private void notes(String md, String of) {
         notes.removeAllViews();
         if (md == null || md.trim().isEmpty()) {
-            notes.addView(PUi.small(this, notesOnly || of.isEmpty() || Updates.offer() == null ? "The notes of this version are on its release page." : "This release has no notes."));
+            notes.addView(PUi.small(this, notesOnly || of.isEmpty() || Updates.offer() == null ? "As notas desta versão estão na página dela." : "This release has no notes."));
             return;
         }
         ProgressBar wait = Strip.card(this);
@@ -491,7 +491,7 @@ public final class UpdatePage extends Activity {
                 catch (RuntimeException e) {   // the notes are extra: whatever is in them, the page and its buttons stay
                     Log.e(TAG, "the notes did not show", e);
                     into.removeAllViews();
-                    into.addView(PUi.small(this, "The notes could not be shown. They are on the release page."));
+                    into.addView(PUi.small(this, "Não foi possível mostrar as notas. Elas estão na página da versão."));
                 }
             });
         }, "release-notes").start();

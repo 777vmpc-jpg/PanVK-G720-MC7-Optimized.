@@ -53,11 +53,11 @@ final class PackUi {
 
     static void importPick(MainActivity a, Game g) {
         if (!ready(a, g)) return;
-        new PadFocus.Builder(a).setTitle("Import " + g.name + "'s pack from…")
+        new PadFocus.Builder(a).setTitle("Importar " + g.name + "'s pack from…")
                 .setItems(new String[] {"A .zip file (made by Export pack…)", "A pack folder (with pack.tsv and shaders/)"}, (d, w) -> {
                     pending = g;
                     if (w == 1) { a.pickFolder(PICK_IMPORT_DIR, "Pick the pack folder (the one with pack.tsv and shaders/)"); return; }
-                    Toast.makeText(a, "Pick the pack's .zip file", Toast.LENGTH_LONG).show();
+                    Toast.makeText(a, "Escolher o arquivo .zip do pack", Toast.LENGTH_LONG).show();
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                     i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
                     a.startActivityForResult(i, PICK_IMPORT_ZIP);
@@ -124,7 +124,7 @@ final class PackUi {
         }, (r, err) -> {
             if (err != null) { a.error("No pack was exported: " + err + "\n\nThe pack in " + pack + " was only read."); return; }
             File z = (File) r;
-            new PadFocus.Builder(a).setTitle("Pack exported").setMessage(z + "\n\n" + SaveStore.size(z.length()) + ", checked against the pack file by file. Import pack… on another "
+            new PadFocus.Builder(a).setTitle("Pack exportado").setMessage(z + "\n\n" + SaveStore.size(z.length()) + ", checked against the pack file by file. Import pack… on another "
                     + "phone (or after a new install) puts it back.").setPositiveButton("OK", null).show();
         });
     }

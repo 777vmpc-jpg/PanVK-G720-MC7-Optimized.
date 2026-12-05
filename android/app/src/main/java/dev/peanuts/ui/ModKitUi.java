@@ -128,9 +128,9 @@ public final class ModKitUi {
                     notes.subList(from, to), true), 10);
         }
         if (notes.isEmpty()) PUi.add(wrap, PUi.body(a, "No notes for this mod kit yet."), 10);
-        android.app.AlertDialog.Builder d = PUi.sheet(a, "What's new in " + name, wrap).setNegativeButton(s.update != null ? "Later" : "Close", null);
-        if (s.update != null) d.setPositiveButton("Update to " + s.update.version, Feel.confirm((x, w) -> change.accept(s.update)));
-        if (s.back != null) d.setNeutralButton("Go back to " + s.back.version, Feel.confirm((x, w) -> change.accept(s.back)));
+        android.app.AlertDialog.Builder d = PUi.sheet(a, "Novidades em " + name, wrap).setNegativeButton(s.update != null ? "Later" : "Close", null);
+        if (s.update != null) d.setPositiveButton("Atualizar para " + s.update.version, Feel.confirm((x, w) -> change.accept(s.update)));
+        if (s.back != null) d.setNeutralButton("Voltar para " + s.back.version, Feel.confirm((x, w) -> change.accept(s.back)));
         d.show();
     }
 }
