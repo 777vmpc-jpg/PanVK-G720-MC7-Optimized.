@@ -751,10 +751,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (Prefs.chosenFpsCap(this, id) || FrameRateCaps.ownedBefore(prof)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + limitRate(pace)); }   // PEANUTS: limitRate, at most the display's highest rate
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
         else if ("0100C49025D3E000".equals(id)) {
-            String mainBuild = BuildCheck.builds(pack).get("main");
-            Map<String, String> facts = rFacts != null ? rFacts : Prefs.facts(this, Recommend.SYSTEM);
-            if (mainBuild != null && mainBuild.toLowerCase(Locale.ROOT).startsWith("e7dd1e26ca35d3bd")
-                    && GpuDriver.selected(this, id) == null && "9".equals(facts.get("driver.id"))) {
+            String fcMain = BuildCheck.builds(pack).get("main");
+            Map<String, String> fcFacts = rFacts != null ? rFacts : Prefs.facts(this, Recommend.SYSTEM);
+            if (fcMain != null && fcMain.toLowerCase(Locale.ROOT).startsWith("e7dd1e26ca35d3bd")
+                    && GpuDriver.selected(this, id) == null && "9".equals(fcFacts.get("driver.id"))) {
                 env.add("DM_FPS_TARGET=60");
             }
         }
