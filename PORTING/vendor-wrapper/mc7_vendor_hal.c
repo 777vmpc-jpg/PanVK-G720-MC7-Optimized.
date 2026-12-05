@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.42 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.43 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1238,7 +1238,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer bu
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
 }
-/* P40 (118.40.42): new memory reads as zero, as fresh kernel pages do.
+/* P40 (118.40.43): new memory reads as zero, as fresh kernel pages do.
  * Hogwarts' 640x360 RGBA16F history target (serial 31073 in the NaN scan)
  * was 100 % NaN right after a load and recovered over hundreds of frames:
  * it starts from whatever the vendor driver's recycled pool memory held,
@@ -1252,7 +1252,7 @@ static void p40_zero_new_memory(VkDevice dev,const VkMemoryAllocateInfo *info,Vk
         if(!nx_compat_mode())return;
         const char *e=getenv("MC7_ZERO_MEM");
         if(!e&&!getenv("DM_TEMP"))return;
-        o=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+        o=e?strcmp(e,"0")!=0:0;   /* 118.40.43: opt-in, it did not change the shadows */
         atomic_store(&on,o);
         LOGI("P40 zeroed allocations: %s (MC7_ZERO_MEM=0/1)",o?"on":"off");
     }
@@ -2146,14 +2146,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
-    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.42
+    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.43
      * (MC7_NAN_BITS=1). Decided once the title is known. */
     static atomic_int nb_on=-1;
     int on=atomic_load(&nb_on);
     if(on<0&&nx_compat_mode()){
         const char *e=getenv("MC7_NAN_BITS");
         if(e||getenv("DM_TEMP")){
-            on=e?strcmp(e,"0")!=0:0;   /* 118.40.42: opt-in; it did not fix Hogwarts' shadows */
+            on=e?strcmp(e,"0")!=0:0;   /* 118.40.43: opt-in; it did not fix Hogwarts' shadows */
             atomic_store(&nb_on,on);
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
         }

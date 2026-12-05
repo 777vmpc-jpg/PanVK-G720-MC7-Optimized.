@@ -33,8 +33,7 @@ static int mc7_io_init(void){
     const char *d=getenv("MC7_SHADER_DUMP");
     /* The startup probe device comes before the host names the title
      * (DM_TEMP): decide only once it has, so the game's modules count. */
-    if(!d&&!getenv("DM_TEMP"))return 0;
-    bool dump=d?strcmp(d,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    bool dump=d&&strcmp(d,"0")!=0;   /* 118.40.43: opt-in (MC7_SHADER_DUMP=1) */
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;}
     struct stat ps;if(!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
