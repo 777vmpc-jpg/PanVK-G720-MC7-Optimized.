@@ -1,0 +1,45 @@
+# Compares Faux123 PanVK 1.1.9 with our ID20 base build (strings, extensions, switches, exports). Diagnostic only.
+name: compare faux123 vs ID20
+on:
+  push:
+    branches: [compare-faux]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: faux123-panvk-1.1.9-recovered
+          repository: ${{ github.repository }}
+          run-id: 45851559598
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: faux
+      - uses: actions/download-artifact@v4
+        with:
+          name: panvk-g720-mc7-test
+          repository: ${{ github.repository }}
+          run-id: 47530736609
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ours
+      - name: Compare
+        run: |
+          set -u
+          find faux ours -type f | head -20
+          F=$(mktemp -d); O=$(mktemp -d)
+          unzip -o -q "$(find faux -name '*.adpkg.zip' | head -1)" -d $F
+          unzip -o -q "$(find ours -name '*.adpkg.zip' | head -1)" -d $O
+          ls -la $F $O; cat $F/meta.json; echo; cat $O/meta.json; echo
+          for d in $F $O; do strings -n 5 $d/libvulkan_panfrost.so > $d/s.txt; done
+          sec(){ echo; echo "################ $1"; }
+          sec "Vulkan extensions only in FAUX"; comm -23 <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $F/s.txt | sort -u) <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $O/s.txt | sort -u)
+          sec "Vulkan extensions only in OURS"; comm -13 <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $F/s.txt | sort -u) <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $O/s.txt | sort -u)
+          sec "Switches (env) only in FAUX"; comm -23 <(grep -oE '^(PANVK|PAN|MESA|NIR|BIFROST|VALHALL|MALI|FAUX|MTK|KBASE|TU)_[A-Z0-9_]+$' $F/s.txt | sort -u) <(grep -oE '^(PANVK|PAN|MESA|NIR|BIFROST|VALHALL|MALI|FAUX|MTK|KBASE|TU)_[A-Z0-9_]+$' $O/s.txt | sort -u)
+          sec "Switches (env) only in OURS"; comm -13 <(grep -oE '^(PANVK|PAN|MESA|NIR|BIFROST|VALHALL|MALI|FAUX|MTK|KBASE|TU)_[A-Z0-9_]+$' $F/s.txt | sort -u) <(grep -oE '^(PANVK|PAN|MESA|NIR|BIFROST|VALHALL|MALI|FAUX|MTK|KBASE|TU)_[A-Z0-9_]+$' $O/s.txt | sort -u)
+          sec "Debug option names only in FAUX (lowercase words in option tables)"; comm -23 <(grep -oE '^[a-z][a-z0-9_]{2,24}$' $F/s.txt | sort -u) <(grep -oE '^[a-z][a-z0-9_]{2,24}$' $O/s.txt | sort -u) | head -150
+          sec "Text lines only in FAUX with faux/mtk/mediatek/ahb/linear/kbase/csf/swapchain/tiler/afbc"; comm -23 <(grep -iE 'faux|mtk|mediatek|ahb|linear|kbase|csf|swapchain|tiler|afbc|gralloc|dma.?buf|perf|fast|hack|workaround' $F/s.txt | sort -u) <(grep -iE 'faux|mtk|mediatek|ahb|linear|kbase|csf|swapchain|tiler|afbc|gralloc|dma.?buf|perf|fast|hack|workaround' $O/s.txt | sort -u) | head -200
+          sec "Exports only in FAUX"; comm -23 <(nm -D --defined-only $F/libvulkan_panfrost.so | awk '{print $3}' | sort -u) <(nm -D --defined-only $O/libvulkan_panfrost.so | awk '{print $3}' | sort -u)
+          sec "Version / compiler"; for d in $F $O; do readelf -p .comment $d/libvulkan_panfrost.so 2>/dev/null | tail -3; grep -m3 -E 'Mesa [0-9]+\.[0-9]+|git-[0-9a-f]{10}' $d/s.txt; done
+          sec "Counts"; for d in $F $O; do echo "$d: strings $(wc -l < $d/s.txt), ext $(grep -cE '^VK_[A-Z0-9]+_' $d/s.txt)"; done
