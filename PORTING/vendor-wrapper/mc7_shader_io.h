@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * P40: shader dump and patch loading in the driver (118.40.38).
+ * P40: shader dump and patch loading in the driver (118.40.38; title-aware since 118.40.39).
  *   Download/MC7/patches/<hash>.spv   loaded in place of a module whose
  *                                     SPIR-V hashes to <hash> (any title)
  *   Download/MC7/dump/<hash>.spv      every vertex/fragment module, when
@@ -31,6 +31,9 @@ static int mc7_io_init(void){
     if(s>=0)return s;
     s=0;
     const char *d=getenv("MC7_SHADER_DUMP");
+    /* The startup probe device comes before the host names the title
+     * (DM_TEMP): decide only once it has, so the game's modules count. */
+    if(!d&&!getenv("DM_TEMP"))return 0;
     bool dump=d?strcmp(d,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;}

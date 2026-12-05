@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.38 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.39 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2481,7 +2481,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
             return (PFN_vkVoidFunction)p40_fbl_pipelines;
         }
     }
-    if(nx_compat_mode()&&(mc7_io_init()&1)){
+    if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
             return (PFN_vkVoidFunction)p40_io_pipelines;
