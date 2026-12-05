@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.18 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.19 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2768,6 +2768,16 @@ static void mc7_performance_defaults(void)
         LOGI("R118-P2 FC pipeline policy async=%s dual_want=%s (capture request, not shader generation)",
             getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
             getenv("DM_NVN_DUAL_WANT")?getenv("DM_NVN_DUAL_WANT"):"off");
+    }
+    /* P40: the Hogwarts log (NXNative 0.1.11, launcher PSO_ASYNC=2) skipped
+     * 56678 draws while background pipelines compiled, which shows up as
+     * missing shadows, lights and props. Compile on the frame path as FC does.
+     * Escape hatch: MC7_HOGWARTS_SYNC=0 keeps the host/launcher setting. */
+    if(p40_hogwarts_host(build)){
+        const char *hsync=getenv("MC7_HOGWARTS_SYNC");
+        if(!hsync||strcmp(hsync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+        LOGI("P40 Hogwarts pipelines async=%s (MC7_HOGWARTS_SYNC=0 keeps the host setting)",
+            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host");
     }
     /* Preserve explicit overrides. The host checks the Vulkan cache header
      * against the actual native device UUID and validates the shader stamp. */
