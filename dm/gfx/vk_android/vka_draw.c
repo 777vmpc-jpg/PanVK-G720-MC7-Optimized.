@@ -2942,6 +2942,37 @@ static void rd_run(const vka_dstate *d) {
     g_rd_prev = rd;
 }
 // PEANUTS end
+// Peanut Mali GPT MC7 diagnostic (FC 27's crowd on the Mali-G720): which draw is it, and does it vanish or is it drawn and unseen. All switches are read at the start and off by default.
+//   DM_VK_DIAG_EVERY=<n>  every n-th frame is listed whole in the log (one line a draw: its order in the frame, vertex and pixel shader, count, instances, indirect, depth, target format), at most 8
+//   DM_VK_HIDE_FS=<keys>  draws whose pixel shader key is in the comma list are not made     DM_VK_HIDE_VS=<keys>  the same for the vertex shader
+//   DM_VK_HIDE_IDX=<lo>-<hi>  draws numbered lo..hi in their frame are not made (the number the DIAG list shows)
+uint64_t vka_frame(void);
+static int diag_in_list(const char *l, uint64_t k) {
+    while (l && *l) { char *e; unsigned long long v = strtoull(l, &e, 16); if (e != l && v == k) return 1; l = e; while (*l == ',' || *l == ' ') l++; if (e == l && *l) break; }
+    return 0;
+}
+static int diag_draw(const vka_dstate *d, vka_shader *const *sh, const p_draw *dw, const p_draw_idx *di) {
+    static int init, every, lo = -1, hi = -1; static const char *hfs, *hvs;
+    if (!init) {
+        const char *e = getenv("DM_VK_DIAG_EVERY"); every = e ? atoi(e) : 0;
+        hfs = getenv("DM_VK_HIDE_FS"); hvs = getenv("DM_VK_HIDE_VS");
+        e = getenv("DM_VK_HIDE_IDX"); if (e && sscanf(e, "%d-%d", &lo, &hi) < 1) lo = hi = -1; else if (e && hi < lo) hi = lo;
+        init = 1; if (every || hfs || hvs || lo >= 0) VLOG("diagnostic: list every %d frames, hide pixel shaders [%s] vertex shaders [%s] draws %d-%d", every, hfs ? hfs : "", hvs ? hvs : "", lo, hi);
+    }
+    if (!every && !hfs && !hvs && lo < 0) return 0;
+    static uint64_t cur_frame = ~0ull; static int idx, listed; static int on;
+    uint64_t f = vka_frame();
+    if (f != cur_frame) { cur_frame = f; idx = 0; on = every > 0 && listed < 8 && f % (uint64_t)every == 0; if (on) { listed++; VLOG("draw list: frame %llu begins", (unsigned long long)f); } }
+    int n = idx++;
+    uint64_t vk_ = sh[0] ? sh[0]->key : 0, fk = sh[1] ? sh[1]->key : 0;
+    int hide = (hfs && fk && diag_in_list(hfs, fk)) || (hvs && vk_ && diag_in_list(hvs, vk_)) || (lo >= 0 && n >= lo && n <= hi);
+    if (on) {
+        int ind = dw ? dw->ind != 0 : di->ind != 0; int cnt = dw ? dw->count : di->count; int inst = dw ? dw->instances : di->instances;
+        VLOG("draw %d: vs %016llx fs %016llx %s count %d instances %d%s depth test %d write %d func %d targets %u format %d%s", n, (unsigned long long)vk_, (unsigned long long)fk, dw ? "arrays" : "indexed", cnt, inst,
+             ind ? " INDIRECT" : "", d->ds.dt, d->ds.dw, d->ds.df, R.ncolor, R.ncolor ? (int)R.cf[0] : 0, hide ? " HIDDEN" : "");
+    }
+    return hide;
+}
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!(dw ? dw->ind : di->ind) && (dw ? dw->count : di->count) <= 0) return;   // PEANUTS: bounded draw ranges
@@ -3174,6 +3205,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     k.depth_clamp = d->depth_clamp && V.depth_clamp; k.a2c = d->ms.a2c != 0;
     if (d->color.logic_op != NVN_LOGIC_OP_COPY && V.logic_op) { k.logic_en = 1; k.logic_op = (uint8_t)d->color.logic_op; }
     k.gl_depth = !vka_depth_zero();
+    if (diag_draw(d, sh, dw, di)) return;   // Peanut Mali GPT MC7 diagnostic (DM_VK_HIDE_*)
     const vka_shader *fs = d->rast_discard ? NULL : sh[1];
     // The pixel shader's module (android/SHADERS.md "Variants"): MOD_UINT when every target it writes is a UINT attachment, MOD_UINT_MIXED when the UINT ones are exactly its
     // uint_mask, MOD_DUAL when target 0 blends with a SRC1 factor; else the base. The alpha test is the base's specialization constant in every variant
