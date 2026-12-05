@@ -10,6 +10,11 @@
 struct mc7_maps_scan {
     uintptr_t src,src_end,covered,dst_end;
     bool alias,source_ok,target_ok,failed;
+    /* P40: the host's file-backed pools (DM_MEM_FILEBACK_KINDS with
+     * texture) leave the placement target as a shared, non-executable
+     * mapping of the pool's file; VK_EXT_map_memory_placed replaces
+     * whatever the caller reserved there. Off unless the caller sets it. */
+    bool shared_target;
     uint64_t limit_prefix;
     size_t limit_digits;
 };
@@ -78,7 +83,8 @@ static inline bool mc7_maps_prefix(struct mc7_maps_scan *s,const char *p,size_t 
         s->source_ok=true;s->limit_digits=0;
     }
     if(!s->target_ok&&hi>s->covered){
-        if(lo>s->covered||q[2]!='-'||(s->alias?q[3]!='p':(q[0]!='-'||q[1]!='-'))){
+        bool file_piece=s->shared_target&&q[3]=='s';
+        if(lo>s->covered||q[2]!='-'||(!file_piece&&(s->alias?q[3]!='p':(q[0]!='-'||q[1]!='-')))){
             s->failed=true;return true;
         }
         s->covered=hi;s->limit_digits=0;

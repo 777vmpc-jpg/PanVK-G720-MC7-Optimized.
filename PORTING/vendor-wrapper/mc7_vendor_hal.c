@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.25 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.26 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -362,8 +362,15 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     char chunk[4096],line[96];size_t used=0;
     bool read_failed=false;
     uint64_t bytes=0,calls=0;
+    /* P40: with the host's texture RAM saver, a placement target can be a
+     * shared, non-executable piece of the pool's file (118.40.25 TOTK log:
+     * "VMA validation failed: source=1 target=0", then a 252 MiB pool the
+     * GPU did not see). Accept those only while that saver is on. */
+    const char *kinds=getenv("DM_MEM_FILEBACK_KINDS");
+    const char *fb=getenv("DM_MEM_FILEBACK");
+    bool shared_target=kinds&&strstr(kinds,"texture")&&!(fb&&!strcmp(fb,"0"));
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
-        .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok};
+        .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok,.shared_target=shared_target};
     bool stop=false;
     for(;;){
         ssize_t got=read(fd,chunk,sizeof(chunk));
