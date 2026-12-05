@@ -151,7 +151,8 @@ jobs:
           ls -la dist/package/libvulkan_panfrost.so
           "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded dist/package/libvulkan_panfrost.so
           ls -la dist/package/libvulkan_panfrost.so
-          llvm-readelf --dyn-syms dist/package/libvulkan_panfrost.so | grep -q HMI
+          llvm-readelf --dyn-syms dist/package/libvulkan_panfrost.so > dist/dyn-syms.txt
+          grep -q HMI dist/dyn-syms.txt
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
           grep -q 'AArch64' dist/elf-header.txt
