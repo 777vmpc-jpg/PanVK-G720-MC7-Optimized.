@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.35 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.36 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -633,6 +633,15 @@ static bool p40_vtx_spoof(void){
  * push experiment (MC7_NATIVE_PUSH=1) takes precedence. */
 /* P40: feedback loop emulation (mc7_fbl_emu.h), Hogwarts only.
  * MC7_FBL_EMU=0 turns it off. */
+#include "mc7_nan_guard.h"
+/* P40: fragment-output NaN guard (mc7_nan_guard.h) for Hogwarts: the
+ * 118.40.35 scan found fragment 56aa7ed34e604447 writing NaN on this
+ * compiler. MC7_NAN_GUARD=0 turns it off. */
+static bool p40_nan_guard_on(void){
+    const char *o=getenv("MC7_NAN_GUARD");
+    if(o&&!strcmp(o,"0"))return false;
+    return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+}
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -941,12 +950,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * shaders whose output turns the lighting black on this compiler.
          * MC7_NANSCAN=0 turns it off; it costs frame time. */
         const char *ns=getenv("MC7_NANSCAN");
-        if(!ns||strcmp(ns,"0")){
+        if(ns&&!strcmp(ns,"1")){
             setenv("DM_VK_NANSCAN","1",0);
             setenv("DM_VK_NANSCAN_FROM","900",0);
             setenv("DM_VK_NANSCAN_LINES","300",0);
         }
-        LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=0 disables)",
+        LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=1 enables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
     /* P40 push emulation: the host's helper passes (texture mirroring among
@@ -2077,6 +2086,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     const VkAllocationCallbacks *a,VkShaderModule *out){
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    if(ci&&ci->pCode&&!(ci->codeSize%4)&&p40_nan_guard_on()){
+        size_t gn=0;unsigned g=0;
+        uint32_t *gw=mc7_nan_guard(ci->pCode,ci->codeSize/4,&gn,&g);
+        if(gw){
+            VkShaderModuleCreateInfo m=*ci;m.pCode=gw;m.codeSize=gn*4;
+            VkResult r=fn(dev,&m,a,out);
+            free(gw);
+            static atomic_uint_fast64_t modules,stores;
+            uint64_t k=atomic_fetch_add_explicit(&modules,1,memory_order_relaxed)+1;
+            uint64_t st=atomic_fetch_add_explicit(&stores,g,memory_order_relaxed)+g;
+            if(k<=4||!(k&1023u))LOGI("P40 NaN guard: %llu fragment modules, %llu output stores guarded (last result %d; MC7_NAN_GUARD=0 disables)",
+                (unsigned long long)k,(unsigned long long)st,r);
+            if(r==VK_SUCCESS)return r;
+        }
+    }
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     size_t input_n=ci->codeSize/4;
