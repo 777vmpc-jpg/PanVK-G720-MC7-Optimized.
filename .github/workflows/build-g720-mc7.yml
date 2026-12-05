@@ -138,6 +138,13 @@ jobs:
           set -euo pipefail
           python3 PORTING/scripts/fix-anb-dmabuf.py
 
+      - name: Meta operations save push set 0 on the heap when it is large
+        run: |
+          set -euo pipefail
+          python3 PORTING/scripts/fix-meta-push-save.py
+          cd source/work/mesa && git diff --stat
+          grep -n "desc_heap\|vk_meta = false" src/panfrost/vulkan/*.c
+
       - name: Release flags (no asserts only)
         run: |
           set -euo pipefail
