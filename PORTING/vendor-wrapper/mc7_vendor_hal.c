@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.23 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.24 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -809,16 +809,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 Hogwarts host defaults: table_pool=%s gpuprof=%s (no forced diagnostics)",
             getenv("DM_VK_TABLE_POOL")?getenv("DM_VK_TABLE_POOL"):"host",
             getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off");
-        /* Compile missing pipelines on the frame path instead of skipping
-         * their draws (launcher sets PSO_ASYNC=2). This lives here, not in
-         * mc7_performance_defaults: build 663e598b3c93 is not a reviewed
-         * host for Hogwarts, so that function leaves through the
-         * compatibility fallback before any title block (118.40.19 log).
-         * Escape hatch: MC7_HOGWARTS_SYNC=0 keeps the launcher setting. */
+        /* 118.40.20-23 compiled missing pipelines on the frame path. The
+         * 118.40.23 log put 1087 ms of long frames in pipeline creation and
+         * the asynchronous path had skipped only 65 draws with a warm cache,
+         * so the launcher's background compiles are back.
+         * MC7_HOGWARTS_SYNC=1 compiles on the frame path again. This lives
+         * here because Hogwarts leaves mc7_performance_defaults through the
+         * compatibility fallback. */
         const char *hsync=getenv("MC7_HOGWARTS_SYNC");
-        if(!hsync||strcmp(hsync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
-        LOGI("P40 Hogwarts pipelines async=%s (MC7_HOGWARTS_SYNC=0 keeps the launcher setting)",
-            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host");
+        if(hsync&&!strcmp(hsync,"1"))setenv("DM_VK_PSO_ASYNC","0",1);
+        /* Loading: four prewarm compiles at once waited 27.6 s for memory
+         * in the 118.40.19 log while the first scene streamed in. Two
+         * threads, and only above 2.5 GiB available, as TOTK and FC. */
+        setenv("DM_VK_PREWARM","2",0);
+        setenv("DM_VK_PREWARM_MEM_MB","2560",0);
+        LOGI("P40 Hogwarts pipelines async=%s prewarm=%s mem_mb=%s (MC7_HOGWARTS_SYNC=1 compiles on the frame path)",
+            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
+            getenv("DM_VK_PREWARM"),getenv("DM_VK_PREWARM_MEM_MB"));
         /* 118.40.21-22 forced DM_VK_OCCLUSION=0: the 118.40.22 logs show it
          * active and the shadows unchanged, so the GPU's occlusion counts
          * (and the culling they buy) are back. MC7_HOGWARTS_OCCLUSION=0
@@ -827,6 +834,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(hocc&&!strcmp(hocc,"0"))setenv("DM_VK_OCCLUSION","0",1);
         LOGI("P40 Hogwarts occlusion=%s (host counts unless MC7_HOGWARTS_OCCLUSION=0)",
             getenv("DM_VK_OCCLUSION")?getenv("DM_VK_OCCLUSION"):"host");
+    }
+    /* P40 RAM saver for TOTK and FC on the 7 GiB device: the 118.40.23 logs
+     * had MemAvailable at 394-570 MiB, 1600 textures evicted and made again,
+     * and 160k-250k major page faults inside the long frames of every title.
+     * The host's own "RAM saver" (launcher Game settings) file-backs big
+     * texture pools as well as shader pools, so the kernel drops their clean
+     * pages instead of compressing them into zram. Set here, before
+     * mc7_performance_defaults, whose FILEBACK=0 rule yields to an explicit
+     * DM_MEM_FILEBACK_KINDS. MC7_RAM_SAVER=0 turns it off. */
+    if(r==VK_SUCCESS&&(p40_totk_upload_host(host_build)||p40_fc_etc_host(host_build))){
+        const char *saver=getenv("MC7_RAM_SAVER");
+        if(!saver||strcmp(saver,"0")){
+            setenv("DM_MEM_FILEBACK_KINDS","shader,texture",0);
+            setenv("DM_MEM_FILEBACK","1",0);
+        }
+        LOGI("P40 RAM saver fileback=%s kinds=%s (MC7_RAM_SAVER=0 disables)",
+            getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",
+            getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
