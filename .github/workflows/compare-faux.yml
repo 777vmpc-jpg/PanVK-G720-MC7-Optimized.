@@ -30,8 +30,8 @@ jobs:
           find faux ours -type f | head -20
           F=$(mktemp -d); O=$(mktemp -d)
           unzip -o -q "$(find faux -name '*.adpkg.zip' | head -1)" -d $F
-          unzip -o -q "$(find ours -name '*.adpkg.zip' | head -1)" -d $O
-          ls -la $F $O; cat $F/meta.json; echo; cat $O/meta.json; echo
+          unzip -o -q ours/PanVK-G720-MC7-test.adpkg.zip -d $O
+          ls -la $F $O; cat $F/meta.json | grep -o "\"description\": \"[^\"]*\""; echo; cat $O/meta.json; echo
           for d in $F $O; do strings -n 5 $d/libvulkan_panfrost.so > $d/s.txt; done
           sec(){ echo; echo "################ $1"; }
           sec "Vulkan extensions only in FAUX"; comm -23 <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $F/s.txt | sort -u) <(grep -oE '^VK_[A-Z0-9]+_[A-Za-z0-9_]+$' $O/s.txt | sort -u)
