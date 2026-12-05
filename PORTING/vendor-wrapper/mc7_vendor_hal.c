@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.36 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.37 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -638,8 +638,9 @@ static bool p40_vtx_spoof(void){
  * 118.40.35 scan found fragment 56aa7ed34e604447 writing NaN on this
  * compiler. MC7_NAN_GUARD=0 turns it off. */
 static bool p40_nan_guard_on(void){
+    /* 118.40.36 left the shadows as they were at 33-40 fps: opt-in now. */
     const char *o=getenv("MC7_NAN_GUARD");
-    if(o&&!strcmp(o,"0"))return false;
+    if(!o||strcmp(o,"1"))return false;
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
