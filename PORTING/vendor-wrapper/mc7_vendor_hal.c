@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.41 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.42 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1238,6 +1238,56 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer bu
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
 }
+/* P40 (118.40.42): new memory reads as zero, as fresh kernel pages do.
+ * Hogwarts' 640x360 RGBA16F history target (serial 31073 in the NaN scan)
+ * was 100 % NaN right after a load and recovered over hundreds of frames:
+ * it starts from whatever the vendor driver's recycled pool memory held,
+ * where PanVK's allocations come zeroed from the kernel. Host-visible
+ * allocations are cleared through a map; the others are counted.
+ * Hogwarts by default; MC7_ZERO_MEM=0 off, 1 every title. */
+static void p40_zero_new_memory(VkDevice dev,const VkMemoryAllocateInfo *info,VkDeviceMemory mem){
+    static atomic_int on=-1;
+    int o=atomic_load(&on);
+    if(o<0){
+        if(!nx_compat_mode())return;
+        const char *e=getenv("MC7_ZERO_MEM");
+        if(!e&&!getenv("DM_TEMP"))return;
+        o=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+        atomic_store(&on,o);
+        LOGI("P40 zeroed allocations: %s (MC7_ZERO_MEM=0/1)",o?"on":"off");
+    }
+    if(!o||!info||!mem)return;
+    for(const VkBaseInStructure *q=(const VkBaseInStructure *)info->pNext;q;q=q->pNext)
+        if(q->sType==VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID||
+           q->sType==VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR||
+           q->sType==VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT)return;   /* imported: not ours to clear */
+    VkMemoryPropertyFlags fl=0;
+    pthread_mutex_lock(&memory_lock);
+    struct tracked_device *d=devices;
+    while(d&&d->device!=dev)d=d->next;
+    if(d&&info->memoryTypeIndex<d->memory.memoryTypeCount)fl=d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags;
+    pthread_mutex_unlock(&memory_lock);
+    static atomic_uint_fast64_t zeroed_bytes,zeroed_n,skipped_n;
+    if(!(fl&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)){
+        uint64_t k=atomic_fetch_add(&skipped_n,1)+1;
+        if(k<=4||!(k&1023u))LOGI("P40 zeroed allocations: %llu device-only allocations left as they are (type %u flags 0x%x)",
+            (unsigned long long)k,info->memoryTypeIndex,fl);
+        return;
+    }
+    PFN_vkMapMemory map=(PFN_vkMapMemory)r56_cached_proc(dev,"vkMapMemory");
+    PFN_vkUnmapMemory unmap=(PFN_vkUnmapMemory)r56_cached_proc(dev,"vkUnmapMemory");
+    PFN_vkFlushMappedMemoryRanges flush=(PFN_vkFlushMappedMemoryRanges)r56_cached_proc(dev,"vkFlushMappedMemoryRanges");
+    void *ptr=NULL;
+    if(!map||!unmap||map(dev,mem,0,VK_WHOLE_SIZE,0,&ptr)!=VK_SUCCESS||!ptr)return;
+    memset(ptr,0,(size_t)info->allocationSize);
+    if(!(fl&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)&&flush){
+        VkMappedMemoryRange rg={.sType=VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,.memory=mem,.offset=0,.size=VK_WHOLE_SIZE};
+        flush(dev,1,&rg);
+    }
+    unmap(dev,mem);
+    uint64_t n=atomic_fetch_add(&zeroed_n,1)+1,b=atomic_fetch_add(&zeroed_bytes,info->allocationSize)+info->allocationSize;
+    if(n<=2||!(n&255u))LOGI("P40 zeroed allocations: %llu (%llu MiB)",(unsigned long long)n,(unsigned long long)(b>>20));
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     VkDevice dev, const VkMemoryAllocateInfo *info,
     const VkAllocationCallbacks *alloc, VkDeviceMemory *out)
@@ -1310,6 +1360,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     }
     r101_alloc_sample(r101_start,info->allocationSize,r);
     if(r!=VK_SUCCESS){free(m);return r;}
+    p40_zero_new_memory(dev,info,*out);
     if(m||account){
         uint64_t used[VK_MAX_MEMORY_HEAPS]={0},sizes[VK_MAX_MEMORY_HEAPS]={0};
         uint64_t missed=0;uint32_t heaps=0,shared=0;bool report=false;
@@ -2095,14 +2146,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
-    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.41
+    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.42
      * (MC7_NAN_BITS=1). Decided once the title is known. */
     static atomic_int nb_on=-1;
     int on=atomic_load(&nb_on);
     if(on<0&&nx_compat_mode()){
         const char *e=getenv("MC7_NAN_BITS");
         if(e||getenv("DM_TEMP")){
-            on=e?strcmp(e,"0")!=0:0;   /* 118.40.41: opt-in; it did not fix Hogwarts' shadows */
+            on=e?strcmp(e,"0")!=0:0;   /* 118.40.42: opt-in; it did not fix Hogwarts' shadows */
             atomic_store(&nb_on,on);
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
