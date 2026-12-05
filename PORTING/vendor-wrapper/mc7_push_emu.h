@@ -43,7 +43,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescr
     const VkAllocationCallbacks *a,VkDescriptorSetLayout *out){
     PFN_vkCreateDescriptorSetLayout fn=(PFN_vkCreateDescriptorSetLayout)r56_cached_proc(dev,"vkCreateDescriptorSetLayout");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!(ci->flags&VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR))return fn(dev,ci,a,out);
+    if(!ci||!(ci->flags&VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR)){
+        VkResult r0=fn(dev,ci,a,out);
+        if(r0==VK_SUCCESS&&ci&&out)p40_bl_note(ci,*out);
+        return r0;
+    }
     VkDescriptorSetLayoutCreateInfo m=*ci;
     m.flags&=~(VkDescriptorSetLayoutCreateFlags)VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
     VkResult r=fn(dev,&m,a,out);
