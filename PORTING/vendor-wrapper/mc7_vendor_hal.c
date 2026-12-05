@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.21 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.22 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -941,10 +941,12 @@ static bool nx_compat_mode(void)
     return nx_process;
 }
 /* Only the inspected NXNative build uses this experimental path.
- * R60: explicit opt-in only after the two reproducible native crashes. */
+ * R60: explicit opt-in only after the two reproducible native crashes.
+ * P40: FC 27 on 663e598b3c93 defaults on (MC7_NATIVE_PUSH=0 disables);
+ * the encoder, instancing and delta isolation below still applies. */
 static bool r58_push_requested(void){
     const char *build=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_NATIVE_PUSH");
-    return nx_compat_mode()&&p5_push_allowed(build,opt);
+    return nx_compat_mode()&&p40_push_requested(build,opt);
 }
 /* Read-only candidate inspection. Write only the actual Vulkan allocation
  * and restore its original words; do not write any unverified handle fd. */
@@ -2299,7 +2301,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
         total++;
     }
     static atomic_uint r58_push_reports;
-    if(atomic_fetch_add(&r58_push_reports,1)<4)
+    static atomic_int r58_push_state=-1;
+    /* The launcher readiness check enumerates first, without DM_TEMP, so
+     * also report when the game's own enumeration changes the answer. */
+    int state=(int)native_push*2+(int)(native_push&&allow_push);
+    bool changed=atomic_exchange(&r58_push_state,state)!=state;
+    if(atomic_fetch_add(&r58_push_reports,1)<4||changed)
         LOGI("R118 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
     free(props);
     *count=out&&capacity<total?capacity:total;
