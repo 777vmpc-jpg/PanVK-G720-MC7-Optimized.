@@ -4,7 +4,7 @@ name: Build PanVK G720 MC7 test package
 on:
   workflow_dispatch:
   push:
-    branches: [port/faux123-1.1.9-g720-mc7]
+    branches: [port/faux123-1.1.9-g720-mc7, panvk-id20]
     paths:
       - .github/workflows/build-g720-mc7.yml
       - SOURCES.lock.json
@@ -146,13 +146,19 @@ jobs:
           set -euo pipefail
           mkdir -p dist/package
           cp source/dist/android-g720-v12-csf/libvulkan_panfrost.so dist/package/
+          # Smaller package: debug info and unneeded symbols out (the Vulkan
+          # entry points the loader resolves stay in the dynamic table).
+          ls -la dist/package/libvulkan_panfrost.so
+          "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded dist/package/libvulkan_panfrost.so
+          ls -la dist/package/libvulkan_panfrost.so
+          llvm-readelf --dyn-syms dist/package/libvulkan_panfrost.so | grep -q vk_icdGetInstanceProcAddr
           llvm-readelf -h dist/package/libvulkan_panfrost.so | tee dist/elf-header.txt
           llvm-readelf -d dist/package/libvulkan_panfrost.so | tee dist/elf-dynamic.txt
           grep -q 'AArch64' dist/elf-header.txt
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "PanVK G720 MC7 public-source port (test build)",
+            "name": "PanVK G720 MC7 Mali Native sw (ID20 test)",
             "description": "Experimental Android Kbase/CSF port from pinned Mesa and public patches, with the MediaTek linear-AHB usage behavior reconstructed from Faux123 1.1.9. Not byte-identical to Faux123 and not hardware-validated for BOTWRecomp.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "0.1.1-mc7-mtk-linear-ahb",
@@ -176,7 +182,6 @@ jobs:
             dist/SHA256SUMS
             dist/elf-header.txt
             dist/elf-dynamic.txt
-            dist/reference-faux123-1.1.9/**
           if-no-files-found: error
           retention-days: 14
 
