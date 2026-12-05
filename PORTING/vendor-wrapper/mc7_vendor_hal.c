@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.39 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.40 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -644,6 +644,7 @@ static bool p40_nan_guard_on(void){
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 #include "mc7_shader_io.h"
+#include "mc7_nan_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -2094,7 +2095,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
+    /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): Hogwarts by default,
+     * MC7_NAN_BITS=1 every title, 0 off. Decided once the title is known. */
+    static atomic_int nb_on=-1;
+    int on=atomic_load(&nb_on);
+    if(on<0&&nx_compat_mode()){
+        const char *e=getenv("MC7_NAN_BITS");
+        if(e||getenv("DM_TEMP")){
+            on=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+            atomic_store(&nb_on,on);
+            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
+        }
+    }
+    uint32_t *nb=NULL;
+    if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t on_words=0;unsigned rw=0;
+        nb=mc7_nan_bits(ci->pCode,ci->codeSize/4,&on_words,&rw);
+        if(nb){m=*ci;m.pCode=nb;m.codeSize=on_words*4;ci=&m;
+            static atomic_uint mods;static atomic_uint_fast64_t tests;
+            unsigned k=atomic_fetch_add(&mods,1)+1;uint64_t t=atomic_fetch_add(&tests,rw)+rw;
+            if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
+    }
     VkResult r=r63_create_shader_inner(dev,ci,a,out);
+    free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&(atomic_load(&mc7_io_state)&1))mc7_mod_remember(*out,h);
     return r;
