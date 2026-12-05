@@ -13,9 +13,11 @@ from pathlib import Path
 root = Path("source/work/mesa/src/panfrost/vulkan")
 h = root / "panvk_cmd_meta.h"
 s = h.read_text()
-old = "      struct panvk_opaque_desc desc_storage[MAX_PUSH_DESCS];\n"
-assert s.count(old) == 1, "header anchor"
-s = s.replace(old, old + "      struct panvk_opaque_desc *desc_heap;\n")
+m = list(re.finditer(r"^([ \t]*)struct panvk_opaque_desc\s+desc_storage\[[^\]]+\];[^\n]*\n", s, re.M))
+if len(m) != 1:
+    print("".join(l for l in s.splitlines(True) if "push_set0" in l or "desc_storage" in l or "panvk_cmd_meta_graphics_save_ctx" in l))
+assert len(m) == 1, f"header anchor: {len(m)}"
+s = s[:m[0].end()] + m[0].group(1) + "struct panvk_opaque_desc *desc_heap;\n" + s[m[0].end():]
 h.write_text(s)
 
 save_re = re.compile(
