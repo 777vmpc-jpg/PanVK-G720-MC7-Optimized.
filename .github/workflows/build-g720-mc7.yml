@@ -1,10 +1,10 @@
-name: Build PanVK G720 MC7 test package
+name: Build PanVK G720 MC7 ID20 base
 # Rebuild after correcting the pinned Mesa ANB-layout patch anchor.
 
 on:
   workflow_dispatch:
   push:
-    branches: [port/faux123-1.1.9-g720-mc7]
+    branches: [port/faux123-1.1.9-g720-mc7, id20-base]
     paths:
       - .github/workflows/build-g720-mc7.yml
       - SOURCES.lock.json
