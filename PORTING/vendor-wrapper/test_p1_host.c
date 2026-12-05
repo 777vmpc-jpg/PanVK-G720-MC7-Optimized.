@@ -22,7 +22,7 @@ int main(void){
     assert(!p40_fc_etc_host("21d8242068b9"));
     assert(!p40_fc_etc_host("ee7947e016f6"));
     assert(!p40_fc_etc_host(NULL));
-    assert(p40_push_requested("663e598b3c93",NULL));
+    assert(!p40_push_requested("663e598b3c93",NULL));
     assert(p40_push_requested("663e598b3c93","1"));
     assert(!p40_push_requested("663e598b3c93","0"));
     assert(!p40_push_requested("663e598b3c93","2"));

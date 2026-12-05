@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.22 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.23 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -796,18 +796,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
-        /* Sample the stock replay's pass list to locate the coastal rendering
-         * defect. Leave the render-pass split and user settings alone. */
-        setenv("DM_VK_GPUPROF","600",0);
-        setenv("DM_VK_GPUPROF_LIST","1",0);
-        LOGI("P40 Hogwarts GPU pass profile every=%s list=%s",
-            getenv("DM_VK_GPUPROF"),getenv("DM_VK_GPUPROF_LIST"));
-        /* Compare the direct shadow table with the replay's pool rewrite.
-         * Keep pool feedback for shaders that read the pool directly. */
-        setenv("DM_VK_TABLE_POOL","0",0);
-        setenv("DM_VK_BIND_LOG","f80a82b5ea3cbaa6",0);
-        LOGI("P40 Hogwarts shadow test table_pool=%s bind_log=%s",
-            getenv("DM_VK_TABLE_POOL"),getenv("DM_VK_BIND_LOG"));
+        /* 118.40.23: the earlier P40 diagnostics are no longer forced.
+         * DM_VK_TABLE_POOL=0 cut Unreal's ShadowMapAOR (640 entries),
+         * ReflectionTextureAOR (512) and LightProbesTextureAOR (784) to the
+         * translator's 32-element arrays with the index clamped, so any
+         * shadow map, reflection capture or probe past entry 31 read
+         * another one (host docs/reference/shaders.md, "A table of handles
+         * longer than the translator's 32-element array"); the host's pool
+         * rewrite is its fix and also its cheaper path. DM_VK_GPUPROF timed
+         * one frame in 600 without the encoder, and DM_VK_BIND_LOG only
+         * logged. Explicit user settings are still honoured by the host. */
+        LOGI("P40 Hogwarts host defaults: table_pool=%s gpuprof=%s (no forced diagnostics)",
+            getenv("DM_VK_TABLE_POOL")?getenv("DM_VK_TABLE_POOL"):"host",
+            getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off");
         /* Compile missing pipelines on the frame path instead of skipping
          * their draws (launcher sets PSO_ASYNC=2). This lives here, not in
          * mc7_performance_defaults: build 663e598b3c93 is not a reviewed
@@ -818,15 +819,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(!hsync||strcmp(hsync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
         LOGI("P40 Hogwarts pipelines async=%s (MC7_HOGWARTS_SYNC=0 keeps the launcher setting)",
             getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host");
-        /* Occlusion test: in the 118.40.19 log 86-90 % of the counted
-         * queries read 0 samples (frames 1500-2100) while shadows, lights
-         * and props were missing. The host's DM_VK_OCCLUSION=0 answers the
-         * constant 1, so nothing is culled by query. Costs GPU time; it is
-         * a diagnostic default for this title only.
-         * Escape hatch: MC7_HOGWARTS_OCCLUSION=1 keeps the GPU counts. */
+        /* 118.40.21-22 forced DM_VK_OCCLUSION=0: the 118.40.22 logs show it
+         * active and the shadows unchanged, so the GPU's occlusion counts
+         * (and the culling they buy) are back. MC7_HOGWARTS_OCCLUSION=0
+         * still answers every query visible. */
         const char *hocc=getenv("MC7_HOGWARTS_OCCLUSION");
-        if(!hocc||strcmp(hocc,"1"))setenv("DM_VK_OCCLUSION","0",1);
-        LOGI("P40 Hogwarts occlusion=%s (0 answers visible; MC7_HOGWARTS_OCCLUSION=1 keeps GPU counts)",
+        if(hocc&&!strcmp(hocc,"0"))setenv("DM_VK_OCCLUSION","0",1);
+        LOGI("P40 Hogwarts occlusion=%s (host counts unless MC7_HOGWARTS_OCCLUSION=0)",
             getenv("DM_VK_OCCLUSION")?getenv("DM_VK_OCCLUSION"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
@@ -942,8 +941,8 @@ static bool nx_compat_mode(void)
 }
 /* Only the inspected NXNative build uses this experimental path.
  * R60: explicit opt-in only after the two reproducible native crashes.
- * P40: FC 27 on 663e598b3c93 defaults on (MC7_NATIVE_PUSH=0 disables);
- * the encoder, instancing and delta isolation below still applies. */
+ * P40: the FC 27 default of 118.40.22 crashed in the vendor driver at the
+ * first native push and was withdrawn in 118.40.23. */
 static bool r58_push_requested(void){
     const char *build=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_NATIVE_PUSH");
     return nx_compat_mode()&&p40_push_requested(build,opt);
@@ -2635,12 +2634,19 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","1",0);
         setenv("DM_VK_PSO_SLOTS","1",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
-        /* Compare live crowd and replay with barriers emitted at the
-         * guest's render-pass boundaries. Keep native blend and draw state. */
-        setenv("DM_VK_BAR_KEEP","0",0);
-        setenv("DM_VK_GPUPROF","600",0);
-        LOGI("P40 FC crowd test bar_keep=%s pass_profile=%s",
-            getenv("DM_VK_BAR_KEEP"),getenv("DM_VK_GPUPROF"));
+        /* 118.40.23: the crowd test (DM_VK_BAR_KEEP=0, one GPU-timed frame
+         * in 600) did not restore the stands; both cost frame time, so the
+         * host defaults are back (BAR_KEEP=1 from the reviewed-host block).
+         * MC7_FC_CROWD_TEST=1 repeats the test. */
+        const char *crowd_test=getenv("MC7_FC_CROWD_TEST");
+        if(crowd_test&&!strcmp(crowd_test,"1")){
+            setenv("DM_VK_BAR_KEEP","0",0);
+            setenv("DM_VK_GPUPROF","600",0);
+        }
+        LOGI("P40 FC crowd test=%d bar_keep=%s pass_profile=%s",
+            crowd_test&&!strcmp(crowd_test,"1"),
+            getenv("DM_VK_BAR_KEEP")?getenv("DM_VK_BAR_KEEP"):"host",
+            getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off");
         /* Reuse the host's verified sampled-view lookups. The crowd A/B
          * did not restore the stands with the memo disabled. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
