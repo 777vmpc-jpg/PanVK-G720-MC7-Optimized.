@@ -2292,10 +2292,10 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
                 return (PFN_vkVoidFunction)p40_push_set;
             }
             if(!strcmp(name,"vkCmdPushDescriptorSetWithTemplateKHR")||!strcmp(name,"vkCmdPushDescriptorSetWithTemplate"))return NULL;
-            if(!strcmp(name,"vkCreateDescriptorSetLayout"))return (PFN_vkVoidFunction)p40_create_dsl;
-            if(!strcmp(name,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)p40_destroy_dsl;
-            if(!strcmp(name,"vkCreatePipelineLayout"))return (PFN_vkVoidFunction)p40_create_pl;
-            if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p40_destroy_pl;
+            if(!strcmp(name,"vkCreateDescriptorSetLayout"))return (PFN_vkVoidFunction)p40e_create_dsl;
+            if(!strcmp(name,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)p40e_destroy_dsl;
+            if(!strcmp(name,"vkCreatePipelineLayout"))return (PFN_vkVoidFunction)p40e_create_pl;
+            if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p40e_destroy_pl;
         }
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;

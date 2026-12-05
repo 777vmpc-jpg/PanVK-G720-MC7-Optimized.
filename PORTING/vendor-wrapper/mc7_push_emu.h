@@ -39,7 +39,7 @@ static bool p40_dsl_is_push(VkDescriptorSetLayout l){
     pthread_mutex_unlock(&p40_push_mu);
     return r;
 }
-static VKAPI_ATTR VkResult VKAPI_CALL p40_create_dsl(VkDevice dev,const VkDescriptorSetLayoutCreateInfo *ci,
+static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescriptorSetLayoutCreateInfo *ci,
     const VkAllocationCallbacks *a,VkDescriptorSetLayout *out){
     PFN_vkCreateDescriptorSetLayout fn=(PFN_vkCreateDescriptorSetLayout)r56_cached_proc(dev,"vkCreateDescriptorSetLayout");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -59,7 +59,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_dsl(VkDevice dev,const VkDescri
     if(atomic_fetch_add(&reported,1)<4)LOGI("P40 push emulation: set layout with %u bindings made without the push flag",ci->bindingCount);
     return r;
 }
-static VKAPI_ATTR void VKAPI_CALL p40_destroy_dsl(VkDevice dev,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){
+static VKAPI_ATTR void VKAPI_CALL p40e_destroy_dsl(VkDevice dev,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&p40_push_mu);
     struct p40_dsl_entry **p=&p40_dsl_map[p40_hash((uint64_t)(uintptr_t)l)];
     while(*p&&(*p)->l!=l)p=&(*p)->next;
@@ -67,7 +67,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_destroy_dsl(VkDevice dev,VkDescriptorSetLa
     pthread_mutex_unlock(&p40_push_mu);
     r60_destroy_desc_layout(dev,l,a);
 }
-static VKAPI_ATTR VkResult VKAPI_CALL p40_create_pl(VkDevice dev,const VkPipelineLayoutCreateInfo *ci,
+static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_pl(VkDevice dev,const VkPipelineLayoutCreateInfo *ci,
     const VkAllocationCallbacks *a,VkPipelineLayout *out){
     PFN_vkCreatePipelineLayout fn=(PFN_vkCreatePipelineLayout)r56_cached_proc(dev,"vkCreatePipelineLayout");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -85,7 +85,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_pl(VkDevice dev,const VkPipelin
     pthread_mutex_unlock(&p40_push_mu);
     return r;
 }
-static VKAPI_ATTR void VKAPI_CALL p40_destroy_pl(VkDevice dev,VkPipelineLayout pl,const VkAllocationCallbacks *a){
+static VKAPI_ATTR void VKAPI_CALL p40e_destroy_pl(VkDevice dev,VkPipelineLayout pl,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&p40_push_mu);
     struct p40_pl_entry **p=&p40_pl_map[p40_hash((uint64_t)(uintptr_t)pl)];
     while(*p&&(*p)->pl!=pl)p=&(*p)->next;
