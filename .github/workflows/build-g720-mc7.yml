@@ -138,12 +138,11 @@ jobs:
           set -euo pipefail
           python3 PORTING/scripts/fix-anb-dmabuf.py
 
-      - name: Release flags (no asserts, unused code dropped)
+      - name: Release flags (no asserts only)
         run: |
           set -euo pipefail
           f=source/scripts/build-android.sh
-          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true -Dc_args='-ffunction-sections -fdata-sections' -Dcpp_args='-ffunction-sections -fdata-sections' -Dc_link_args='-Wl,--gc-sections -Wl,--icf=all' /" "$f"
-          sed -i "s/-Dcpp_link_args=-static-libstdc++/-Dcpp_link_args='-static-libstdc++ -Wl,--gc-sections -Wl,--icf=all'/" "$f"
+          sed -i "s/-Dbuildtype=release /-Dbuildtype=release -Db_ndebug=true /" "$f"
           grep -n 'b_ndebug' "$f"
 
       - name: Build Android ARM64 Vulkan ICD
