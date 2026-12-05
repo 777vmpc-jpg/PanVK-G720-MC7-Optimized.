@@ -44,13 +44,27 @@ jobs:
           key: stage-v2-${{ hashFiles('android/ondevice/**', 'peanuts/scripts/ondevice-stage.sh', 'dm/peanuts/pack_worker/**', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/gfx/tools/dmsh_xlate/**', 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/**', 'dm/third_party/zstd-zbic/**', 'dm/third_party/ooz/**', 'dm/gfx/tools/vk_android_spv_native/**', 'dm/tools/rwspin_native/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/xlate_tree.py') }}
       - name: APK
         working-directory: android/app
+        env:
+          MNSW_KEYSTORE: ${{ secrets.MNSW_KEYSTORE }}
+          MNSW_KEY_PASS: ${{ secrets.MNSW_KEY_PASS }}
+          MNSW_VERSION: 0.1.11.1
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon -PnxPackStage="$RUNNER_TEMP/ondevice/stage" -PnxApp=peanuts -PnxAppId=malinativesw "-PnxLabel=Mali Native sw" apk
-          ls -la out/
+          ARGS=(-PnxPackStage="$RUNNER_TEMP/ondevice/stage" -PnxApp=peanuts -PnxAppId=malinativesw -PnxApplicationId=dev.malinative.sw "-PnxLabel=Mali Native sw" -PnxVersion="$MNSW_VERSION")
+          if [ -n "$MNSW_KEYSTORE" ] && [ -n "$MNSW_KEY_PASS" ]; then
+            echo "$MNSW_KEYSTORE" | base64 -d > "$RUNNER_TEMP/mnsw.jks"
+            export NX_SIGN_STORE="$RUNNER_TEMP/mnsw.jks" NX_SIGN_ALIAS=malinativesw NX_SIGN_PASS="$MNSW_KEY_PASS"
+            ARGS+=(-PnxRelease=true)
+            echo "Signed with the Mali Native sw key (updates install over each other)"
+          else
+            echo "::warning::No MNSW_KEYSTORE / MNSW_KEY_PASS secrets: debug-signed test build (cannot update a signed install)"
+          fi
+          ./gradlew --no-daemon "${ARGS[@]}" apk
+          rm -f "$RUNNER_TEMP/mnsw.jks"
+          cd out && for f in *.apk; do mv "$f" "mali-native-sw-$MNSW_VERSION.apk"; done; ls -la
       - uses: actions/upload-artifact@v4
         with:
-          name: mali-native-sw-apk
+          name: mali-native-sw-${{ github.run_number }}
           path: android/app/out/*.apk
           if-no-files-found: error
       - name: Logs on failure

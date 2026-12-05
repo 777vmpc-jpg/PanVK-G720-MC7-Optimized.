@@ -3121,7 +3121,7 @@ public final class Library {
         String name = dev.peanuts.build.Kits.fileName(a, titleId);
         if (name == null) { KitImportUi.pick(a, taken); return; }
         new AlertDialog.Builder(a).setTitle("Use a kit file")
-                .setMessage("Download " + name + " on another device, copy it to this one, then pick it here. It is in the release called kits on Peanuts Native's GitHub page.")
+                .setMessage("Download " + name + " on another device, copy it to this one, then pick it here. It is in the release called kits on Mali Native sw's GitHub page.")
                 .setPositiveButton("Pick the file", (d, w) -> KitImportUi.pick(a, taken))
                 .setNeutralButton("Open that page", (d, w) -> {
                     try { a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KITS_PAGE))); }

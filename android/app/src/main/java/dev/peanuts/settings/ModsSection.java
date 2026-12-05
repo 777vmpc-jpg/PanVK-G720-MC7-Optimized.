@@ -702,7 +702,7 @@ public final class ModsSection {
     /** A mod a port added before mod kits: its download is needed once more, and the new one takes its place (ModImportUi) */
     private void askAgain(dev.peanuts.build.ModKits.Mod of) {
         new AlertDialog.Builder(a).setTitle("Add " + of.name + " again")
-                .setMessage("This " + of.name + " was converted by an earlier Peanuts Native, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
+                .setMessage("This " + of.name + " was converted by an earlier Mali Native sw, or copied without its record, so its mod kit cannot update it. Add the download from the mod's own site once more, "
                         + "its zip or the folder it unpacks to, not a converted copy. The new one takes its place, with the same switch and place in the order.")
                 .setPositiveButton("Add again", dev.peanuts.ui.Feel.confirm((x, w) -> {
                     if (ownInstall) install(); else dev.peanuts.mods.CheatImportUi.add(a, titleId);

@@ -380,7 +380,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         File log = BuildLogUi.newestRunLog(a, a.getIntent().getStringExtra("title_id"));
         if (log == null) { android.widget.Toast.makeText(a, "No log of this game yet.", android.widget.Toast.LENGTH_SHORT).show(); return; }
         Uri uri = Uri.parse("content://" + a.getPackageName() + ".logs/" + Uri.encode(log.getName()));   // LogProvider's
-        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "Mali Native sw log " + log.getName());
         send.setClipData(ClipData.newRawUri(log.getName(), uri));
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { a.startActivity(Intent.createChooser(send, "Share " + log.getName())); }

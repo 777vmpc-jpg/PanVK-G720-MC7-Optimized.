@@ -326,7 +326,7 @@ public final class ModKits {
     static Kit importBytes(Context c, byte[] b) throws IOException {
         String s = sha(b);
         for (Kit k : book(c).kits) if (k.sha256.equals(s)) {
-            if (!k.runs()) throw new IOException("Version " + k.version + " of this mod kit needs a newer Peanuts Native.");
+            if (!k.runs()) throw new IOException("Version " + k.version + " of this mod kit needs a newer Mali Native sw.");
             take(c, k, b);
             return k;
         }

@@ -64,7 +64,7 @@ final class SmallerApp {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         PUi.add(box, PUi.body(a, (built == 1 ? "Your built game plays" : "Your " + built + " built games play") + " as before, also without internet."), 0);
-        PUi.add(box, PUi.body(a, "The app is smaller now: it no longer carries the shader lists of all games. A new build needs the game's build kit, a small file from Peanuts Native's "
+        PUi.add(box, PUi.body(a, "The app is smaller now: it no longer carries the shader lists of all games. A new build needs the game's build kit, a small file from Mali Native sw's "
                 + "releases on GitHub."), 10);
         PUi.add(box, PUi.small(a, "Downloads run on Wi-Fi only. You can change it in Settings › App › Build kits."), 10);
         AlertDialog.Builder b = PUi.sheet(a, "Your games stay as they are", box)

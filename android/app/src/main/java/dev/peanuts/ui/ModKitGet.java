@@ -48,7 +48,7 @@ public final class ModKitGet {
                 }
             }
             ModKits.Kit newest = ModKits.newest(app, mod.titleId, mod.port, false);
-            if (newest == null) throw new NoKit("The mod kit of " + mod.name + " needs a newer Peanuts Native. Nothing was changed.");
+            if (newest == null) throw new NoKit("The mod kit of " + mod.name + " needs a newer Mali Native sw. Nothing was changed.");
             ModPort here = ModKits.here(app, mod.titleId, mod.port, log);
             boolean ask = here == null || !may && ModKits.fetches() && !offered && !picked;
             if (!ask) { say.accept("Mod kit " + here.version + "."); return here; }
@@ -74,7 +74,7 @@ public final class ModKitGet {
                     : !ModKits.fetches() ? mod.name + " was made for another version of the game. Its mod kit converts it, and this app does not download kits. Pick the kit's file."
                     : !may ? mod.name + " was made for another version of the game. Its mod kit converts it for yours and is downloaded once, " + size + "."
                     : "Version " + k.version + " of " + mod.name + "'s mod kit could not be downloaded" + (failed == null ? "." : " (" + failed + ").")), 0);
-            PUi.add(box, PUi.small(a, "Kits come from Peanuts Native's releases on GitHub, and Settings turns downloads off again. The mod itself is never downloaded."), 6);
+            PUi.add(box, PUi.small(a, "Kits come from Mali Native sw's releases on GitHub, and Settings turns downloads off again. The mod itself is never downloaded."), 6);
             AlertDialog.Builder d = PUi.sheet(a, here != null ? mod.name + "'s mod kit" : may ? "Mod kit not downloaded" : mod.name + " needs its mod kit", box);
             if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> answer.offer(may ? Answer.AGAIN : Answer.ALLOW)));
             if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> answer.offer(Answer.HERE));
