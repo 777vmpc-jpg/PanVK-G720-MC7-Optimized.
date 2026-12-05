@@ -115,7 +115,13 @@ static void p40_push_pools_free(struct bc_cmd *c){
     for(uint32_t i=0;i<c->p40_npools;i++)if(dp)dp(c->dev,c->p40_pools[i],NULL);
     c->p40_npools=c->p40_cur=0;
 }
+static atomic_int p40_push_pool_flags=-1;   /* the first pool flags that allocated a set */
+static VkDescriptorPool p40_push_pool_try(VkDevice dev,VkDescriptorPoolCreateFlags flags);
 static VkDescriptorPool p40_push_pool_new(VkDevice dev){
+    int f=atomic_load(&p40_push_pool_flags);
+    return p40_push_pool_try(dev,f<0?0:(VkDescriptorPoolCreateFlags)f);
+}
+static VkDescriptorPool p40_push_pool_try(VkDevice dev,VkDescriptorPoolCreateFlags flags){
     PFN_vkCreateDescriptorPool cp=(PFN_vkCreateDescriptorPool)r56_cached_proc(dev,"vkCreateDescriptorPool");
     if(!cp)return VK_NULL_HANDLE;
     const VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_SAMPLER,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -123,9 +129,12 @@ static VkDescriptorPool p40_push_pool_new(VkDevice dev){
         VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
     VkDescriptorPoolSize sz[8];
     for(unsigned i=0;i<8;i++)sz[i]=(VkDescriptorPoolSize){.type=types[i],.descriptorCount=256};
-    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=64,.poolSizeCount=8,.pPoolSizes=sz};
+    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.flags=flags,.maxSets=64,.poolSizeCount=8,.pPoolSizes=sz};
     VkDescriptorPool p=VK_NULL_HANDLE;
-    return cp(dev,&ci,NULL,&p)==VK_SUCCESS?p:VK_NULL_HANDLE;
+    VkResult r=cp(dev,&ci,NULL,&p);
+    static atomic_uint logged;
+    if(r!=VK_SUCCESS&&atomic_fetch_add(&logged,1)<4)LOGE("P40 push emulation: descriptor pool flags=0x%x result=%d",flags,r);
+    return r==VK_SUCCESS?p:VK_NULL_HANDLE;
 }
 static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     PFN_vkAllocateDescriptorSets al=(PFN_vkAllocateDescriptorSets)r56_cached_proc(c->dev,"vkAllocateDescriptorSets");
@@ -140,7 +149,32 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
         ai.descriptorPool=c->p40_pools[c->p40_cur];
         VkDescriptorSet s=VK_NULL_HANDLE;
         VkResult r=al(c->dev,&ai,&s);
-        if(r==VK_SUCCESS)return s;
+        if(r==VK_SUCCESS){
+            if(atomic_load(&p40_push_pool_flags)<0)atomic_store(&p40_push_pool_flags,0);
+            return s;
+        }
+        static atomic_uint logged;
+        if(atomic_fetch_add(&logged,1)<6)LOGE("P40 push emulation: allocate result=%d pool=%u/%u",r,c->p40_cur,c->p40_npools);
+        if(atomic_load(&p40_push_pool_flags)<0&&c->p40_cur==c->p40_npools-1){
+            /* Try once with update-after-bind and free-set pools before giving up. */
+            const VkDescriptorPoolCreateFlags alt[2]={VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
+                VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT|VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT};
+            for(unsigned k=0;k<2;k++){
+                VkDescriptorPool p=p40_push_pool_try(c->dev,alt[k]);
+                if(!p)continue;
+                ai.descriptorPool=p;s=VK_NULL_HANDLE;r=al(c->dev,&ai,&s);
+                if(r==VK_SUCCESS){
+                    atomic_store(&p40_push_pool_flags,(int)alt[k]);
+                    LOGI("P40 push emulation: sets allocate from pools with flags 0x%x",alt[k]);
+                    if(c->p40_npools<16){c->p40_pools[c->p40_npools]=p;c->p40_cur=c->p40_npools++;}
+                    return s;
+                }
+                PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
+                if(dp)dp(c->dev,p,NULL);
+                LOGE("P40 push emulation: allocate with pool flags 0x%x result=%d",alt[k],r);
+            }
+            return VK_NULL_HANDLE;
+        }
         if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL)return VK_NULL_HANDLE;
         c->p40_cur++;
     }
