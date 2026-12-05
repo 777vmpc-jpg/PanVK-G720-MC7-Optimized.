@@ -182,7 +182,7 @@ jobs:
           sha256sum dist/PanVK-G720-MC7-test.adpkg.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           cp source/work/mesa/.git/HEAD dist/mesa-head.txt || true
 
-      - name: Upload the driver package (flat: library and meta.json)
+      - name: "Upload the driver package (flat, library and meta.json)"
         uses: actions/upload-artifact@v4
         with:
           name: PanVK-G720-MC7-ID20
