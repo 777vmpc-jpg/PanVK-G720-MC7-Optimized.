@@ -51,7 +51,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
-    VkDescriptorPool p40_pools[16]; uint32_t p40_npools,p40_cur; };   /* P40 push emulation (mc7_push_emu.h) */
+    VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur; };   /* P40 push emulation (mc7_push_emu.h) */
 static void p40_push_pools_reset(struct bc_cmd *c);
 static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped

@@ -140,8 +140,8 @@ static VkDescriptorPool p40_push_pool_for(VkDevice dev,VkDescriptorSetLayout l){
     PFN_vkCreateDescriptorPool cp=(PFN_vkCreateDescriptorPool)r56_cached_proc(dev,"vkCreateDescriptorPool");
     VkDescriptorPoolSize sz[16];uint32_t n=0;
     if(!cp||!p40_dsl_sizes(l,sz,&n)||!n)return VK_NULL_HANDLE;
-    for(uint32_t i=0;i<n;i++)sz[i].descriptorCount*=64u;
-    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=64,.poolSizeCount=n,.pPoolSizes=sz};
+    for(uint32_t i=0;i<n;i++)sz[i].descriptorCount*=256u;
+    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=256,.poolSizeCount=n,.pPoolSizes=sz};
     VkDescriptorPool p=VK_NULL_HANDLE;
     VkResult r=cp(dev,&ci,NULL,&p);
     static atomic_uint logged;
@@ -154,12 +154,15 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorSetCount=1,.pSetLayouts=&l};
     /* Try the pools this command buffer already has, newest first, then a
      * new one sized for this layout. */
-    for(uint32_t i=c->p40_npools;i>0;i--){
+    /* Pools of a command buffer fill in order: only the newest can have
+     * room, so a full one is never tried again (two at most for a layout
+     * of other descriptor types). */
+    for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
         ai.descriptorPool=c->p40_pools[i-1];
         VkDescriptorSet s=VK_NULL_HANDLE;
         if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
     }
-    if(c->p40_npools>=16)return VK_NULL_HANDLE;
+    if(c->p40_npools>=64)return VK_NULL_HANDLE;
     VkDescriptorPool p=p40_push_pool_for(c->dev,l);
     if(!p)return VK_NULL_HANDLE;
     c->p40_pools[c->p40_npools++]=p;
@@ -179,7 +182,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_push_set(VkCommandBuffer cb,VkPipelineBind
     PFN_vkUpdateDescriptorSets up=c?(PFN_vkUpdateDescriptorSets)r56_cached_proc(c->dev,"vkUpdateDescriptorSets"):NULL;
     if(!s||!up||n>64){
         uint64_t f=atomic_fetch_add_explicit(&p40_push_failed,1,memory_order_relaxed)+1;
-        if(f<=8)LOGE("P40 push emulation: push dropped (tracked=%d layout=%d set=%d writes=%u)",c!=NULL,l!=VK_NULL_HANDLE,s!=VK_NULL_HANDLE,n);
+        if(f<=8||!(f&1023u))LOGE("P40 push emulation: push dropped (tracked=%d layout=%d set=%d writes=%u)",c!=NULL,l!=VK_NULL_HANDLE,s!=VK_NULL_HANDLE,n);
         return;
     }
     VkWriteDescriptorSet copy[64];
