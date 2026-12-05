@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.37 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.38 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -643,6 +643,7 @@ static bool p40_nan_guard_on(void){
     if(!o||strcmp(o,"1"))return false;
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
+#include "mc7_shader_io.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -2083,7 +2084,35 @@ static bool r63_opt_enabled(void){
     return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
+static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out);
+/* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
+ * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out){
+    size_t bytes=0;uint64_t h=0;
+    uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    VkShaderModuleCreateInfo m;
+    if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
+    VkResult r=r63_create_shader_inner(dev,ci,a,out);
+    free(p);
+    if(r==VK_SUCCESS&&h&&out&&(atomic_load(&mc7_io_state)&1))mc7_mod_remember(*out,h);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
+    mc7_mod_forget(m);
+    PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
+    if(fn)fn(dev,m,a);
+}
+static _Atomic(PFN_vkCreateGraphicsPipelines) p40_io_pipes_next;
+static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
+    PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
+    if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+    return next?next(dev,cache,n,ci,a,out):VK_ERROR_INITIALIZATION_FAILED;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -2451,6 +2480,13 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
             atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
             return (PFN_vkVoidFunction)p40_fbl_pipelines;
         }
+    }
+    if(nx_compat_mode()&&(mc7_io_init()&1)){
+        if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
+            atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
+            return (PFN_vkVoidFunction)p40_io_pipelines;
+        }
+        if(real&&!strcmp(name,"vkDestroyShaderModule"))return (PFN_vkVoidFunction)p40_io_destroy_module;
     }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
