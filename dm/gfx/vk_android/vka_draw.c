@@ -3298,6 +3298,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     }
     if (src1_used) VRED_ONCE("a SRC1 blend factor with no dual-source module (MOD_DUAL; the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero");
+    if (src1_used && fs) {   // Peanut Mali GPT MC7: which pixel shader (the profile's dual_want.tsv takes its key), logged and, with DM_NVN_DUAL_WANT=<file>, appended to that file (as nvn_mtl.m does on the Mac)
+        static uint64_t seen[64]; static int ns; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+        pthread_mutex_lock(&mu);
+        int k2 = 0; while (k2 < ns && seen[k2] != fs->key) k2++;
+        if (k2 == ns && ns < 64) {
+            seen[ns++] = fs->key;
+            VLOG("dual-source wanted: pixel shader %016llx blends with its output 1 and has no dual-source module (add it to the profile's dual_want.tsv)", (unsigned long long)fs->key);
+            const char *wf = getenv("DM_NVN_DUAL_WANT");
+            if (wf && *wf) { FILE *f = fopen(wf, "a"); if (f) { fprintf(f, "%016llx\n", (unsigned long long)fs->key); fclose(f); } }
+        }
+        pthread_mutex_unlock(&mu);
+    }
 
     PT(3);
     if (!mesh) vin_build_kept(d, sh[0], &k);
