@@ -610,6 +610,27 @@ final class Prefs {
     static String gpuTs(Context c, String titleId) { return of(c).getString(gameKey("gpu_ts", titleId), null); }
     static void gpuTs(Context c, String titleId, String mode) { put(c, gameKey("gpu_ts", titleId), mode); }
 
+    /** Mali backend profile (Compatibility Lab): 0 = Basic Mali, 1 = FlowState, 2 = M6G (default). Keeps HOST_CACHED=0 and leaves STAGING auto-gated to ARM Mali. */
+    static final int MALI_BACKEND_BASIC = 0, MALI_BACKEND_FLOWSTATE = 1, MALI_BACKEND_M6G = 2;
+    static final String[] MALI_BACKENDS = {"Basic Mali", "FlowState", "M6G"};
+    static int maliBackend(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("mali_backend", titleId), MALI_BACKEND_M6G);
+        return v >= 0 && v < MALI_BACKENDS.length ? v : MALI_BACKEND_M6G;
+    }
+    static void maliBackend(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < MALI_BACKENDS.length ? mode : MALI_BACKEND_M6G;
+        of(c).edit().putInt(gameKey("mali_backend", titleId), v).commit();
+    }
+    static java.util.List<String> maliBackendEnv(int mode) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        out.add("DM_VK_MALI_ROBUST_ACCESS=1");
+        out.add("DM_VK_MALI_READBACK_OPT=" + (mode >= MALI_BACKEND_FLOWSTATE ? "1" : "0"));
+        out.add("DM_VK_MALI_UPLOAD_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
+        out.add("DM_VK_MALI_ARCH_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
+        out.add("DM_VK_MALI_HOST_CACHED=0");
+        return out;
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported
@@ -703,7 +724,7 @@ final class Prefs {
     }
 
     private static String buildTag() {
-        if (!BuildConfig.NX_PEANUTS_ID.isEmpty()) return BuildConfig.NX_PEANUTS_ID;   // PEANUTS: the identifier is the whole tag (it names the app)
+        if (!BuildConfig.NX_PEANUTS_ID.isEmpty()) return "Mali-Peanut-GPT MC7 · " + BuildConfig.NX_PEANUTS_ID;   // MaliPeanutGPT: overlay brand + the build id
         return Signer.buildTag(BuildConfig.NX_PLAY, buildId());
     }
 
