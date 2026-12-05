@@ -24,7 +24,7 @@ public final class SetupSteps {
 
     /** The screens in their order */
     public static final List<Step> ORDER = Collections.unmodifiableList(Arrays.asList(Step.WELCOME, Step.ACCESS, Step.KEYS, Step.FIRMWARE, Step.GAMES, Step.DONE));
-    /** The steps that count ("Step 2 of 4"): file access first (the game folders and the firmware are read with it), then the keys, so the first scan of the
+    /** The steps that count ("Passo 2 de 4"): file access first (the game folders and the firmware are read with it), then the keys, so the first scan of the
      * games has their names and covers */
     public static final List<Step> COUNTED = Collections.unmodifiableList(Arrays.asList(Step.ACCESS, Step.KEYS, Step.FIRMWARE, Step.GAMES));
 
@@ -67,7 +67,7 @@ public final class SetupSteps {
     public static Step next(Step s) { int i = ORDER.indexOf(s); return ORDER.get(Math.min(i + 1, ORDER.size() - 1)); }
     public static Step previous(Step s) { int i = ORDER.indexOf(s); return ORDER.get(Math.max(i - 1, 0)); }
 
-    /** "Step 2 of 4": the step's number, 0 for the welcome and the end */
+    /** "Passo 2 de 4": the step's number, 0 for the welcome and the end */
     public static int number(Step s) { return COUNTED.indexOf(s) + 1; }
 
     /** Whether the setup can end (Show my games, and Continue on the games): a game folder is set */

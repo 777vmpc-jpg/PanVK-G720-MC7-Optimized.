@@ -1028,7 +1028,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             int nupFd = PickedNup.is(this, game.getPath()) ? PickedNup.detachedFd(this, game) : -1;
             if (nupFd >= 0) romfs = PickedPath.forHost(romfs, game, nupFd);
             // The user's lines, read first: the paths the launcher sets cannot be changed by them (guard), but the test app's env-<id>.txt may name a test save folder (one game's file only: a global DM_SAVE would point every game at one save)
-            List<String> user = new ArrayList<>(guard(AdvancedSettings.lines(this, id, PROTECTED), "Advanced", false));   // Settings > Advanced and the game's Advanced switches: before env.txt, so its lines and the game's own win
+            List<String> user = new ArrayList<>(guard(AdvancedSettings.lines(this, id, PROTECTED), "Avançado", false));   // Settings > Advanced and the game's Advanced switches: before env.txt, so its lines and the game's own win
             List<String> envTxt = guard(userEnv(new File(files, "env.txt")), "env.txt", false);
             user.addAll(envTxt);   // diagnostic switches (every game: never DM_SAVE) (DM_SVC=1, DM_FS=1, ...), as the iPhone's Documents/env.txt
             user.addAll(guard(dev.peanuts.local.LocalStart.lines(this, id, LinkPlay.env(this, id)), "Link Play", false));   // Game settings › Link Play (before the typed lines, which win)   // PEANUTS: a Local start's lines in place of Link Play's (dev.peanuts.local.LocalStart, Play together)
@@ -1681,7 +1681,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (!Prefs.limited(titleId())) return null;
                 int v = cap();
                 boolean pending = fpsRestartRequired(v) || (v == FrameRateCaps.GAME_OWNED) != gameOwnedAtStart();
-                String restart = pending ? "Restart the game to apply " + Prefs.paceLabel(v) + ". " : "";
+                String restart = pending ? "Reinicie o jogo para aplicar " + Prefs.paceLabel(v) + ". " : "";
                 // PEANUTS: "Above 60 fps is experimental" only where something above 60 is offered; the display's limit when it greys a cap or holds a stored one lower
                 String high = FrameRateCaps.above60(Prefs.paceOffered(act, titleId())) ? "Above 60 fps is experimental. " : "";
                 String runs = Prefs.screenRunsNote(act, titleId()), why = Prefs.screenNote(act, titleId());

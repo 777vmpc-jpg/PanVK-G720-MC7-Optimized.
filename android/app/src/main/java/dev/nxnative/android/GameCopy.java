@@ -65,7 +65,7 @@ final class GameCopy {
         TextView t = Ui.small(a, "Lendo a lista de arquivos…");
         t.setTextSize(15);
         boolean[] cancel = {false};
-        AlertDialog d = Ui.sheet(a, "Copiar para o app", t).setNegativeButton("Stop", (x, w) -> cancel[0] = true).setCancelable(false).show();
+        AlertDialog d = Ui.sheet(a, "Copiar para o app", t).setNegativeButton("Parar", (x, w) -> cancel[0] = true).setCancelable(false).show();
         a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         running = true;
         new Thread(() -> {

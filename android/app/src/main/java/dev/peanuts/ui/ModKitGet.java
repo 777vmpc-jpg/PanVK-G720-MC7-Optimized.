@@ -80,7 +80,7 @@ public final class ModKitGet {
             if (here != null) d.setNegativeButton("Usar " + here.version, (x, w) -> answer.offer(Answer.HERE));
             else {
                 d.setNeutralButton("Usar um arquivo de kit…", (x, w) -> answer.offer(Answer.FILE));
-                d.setNegativeButton("Cancel", (x, w) -> answer.offer(Answer.CANCEL));
+                d.setNegativeButton("Cancelar", (x, w) -> answer.offer(Answer.CANCEL));
             }
             d.setOnDismissListener(x -> answer.offer(here != null ? Answer.HERE : Answer.CANCEL));   // after a button's own answer, which is the first
             d.show();

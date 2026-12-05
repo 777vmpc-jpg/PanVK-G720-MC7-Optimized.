@@ -21,7 +21,7 @@ public final class DevView {
     private DevView() {}
 
     /** The setting's name, as SettingsSections, SettingsHelp and LibrarySettings spell it (the test holds them to it) */
-    public static final String NAME = "Developer view";
+    public static final String NAME = "Visão de desenvolvedor";
 
     private static final String FILE = "peanuts_devview", KEY = "on";
 

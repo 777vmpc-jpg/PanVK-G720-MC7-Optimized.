@@ -1179,7 +1179,7 @@ public final class Library {
         bar.setMax(Math.max(1, ready.size()));
         PUi.add(box, bar, 14, PUi.fill());
         Runnable stop = () -> { if (buildAllRun == run) buildAllRun = null; };   // Cancel or Back: the reading stops, nothing is asked
-        AlertDialog wait = PUi.sheet(a, "Preparar todos", box).setNegativeButton("Cancel", (d, w) -> stop.run()).create();
+        AlertDialog wait = PUi.sheet(a, "Preparar todos", box).setNegativeButton("Cancelar", (d, w) -> stop.run()).create();
         wait.setOnCancelListener(d -> stop.run());
         Runnable show = () -> { if (buildAllRun == run && !a.isFinishing() && !a.isDestroyed()) wait.show(); };
         UI.postDelayed(show, 400);
@@ -1236,7 +1236,7 @@ public final class Library {
                         filter = BUILDING; focusGrid = true; animateNext = true; render();
                     }
                 })
-                .setNegativeButton("Cancel", null).setOnDismissListener(d -> buildAllRun = null).show();
+                .setNegativeButton("Cancelar", null).setOnDismissListener(d -> buildAllRun = null).show();
     }
 
     /** "A", "A and B", "A, B and C" */
@@ -1408,7 +1408,7 @@ public final class Library {
         if (hidden > 0) {
             // Found in review: lets the player see and remove a confirmed-missing (or currently unreachable) game themselves, through upstream's
             // own "Game file gone → Remove" dialog, instead of this code ever deleting the record on its own
-            Button hideB = PUi.button(a, PUi.joined(hidden + " oculto", showHidden ? "Hide" : "Show"),
+            Button hideB = PUi.button(a, PUi.joined(hidden + " oculto", showHidden ? "Ocultar" : "Show"),
                     PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.CLICK); showHidden = !showHidden; render(); });
             hideB.setOnKeyListener(shoulders);
             focusRing(hideB, Color.TRANSPARENT);
@@ -1665,7 +1665,7 @@ public final class Library {
         p.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 30), PUi.dp(a, 30)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 11, R.color.bn_accent, 800));
+        words.addView(PUi.text(a, "Continuar", 11, R.color.bn_accent, 800));
         TextView n = PUi.text(a, r.name(), 14, R.color.bn_text, 700);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -1750,7 +1750,7 @@ public final class Library {
         c.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 64), PUi.dp(a, 64)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 12, R.color.bn_accent, 800));
+        words.addView(PUi.text(a, "Continuar", 12, R.color.bn_accent, 800));
         TextView n = PUi.text(a, r.name(), 17, R.color.bn_text, 800);
         n.setMaxLines(2);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -1969,7 +1969,7 @@ public final class Library {
             animateNext = true; render();
         });
         apart.setOnCheckedChangeListener((x, on) -> { Haptics.play(x, Haptics.Word.CLICK); PeanutsPrefs.librarySortGrouped(a, on); animateNext = true; render(); });
-        PUi.sheet(a, "Sort", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Sort", wrap).setPositiveButton("Pronto", null).show();
     }
 
     private void findDialog() {
@@ -1982,7 +1982,7 @@ public final class Library {
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.addView(e, PUi.fill());
         AlertDialog d = PUi.sheet(a, "Find", wrap).setPositiveButton("Find", (x, w) -> { find = e.getText().toString().trim(); animateNext = true; render(); })
-                .setNegativeButton("Cancel", null).setNeutralButton(find.isEmpty() ? null : "Clear", (x, w) -> { find = ""; animateNext = true; render(); }).create();
+                .setNegativeButton("Cancelar", null).setNeutralButton(find.isEmpty() ? null : "Clear", (x, w) -> { find = ""; animateNext = true; render(); }).create();
         e.setOnEditorActionListener((v, id, ev) -> { find = e.getText().toString().trim(); d.dismiss(); animateNext = true; render(); return true; });
         d.show();
         e.requestFocus();
@@ -2166,7 +2166,7 @@ public final class Library {
 
         /** Y's words on one screen (where it is the long press, or Stop), null when it is the same as A */
         String secondLabel() {
-            if (ownBuild && !stopped) return "Stop";
+            if (ownBuild && !stopped) return "Parar";
             if (queued) return "Remove from queue";
             if (r.status() == BUILD) return null;
             return r.game != null ? "Game page" : null;
@@ -3051,7 +3051,7 @@ public final class Library {
             if (after != null) after.run();
             if (dlg[0] != null) v.postDelayed(dlg[0]::dismiss, 160);
         });
-        dlg[0] = PUi.sheet(a, "Visual do Início", wrap).setNegativeButton("Cancel", null).show();
+        dlg[0] = PUi.sheet(a, "Visual do Início", wrap).setNegativeButton("Cancelar", null).show();
     }
 
     /** The answer of BottomScreen.twoScreens may have changed (Bottom screen in Settings, the second screen off or on): Home is drawn again if it changed */
@@ -3127,7 +3127,7 @@ public final class Library {
                     try { a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KITS_PAGE))); }
                     catch (RuntimeException e) { Toast.makeText(a, "Este aparelho não tem navegador.", Toast.LENGTH_LONG).show(); }
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static final String KITS_PAGE = "https://github.com/igawa6/peanuts-native/releases/tag/kits";
@@ -3236,7 +3236,7 @@ public final class Library {
     /** Asks first, Cancel focused */
     private Runnable stopAsk(String name) {
         return () -> PUi.confirmDanger(a, "Stop the build?", "The build of " + name + " stops. What it made so far is kept, and the next build goes on from there.",
-                "Stop", () -> { Haptics.play(anchor(), Haptics.Word.CLICK); BuildPipeline.cancel(a); });
+                "Parar", () -> { Haptics.play(anchor(), Haptics.Word.CLICK); BuildPipeline.cancel(a); });
     }
 
     /** The focused cover's card; A = the cover's tap, Y = its second action */
@@ -3493,7 +3493,7 @@ public final class Library {
             }
         } else {
             left = PUi.button(a, "Abrir Preparações", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, b.titleId)));
-            right = PUi.button(a, "Stop", PUi.Kind.SOFT, v -> stopAsk(name).run());
+            right = PUi.button(a, "Parar", PUi.Kind.SOFT, v -> stopAsk(name).run());
         }
         PUi.add(c, PUi.pair(a, left, right), 14);
         // a heat pause Go on anyway lifts (#803): the card's own button, first under the bar; the body says why (Prepare.pausedLine)

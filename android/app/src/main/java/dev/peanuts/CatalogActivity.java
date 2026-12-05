@@ -107,7 +107,7 @@ public final class CatalogActivity extends Activity {
                 if (folder != null) {
                     new AlertDialog.Builder(this).setTitle("Instalar uma versão mais antiga?").setMessage(folder + " Install it anyway? The installed version stays on this device, and Versions can switch back to it.")
                             .setPositiveButton("Instalar a mais antiga", (d, w) -> installFile(zip, name, true))
-                            .setNegativeButton("Cancel", (d, w) -> { zip.delete(); fileDone(null, null, false); })
+                            .setNegativeButton("Cancelar", (d, w) -> { zip.delete(); fileDone(null, null, false); })
                             .setOnCancelListener(d -> { zip.delete(); fileDone(null, null, false); }).show();
                     return;
                 }

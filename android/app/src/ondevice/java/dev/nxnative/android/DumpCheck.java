@@ -18,7 +18,7 @@ import java.util.Map;
  * a sentence the user can act on.
  */
 final class DumpCheck {
-    /** Free space the job needs beyond the dump (ONDEVICE.md "Storage": a peak of about 1.5 GB, with the library briefly twice) */
+    /** Free space the job needs beyond the dump (ONDEVICE.md "Armazenamento": a peak of about 1.5 GB, with the library briefly twice) */
     static final long NEED_BYTES = 2048L << 20;
 
     static final class Result {

@@ -33,7 +33,7 @@ import dev.peanuts.ui.PUi;
 
 /**
  * The Mods section of a game's settings page (GameSettings.build, the Game tab, above Companion; HOOKS.md): one row per installed mod with what it carries
- * (files, cheats, code), a switch (on or off from the game's next start) and a bin (delete, after a question), "Change order" below two or more, then "Install mod…" (a folder or a zip:
+ * (files, cheats, code), a switch (on or off from the game's next start) and a bin (delete, after a question), "Change order" below two or more, then "Instalar mod…" (a folder or a zip:
  * dev.peanuts.mods.ModImportUi). A game that is not built has one row that says so: a mod is checked against the pack's build IDs when it is installed, and a
  * code mod is built from the pack. Local files only, never a catalog and never a download (DESIGN-MODS.md: a mod is someone else's edit of the game).
  * <p>
@@ -52,7 +52,7 @@ public final class ModsSection {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** The section on the page now: the one an import's or a build's news is rendered into (null: none shows) */
     private static ModsSection current;
-    /** The section "Install mod…" was tapped in, for the picker's result (LibrarySettings.result): the game the pick was for, whatever the page shows by then */
+    /** The section "Instalar mod…" was tapped in, for the picker's result (LibrarySettings.result): the game the pick was for, whatever the page shows by then */
     private static ModsSection pickFor;
     /** The import or the build with mods in progress: the game's title ID and its line; null: none */
     private static String importTitle, buildTitle, buildText;
@@ -75,14 +75,14 @@ public final class ModsSection {
     private final LinearLayout body;
     /** Run when a mod was installed or deleted (Mods & Cheats builds its page again: its Mods count); null: nothing to tell */
     public static Runnable listChanged;
-    private boolean ownInstall = true;   // its own "Install mod…" button: off on Mods & Cheats, whose Add installs a mod (dev.peanuts.mods.CheatImportUi)
+    private boolean ownInstall = true;   // its own "Instalar mod…" button: off on Mods & Cheats, whose Add installs a mod (dev.peanuts.mods.CheatImportUi)
 
     /**
      * The section. gameDir and packDir are the game's entry in upstream's list (Game.gameDir, Game.packDir).
      */
     public static View view(Activity a, String titleId, String gameName, String gameDir, String packDir) { return view(a, titleId, gameName, gameDir, packDir, true); }
 
-    /** The section; install: with its own "Install mod…" (Mods & Cheats has Add instead) */
+    /** The section; install: with its own "Instalar mod…" (Mods & Cheats has Add instead) */
     public static View view(Activity a, String titleId, String gameName, String gameDir, String packDir, boolean install) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -339,7 +339,7 @@ public final class ModsSection {
         if (ModStore.needsBuild(mods)) { try { Variant v = variant(mods); built = v.stopTitle == null && v.problem == null; } catch (RuntimeException e) { built = false; } }
         for (ModStore.Mod m : mods) {
             boolean raw = dev.peanuts.ui.ModKitUi.convertible(a, titleId, m) != null;   // added as it is, made for another version of the game
-            body.addView(modRow(m, !importing, raw ? null : !m.hasCode() ? "Next start" : built && m.enabled ? "Built" : "Needs a build"), SectionUi.lp(0, 0));
+            body.addView(modRow(m, !importing, raw ? null : !m.hasCode() ? "Próximo início" : built && m.enabled ? "Built" : "Needs a build"), SectionUi.lp(0, 0));
             View kit = dev.peanuts.ui.ModKitUi.row(a, (value, tap) -> icon(ui.setting("", "Mod kit", value, tap), "kit"), titleId, m, !importing, new dev.peanuts.ui.ModKitUi.Actions() {   // its mod kit, and What's new
                 @Override public void change(dev.peanuts.build.ModKits.Kit k) { changeKit(m, k); }
                 @Override public void convert(dev.peanuts.build.ModKits.Mod of) { askConvert(m, of, null); }
@@ -358,7 +358,7 @@ public final class ModsSection {
         if (ModStore.needsBuild(mods)) buildRows(mods);
         if (!ownInstall) return;
         LinearLayout buttons = SectionUi.buttons(a);
-        SectionUi.add(buttons, ui.button("Install mod…", SectionUi.PRIMARY, v -> install()), importTitle == null && deleteTitle == null);   // one import or delete at a time: its line is one field
+        SectionUi.add(buttons, ui.button("Instalar mod…", SectionUi.PRIMARY, v -> install()), importTitle == null && deleteTitle == null);   // one import or delete at a time: its line is one field
         body.addView(buttons, SectionUi.lp(0, 4));
     }
 
@@ -443,8 +443,8 @@ public final class ModsSection {
         PUi.add(box, PUi.body(a, "When two mods that are on have the same file, the one higher in the list wins."), 0);
         LinearLayout card = PUi.add(box, PUi.listCard(a), 10);
         orderRows(card, mods, -1, 0);
-        PUi.sheet(a, "Ordem dos mods", box).setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", dev.peanuts.ui.Feel.confirm((d, w) -> { if (!folders(mods).equals(was)) setOrder(folders(mods)); })).show();
+        PUi.sheet(a, "Ordem dos mods", box).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Salvar", dev.peanuts.ui.Feel.confirm((d, w) -> { if (!folders(mods).equals(was)) setOrder(folders(mods)); })).show();
     }
 
     private static List<String> folders(List<ModStore.Mod> mods) {
@@ -498,7 +498,7 @@ public final class ModsSection {
     private void confirmDelete(ModStore.Mod m) {
         new AlertDialog.Builder(a).setTitle("Apagar este mod?").setMessage(m.name + " and its files are deleted from this device" + (m.hasCode() ? ", and the builds with mods made with it" : "")
                         + ". The game and its saves are not changed.")
-                .setPositiveButton("Delete", dev.peanuts.ui.Feel.confirm((d, w) -> startDelete(m))).setNegativeButton("Cancel", null).show();
+                .setPositiveButton("Apagar", dev.peanuts.ui.Feel.confirm((d, w) -> startDelete(m))).setNegativeButton("Cancelar", null).show();
     }
 
     /**

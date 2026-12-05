@@ -37,6 +37,6 @@ final class FontGate {
                 .setMessage(why)
                 .setPositiveButton("Escolher firmware…", (d, w) -> LibrarySettings.pickFirmwareSource(a))
                 .setNeutralButton("Jogar assim mesmo", (d, w) -> go.run())
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 }

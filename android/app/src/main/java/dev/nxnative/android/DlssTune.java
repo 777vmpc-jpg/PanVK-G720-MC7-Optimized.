@@ -32,7 +32,7 @@ import java.util.List;
 final class DlssTune {
     private DlssTune() {}
 
-    static final String[] CLARITY_NAMES = {"Steadiest", "Steady", "Balanced", "Clear", "Clearest"};
+    static final String[] CLARITY_NAMES = {"Steadiest", "Estável", "Balanced", "Clear", "Clearest"};
     static final String[] CLARITY_NOTES = {"", "", "", "", " (may flicker in combat)"};
     static final int CLARITY_DEFAULT = 2;
     static final int[] SHARPS = {0, 5, 10, 15, 20, 25, 30};

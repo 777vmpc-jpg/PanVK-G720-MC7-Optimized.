@@ -1068,8 +1068,8 @@ public final class GamePage {
                     return GameAreas.line(sv("Game language"), on == 0 ? null : on + (on == 1 ? " switch on" : " switches on"));
                 }
                 case GameAreas.CONTROLS: {
-                    String map = values.get("Button mapping");
-                    return GameAreas.line(switches.containsKey("Rumble") ? (switches.get("Rumble") ? "Rumble on" : "Rumble off") : null,
+                    String map = values.get("Mapeamento de botões");
+                    return GameAreas.line(switches.containsKey("Vibração") ? (switches.get("Vibração") ? "Rumble on" : "Rumble off") : null,
                             map == null ? null : map.startsWith("As in Settings") ? "buttons as in Settings" : "own buttons");
                 }
                 case GameAreas.COMPANION:
@@ -1081,7 +1081,7 @@ public final class GamePage {
                 case GameAreas.HELP:
                     return f.scanned ? "Build log and title ID" : "Share log, title ID and folders";
                 case GameAreas.ADVANCED: {   // Advanced switches' line says how many are set ("3 set"; none: "Search every switch; ...")
-                    String v = values.getOrDefault("Advanced switches", "");
+                    String v = values.getOrDefault("Chaves avançadas", "");
                     int i = 0;
                     while (i < v.length() && Character.isDigit(v.charAt(i))) i++;
                     String n = v.substring(0, i);
@@ -1154,7 +1154,7 @@ public final class GamePage {
         CharSequence played = dev.peanuts.launch.PlayTime.line(owner, f.titleId);
         BottomScreen.Explain e = start("game:" + f.titleId, "game", f.name, f.edition ? "Switch 2 Edition" : "", f.missing != null ? f.missing : null);
         e.rows = new ArrayList<>();
-        if (played != null) e.rows.add(new CharSequence[] {"Played", played});   // a row: its bar between the time and the date is a span (PUi.joined)
+        if (played != null) e.rows.add(new CharSequence[] {"Jogado", played});   // a row: its bar between the time and the date is a span (PUi.joined)
         for (String k : shown)   // what a player looks at before a start (the others are a tile away): fits the screen
             if (k.equals(GameAreas.GRAPHICS) || k.equals(GameAreas.MODS) || k.equals(GameAreas.SAVES) || k.equals(GameAreas.OPTIONS) || k.equals(GameAreas.CONTROLS))
                 e.rows.add(new CharSequence[] {GameAreas.area(k).label, g.line(k)});
@@ -1191,10 +1191,10 @@ public final class GamePage {
         if (f == null || g == null) return;
         BottomScreen.Explain e = start("play", "play", "Play", f.name, f.edition ? "Starts the game's Switch 2 Edition with what is set on this page." : "Starts the game with what is set on this page.");
         e.rows = new ArrayList<>();
-        if (shown.contains(GameAreas.GRAPHICS)) e.rows.add(new CharSequence[] {"Graphics", g.line(GameAreas.GRAPHICS)});
+        if (shown.contains(GameAreas.GRAPHICS)) e.rows.add(new CharSequence[] {"Gráficos", g.line(GameAreas.GRAPHICS)});
         if (shown.contains(GameAreas.MODS)) e.rows.add(new CharSequence[] {"Mods & Cheats", g.line(GameAreas.MODS)});
         CharSequence played = dev.peanuts.launch.PlayTime.line(owner, f.titleId);
-        if (played != null) e.rows.add(new CharSequence[] {"Played", played});
+        if (played != null) e.rows.add(new CharSequence[] {"Jogado", played});
         e.keys = keys(new String[] {"A", "Play"}, new String[] {"B", area == null ? "Home" : "Back"});
         show(e);
     }
@@ -1212,7 +1212,7 @@ public final class GamePage {
         if (sw != null) {
             e.on = sw.isChecked();
             e.flip = () -> { if (sw.isEnabled()) { sw.toggle(); explainRow(row, title, areaKey); } };
-        } else if (v != null && v.getVisibility() == View.VISIBLE && !GameHelp.action(title)) e.value = v.getText();   // an action's line says what it does: no "Now"
+        } else if (v != null && v.getVisibility() == View.VISIBLE && !GameHelp.action(title)) e.value = v.getText();   // an action's line says what it does: no "Agora"
         String a = !row.isClickable() ? null : sw != null ? (sw.isChecked() ? "Turn off" : "Turn on") : GameHelp.action(title) ? "Open" : "Change";   // Played: nothing to press
         e.keys = keys(a == null ? null : new String[] {"A", a}, playKeyIf(), new String[] {"B", area == null ? "Home" : "Back"},
                 area == null ? null : new String[] {"L", ""}, area == null ? null : new String[] {"R", "Areas"});

@@ -74,7 +74,7 @@ public final class Rail {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setPadding(0, Look.dp(c, game != null ? 14 : 8), 0, Look.dp(c, 8));
         if (game != null) {
-            gameItem = item("game", "Game");
+            gameItem = item("game", "Jogo");
             gameItem.setOnClickListener(v -> game());
             column.addView(gameItem, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, itemHeight()));
             View sep = new View(c);
@@ -269,7 +269,7 @@ public final class Rail {
         gameFoot.setVisibility(View.VISIBLE);
         gameRows.scrollTo(0, 0);
         head.setVisibility(View.GONE);   // Game's own header (the cover, the name) is the top, as in the game menu: its first row goes back to the game
-        title.setText("Game");
+        title.setText("Jogo");
         paintIcons();
         if (!focused()) focusable(false);
         moveBlock(gameItem, placed);

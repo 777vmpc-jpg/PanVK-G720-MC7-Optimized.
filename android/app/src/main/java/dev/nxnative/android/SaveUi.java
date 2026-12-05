@@ -149,7 +149,7 @@ final class SaveUi {
                 + "Restore saves can bring it back. No backup is deleted." + UserSaves.deleteNote(a, g)
                 + (keepDevice ? " The game's device save, which every user shares, stays as it is." : "")
                 + "\n\nSave: " + save + "\nBackup of it: " + new File(to, st),
-                "Delete", () -> {
+                "Apagar", () -> {
                     if (!ready(a, g, "delete the save")) return;
                     run(a, g, "Backing up, then deleting " + UserSaves.saveOf(a, g, "save") + "…", () -> UserSaves.locked(a, g, save, () -> {
                         SaveStore.Backup b = SaveStore.backup(save, to, st);
@@ -230,7 +230,7 @@ final class SaveUi {
                     if (w == l.size()) importPick(a, g);
                     else confirm(a, g, l.get(w).dir, SaveStore.when(l.get(w).name), null);
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** Import save…: a .zip or a folder, through the system picker */
@@ -247,7 +247,7 @@ final class SaveUi {
                         a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_IMPORT_DIR);
                     }
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** MainActivity.onActivityResult: the documents of Back up saves (export) and Import save… */

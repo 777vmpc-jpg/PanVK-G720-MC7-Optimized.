@@ -48,7 +48,7 @@ public final class CheatImportUi {
         PUi.Setting folder = new PUi.Setting(a, "", "A folder", Feel.row(v -> { d[0].dismiss(); pick(a, true); })).value("Com pastas do Atmosphère, Eden ou Ryujinx, ou de um mod").chevron(a);
         Icons.tile((TextView) folder.view.getChildAt(0), "folder");
         PUi.add(box, folder.view, 4);
-        d[0] = PUi.sheet(a, "Adicionar cheats ou mods", box).setNegativeButton("Cancel", null).create();
+        d[0] = PUi.sheet(a, "Adicionar cheats ou mods", box).setNegativeButton("Cancelar", null).create();
         Feel.dialog(d[0]);
         d[0].show();
     }
@@ -144,7 +144,7 @@ public final class CheatImportUi {
                     "Kept with them: they work when the game is that version."});
             if (!folder && CheatSources.FROM_ZIP.equals(from)) lines.add(new String[] {"info", "No mods in this zip", "Mods go in the same way: a zip with romfs or exefs folders."});
             dialog(a, "Add cheats", "From " + what + " for " + g.name + (version != null ? " " + version : "") + ".", lines,
-                    "Cancel", null, "Add " + CheatsPage.count(n, "cheat"), () -> take(a, f, from, n));
+                    "Cancelar", null, "Add " + CheatsPage.count(n, "cheat"), () -> take(a, f, from, n));
             return;
         }
         if (!f.otherVersion.isEmpty()) {

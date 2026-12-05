@@ -21,7 +21,7 @@ final class PadMapUi {
 
     /** Settings › Button mapping: the default of every game */
     static void forDefault(Activity a, Runnable done) {
-        edit(a, "Button mapping", "For every game without its own mapping, from its next start.", Prefs.padMap(a), 0,   // PEANUTS: 0, Xbox button label swap removed
+        edit(a, "Mapeamento de botões", "For every game without its own mapping, from its next start.", Prefs.padMap(a), 0,   // PEANUTS: 0, Xbox button label swap removed
                 spec -> { Prefs.padMapDefault(a, spec); done.run(); }, "Reset to default", () -> { Prefs.padMapReset(a); done.run(); });   // PEANUTS: padMapReset (was padMapDefault(a, ""))
     }
 
@@ -50,8 +50,8 @@ final class PadMapUi {
             Ui.add(box, rows[sw].view, 0);
         }
         refresh.run();
-        Ui.sheet(a, title, box).setPositiveButton("Save", (x, w) -> save.accept(m.edited() ? m.spec() : ""))
-                .setNeutralButton(resetName, (x, w) -> reset.run()).setNegativeButton("Cancel", null).show();
+        Ui.sheet(a, title, box).setPositiveButton("Salvar", (x, w) -> save.accept(m.edited() ? m.spec() : ""))
+                .setNeutralButton(resetName, (x, w) -> reset.run()).setNegativeButton("Cancelar", null).show();
     }
 
     /** Waits for one controller button (a key, an analog trigger past half way, or the hat) and hands its source on; Back or Cancel ends it */
@@ -62,7 +62,7 @@ final class PadMapUi {
         f.addView(t);
         f.setFocusable(true);
         f.setFocusableInTouchMode(true);
-        AlertDialog d = Ui.sheet(a, "Switch " + PadMap.SWITCH_NAMES[sw], f).setNegativeButton("Cancel", null).create();
+        AlertDialog d = Ui.sheet(a, "Switch " + PadMap.SWITCH_NAMES[sw], f).setNegativeButton("Cancelar", null).create();
         boolean[] done = {false};
         java.util.function.IntConsumer take = src -> {
             if (done[0] || src < 0) return;

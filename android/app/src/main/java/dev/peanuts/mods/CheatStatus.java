@@ -69,7 +69,7 @@ public final class CheatStatus {
     public static String chip(Look l, CheatFile.Cheat c) {
         switch (l) {
             case NOT_POSSIBLE: return "Not possible here";
-            case NEXT_START: return "Next start";
+            case NEXT_START: return "Próximo início";
             case HOLD: return c.holdLabel();
             case RUNNING: return "Running";
             default: return c.kind.label;

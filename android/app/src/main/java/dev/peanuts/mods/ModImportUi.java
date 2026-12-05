@@ -17,7 +17,7 @@ import java.lang.reflect.Method;
 import java.util.Map;
 
 /**
- * "Install mod…" (DESIGN-MODS.md, this task's step 1; dev.peanuts.settings.ModsSection): the system pickers (folder or zip), resolved to a real path exactly as
+ * "Instalar mod…" (DESIGN-MODS.md, this task's step 1; dev.peanuts.settings.ModsSection): the system pickers (folder or zip), resolved to a real path exactly as
  * {@code dev.peanuts.ui.LibrarySettings}' own pickers do (a cloud-provider document with no real path is refused with the same wording), then handed
  * to {@link ModImporter} off the UI thread with a progress callback. Request codes and the {@code onActivityResult} hookup live in
  * {@code LibrarySettings} (which already owns that range); this class only does the picking UI and the import work once a path is in hand, so it has
@@ -30,7 +30,7 @@ public final class ModImportUi {
 
     public interface Callback { void onDone(boolean ok, String message); }
 
-    /** "Install mod…": folder or zip, same two-choice shape as Settings › Library's "Firmware" picker */
+    /** "Instalar mod…": folder or zip, same two-choice shape as Settings › Library's "Firmware" picker */
     public static void pick(Activity a, String titleId, Runnable onFolder, Runnable onZip) {
         android.widget.LinearLayout box = new android.widget.LinearLayout(a);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -38,7 +38,7 @@ public final class ModImportUi {
         box.addView(textBody(a, "Pick the mod's folder (with romfs/exefs inside, or an Atmosphère-layout folder), or its zip. "
                 + "No mod is downloaded or checked against a catalog, only files already on this device are added."));
         box.addView(row(a, "📁", "Folder", v -> { d[0].dismiss(); onFolder.run(); }));
-        box.addView(row(a, "🗜️", "Zip file", v -> { d[0].dismiss(); onZip.run(); }));
+        box.addView(row(a, "🗜️", "Arquivo zip", v -> { d[0].dismiss(); onZip.run(); }));
         d[0] = sheet(a, "Install mod", box);
         d[0].show();
     }
@@ -89,7 +89,7 @@ public final class ModImportUi {
         new Thread(() -> {
             File tmp = new File(a.getCacheDir(), "mod_import_" + System.nanoTime() + ".zip");
             try (InputStream in = a.getContentResolver().openInputStream(doc); OutputStream o = new java.io.FileOutputStream(tmp)) {
-                if (in == null) throw new IOException("the picker gave no file");
+                if (in == null) throw new IOException("o seletor não entregou arquivo");
                 byte[] buf = new byte[1 << 20]; int n; long total = 0;
                 while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); total += n; if (total > 16L << 30) throw new IOException("that zip is too large"); }
             } catch (IOException e) {
@@ -281,6 +281,6 @@ public final class ModImportUi {
     private static android.app.AlertDialog sheet(Activity a, String title, android.view.View content) {
         int p = Math.round(20 * a.getResources().getDisplayMetrics().density);
         content.setPadding(p, p / 4, p, p / 2);
-        return new android.app.AlertDialog.Builder(a).setTitle(title).setView(content).setNegativeButton("Cancel", null).create();
+        return new android.app.AlertDialog.Builder(a).setTitle(title).setView(content).setNegativeButton("Cancelar", null).create();
     }
 }

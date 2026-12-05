@@ -67,7 +67,7 @@ final class ReleasePage {
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 1)));
         LinearLayout bar = Ui.row(a);
         bar.setBackgroundColor(Ui.col(a, R.color.bn_bg));
-        bar.addView(Ui.button(a, "Later", Ui.Kind.TONAL, v -> close.run()), Ui.weight());
+        bar.addView(Ui.button(a, "Depois", Ui.Kind.TONAL, v -> close.run()), Ui.weight());
         View gap = new View(a);
         bar.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));
         bar.addView(Ui.button(a, "Update", Ui.Kind.PRIMARY, v -> { close.run(); onUpdate.run(); }), Ui.weight());

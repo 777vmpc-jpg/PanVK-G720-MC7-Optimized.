@@ -333,7 +333,7 @@ public final class PlayersTab extends LinearLayout {
             }
         };
         b.setOrientation(HORIZONTAL);
-        TextView cancel = button(c, "Cancel", Look.TEXT, v -> cancel());
+        TextView cancel = button(c, "Cancelar", Look.TEXT, v -> cancel());
         TextView remove = button(c, "Remove", Look.BAD, v -> remove(w));
         cancel.setTag("cancel");
         remove.setTag("remove");

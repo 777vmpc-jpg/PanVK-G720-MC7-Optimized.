@@ -72,7 +72,7 @@ final class UserPicker {
             idx.add(i); labels.add(r.names[i] + (i == r.def ? "  ·  current" : ""));
         }
         AlertDialog d = new PadFocus.Builder(a).setTitle("Escolha um usuário").setItems(labels.toArray(new String[0]), (x, w) -> finish(r, idx.get(w)))
-                .setNegativeButton("Cancel", (x, w) -> finish(r, -1)).setCancelable(true).create();
+                .setNegativeButton("Cancelar", (x, w) -> finish(r, -1)).setCancelable(true).create();
         d.setCanceledOnTouchOutside(false);
         d.setOnCancelListener(x -> finish(r, -1));   // Back
         r.dialog = d;

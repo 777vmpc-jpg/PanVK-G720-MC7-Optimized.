@@ -433,7 +433,7 @@ final class Ondevice {
                         show();
                         startService(j);
                     })
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancelar", null).show();
         }
 
         // A listed game whose shaders are being updated plays with its older library of the same ABI meanwhile (Pack.playableLibrary), as its own card did: the list
@@ -602,7 +602,7 @@ final class Ondevice {
                 Ui.explain(a, code ? "Update the build?" : "Make the shaders?", what, why + "Build: " + pd)
                         .setPositiveButton(code ? "Prepare again" : "Prepare", (d, w) -> redo.run())
                         .setNeutralButton("Escolher outra pasta de pack", (d, w) -> Folders.pickPack(a))
-                        .setNegativeButton("Cancel", null).show();
+                        .setNegativeButton("Cancelar", null).show();
                 return;
             }
             Profile prof = Profile.of(r.titleId);   // DumpCheck refused a dump without one
@@ -644,7 +644,7 @@ final class Ondevice {
             AlertDialog[] d = new AlertDialog[1];
             Ui.add(box, Ui.button(a, "Usar um pack existente…", Ui.Kind.SOFT, v -> { d[0].dismiss(); a.pickPackFor(r.dump, r.titleId); }), 8);
             Ui.add(box, Ui.button(a, "Importar pack…", Ui.Kind.SOFT, v -> { d[0].dismiss(); PackUi.importPick(a, a.cardFor(r.dump, r.titleId)); }), 8);
-            d[0] = Ui.sheet(a, "Preparar " + prof.name + "?", box).setPositiveButton("Prepare", (x, w) -> go.run()).setNegativeButton("Cancel", null).show();
+            d[0] = Ui.sheet(a, "Preparar " + prof.name + "?", box).setPositiveButton("Prepare", (x, w) -> go.run()).setNegativeButton("Cancelar", null).show();
         }
 
         /** A pack that is already there (PackCheck): ready (a done job pointing at it, the game added to the list), or a job that redoes its code, its shaders or both */
@@ -676,11 +676,11 @@ final class Ondevice {
             Ui.explain(a, "Untested game version" + (p != null ? " of " + p.name : ""), r.error + "\n\n" + PrepareText.ANYWAY_WARNING, r.detail)   // PEANUTS: build text in the player's words (0.1.8)
                     .setPositiveButton("Tentar assim mesmo", (d, w) -> picked(r.dump, start, packOverride, again, false, true))
                     .setNeutralButton("Usar um pack…", (d, w) -> a.pickPackFor(r.dump, r.titleId))
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancelar", null).show();
         }
 
         void confirm(String t, String msg, String yes, Runnable r) {
-            new PadFocus.Builder(a).setTitle(t).setMessage(msg).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton("Cancel", null).show();
+            new PadFocus.Builder(a).setTitle(t).setMessage(msg).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton("Cancelar", null).show();
         }
 
         void startService(Job j) {
@@ -760,7 +760,7 @@ final class Ondevice {
                 pk.setEnabled(!running);
                 Ui.add(box, pk, 8, Ui.wrap());
             }
-            d[0] = Ui.sheet(a, "Preparando " + j.name(), box).setPositiveButton("Done", null).show();
+            d[0] = Ui.sheet(a, "Preparando " + j.name(), box).setPositiveButton("Pronto", null).show();
         }
 
         void forget() {
@@ -806,7 +806,7 @@ final class Ondevice {
             m.append("\n\nKept: your dump (" + j.dump() + ") and your saves").append(save != null ? " (" + save + ")" : "")
                     .append(pk == null ? ", and the pack (" + j.pack() + ")" : "").append(". Saves are never deleted here.");
             m.append(pk != null ? "\n\nThe game will not start until it is prepared again (about 30-45 minutes)." : "\n\nA new Prepare starts from the beginning.");
-            Ui.confirmDanger(a, pk != null ? "Delete the prepared pack?" : "Delete working files?", m, "Delete", () -> {
+            Ui.confirmDanger(a, pk != null ? "Delete the prepared pack?" : "Delete working files?", m, "Apagar", () -> {
                 android.app.AlertDialog wait = new android.app.AlertDialog.Builder(a).setMessage("Apagando…").setCancelable(false).show();
                 new Thread(() -> {
                     for (File g : gone) Job.deleteTree(g);

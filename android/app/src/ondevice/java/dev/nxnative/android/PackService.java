@@ -132,7 +132,7 @@ public final class PackService extends Service {
         super.onCreate();
         nm = getSystemService(NotificationManager.class);
         pm = getSystemService(PowerManager.class);
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Building a game", NotificationManager.IMPORTANCE_LOW);   // PEANUTS: build text in the player's words (0.1.8)
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Preparando um jogo", NotificationManager.IMPORTANCE_LOW);   // PEANUTS: build text in the player's words (0.1.8)
         ch.setDescription("Progress while the app builds a game from your game files");
         nm.createNotificationChannel(ch);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nxnative:pack");
@@ -1837,7 +1837,7 @@ public final class PackService extends Service {
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         String name = j == null ? "a game" : j.name();
         String sim = engine.simulated() ? ", simulated" : "";
-        if (j == null) return b.setContentTitle("Building " + name + sim).setContentText("Starting…").build();
+        if (j == null) return b.setContentTitle("Building " + name + sim).setContentText("Iniciando…").build();
         if ((checking || checkRunning) && j == job) return b.setContentTitle("Checking " + name + "'s shaders").setContentText(dev.peanuts.build.ReuseCheck.NOTE).setOngoing(true).build();   // PEANUTS: checkKept
         String state = j.state();
         int pct = (int) Math.round(j.overall() * 100);

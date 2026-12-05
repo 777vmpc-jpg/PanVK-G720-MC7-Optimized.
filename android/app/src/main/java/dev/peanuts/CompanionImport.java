@@ -72,7 +72,7 @@ public final class CompanionImport {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
         File to = new File(dir, "picked-" + System.nanoTime() + ".dsmod.zip");
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("the picker gave no file");
+            if (in == null) throw new IOException("o seletor não entregou arquivo");
             CompanionFile.copy(in, to, MAX_BYTES);
         } catch (IOException | RuntimeException e) {
             to.delete();

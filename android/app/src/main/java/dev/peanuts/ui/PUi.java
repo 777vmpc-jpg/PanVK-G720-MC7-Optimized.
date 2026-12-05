@@ -652,7 +652,7 @@ public final class PUi {
      */
     public static void confirmDanger(Activity a, String title, CharSequence message, String yes, Runnable r) {
         AlertDialog d = new AlertDialog.Builder(a).setTitle(title).setMessage(message)
-                .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton("Cancel", null).create();
+                .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton("Cancelar", null).create();
         d.setOnShowListener(x -> {
             Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
             if (b != null) b.setTextColor(col(a, R.color.bn_danger));

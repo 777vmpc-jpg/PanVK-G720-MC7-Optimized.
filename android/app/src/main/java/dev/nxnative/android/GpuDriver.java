@@ -254,7 +254,7 @@ final class GpuDriver {
                         Toast.makeText(a, "Removido " + sel.label() + "; the system driver is used", Toast.LENGTH_LONG).show();
                     });
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static void installDialog(Activity a, int request) {
@@ -273,7 +273,7 @@ final class GpuDriver {
                     }
                     File z = zips.get(w);
                     installInBackground(a, z.getName(), () -> install(a, z), null);
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton("Cancelar", null).show();
     }
 
     /** The picker's result (MainActivity.onActivityResult) */

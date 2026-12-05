@@ -43,7 +43,7 @@ public final class ClearDataPage extends Activity {
         ProgressBar bar = Strip.card(this);
         bar.setIndeterminate(true);
         PUi.add(box, bar, 14);
-        AlertDialog d = PUi.sheet(this, "Apagar os dados do app?", box).setNegativeButton("Cancel", (x, w) -> finish()).create();
+        AlertDialog d = PUi.sheet(this, "Apagar os dados do app?", box).setNegativeButton("Cancelar", (x, w) -> finish()).create();
         d.setOnCancelListener(x -> finish());
         d.show();
         return d;
@@ -61,7 +61,7 @@ public final class ClearDataPage extends Activity {
         PUi.add(box, PUi.small(this, "Seus arquivos de jogo e as pastas escolhidas ficam. Uma configuração que não segue depois de uma atualização precisa da próxima atualização do app, não disto."), 12);
         AlertDialog d = PUi.sheet(this, "Apagar os dados do app?", box)
                 .setPositiveButton("Apagar tudo", (x, w) -> clear())
-                .setNegativeButton("Cancel", null).create();
+                .setNegativeButton("Cancelar", null).create();
         d.setOnDismissListener(x -> { if (!isChangingConfigurations()) finish(); });
         d.setOnShowListener(x -> {
             Button yes = d.getButton(AlertDialog.BUTTON_POSITIVE);

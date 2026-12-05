@@ -444,7 +444,7 @@ public final class DriverActivity extends Activity {
         Button b = PUi.button(this, installed ? "Instalar de novo" : "Install", other || installed ? PUi.Kind.TONAL : PUi.Kind.PRIMARY, v -> {
             if (!other) { download(a); return; }
             new AlertDialog.Builder(this).setTitle("Instalar " + a.name + "?").setMessage("Ele é feito para " + gpus + ". This phone's GPU is " + DriverPort.gpu()
-                    + ", so games may not start with it. You can pick System again at any time.").setPositiveButton("Install", (d, w) -> download(a)).setNegativeButton("Cancel", null).show();
+                    + ", so games may not start with it. You can pick System again at any time.").setPositiveButton("Install", (d, w) -> download(a)).setNegativeButton("Cancelar", null).show();
         });
         b.setEnabled(!installing);
         if (beside != null) top.addView(beside);

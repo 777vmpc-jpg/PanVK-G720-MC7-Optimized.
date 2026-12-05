@@ -66,7 +66,7 @@ public final class BuildLogUi {
         TextView text = PUi.body(a, "");
         text.setVisibility(View.GONE);
         PUi.add(box, text, 4);
-        AlertDialog d = PUi.sheet(a, "Log de preparação de " + shown, box).setPositiveButton("Share", null).setNeutralButton("Salvar numa pasta", null).setNegativeButton("Cancel", null).show();
+        AlertDialog d = PUi.sheet(a, "Log de preparação de " + shown, box).setPositiveButton("Share", null).setNeutralButton("Salvar numa pasta", null).setNegativeButton("Cancelar", null).show();
         Button share = d.getButton(AlertDialog.BUTTON_POSITIVE), save = d.getButton(AlertDialog.BUTTON_NEUTRAL);
         share.setEnabled(false);
         save.setEnabled(false);
@@ -121,7 +121,7 @@ public final class BuildLogUi {
         } catch (ActivityNotFoundException | SecurityException e) {
             Log.w(TAG, "share build log: " + e);
             new AlertDialog.Builder(a).setMessage("Nenhum app neste celular consegue compartilhar um arquivo. Salve numa pasta.")
-                    .setPositiveButton("Salvar numa pasta", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancel", null).show();
+                    .setPositiveButton("Salvar numa pasta", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancelar", null).show();
         }
     }
 
@@ -276,7 +276,7 @@ public final class BuildLogUi {
         PUi.Setting b = new PUi.Setting(a, "", "Newest build", v -> { d[0].dismiss(); shareBuild.run(); }).value(build).chevron(a);
         Icons.tile((TextView) b.view.getChildAt(0), "log-build");
         box.addView(b.view);
-        d[0] = PUi.sheet(a, title, box).setNegativeButton("Cancel", null).show();
+        d[0] = PUi.sheet(a, title, box).setNegativeButton("Cancelar", null).show();
     }
 
     /** The newest run log (&lt;app files&gt;/logs/&lt;title ID&gt;-&lt;time&gt;.log, LogProvider) of one game, or of any run (titleId null: the self-test's too); null when there is none */

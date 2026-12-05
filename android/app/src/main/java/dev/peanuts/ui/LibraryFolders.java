@@ -150,7 +150,7 @@ final class LibraryFolders {
                 if (focus == null || k == lastKind) focus = s.view;
             }
         } else {
-            PUi.add(box, PUi.section(a, "Added"), 0);
+            PUi.add(box, PUi.section(a, "Adicionado"), 0);
             LinearLayout card = PUi.add(box, PUi.listCard(a), 6);
             for (Added x : added) {
                 PUi.Setting s = new PUi.Setting(a, "", x.path, null).value(x.kind.label);
@@ -187,7 +187,7 @@ final class LibraryFolders {
             card.addView(s.view);
         }
         AlertDialog.Builder b = PUi.sheet(a, "Adicionar uma pasta", box);
-        if (added.isEmpty()) b.setNegativeButton("Cancel", null); else b.setPositiveButton("Done", null);
+        if (added.isEmpty()) b.setNegativeButton("Cancelar", null); else b.setPositiveButton("Pronto", null);
         d[0] = b.show();
         View f = focus;
         if (f != null && !box.isInTouchMode()) box.post(f::requestFocus);

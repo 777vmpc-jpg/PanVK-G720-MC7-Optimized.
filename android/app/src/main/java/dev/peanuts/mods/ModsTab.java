@@ -47,7 +47,7 @@ import dev.peanuts.PeanutsPrefs;
  *     possible here, Next start, or the kind), a switch that acts at once (CheatsBridge.set: the host's dm_cheat_set) and is kept for the next start. The chips
  *     follow the host while the tab shows (CheatsBridge.status, twice a second): a cheat the host refused flips back and says why.</li>
  * <li>All off at the top (X), a search field from 15 cheats on, Y on a row: its details.</li>
- * <li>The game's mods: a switch each, "Next start" or "Needs a build" (a code mod; its build is on the game's page). A change offers Restart the game, with a
+ * <li>The game's mods: a switch each, "Próximo início" or "Needs a build" (a code mod; its build is on the game's page). A change offers Restart the game, with a
  *     line to save in the game first.</li>
  * </ul>
  */
@@ -654,7 +654,7 @@ public final class ModsTab {
         e.setSelection(0, e.getText().length());   // typing replaces it
         box.addView(e);
         AlertDialog d = db.setTitle(b.cheat.name).setView(box)
-                .setPositiveButton("Set", (x, w) -> typed(s, b, e.getText().toString())).setNegativeButton("Cancel", null).create();
+                .setPositiveButton("Set", (x, w) -> typed(s, b, e.getText().toString())).setNegativeButton("Cancelar", null).create();
         e.setOnEditorActionListener((v, id, ev) -> {
             boolean enter = ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER && ev.getAction() == KeyEvent.ACTION_DOWN;
             if (id != EditorInfo.IME_ACTION_DONE && !enter) return false;
@@ -719,7 +719,7 @@ public final class ModsTab {
         sv.setFocusable(false);   // as AlertDialog's own message: the controller's focus goes to the buttons
         sv.addView(box);
         db.setTitle(b.cheat.name).setView(sv).setNegativeButton("Close", null);
-        if (changed(b)) db.setNeutralButton("Reset", (x, w) -> setNumber(s, b, b.cheat.value(), true));   // the file's own number again (its kept one is forgotten)
+        if (changed(b)) db.setNeutralButton("Redefinir", (x, w) -> setNumber(s, b, b.cheat.value(), true));   // the file's own number again (its kept one is forgotten)
         AlertDialog d = db.create();
         d.setOnKeyListener((di, k, e) -> {   // B closes; A presses the focused button (Close first), or closes when none has the focus
             if (k != confirmKey && k != backKey) return false;
@@ -774,7 +774,7 @@ public final class ModsTab {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         r.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView chip = chip(c, m.hasCode() ? "Needs a build" : "Next start");
+        TextView chip = chip(c, m.hasCode() ? "Needs a build" : "Próximo início");
         if (m.hasCode()) { chip.setTextColor(0xFF2A1D0C); ((GradientDrawable) chip.getBackground()).setColor(YELLOW); }
         r.addView(chip);
         Switch sw = new Switch(c);

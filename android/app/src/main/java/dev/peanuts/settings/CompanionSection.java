@@ -185,7 +185,7 @@ public final class CompanionSection {
                         secondScreen(c, titleId, w == 1 ? OFF : PHYSICAL);
                         d.dismiss();
                         render();
-                    }).setNegativeButton("Cancel", null).show()), SectionUi.lp(0, 0));
+                    }).setNegativeButton("Cancelar", null).show()), SectionUi.lp(0, 0));
         }
 
         void install(Companions.Item item) {
@@ -242,7 +242,7 @@ public final class CompanionSection {
                                 render();
                             });
                         }, "peanuts-companion-remove").start();
-                    })).setNegativeButton("Cancel", null).show();
+                    })).setNegativeButton("Cancelar", null).show();
         }
     }
 }

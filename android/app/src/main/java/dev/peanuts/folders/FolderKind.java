@@ -36,13 +36,13 @@ public final class FolderKind {
         /** The launcher is in front again (LibrarySettings.resume: back from Android's All files access page, say) */
         default void resumed(Activity a) {}
         /** Why the app asks for All files access after the folder was picked without it */
-        default CharSequence accessNeed(String path) { return "The app needs All files access to read " + path + ". Allow it, then come back."; }
+        default CharSequence accessNeed(String path) { return "O app precisa de Acesso a todos os arquivos para ler " + path + ". Allow it, then come back."; }
     }
 
     /** No hooks: the list is all there is */
     public static final Hooks PLAIN = new Hooks() {};
 
-    /** key: for the control interface and tests; title: a folder's row ("Game folder"); label: the Add sheet's choice ("Games"); icon: a pi_* drawable's name;
+    /** key: for the control interface and tests; title: a folder's row ("Pasta de jogos"); label: the Add sheet's choice ("Jogos"); icon: a pi_* drawable's name;
      *  line: the Add sheet's line for the kind; about: what the folder sheet says of a folder of this kind; pick: the picker's toast */
     public final String key, title, label, icon, line, about, pick;
     /** The folder picker's request code (MainActivity.onActivityResult to LibrarySettings.result) */

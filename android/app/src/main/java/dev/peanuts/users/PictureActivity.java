@@ -76,7 +76,7 @@ public final class PictureActivity extends Activity {
         cells.clear();
         LinearLayout content = PUi.page(this, frame, 760);
         View seg = UiPort.segmented(this, new String[] {"Miis", "Firmware"}, tab, k -> { tab = k; build(); });
-        LinearLayout head = PUi.header(this, PUi.back(this, v -> finish()), "Picture", null);
+        LinearLayout head = PUi.header(this, PUi.back(this, v -> finish()), "Imagem", null);
         head.addView(seg, new LinearLayout.LayoutParams(PUi.dp(this, wide ? 290 : 220), ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(head);
         PUi.add(content, PUi.small(this, name), 0);

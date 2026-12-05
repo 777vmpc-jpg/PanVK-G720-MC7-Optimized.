@@ -17,7 +17,7 @@ final class HomeViews {
     static final int GRID = 0, ROW = 1, COMPACT = 2, CAROUSEL = 3, COVERS = 4, COUNT = 5;
     /** The stored word of each view (PeanutsPrefs.homeView, the control interface's nav view=) */
     static final String[] KEYS = {"grid", "row", "compact", "carousel", "covers"};
-    static final String[] NAMES = {"Grid", "Row", "Compact", "Carousel", "Covers"};
+    static final String[] NAMES = {"Grade", "Row", "Compact", "Carousel", "Covers"};
     /** Each view's Peanuts icon (Icons.get): Grid is the library's four squares, Compact the list */
     static final String[] ICONS = {"library", "view_row", "list", "view_carousel", "view_covers"};
 

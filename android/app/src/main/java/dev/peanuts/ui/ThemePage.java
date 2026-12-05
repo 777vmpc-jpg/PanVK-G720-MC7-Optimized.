@@ -57,7 +57,7 @@ public final class ThemePage extends Activity {
         ((View) content.getParent()).setFocusable(false);
         String now = Themes.current(this);
         boolean custom = Themes.CUSTOM.equals(now);
-        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Theme", "The background and the colours. Games never change.", files(custom)));
+        content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Tema", "The background and the colours. Games never change.", files(custom)));
         boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(wide ? 4 : 1);   // a phone held upright: one theme a row, its picture beside its words; more themes are more rows
@@ -217,7 +217,7 @@ public final class ThemePage extends Activity {
         card.setPadding(PUi.dp(c, 14), PUi.dp(c, 12), PUi.dp(c, 14), PUi.dp(c, 14));
         card.addView(label(c, "Background"));
         PUi.Segmented[] kind = new PUi.Segmented[1];
-        kind[0] = PUi.add(card, new PUi.Segmented(c, new String[] {"Picture", "Colour"}, picture ? 0 : 1, i -> {
+        kind[0] = PUi.add(card, new PUi.Segmented(c, new String[] {"Imagem", "Colour"}, picture ? 0 : 1, i -> {
             if (i == 0 && CustomTheme.picture(c) == null) {   // a picture taken makes it the background (CustomTheme.setPicture); until then Colour stays chosen
                 kind[0].select(1);
                 choosePicture();

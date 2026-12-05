@@ -93,7 +93,7 @@ public final class DeviceScreens {
             } else {
                 float[] game = s.swap ? second : builtIn, other = s.swap ? builtIn : second;
                 String gameIs = s.swap ? secondIs : builtInIs, otherIs = s.swap ? builtInIs : secondIs;
-                out.add(box(game, Look.GAME, "Game", SECOND, gameIs + ": the game"));
+                out.add(box(game, Look.GAME, "Jogo", SECOND, gameIs + ": the game"));
                 // with the companion on a TV, Peanuts closes its page on the other screen (Companion.show): Android's own screen is there
                 if (companionOnTv(s)) out.add(box(other, Look.ANDROID, "Android", SECOND, otherIs + ": Android's own screen"));
                 else out.add(box(other, Look.COMPANION, "Companion", COMPANION, otherIs + ": the companion"));
@@ -106,17 +106,17 @@ public final class DeviceScreens {
             else if (s.beside && !companionOnTv(s)) {   // CompanionBeside, as BesideLayout lays it out: side by side, or on a foldable stacked
                 float gx = k == Kind.FOLDABLE ? screen[2] : screen[0] + Math.round((screen[2] - screen[0]) * 0.61f);
                 float gy = k == Kind.FOLDABLE ? screen[1] + Math.round((screen[2] - screen[0]) * 9 / 16f) : screen[3];
-                out.add(box(new float[] {screen[0], screen[1], gx, gy}, Look.GAME, "Game", DISPLAY, here + ": the game"));
+                out.add(box(new float[] {screen[0], screen[1], gx, gy}, Look.GAME, "Jogo", DISPLAY, here + ": the game"));
                 float[] page = k == Kind.FOLDABLE ? new float[] {screen[0], gy + 1, screen[2], screen[3]} : new float[] {gx + 1, screen[1], screen[2], screen[3]};
                 out.add(box(page, Look.COMPANION, "Companion", COMPANION, here + ": the companion beside the game, with a controller"));
-            } else out.add(box(screen, Look.GAME, "Game", DISPLAY, here + ": the game"));
+            } else out.add(box(screen, Look.GAME, "Jogo", DISPLAY, here + ": the game"));
             if (k == Kind.FOLDABLE) out.add(box(new float[] {62.5f, screen[1], 63.5f, screen[3]}, Look.FOLD, null, null, null));
         }
         if (!s.tv) out.add(box(TV_AT, Look.NO_TV, "No TV", TV, "No TV or monitor connected"));
         else {
             out.add(box(new float[] {163, 55, 171, 63}, Look.STAND, null, null, null));
             out.add(box(new float[] {153, 62, 181, 66}, Look.STAND, null, null, null));
-            if (gameOnTv(s)) out.add(box(TV_AT, Look.GAME, "Game", TV, "TV: the game"));
+            if (gameOnTv(s)) out.add(box(TV_AT, Look.GAME, "Jogo", TV, "TV: the game"));
             else if (companionOnTv(s)) out.add(box(TV_AT, Look.COMPANION, "Companion", COMPANION, "TV: the companion"));
             else out.add(box(TV_AT, Look.ANDROID, "Android", TV, "TV: what Android sends it"));
         }

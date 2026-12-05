@@ -22,7 +22,7 @@ final class KitsUi {
     private KitsUi() {}
 
     private static final String[] MODES = {"mine", "all", "build"};
-    private static final String[] LABELS = {"For my games", "For all games", "Only when I build"};
+    private static final String[] LABELS = {"Para meus jogos", "For all games", "Only when I build"};
 
     static View row(Activity a) {
         PUi.Setting r = new PUi.Setting(a, "", "Build kits", null).chevron(a);
@@ -191,7 +191,7 @@ final class KitsUi {
                 .value("Um kit de mods baixado em outro aparelho").chevron(a);
         Icons.tile((TextView) file.view.getChildAt(0), "folder");
         PUi.add(wrap, file.view, 4);
-        PUi.sheet(a, "Kits de mods", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Kits de mods", wrap).setPositiveButton("Pronto", null).show();
     }
 
     private static void sheet(Activity a, Runnable changed) {
@@ -279,7 +279,7 @@ final class KitsUi {
             stop.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> { Kits.removeUnchecked(a); stop.view.setVisibility(View.GONE); show.run(); }));
             PUi.add(wrap, stop.view, 4);
         }
-        PUi.sheet(a, "Kits de preparação", wrap).setPositiveButton("Done", null).show();
+        PUi.sheet(a, "Kits de preparação", wrap).setPositiveButton("Pronto", null).show();
         if (KitsAhead.running()) progress(a, after[0]);   // a download goes on: its dialog again, as it is now
     }
 
@@ -309,7 +309,7 @@ final class KitsUi {
         TextView amount = PUi.small(a, ""), game = PUi.small(a, "");
         PUi.add(box, amount, 8);
         PUi.add(box, game, 2);
-        android.app.AlertDialog d = PUi.sheet(a, "Baixando kits de preparação", box).setPositiveButton("Hide", null).setNegativeButton("Cancel", null).show();
+        android.app.AlertDialog d = PUi.sheet(a, "Baixando kits de preparação", box).setPositiveButton("Ocultar", null).setNegativeButton("Cancelar", null).show();
         shown = d;
         android.widget.Button yes = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE), no = d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         Runnable[] fill = new Runnable[1];
@@ -327,8 +327,8 @@ final class KitsUi {
                 head.setText(t.stop ? "Stopping." : t.of == 0 ? "Checking which build kits are missing." : t.have + " of " + t.of + " build kits on this phone");
                 amount.setText(BuildLogBundle.size(t.bytes()) + " of " + BuildLogBundle.size(t.ofBytes));
                 if (t.now != null) game.setText("Baixando " + Upstream.profiles().getOrDefault(t.now, t.now));
-                button(yes, "Hide", d::dismiss);
-                button(no, "Cancel", t.stop ? null : () -> { KitsAhead.stop(a); fill[0].run(); });
+                button(yes, "Ocultar", d::dismiss);
+                button(no, "Cancelar", t.stop ? null : () -> { KitsAhead.stop(a); fill[0].run(); });
             } else {
                 long[] s = t.of > 0 ? new long[] {t.have, t.of, t.haveBytes, t.ofBytes} : Kits.status(a, KitsAhead.wanted(a));
                 String here = s[0] + " of " + s[1] + " build kits are on this phone.";
@@ -336,7 +336,7 @@ final class KitsUi {
                 switch (t.end) {
                     case ALL:
                         head.setText(s[1] == 0 ? "None of your games has a build kit to download yet." : "All " + s[1] + " build kits are on this phone (" + BuildLogBundle.size(s[2]) + ").");
-                        button(yes, "Done", d::dismiss); button(no, null, null);
+                        button(yes, "Pronto", d::dismiss); button(no, null, null);
                         break;
                     case METERED:
                         head.setText("Não há Wi-Fi e Usar dados móveis está desligado, então os kits de preparação esperam o Wi-Fi. " + here);

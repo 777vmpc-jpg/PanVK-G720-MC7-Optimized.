@@ -189,7 +189,7 @@ final class ReleaseView {
 
     /** next: the words that follow; a picture that cannot be had leaves its own, unless those say the same (a banner over its title) */
     private static void picture(Activity a, LinearLayout into, GitHubText.Block b, String next, Updates.Source pictures) {
-        String alt = b.text.isEmpty() ? "Picture" : b.text;
+        String alt = b.text.isEmpty() ? "Imagem" : b.text;
         LinearLayout hold = new LinearLayout(a);
         hold.setOrientation(LinearLayout.VERTICAL);
         hold.setGravity(Gravity.CENTER_HORIZONTAL);

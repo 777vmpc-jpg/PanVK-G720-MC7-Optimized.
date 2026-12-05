@@ -234,7 +234,7 @@ public final class CompanionVersions {
         String game = CompanionNotes.gameVersion(item.notes);
         if (!game.isEmpty()) fact(facts, "Game version", game);
         if (!item.date.isEmpty()) fact(facts, "Released", day(item.date, "d MMMM yyyy"));
-        fact(facts, "Size", size(item.size));
+        fact(facts, "Tamanho", size(item.size));
         fact(facts, "Checksum", isActive ? (activeVerified ? "Verified" : "Not verified, an older version of this app installed it")
                 : installable ? "Checked before it installs" : "None published, so it cannot be installed");
         AlertDialog.Builder b = PUi.sheet(act, "Versão " + item.version, page).setNegativeButton("Close", null);

@@ -74,7 +74,7 @@ final class GameSettings {
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
         card.addView(Ui.text(a, "Atualização de shaders disponível", 15, R.color.bn_text, 700));
         TextView t = Ui.add(card, Ui.small(a, "Opcional: o jogo roda como agora. Esta versão de " + a.getString(R.string.app_name) + " makes shaders with an updated translator. "   // PEANUTS: the app's own name (upstream: "Banana Native")
-                + "Updating makes this game's shaders again on the phone, which can take a long time for a big game: keep the phone charging."), 6);
+                + "Atualizar refaz os shaders deste jogo no celular, o que pode demorar num jogo grande: deixe o celular carregando."), 6);
         t.setTextSize(13);
         Ui.add(card, Ui.action(a, 0, "Update shaders", Ui.Kind.PRIMARY, v -> a.updateShaders(g)), 10);
     }
@@ -115,7 +115,7 @@ final class GameSettings {
         String missing = Profile.missing(id, g.name);
         content.addView(header(a, g, missing == null, wide, close));
         String[] keys = missing == null ? new String[] {PERFORMANCE, GAME, SAVES, STORAGE} : new String[] {SAVES, STORAGE};
-        String[] labels = missing == null ? new String[] {"Performance", "Game", "Saves", "Storage"} : new String[] {"Saves", "Storage"};
+        String[] labels = missing == null ? new String[] {"Performance", "Jogo", "Saves", "Armazenamento"} : new String[] {"Saves", "Armazenamento"};
         int t = Math.max(0, Arrays.asList(keys).indexOf(tab));
         tab = keys[t];
         Ui.add(content, Ui.tabs(a, labels, t, k -> { tab = keys[k]; a.gameSettingsTop(); }), 4);
@@ -136,7 +136,7 @@ final class GameSettings {
         hint.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
 
         // Recommended settings for this phone (game.tsv recommend rows: Recommend, Prefs.recommended): Recommended / Custom over the recommended values in a line, and on each
-        // row of such a setting a tag (Recommended, or Changed with a "Recommended: …" line), kept current by refresh after every toggle. Without a recommendation, no choice
+        // row of such a setting a tag (Recommended, or Changed with a "Recomendado: …" line), kept current by refresh after every toggle. Without a recommendation, no choice
         java.util.Map<String, Ui.Setting> recRows = new java.util.HashMap<>();
         Runnable[] refresh = {() -> {}};
         List<Recommend.State> states = Prefs.recStates(a, id);
@@ -153,7 +153,7 @@ final class GameSettings {
                 new PadFocus.Builder(a).setTitle("Usar recomendado · " + g.name)
                         .setMessage("As configurações que você mudou neste jogo e que têm recomendação para este celular voltam ao recomendado. As outras continuam.")
                         .setPositiveButton("Usar recomendado", (x, w) -> { Prefs.backToRecommended(a, id); custom = false; again.run(); })
-                        .setNegativeButton("Cancel", (x, w) -> seg[0].select(1)).setOnCancelListener(x -> seg[0].select(1)).show();
+                        .setNegativeButton("Cancelar", (x, w) -> seg[0].select(1)).setOnCancelListener(x -> seg[0].select(1)).show();
             }), 10);
             TextView values = Ui.add(card, Ui.body(a, recLine), 8);
             values.setTextSize(14);
@@ -166,34 +166,34 @@ final class GameSettings {
                 if (n > 0) custom = false;   // the changed count decides from here on
                 seg[0].select(n > 0 || custom ? 1 : 0);
                 if (l != null) values.setText(l);
-                changed.setText(c != null ? c + " Recommended puts them back." : custom ? "Your own values stay: change any setting below." : "");
+                changed.setText(c != null ? c + " Recommended puts them back." : custom ? "Seus valores ficam: mude qualquer opção abaixo." : "");
                 changed.setVisibility(changed.length() == 0 ? View.GONE : View.VISIBLE);
             };
         }
 
-        Section picture = new Section(a, "picture", "🖼️", "Picture"), speed = new Section(a, "speed", "⏱️", "Speed"),
+        Section picture = new Section(a, "picture", "🖼️", "Imagem"), speed = new Section(a, "speed", "⏱️", "Velocidade"),
                 options = new Section(a, "options", "🌿", "Game options"), controls = new Section(a, "controls", "🕹️", "Controls"),
                 advanced = new Section(a, "advanced", "🧪", "Advanced");
         picture.info = "The in-game panel changes the upscaler and the window while the game runs; the rest applies at the next start.";
-        speed.info = "The in-game panel changes the frame rate cap, Hold 60 fps and Full game speed while the game runs.";
+        speed.info = "O painel do jogo muda o limite de FPS, Manter 60 fps e Velocidade normal com o jogo rodando.";
         Profile prof = Profile.of(id);
-        if (prof == null || prof.options.stream().noneMatch(o -> o.live)) options.info = "These apply at the next start.";
-        advanced.info = "For testing and troubleshooting.";
+        if (prof == null || prof.options.stream().noneMatch(o -> o.live)) options.info = "Isto vale no próximo início.";
+        advanced.info = "Para testes e solução de problemas.";
 
         // ---- Picture ----
         List<ResPresets.Preset> rps = ResPresets.presets(prof);
         boolean simple = Prefs.simpleRes(a, id);   // a game with Resolution presets and the tester rows off (Settings › Help): Resolution's choices alone, no Advanced, Upscaler or Dynamic resolution
         if (!rps.isEmpty()) {   // a profile with res_preset rows: one Resolution (window and 3D scene together, ResPresets); Advanced shows the two settings apart
             String rc = Prefs.resolutionChoice(a, id);
-            picture.add(track(recRows, Recommend.RES_PRESET, prepared(new Ui.Setting(a, "🖼️", "Resolution", v -> presets(a, g, again)), presetValue(a, g, rps, rc, simple)).note(ResPresets.NOTE).chevron(a)));
+            picture.add(track(recRows, Recommend.RES_PRESET, prepared(new Ui.Setting(a, "🖼️", "Resolução", v -> presets(a, g, again)), presetValue(a, g, rps, rc, simple)).note(ResPresets.NOTE).chevron(a)));
             if (ResPresets.ADVANCED.equals(rc) && !simple) {
-                if (prof.hasResolution()) picture.add(new Ui.Setting(a, "🪟", "Window", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a).sub());
+                if (prof.hasResolution()) picture.add(new Ui.Setting(a, "🪟", "Janela", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a).sub());
                 if (!SceneRes.presets(prof).isEmpty())
                     picture.add(prepared(new Ui.Setting(a, "🎬", "3D scene", v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a).sub());
             }
         } else {
             if (prof != null && prof.hasResolution())   // only where it does something: a profile with window_fn or graphics_scale rows
-                picture.add(new Ui.Setting(a, "🖼️", "Resolution", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a));
+                picture.add(new Ui.Setting(a, "🖼️", "Resolução", v -> resolution(a, g, again)).value(windowLabel(a, id)).chevron(a));
             if (!SceneRes.presets(prof).isEmpty())   // a profile with scene_scale rows but no presets: the 3D scene below the window by the game's own palette (SceneRes)
                 picture.add(prepared(new Ui.Setting(a, "🎬", "3D scene", v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a));
         }
@@ -205,7 +205,7 @@ final class GameSettings {
             int dm = GameUpscaler.dlssMode(a, id);
             picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> dlssMode(a, g, again)).value(shortName(DlssTune.MODE_NAMES[dm])).chevron(a)));
             if (DlssTune.showsClarity(dm))
-                picture.add(new Ui.Setting(a, "🌀", "Motion clarity", v -> clarity(a, g, again)).value(dflt(GameUpscaler.ownClarity(a, id), DlssTune.clarityName(GameUpscaler.clarity(a, id)))).chevron(a).sub());
+                picture.add(new Ui.Setting(a, "🌀", "Nitidez em movimento", v -> clarity(a, g, again)).value(dflt(GameUpscaler.ownClarity(a, id), DlssTune.clarityName(GameUpscaler.clarity(a, id)))).chevron(a).sub());
             if (DlssTune.showsSharp(dm))
                 picture.add(new Ui.Setting(a, "✨", DlssTune.sharpTitle(dm), v -> dlssSharp(a, g, again)).value(dflt(GameUpscaler.ownDlssSharp(a, id), DlssTune.sharpName(GameUpscaler.dlssSharp(a, id)))).chevron(a).sub());
         } else {
@@ -224,12 +224,12 @@ final class GameSettings {
         if (Prefs.limited(id) && Prefs.fpsVariant(id)) speed.info += " " + Prefs.FPS_VARIANT_NOTE;   // PEANUTS: the cap starts another version of the game (Profile.fpsVariant)
         if (Prefs.steps(id)) {   // a framework of whole steps a frame (fps_steps): Hold 60 fps keeps one step at the cap of 60. The in-game panel changes it live
             Ui.Setting hold = new Ui.Setting(a, "🎯", "Hold 60 fps", null).toggle(a, Prefs.hold60(a, id), (b, on) -> { Prefs.hold60(a, id, on); refresh[0].run(); });
-            hold.says("Never drops to 30; less even under 60", "Drops to 30 when 60 does not hold");
+            hold.says("Never drops to 30; less even under 60", "Cai para 30 quando não segura 60");
             speed.add(track(recRows, Recommend.HOLD60, hold));
         }
         if (Prefs.paced(id)) {   // the game's speed follows its measured frame rate (fps_decouple sead); off: as on the console. The in-game panel changes it live
             Ui.Setting full = new Ui.Setting(a, "🏃", "Full game speed", null).toggle(a, Prefs.decouple(a, id), (b, on) -> Prefs.decouple(a, id, on));
-            full.says("Normal speed when the frame rate drops", "Slows down with the frame rate");
+            full.says("Velocidade normal quando o FPS cai", "Fica lento junto com o FPS");
             speed.add(full);
         }
         if (Prefs.drsGame(id) && !simple)   // the host's dynamic resolution slider: testers only for a game with Resolution presets (Quality is the game's own dynamic resolution)
@@ -240,12 +240,12 @@ final class GameSettings {
         if (prof != null && prof.vegetationDetail) {
             Ui.Setting vegetation = new Ui.Setting(a, "🌿", "Full vegetation", null)
                     .toggle(a, Prefs.fullVegetation(a, id), (button, on) -> { Prefs.fullVegetation(a, id, on); refresh[0].run(); });
-            vegetation.says("All grass and foliage", "Less grass and foliage, less GPU work");
+            vegetation.says("Toda a grama e folhagem", "Menos grama e folhagem, menos trabalho da GPU");
             options.add(track(recRows, Recommend.VEGETATION, vegetation));
         }
         if (Prefs.skipLayersGame(id)) {   // a game whose profile names layers the picture covers anyway (game.tsv skip_layers)
             Ui.Setting hid = new Ui.Setting(a, "🚀", "Hidden layers off", null).toggle(a, Prefs.skipLayers(a, id), (b, on) -> { Prefs.skipLayers(a, id, on); refresh[0].run(); });
-            hid.badge("Experimental").says("Skips layers drawn over later", "Draws every layer");
+            hid.badge("Experimental").says("Pula camadas que são cobertas depois", "Desenha todas as camadas");
             options.add(track(recRows, Recommend.SKIP_LAYERS, hid));
         }
         if (prof != null && !prof.options.isEmpty()) {
@@ -263,7 +263,7 @@ final class GameSettings {
                         boolean supported = opt.isSupported(packDir);
                         s.value(opt.description);   // always what it does; what it needs, or what turned it on, on a line of its own
                         // needs=<marker>: the rewriter's patch of the game's code that Prepare makes (main.fixups.tsv), not the shaders
-                        s.status(!supported ? "Needs Prepare again: patches the game's code (Storage › Prepare again)" : source != null ? "Turned on by " + source.label : null);
+                        s.status(!supported ? "Needs Prepare again: patches the game's code (Storage › Prepare again)" : source != null ? "Ligado por " + source.label : null);
                         if (source != null) {
                             s.toggle.setChecked(true);
                             s.toggle.setEnabled(false);
@@ -312,31 +312,31 @@ final class GameSettings {
 
         // ---- Controls ----
         controls.add(new Ui.Setting(a, "📳", "Rumble", null).toggle(a, Prefs.rumble(a, id), (b, on) -> Prefs.rumble(a, id, on)).says("The controller, or the phone without one", "No rumble"));
-        controls.add(new Ui.Setting(a, "🕹️", "Button mapping", v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
-        controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("Quanto o giroscópio do celular gira a mira; a partir do próximo início").chevron(a));
+        controls.add(new Ui.Setting(a, "🕹️", "Mapeamento de botões", v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
+        controls.add(new Ui.Setting(a, "🎯", "Sensibilidade do movimento", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("Quanto o giroscópio do celular gira a mira; a partir do próximo início").chevron(a));
         // PEANUTS: the Xbox button labels row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
 
         // ---- Advanced: for testers ----
         advanced.add(new Ui.Setting(a, "🧪", "Mali backend profile", v -> maliBackend(a, g, again))
                 .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)])
                 .note("Escolha o perfil de otimização Basic Mali, FlowState ou M6G").chevron(a));
-        advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("O que os timestamps de GPU do jogo medem: por segmento deixa a resolução dinâmica ver o tempo real da GPU").chevron(a));
+        advanced.add(new Ui.Setting(a, "⏲️", "Tempo da GPU", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("O que os timestamps de GPU do jogo medem: por segmento deixa a resolução dinâmica ver o tempo real da GPU").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
         advanced.add(new Ui.Setting(a, "🧩", "Instanced draws", null).toggle(a, Prefs.instancedDraws(a, id), (b, on) -> Prefs.instancedDraws(a, id, on))
-                .says("Repeated meshes drawn as one", "One draw per mesh"));
+                .says("Malhas repetidas desenhadas como uma", "Um desenho por malha"));
         advanced.add(new Ui.Setting(a, "🧱", "Classic render passes", null).toggle(a, Prefs.classicPasses(a, id), (b, on) -> Prefs.classicPasses(a, id, on))
-                .says("Less CPU a pass on Qualcomm's driver", "Dynamic rendering"));
+                .says("Menos CPU por passada no driver da Qualcomm", "Renderização dinâmica"));
         Ui.Setting pso = new Ui.Setting(a, "🧵", "Background pipelines", null).toggle(a, Prefs.psoAsync(a, id), (b, on) -> { Prefs.psoAsync(a, id, on); refresh[0].run(); })   // PEANUTS(upstream-candidate)
-                .says("A short pop-in, not a stutter", "Made when first drawn: may stutter");
+                .says("Um surgimento rápido, sem travada", "Feito ao desenhar a primeira vez: pode travar");
         advanced.add(track(recRows, Recommend.PSO_ASYNC, pso));   // PEANUTS(upstream-candidate)
         advanced.add(new Ui.Setting(a, "💾", "RAM saver", null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> Prefs.ramSaver(a, id, on))
-                .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
+                .says("Dados de textura num arquivo: precisa de GBs livres", "Dados de textura na RAM comprimida"));
         advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))
-                .says("Busy threads off the small cores", "Android places the threads"));
-        advanced.add(new Ui.Setting(a, "⏸️", "Pause on return", null).toggle(a, Prefs.pauseOnReturn(a, id), (b, on) -> Prefs.pauseOnReturn(a, id, on))
-                .says("Back from the background: paused until a tap", "Back from the background: runs at once"));
-        Ui.Setting advRow = new Ui.Setting(a, "🛠️", "Advanced switches", null).chevron(a);   // every switch for this game, by area, with search (AdvancedPage.java)
+                .says("Threads ocupadas fora dos núcleos pequenos", "O Android distribui as threads"));
+        advanced.add(new Ui.Setting(a, "⏸️", "Pausar ao voltar", null).toggle(a, Prefs.pauseOnReturn(a, id), (b, on) -> Prefs.pauseOnReturn(a, id, on))
+                .says("Volta do segundo plano: pausado até um toque", "Volta do segundo plano: roda na hora"));
+        Ui.Setting advRow = new Ui.Setting(a, "🛠️", "Chaves avançadas", null).chevron(a);   // every switch for this game, by area, with search (AdvancedPage.java)
         advRow.view.setOnClickListener(v -> AdvancedPage.show(a, id, g.name, again));
         advRow.value(AdvancedSettings.count(a, id) == 0 ? "Search every switch; each starts at Auto" : AdvancedSettings.count(a, id) + " set");
         advanced.add(advRow);
@@ -350,7 +350,7 @@ final class GameSettings {
         Section[] all = GamePagePort.harvesting() ? new Section[] {picture, speed, options, controls, advanced} : perf ? new Section[] {picture, speed, advanced} : new Section[] {options, controls};   // Performance: what changes speed and picture; Game: the game's own options, language and controls   // PEANUTS: the page in areas takes every section's rows from one build
         View reset = recLine != null ? null : Ui.button(a, "Voltar ao padrão", Ui.Kind.SOFT, v -> new PadFocus.Builder(a).setTitle("Voltar ao padrão · " + g.name)
                 .setMessage("O jogo vai seguir as configurações gerais. As linhas do Ambiente extra são mantidas.")
-                .setPositiveButton("Reset", (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton("Cancel", null).show());
+                .setPositiveButton("Redefinir", (x, w) -> { Prefs.resetGame(a, id); again.run(); }).setNegativeButton("Cancelar", null).show());
         if (wide) rail(a, content, all, reset, again);
         else column(a, content, all, reset);
         refresh[0].run();   // the tags, the Recommended: lines and the choice's changed line
@@ -424,9 +424,9 @@ final class GameSettings {
             Runnable show = () -> {
                 s.rows.setVisibility(advancedOpen ? View.VISIBLE : View.GONE);
                 sum.setText(advancedOpen ? s.info : s.info + " " + String.join(", ", s.titles) + ".");
-                act.setText(advancedOpen ? "Hide" : "Show " + s.titles.size());
+                act.setText(advancedOpen ? "Ocultar" : "Show " + s.titles.size());
                 ch.setRotation(advancedOpen ? -90 : 90);
-                head.setContentDescription(advancedOpen ? "Hide Advanced" : "Show Advanced, " + s.titles.size() + " settings");
+                head.setContentDescription(advancedOpen ? "Ocultar Avançado" : "Mostrar Avançado, " + s.titles.size() + " settings");
             };
             head.setOnClickListener(v -> { advancedOpen = !advancedOpen; show.run(); });
             show.run();
@@ -495,7 +495,7 @@ final class GameSettings {
     static String chipText(MainActivity a, String id) {
         GpuDriver.Info i = GpuDriver.selected(a, id);
         String d = i != null ? i.label() : Readiness.driverWord(Prefs.facts(a, Recommend.SYSTEM));
-        if (d == null) d = "System driver";
+        if (d == null) d = "Driver do sistema";
         String n = GpuGl.name();
         return n != null ? n + " · " + d : d;
     }
@@ -531,7 +531,7 @@ final class GameSettings {
     }
     static int indexOfPct(int pct) { for (int i = 0; i < Profile.RENDER_PCTS.length; i++) if (Profile.RENDER_PCTS[i] == pct) return i; return -1; }
     private static void radio(MainActivity a, String title, String[] labels, int checked, java.util.function.IntConsumer picked) {
-        new AlertDialog.Builder(a).setTitle(title).setSingleChoiceItems(labels, checked, (x, w) -> { dev.peanuts.ui.Feel.picked(x); x.dismiss(); picked.accept(w); }).setNegativeButton("Cancel", null).show();   // PEANUTS: Feel.picked, the choice's haptic (a plain AlertDialog: PadFocus.Builder's hook does not see it)
+        new AlertDialog.Builder(a).setTitle(title).setSingleChoiceItems(labels, checked, (x, w) -> { dev.peanuts.ui.Feel.picked(x); x.dismiss(); picked.accept(w); }).setNegativeButton("Cancelar", null).show();   // PEANUTS: Feel.picked, the choice's haptic (a plain AlertDialog: PadFocus.Builder's hook does not see it)
     }
 
     static String windowLabel(MainActivity a, String id) {
@@ -554,7 +554,7 @@ final class GameSettings {
         return MainActivity.capLabel(v);
     }
 
-    /** Registers a row of a recommended setting: refresh gives it its tag and its "Recommended: …" line */
+    /** Registers a row of a recommended setting: refresh gives it its tag and its "Recomendado: …" line */
     private static Ui.Setting track(java.util.Map<String, Ui.Setting> rows, String setting, Ui.Setting s) { rows.put(setting, s); return s; }
 
     /** A recommended setting's row: the tag before its value (Recommend.tag: Recommended, or Changed in the warning tint) and, when changed, a muted "Recommended: <short name>" line */
@@ -571,7 +571,7 @@ final class GameSettings {
     static String gpuTsLabel(MainActivity a, String id) {
         String m = Prefs.gpuTs(a, id);
         Profile p = Profile.of(id);
-        return m != null ? gpuTsName(m) : "Game default · " + gpuTsName(p == null ? "submission" : p.gpuTs);
+        return m != null ? gpuTsName(m) : "Padrão do jogo · " + gpuTsName(p == null ? "submission" : p.gpuTs);
     }
 
     /**
@@ -603,7 +603,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Tempo da GPU · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Tempo da GPU · " + g.name, box).setNegativeButton("Cancelar", null).show();
     }
 
     private static void maliBackend(MainActivity a, Game g, Runnable done) {
@@ -630,7 +630,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Perfil de backend Mali · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Perfil de backend Mali · " + g.name, box).setNegativeButton("Cancelar", null).show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */
@@ -641,7 +641,7 @@ final class GameSettings {
 
     /** Game settings' value of Resolution: the preset in force with its window and 3D scene, Advanced with its two values; and Prepare again when the pack lacks the overlay */
     private static String presetValue(MainActivity a, Game g, List<ResPresets.Preset> ps, String rc, boolean simple) {
-        if (ResPresets.ADVANCED.equals(rc)) return simple ? "Custom setup (window and 3D scene set apart)" : "Advanced: window and 3D scene apart";
+        if (ResPresets.ADVANCED.equals(rc)) return simple ? "Custom setup (window and 3D scene set apart)" : "Avançado: janela e cena 3D separadas";
         ResPresets.Preset p = ResPresets.of(ps, rc);
         if (p == null) return "";
         String l = ResPresets.label(ps, rc);
@@ -686,7 +686,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Resolução \u00b7 " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Resolução \u00b7 " + g.name, box).setNegativeButton("Cancelar", null).show();
     }
 
     /** Game settings' value of Advanced › 3D scene: the choice's label, and when the pack has no overlay for it (made before the option, or the pack step refused the palette), what to do */
@@ -717,7 +717,7 @@ final class GameSettings {
         box.addView(Ui.small(a, args
                 ? "A cena 3D como parte da imagem, ajustada pelas configurações do próprio jogo: maior é mais nítido e mais lento, menus e texto continuam nítidos. "
                   + "Sizes are the most the game draws; under load its dynamic resolution lowers them. Applies at the next start. A DM_GAME_ARGS_ADD line in env.txt wins."
-                : "The 3D scene as a scale of the window's upscaler output, before the upscaler takes it to the window: lower is faster and softer. Menus and text stay sharp. "
+                : "A cena 3D como escala da saída do upscaler, antes de ele levar para a janela: menor é mais rápido e mais suave. Menus e texto continuam nítidos. "
                   + "Made from your game files when the game is prepared; applies at the next start. A DM_ROMFS_OVERLAY line in env.txt wins."));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
@@ -734,7 +734,7 @@ final class GameSettings {
             done.run();
         });
         Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Cena 3D · " + g.name, box).setNegativeButton("Cancel", null).show();
+        d[0] = Ui.sheet(a, "Cena 3D · " + g.name, box).setNegativeButton("Cancelar", null).show();
     }
 
     static String phoneTag() { return java.util.Locale.getDefault().toLanguageTag(); }
@@ -750,7 +750,7 @@ final class GameSettings {
             Prefs.gameLang(a, g.titleId, w == 0 ? null : GameLanguage.CODES[w - 1]);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
 
     /** A choice made under Advanced (a game with presets) stores Advanced, so the choices are not taken for a preset they happen to match (ResPresets.current) */
@@ -759,7 +759,7 @@ final class GameSettings {
     }
 
     /** The window list's title: Window under a game's Advanced (it has presets), Resolution otherwise */
-    private static String windowTitle(Game g) { return ResPresets.presets(Profile.of(g.titleId)).isEmpty() ? "Resolution" : "Window"; }
+    private static String windowTitle(Game g) { return ResPresets.presets(Profile.of(g.titleId)).isEmpty() ? "Resolução" : "Janela"; }
 
     private static void resolution(MainActivity a, Game g, Runnable done) {
         Profile mp = Profile.of(g.titleId);
@@ -771,7 +771,7 @@ final class GameSettings {
                 keepAdvanced(a, g);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Cancelar", null).show();
             return;
         }
         String[] labels = new String[Prefs.WINDOWS.length + 1];
@@ -783,7 +783,7 @@ final class GameSettings {
             keepAdvanced(a, g);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
 
     /** Display: Fit keeps the game's 16:9 picture with bars on a screen of another shape; Stretch fills the screen (DM_VK_STRETCH), the touch mapping with it */
@@ -810,7 +810,7 @@ final class GameSettings {
             return null;   // no pack yet, or not readable: Fill is offered as the profile has it
         }
     }
-    static String displayLabel(android.content.Context a, String id) { return filling(a, id) ? "Fill the screen" : Prefs.DISPLAY_NAMES[Prefs.stretch(a, id) ? 1 : 0]; }
+    static String displayLabel(android.content.Context a, String id) { return filling(a, id) ? "Preencher a tela" : Prefs.DISPLAY_NAMES[Prefs.stretch(a, id) ? 1 : 0]; }
     /** Display's choice w: 0 Fit, 1 Stretch, 2 Fill (a fillable game only). The dialog below and the adb control's set display (dev.peanuts.ctl.Up) both store it here */
     static void setDisplay(android.content.Context a, String id, int w) {
         Prefs.stretch(a, id, w == 1);
@@ -826,7 +826,7 @@ final class GameSettings {
             setDisplay(a, g.titleId, w);   // PEANUTS: setDisplay (Fill)
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
 
     // PEANUTS: xbox(), the Xbox button labels picker, is removed (owner 2026-11-26)
@@ -857,7 +857,7 @@ final class GameSettings {
             Prefs.gameOptionGroup(a, g.titleId, grp.name, w == 0 ? null : members.get(w - 1).env);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
     // PEANUTS end
 
@@ -896,7 +896,7 @@ final class GameSettings {
                 if (!enabled[w]) return;
                 Prefs.fpsCap(a, g.titleId, w == 0 ? null : choices[w - 1]);
                 x.dismiss(); done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Cancelar", null).show();
             return;
         }
         int[] choices = FrameRateCaps.targetMenu(), offered = Prefs.offeredCaps(a, g.titleId);   // PEANUTS: 40 and 45 where the game's engine rows hold them (Prefs.offeredCaps)
@@ -924,7 +924,7 @@ final class GameSettings {
             Prefs.fpsCap(a, g.titleId, w == 0 ? null : w == 1 ? -1 : choices[w - 2]);
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
 
     private static void env(MainActivity a, Game g, Runnable done) {
@@ -939,8 +939,8 @@ final class GameSettings {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(Ui.small(a, "Linhas CHAVE=VALOR para o host, uma por linha (# começa um comentário). Vêm depois do env.txt e têm prioridade sobre ele, para " + g.name + " only."));
         Ui.add(box, t, 8);
-        Ui.sheet(a, "Ambiente extra · " + g.name, box).setPositiveButton("Save", (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
-                .setNeutralButton("Clear", (x, w) -> { Prefs.gameEnv(a, g.titleId, null); done.run(); }).setNegativeButton("Cancel", null).show();
+        Ui.sheet(a, "Ambiente extra · " + g.name, box).setPositiveButton("Salvar", (x, w) -> { Prefs.gameEnv(a, g.titleId, t.getText().toString()); done.run(); })
+                .setNeutralButton("Clear", (x, w) -> { Prefs.gameEnv(a, g.titleId, null); done.run(); }).setNegativeButton("Cancelar", null).show();
     }
 
     static String dflt(boolean own, String v) { return v; }   // a row shows the value alone; the list's first choice says Default (Settings: …)
@@ -955,7 +955,7 @@ final class GameSettings {
         labels[0] = first;
         System.arraycopy(items, 0, labels, 1, items.length);
         new PadFocus.Builder(a).setTitle(title).setSingleChoiceItems(labels, own ? cur + 1 : 0, (x, w) -> { set.accept(w == 0 ? null : w - 1); x.dismiss(); done.run(); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static void upscaler(MainActivity a, Game g, Runnable done) {   // the Upscaler (GameUpscaler: DM_VK_NDSR and the present's scaling); the in-game panel changes it live
@@ -964,12 +964,12 @@ final class GameSettings {
     }
 
     private static void sharpness(MainActivity a, Game g, Runnable done) {   // FSR's RCAS sharpening (GameUpscaler, DM_VK_NDSR_SHARP)
-        choose(a, "FSR sharpness · " + g.name, GameUpscaler.SHARP_NAMES, firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
+        choose(a, "Nitidez do FSR · " + g.name, GameUpscaler.SHARP_NAMES, firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
                GameUpscaler.sharpIndex(GameUpscaler.sharp(a, g.titleId)), v -> GameUpscaler.sharp(a, g.titleId, v == null ? null : GameUpscaler.SHARPS[v]), done);
     }
 
     private static void crt(MainActivity a, Game g, Runnable done) {   // PEANUTS: the CRT filter (CrtFilter, DM_VK_CRT); the in-game panel changes it live
-        choose(a, "CRT filter · " + g.name, CrtFilter.MODES, firstLabel(null, CrtFilter.label(CrtFilter.mode(a))), CrtFilter.ownMode(a, g.titleId), CrtFilter.mode(a, g.titleId),
+        choose(a, "Filtro CRT · " + g.name, CrtFilter.MODES, firstLabel(null, CrtFilter.label(CrtFilter.mode(a))), CrtFilter.ownMode(a, g.titleId), CrtFilter.mode(a, g.titleId),
                v -> CrtFilter.mode(a, g.titleId, v), done);
     }
 
@@ -978,18 +978,18 @@ final class GameSettings {
                v -> GameUpscaler.dlssMode(a, g.titleId, v), done);
     }
 
-    static final String CLARITY_LEFT = "Steady", CLARITY_RIGHT = "Clear";   // the Motion clarity slider's ends: more history (steadier) / less ghosting
+    static final String CLARITY_LEFT = "Estável", CLARITY_RIGHT = "Clear";   // the Motion clarity slider's ends: more history (steadier) / less ghosting
     private static void clarity(MainActivity a, Game g, Runnable done) {   // the GSR2 stand-in's clarity step (DlssTune, DM_VK_GSR2_CLARITY); the in-game panel changes it live
-        StepSlider.dialog(a, "Motion clarity", " · " + g.name, DlssTune.clarityNames(), GameUpscaler.clarity(a, g.titleId), CLARITY_LEFT, CLARITY_RIGHT,
+        StepSlider.dialog(a, "Nitidez em movimento", " · " + g.name, DlssTune.clarityNames(), GameUpscaler.clarity(a, g.titleId), CLARITY_LEFT, CLARITY_RIGHT,
                           DlssTune.clarityName(DlssTune.CLARITY_DEFAULT), GameUpscaler.ownClarity(a, g.titleId), v -> GameUpscaler.clarity(a, g.titleId, v), done);
     }
     private static void dlssSharp(MainActivity a, Game g, Runnable done) {   // the DLSS stand-in's RCAS (DlssTune, DM_VK_DLSS_SHARP; GSR 2's and FSR 1's); the in-game panel changes it live
-        StepSlider.dialog(a, DlssTune.sharpTitle(GameUpscaler.dlssMode(a, g.titleId)), " · " + g.name, DlssTune.sharpNames(), GameUpscaler.dlssSharp(a, g.titleId), "Softer", "Sharper",
+        StepSlider.dialog(a, DlssTune.sharpTitle(GameUpscaler.dlssMode(a, g.titleId)), " · " + g.name, DlssTune.sharpNames(), GameUpscaler.dlssSharp(a, g.titleId), "Mais suave", "Mais nítido",
                           DlssTune.sharpName(DlssTune.SHARP_DEFAULT), GameUpscaler.ownDlssSharp(a, g.titleId), v -> GameUpscaler.dlssSharp(a, g.titleId, v), done);
     }
 
     private static void motionSens(MainActivity a, Game g, Runnable done) {   // the phone's gyro scale (Prefs.MOTION_PCT, DM_MOTION_SENS); read when the game starts
-        StepSlider.dialog(a, "Motion sensitivity", " · " + g.name, Prefs.MOTION_NAMES, Prefs.motionSens(a, g.titleId), "Slower", "Faster",
+        StepSlider.dialog(a, "Sensibilidade do movimento", " · " + g.name, Prefs.MOTION_NAMES, Prefs.motionSens(a, g.titleId), "Mais lento", "Mais rápido",
                           Prefs.MOTION_NAMES[Prefs.MOTION_DEFAULT], Prefs.ownMotionSens(a, g.titleId), v -> Prefs.motionSens(a, g.titleId, v), done);
     }
     private static void drs(MainActivity a, Game g, Runnable done) {   // the render size's range (Prefs.DRS), from the next start; the in-game panel changes it live
@@ -1029,6 +1029,6 @@ final class GameSettings {
             Prefs.aspect(a, g.titleId, w == 0 ? null : as.get(w - 1));
             x.dismiss();
             done.run();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton("Cancelar", null).show();
     }
 }

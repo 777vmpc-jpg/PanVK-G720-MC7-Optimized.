@@ -74,12 +74,12 @@ public final class MiiEditor extends Activity {
     static final Tab[] TABS = {
         new Tab("Hair", new Group[] {new Group("hair_type", 132, null, 0.95f)}, "hair_color", COMMON, null, null, new String[0][]),
         new Tab("Eyes", new Group[] {new Group("eye_type", 60, null, 2.1f)}, "eye_color", COMMON, "eye_x", "eye_y",
-                new String[][] {{"eye_scale", "Size", "Smaller", "Bigger"}, {"eye_aspect", "Shape", "Rounder", "Taller"}, {"eye_rotate", "Turn", "Less", "More"}}),
+                new String[][] {{"eye_scale", "Tamanho", "Smaller", "Bigger"}, {"eye_aspect", "Shape", "Rounder", "Taller"}, {"eye_rotate", "Turn", "Less", "Mais"}}),
         new Tab("Mouth", new Group[] {new Group("mouth_type", 36, null, 2.1f)}, "mouth_color", COMMON, null, "mouth_y",
-                new String[][] {{"mouth_scale", "Size", "Smaller", "Bigger"}, {"mouth_aspect", "Shape", "Flatter", "Taller"}}),
+                new String[][] {{"mouth_scale", "Tamanho", "Smaller", "Bigger"}, {"mouth_aspect", "Shape", "Flatter", "Taller"}}),
         new Tab("Brows", new Group[] {new Group("eyebrow_type", 24, null, 2.1f)}, "eyebrow_color", COMMON, "eyebrow_x", "eyebrow_y",
-                new String[][] {{"eyebrow_scale", "Size", "Smaller", "Bigger"}, {"eyebrow_aspect", "Shape", "Flatter", "Taller"}, {"eyebrow_rotate", "Turn", "Less", "More"}}),
-        new Tab("Nose", new Group[] {new Group("nose_type", 18, null, 2.1f)}, null, COMMON, null, "nose_y", new String[][] {{"nose_scale", "Size", "Smaller", "Bigger"}}),
+                new String[][] {{"eyebrow_scale", "Tamanho", "Smaller", "Bigger"}, {"eyebrow_aspect", "Shape", "Flatter", "Taller"}, {"eyebrow_rotate", "Turn", "Less", "Mais"}}),
+        new Tab("Nose", new Group[] {new Group("nose_type", 18, null, 2.1f)}, null, COMMON, null, "nose_y", new String[][] {{"nose_scale", "Tamanho", "Smaller", "Bigger"}}),
         new Tab("Face", new Group[] {new Group("faceline_type", 12, "Shape", 1.35f), new Group("faceline_wrinkle", 12, "Wrinkles", 1.6f), new Group("faceline_make", 12, "Make-up", 1.6f)},
                 "faceline_color", SKIN, null, null, new String[0][]),
         new Tab("Extras", new Group[] {new Group("glass_type", 20, "Glasses", 1.6f), new Group("beard_type", 6, "Beard", 1.4f), new Group("mustache_type", 6, "Mustache", 1.8f),
@@ -188,7 +188,7 @@ public final class MiiEditor extends Activity {
         undoButton = headIcon("undo", "Undo", PUi.Kind.TONAL, Feel.button(v -> undo()));
         undoState();
         head.addView(undoButton, square(8));
-        head.addView(headIcon("check", "Done", PUi.Kind.PRIMARY, Feel.heavy(v -> done())), square(8));
+        head.addView(headIcon("check", "Pronto", PUi.Kind.PRIMARY, Feel.heavy(v -> done())), square(8));
         page.addView(head);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -490,13 +490,13 @@ public final class MiiEditor extends Activity {
             Group g = currentGroup();
             String[] x = EXTRA_FIELDS.get(g.field);
             color = x[0]; across = x[1]; down = x[2];
-            steps = x[3] != null ? new String[][] {{x[3], "Size", "Smaller", "Bigger"}} : new String[0][];
+            steps = x[3] != null ? new String[][] {{x[3], "Tamanho", "Smaller", "Bigger"}} : new String[0][];
             title = g.label;
         }
         LinearLayout head = PUi.row(c);
         head.addView(PUi.text(c, title, 18, R.color.bn_text, 700), PUi.weight());
         String[] resetFields = fields(across, down, steps);
-        if (resetFields.length > 0) head.addView(PUi.button(c, "Reset", PUi.Kind.QUIET, Feel.button(v -> reset(resetFields))));
+        if (resetFields.length > 0) head.addView(PUi.button(c, "Redefinir", PUi.Kind.QUIET, Feel.button(v -> reset(resetFields))));
         col.addView(head);
         if (t.name.equals("Body")) body(c, col);
         if (color != null && !t.name.equals("Body")) {   // the body's colour, the favourite colour, is the top screen's tiles already
@@ -675,7 +675,7 @@ public final class MiiEditor extends Activity {
         e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(MiiStore.NAME_MAX)});
         AlertDialog d = PUi.sheet(this, "Nome (até " + MiiStore.NAME_MAX + " characters)", e)
                 .setPositiveButton("OK", Feel.confirm((x, w) -> { m.name = MiiStore.cleanName(e.getText().toString()); bottom.refresh(); }))
-                .setNegativeButton("Cancel", null).create();
+                .setNegativeButton("Cancelar", null).create();
         Feel.dialog(d);
         d.show();
     }

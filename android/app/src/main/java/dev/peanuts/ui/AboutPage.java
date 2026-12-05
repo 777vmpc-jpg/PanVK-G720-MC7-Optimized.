@@ -42,7 +42,7 @@ import dev.nxnative.android.R;
 final class AboutPage {
     private AboutPage() {}
 
-    static final String[] TABS = {"Overview", "Games", "Credits", "Licenses"};
+    static final String[] TABS = {"Visão geral", "Jogos", "Créditos", "Licenças"};
     private static int tab, filter;
 
     /** The About section's page below its top: the tabs and the one picked. update and faq press the App and Help rows' own actions */
@@ -102,7 +102,7 @@ final class AboutPage {
             tag.setTextIsSelectable(true);
             PUi.add(info, tag, 10, PUi.wrap());
         }
-        TextView what = PUi.body(a, "Plays your own Switch games natively on this device.");
+        TextView what = PUi.body(a, "Roda seus próprios jogos de Switch de forma nativa neste aparelho.");
         what.setLineSpacing(0, 1.3f);
         PUi.add(info, what, 12);
         Flow buttons = new Flow(a, PUi.dp(a, 8));
@@ -195,7 +195,7 @@ final class AboutPage {
         if (all.isEmpty()) { body.addView(PUi.small(a, "A lista de jogos não está nesta versão.")); return; }
         List<Game> fresh = new ArrayList<>(), comp = new ArrayList<>();
         for (Game g : all) { if (g.isNew) fresh.add(g); if (g.companion) comp.add(g); }
-        String[] labels = {"All", "New in " + appVersion, "With a dual-screen companion"};
+        String[] labels = {"All", "Novo em " + appVersion, "Com companion de duas telas"};
         int[] counts = {all.size(), fresh.size(), comp.size()};
         LinearLayout grid = new LinearLayout(a);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -280,7 +280,7 @@ final class AboutPage {
             v.setFontFeatureSettings("tnum");
             line.addView(v, PUi.wrap());
         }
-        String tag = g.isNew ? "New in " + appVersion : g.companion ? "Companion" : null;
+        String tag = g.isNew ? "Novo em " + appVersion : g.companion ? "Companion" : null;
         if (tag != null) {
             TextView t = PUi.text(a, tag, 11, R.color.bn_text_2, 600);
             t.setSingleLine(true);
@@ -298,9 +298,9 @@ final class AboutPage {
     // ---- Credits ----
 
     private static void credits(Activity a, LinearLayout body, boolean wide) {
-        LinearLayout made = section(a, "Made by");
+        LinearLayout made = section(a, "Feito por");
         for (String[] m : AboutData.MADE_BY) made.addView(linkRow(a, m[0], m[1], null, m[2], initial(a, m[0], 36, 11)));
-        LinearLayout people = section(a, "Contributors");
+        LinearLayout people = section(a, "Colaboradores");
         Flow names = new Flow(a, PUi.dp(a, 8));
         for (String c : AboutData.CONTRIBUTED) names.addView(person(a, c));
         LinearLayout pad = new LinearLayout(a);
@@ -350,9 +350,9 @@ final class AboutPage {
     // ---- Licenses ----
 
     private static void licenses(Activity a, LinearLayout body, boolean wide) {
-        LinearLayout built = section(a, "Built on");
+        LinearLayout built = section(a, "Feito com base em");
         for (String[] l : AboutData.BUILT_ON) built.addView(linkRow(a, l[0], l[1], l[2], l[3], null));
-        LinearLayout third = section(a, "In this app");
+        LinearLayout third = section(a, "Neste app");
         for (String[] l : AboutData.THIRD_PARTY) third.addView(linkRow(a, l[0], l[1], l[2], l[3], null));
         pair(a, body, wide, built, third);
     }
@@ -380,7 +380,7 @@ final class AboutPage {
         body.addView(row, PUi.fill());
     }
 
-    /** A row that opens a page: optional leading tile, the title over its line, an optional license pill, the "opens outside" mark */
+    /** A row that opens a page: optional leading tile, the title over its line, an optional license pill, the "abre fora" mark */
     private static View linkRow(Activity a, String title, String line, String pill, String url, View lead) {
         LinearLayout r = PUi.row(a);
         r.setMinimumHeight(PUi.dp(a, 48));

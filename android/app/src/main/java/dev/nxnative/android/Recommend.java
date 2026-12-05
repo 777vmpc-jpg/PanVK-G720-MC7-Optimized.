@@ -231,12 +231,12 @@ final class Recommend {
     /** A setting's name as Game settings shows it (an option's is its label, from the profile) */
     static String label(String setting) {
         switch (setting) {
-            case RES_PRESET: return "Resolution";
+            case RES_PRESET: return "Resolução";
             case DRIVER: return "GPU driver";
             case UPSCALER: return "Upscaler";
             case HOLD60: return "Hold 60 fps";
             case FPS_CAP: return "Frame rate cap";
-            case DRS: return "Dynamic resolution";
+            case DRS: return "Resolução dinâmica";
             case VEGETATION: return "Full vegetation";
             case SKIP_LAYERS: return "Speedhack";
             case PSO_ASYNC: return "Background pipelines";   // PEANUTS(upstream-candidate)

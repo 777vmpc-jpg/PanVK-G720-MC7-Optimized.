@@ -134,7 +134,7 @@ final class DriverFetch {
         for (int k = 0; k < REPOS.length; k++) labels[k] = REPOS[k][1] + "\n  github.com/" + REPOS[k][0];
         new PadFocus.Builder(a).setTitle("Baixar um driver (releases do GitHub)")
                 .setItems(labels, (d, w) -> releases(a, REPOS[w][0], request))
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static void releases(Activity a, String repo, int request) {

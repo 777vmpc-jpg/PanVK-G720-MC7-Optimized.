@@ -144,9 +144,9 @@ final class ResPresets {
         return ADVANCED.equals(choice) && legacyScene != null ? legacyScene : "";
     }
 
-    /** The choice's label in Game settings: "Balanced · window 1920x1080 · 3D dynamic, at least about 1280x720", or "Advanced" */
+    /** The choice's label in Game settings: "Balanced · window 1920x1080 · 3D dynamic, at least about 1280x720", or "Avançado" */
     static String label(List<Preset> ps, String choice) {
         Preset p = of(ps, choice);
-        return p != null ? p.label + " · " + p.detail() : "Advanced";
+        return p != null ? p.label + " · " + p.detail() : "Avançado";
     }
 }

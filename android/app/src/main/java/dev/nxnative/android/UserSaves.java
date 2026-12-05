@@ -351,7 +351,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
             labels[i] = to.get(i).name + "\n" + (SaveStore.hasFiles(Users.saveDir(base, to.get(i).uid)) ? "Has a save of this game: it is backed up, then replaced" : "No save of this game yet");
         new PadFocus.Builder(a).setTitle("Copiar " + saveOf(a, g, "save") + " to")
                 .setItems(labels, (d, w) -> confirmCopy(a, g, src, from, to.get(w)))
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static void confirmCopy(MainActivity a, Game g, Who src, File from, Users.User dst) {

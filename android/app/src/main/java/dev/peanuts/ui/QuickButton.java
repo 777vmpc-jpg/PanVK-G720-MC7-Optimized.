@@ -104,7 +104,7 @@ public final class QuickButton {
                     if (w == 0) setUp(a, done);
                     else { PeanutsPrefs.quickKey(a, 0); if (done != null) done.run(); }
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancelar", null)
                 .show();
     }
 
@@ -113,7 +113,7 @@ public final class QuickButton {
         AlertDialog d = new AlertDialog.Builder(a)
                 .setTitle("Aperte um botão")
                 .setMessage("Aperte o botão do controle que deve abrir o menu rápido no jogo. Voltar cancela.")
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancelar", null)
                 .create();
         d.setOnKeyListener((dlg, k, e) -> {
             if (k == KeyEvent.KEYCODE_BACK || !fromController(e)) return false;   // Back cancels; a keyboard's keys and the screen's work the dialog

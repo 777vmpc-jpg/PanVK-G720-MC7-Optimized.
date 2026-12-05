@@ -278,7 +278,7 @@ public final class UsersPage {
                             if (!dev.nxnative.android.UserSaves.open(a, mine.get(w).titleId, u.uid))
                                 Toast.makeText(a, mine.get(w).name + " is not in the library", Toast.LENGTH_SHORT).show();
                         })
-                        .setNegativeButton("Cancel", null).create();
+                        .setNegativeButton("Cancelar", null).create();
                 Feel.dialog(d);
                 d.show();
             });
@@ -355,7 +355,7 @@ public final class UsersPage {
             String n = UsersPort.clean(f.getText().toString());
             if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, "O usuário precisa de um nome", Toast.LENGTH_SHORT).show(); return; }
             done.accept(n);
-        })).setNegativeButton("Cancel", null).create();
+        })).setNegativeButton("Cancelar", null).create();
         Feel.dialog(d);
         return d;
     }
@@ -371,7 +371,7 @@ public final class UsersPage {
         String[] items = {"Ask when the app opens and before games from shortcuts or frontends", "Don't ask"};   // one setting for both questions (WhoPlays)
         AlertDialog d = new AlertDialog.Builder(a).setTitle("Quem está jogando?")
                 .setSingleChoiceItems(items, UsersPrefs.whoMode(a), (x, w) -> { UsersPrefs.whoMode(a, w); Feel.picked(x); x.dismiss(); refresh(); })
-                .setNegativeButton("Cancel", null).create();
+                .setNegativeButton("Cancelar", null).create();
         Feel.dialog(d);
         d.show();
     }

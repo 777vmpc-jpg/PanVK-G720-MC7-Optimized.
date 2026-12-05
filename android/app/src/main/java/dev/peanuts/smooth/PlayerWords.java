@@ -24,7 +24,7 @@ public final class PlayerWords {
 
     private static final Map<String, String> PANEL = new HashMap<>();
     static {
-        PANEL.put("Applies at the next start (this run takes no live changes: DM_CTL is off).", "Applies at the next start.");   // SidePanel
+        PANEL.put("Applies at the next start (this run takes no live changes: DM_CTL is off).", "Vale no próximo início.");   // SidePanel
         PANEL.put("This build has no frame rate cap.", "This version of the app has no frame rate cap.");                         // SidePanel.refresh
         PANEL.put("Not in this build (built with -PnxLsfg=false).", "Not in this version of the app.");                           // Lsfg.rows
         PANEL.put("Mode: performance (the only shader set Eden's LSFG uses)", "Mode: performance.");                              // Lsfg.rows

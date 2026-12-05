@@ -259,11 +259,11 @@ final class Updater {
     /** Settings › Updates › Check for updates: the release page when a newer release exists, else "You're up to date" */
     static void checkNow(Activity a) {
         if (!available(a)) {
-            msg(a, "Updates", "Only the release app checks for updates. A test app checks when update.txt in its files folder names repo= or url=.");   // PEANUTS: Peanuts' own words on its screens (0.1.8)
+            msg(a, "Atualizações", "Only the release app checks for updates. A test app checks when update.txt in its files folder names repo= or url=.");   // PEANUTS: Peanuts' own words on its screens (0.1.8)
             return;
         }
         int[] cur = UpdateCheck.appVersion(version(a));
-        if (cur == null) { msg(a, "Updates", "This build's version (" + version(a) + ") is not a release version: nothing to compare."); return; }
+        if (cur == null) { msg(a, "Atualizações", "This build's version (" + version(a) + ") is not a release version: nothing to compare."); return; }
         if (dev.peanuts.ui.UpdatePage.checkNow(a, peanuts(a))) return;   // PEANUTS
         AlertDialog wait = new PadFocus.Builder(a).setMessage("Procurando atualizações…").setCancelable(false).create();
         wait.show();
@@ -417,13 +417,13 @@ final class Updater {
     private static void download(Activity a, UpdateCheck.Update u) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView st = Ui.body(a, "Starting…");
+        TextView st = Ui.body(a, "Iniciando…");
         box.addView(st);
         ProgressBar bar = Ui.progress(a);
         bar.setMax(1000);
         Ui.add(box, bar, 12);
         final boolean[] cancel = {false};
-        AlertDialog d = Ui.sheet(a, "Baixando " + u.tag(), box).setCancelable(false).setNegativeButton("Cancel", (x, w) -> cancel[0] = true).show();
+        AlertDialog d = Ui.sheet(a, "Baixando " + u.tag(), box).setCancelable(false).setNegativeButton("Cancelar", (x, w) -> cancel[0] = true).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
             File f = null; String err = null;
@@ -489,7 +489,7 @@ final class Updater {
             new PadFocus.Builder(a).setTitle("Permitir instalações")
                     .setMessage("Para instalar a atualização, permita que o app instale apps (\"Instalar apps desconhecidos\") e depois volte.")   // PEANUTS: rebrand
                     .setPositiveButton("Abrir configurações", (d, w) -> a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))))
-                    .setNegativeButton("Cancel", (d, w) -> { pending = null; apk.delete(); })
+                    .setNegativeButton("Cancelar", (d, w) -> { pending = null; apk.delete(); })
                     .setCancelable(false).show();
             return;
         }

@@ -152,7 +152,7 @@ public final class UpdatePage extends Activity {
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         View back = PUi.back(this, v -> finish());
         if (notesOnly) back.setFocusedByDefault(true);   // else a controller starts on the first text and the page has scrolled to it
-        LinearLayout header = PUi.header(this, back, notesOnly ? "Changelog" : "Update", notesOnly ? "Peanuts Native " + BuildConfig.VERSION_NAME : null, null);
+        LinearLayout header = PUi.header(this, back, notesOnly ? "Histórico de mudanças" : "Update", notesOnly ? "Peanuts Native " + BuildConfig.VERSION_NAME : null, null);
         TextView whats = PUi.section(this, "Novidades");
         notes = PUi.card(this);
         int p = PUi.dp(this, 10);
@@ -301,7 +301,7 @@ public final class UpdatePage extends Activity {
                 break;
             case FOUND:
                 if (wide) words("Version " + version(o), facts(o));   // else the card over the notes says it
-                buttons(main("Update", () -> Updates.download(this, false)), other("Later", this::finish), other("Skip " + o.version, () -> { Updates.skip(this); finish(); }));
+                buttons(main("Update", () -> Updates.download(this, false)), other("Depois", this::finish), other("Skip " + o.version, () -> { Updates.skip(this); finish(); }));
                 break;
             case RUNNING:
                 words("Downloading " + o.version, null);
@@ -317,7 +317,7 @@ public final class UpdatePage extends Activity {
                 break;
             case READY:
                 words("Downloaded and checked", "Android asks once. Then the app closes, and the next start is " + o.version + ".");
-                buttons(main("Install", () -> Updates.install(this)), other("Later", this::finish));
+                buttons(main("Install", () -> Updates.install(this)), other("Depois", this::finish));
                 break;
             case INSTALLING:
                 words(Updates.asks() ? "Android asks you now" : "Handing it to Android", Updates.asks() ? "Confirm the installation there. Nothing is installed without your yes." : "The download is checked once more.");

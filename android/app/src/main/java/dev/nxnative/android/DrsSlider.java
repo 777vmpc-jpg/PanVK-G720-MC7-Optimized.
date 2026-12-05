@@ -58,6 +58,6 @@ final class DrsSlider {
         CheckBox d = dflt;
         dlg[0] = new PadFocus.Builder(c).setTitle(title(index) + suffix).setView(box)
                 .setPositiveButton("OK", (x, w) -> { set.accept(d != null && d.isChecked() ? null : cur[0]); done.run(); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 }

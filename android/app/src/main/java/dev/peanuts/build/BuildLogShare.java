@@ -372,7 +372,7 @@ public final class BuildLogShare {
         s.kv("plan", BuildMemory.plan(ram, avail, memLevel, Upstream.cpuWorkers()).why);
 
         s.head("Free space");
-        for (String d : dev.peanuts.PeanutsPrefs.gameDirs(c)) free(s, "game folder", d);
+        for (String d : dev.peanuts.PeanutsPrefs.gameDirs(c)) free(s, "pasta de jogos", d);
         for (String d : dev.peanuts.PeanutsPrefs.buildDirs(c)) free(s, "build folder", d);
         File ext = c.getExternalFilesDir(null);
         free(s, "app storage", ext == null ? null : ext.getPath());

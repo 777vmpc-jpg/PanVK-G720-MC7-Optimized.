@@ -346,8 +346,8 @@ public final class AmiiboPage {
 
     private static void resetData(Activity a, AmiiboStore.Own o) {
         AlertDialog d = PUi.sheet(a, "Zerar dados do jogo?", PUi.body(a, game + " starts over with this amiibo, as the first time it is placed. Other games keep their data on it."))
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Reset", Feel.confirm((x, w) -> {
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Redefinir", Feel.confirm((x, w) -> {
                     try { AmiiboStore.reset(o, titleId); Toast.makeText(a, "Dados do jogo zerados.", Toast.LENGTH_SHORT).show(); }
                     catch (IOException e) { Toast.makeText(a, "Os dados do jogo não foram zerados: o armazenamento do app recusou. Tente de novo.", Toast.LENGTH_LONG).show(); }
                     build();
@@ -358,7 +358,7 @@ public final class AmiiboPage {
 
     private static void removeOwn(Activity a, AmiiboStore.Own o, AmiiboDb.Amiibo x) {
         AlertDialog d = PUi.sheet(a, "Remover " + x.title() + "?", PUi.body(a, "It leaves yours with every game's data on it. The file you imported it from stays where it is."))
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Remove", Feel.confirm((y, w) -> {
                     try { AmiiboStore.remove(o); detail = null; }
                     catch (IOException e) { Toast.makeText(a, "Não foi removido: o armazenamento do app recusou. Tente de novo.", Toast.LENGTH_LONG).show(); }
@@ -381,7 +381,7 @@ public final class AmiiboPage {
         PUi.Setting folder = new PUi.Setting(a, "", "A folder", Feel.row(v -> { d[0].dismiss(); pick(a, true); })).value("Todo .bin nela e nas subpastas").chevron(a);
         Icons.tile((TextView) folder.view.getChildAt(0), "folder");
         PUi.add(box, folder.view, 4);
-        d[0] = PUi.sheet(a, "Importar amiibo", box).setNegativeButton("Cancel", null).create();
+        d[0] = PUi.sheet(a, "Importar amiibo", box).setNegativeButton("Cancelar", null).create();
         Feel.dialog(d[0]);
         d[0].show();
     }

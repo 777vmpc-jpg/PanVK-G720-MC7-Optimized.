@@ -65,8 +65,8 @@ public final class ArrangeScreens extends Dialog {
         hint.setPadding(Look.dp(c, 8), 0, Look.dp(c, 14), 0);
         bar.addView(hint);
         bar.addView(button(c, "Swap", false, v -> { l = BesideLayout.swap(l); log("swapped"); root.getChildAt(0).invalidate(); }));
-        bar.addView(button(c, "Reset", false, v -> { l = BesideLayout.auto(w, h); log("reset"); root.getChildAt(0).invalidate(); }));
-        bar.addView(button(c, "Done", true, v -> done()));
+        bar.addView(button(c, "Redefinir", false, v -> { l = BesideLayout.auto(w, h); log("reset"); root.getChildAt(0).invalidate(); }));
+        bar.addView(button(c, "Pronto", true, v -> done()));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bp.bottomMargin = Look.dp(c, 16);
         root.addView(bar, bp);
@@ -139,7 +139,7 @@ public final class ArrangeScreens extends Dialog {
 
         @Override protected void onDraw(Canvas c) {
             c.drawColor(0x99000000);
-            box(c, 0, "Game", Look.ROW);
+            box(c, 0, "Jogo", Look.ROW);
             box(c, 4, "Companion", Look.PEANUT);
         }
 

@@ -329,7 +329,7 @@ public final class MainActivity extends Activity {
 
         dev.peanuts.ui.LibrarySettings.add(this, content);   // PEANUTS: Settings › Library (folders, keys, fonts, rescan, the companions catalog)
         // Updates first, so the version and the check are easy to find (Updater: the release app also checks at every fresh start)
-        Ui.add(content, Ui.section(this, "Updates"), 16);
+        Ui.add(content, Ui.section(this, "Atualizações"), 16);
         LinearLayout upd = settingsCard(content);
         updateRow = new Ui.Setting(this, "🔄", "Check for updates", v -> Updater.checkNow(this)).chevron(this);
         upd.addView(updateRow.view);
@@ -348,25 +348,25 @@ public final class MainActivity extends Activity {
         Ui.Setting touch = new Ui.Setting(this, "🎮", "On-screen controls", null).chevron(this);
         touch.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Controles na tela")
                 .setSingleChoiceItems(TouchControls.MODE_NAMES, TouchControls.mode(this), (d, w) -> { TouchControls.mode(this, w); touch.value(touchLabel(w)); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show());
+                .setNegativeButton("Cancelar", null).show());
         touch.value(touchLabel(TouchControls.mode(this)));
         ctl.addView(touch.view);
         Ui.Setting rot = new Ui.Setting(this, "🔄", "Screen rotation", null).chevron(this);
         rot.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Rotação da tela")
                 .setSingleChoiceItems(Prefs.ROTATION_NAMES, Prefs.rotationAuto(this) ? 1 : 0, (d, w) -> { Prefs.rotationAuto(this, w == 1); rot.value(rotationLabel(w == 1)); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show());
+                .setNegativeButton("Cancelar", null).show());
         rot.value(rotationLabel(Prefs.rotationAuto(this)));
         play.addView(rot.view);
         ctl.addView(new Ui.Setting(this, "🔘", "Show / hide button", null).toggle(this, TouchControls.toggleButton(this), (b, on) -> TouchControls.toggleButton(this, on))
                 .value("O botãozinho no centro superior que oculta os controles na tela").view);
         // How a controller opens the in-game panel (PadPanel); the panel opens by touch with a swipe in from the right edge or Back
-        Ui.Setting padPanel = new Ui.Setting(this, "🎛️", "Controller: in-game panel", null).chevron(this);
+        Ui.Setting padPanel = new Ui.Setting(this, "🎛️", "Controle: painel do jogo", null).chevron(this);
         padPanel.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Abrir o painel do jogo com um controle")
                 .setSingleChoiceItems(PadPanel.OPEN_NAMES, Prefs.panelPad(this), (d, w) -> { Prefs.panelPad(this, w); padPanel.value(padPanelLabel(w)); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show());
+                .setNegativeButton("Cancelar", null).show());
         padPanel.value(padPanelLabel(Prefs.panelPad(this)));
         ctl.addView(padPanel.view);
-        resRow = new Ui.Setting(this, "🖼️", "Resolution", v -> gameRes()).chevron(this);
+        resRow = new Ui.Setting(this, "🖼️", "Resolução", v -> gameRes()).chevron(this);
         perf.addView(resRow.view);
         if (!Profile.anyResolution()) resRow.view.setVisibility(View.GONE);   // no game of this APK has a window_fn or graphics_scale lever: the default would do nothing
         capRow = new Ui.Setting(this, "⏱️", "Frame rate cap", v -> fpsCap()).chevron(this);
@@ -378,7 +378,7 @@ public final class MainActivity extends Activity {
         perf.addView(new Ui.Setting(this, "🚀", "Use fast cores", null).toggle(this, Prefs.pinThreads(this), (b, on) -> Prefs.pinThreadsDefault(this, on))
                 .value("Mantém as threads mais ocupadas fora dos núcleos pequenos").view);
         // PEANUTS: the Xbox button label swap row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
-        Ui.Setting padMap = new Ui.Setting(this, "🕹️", "Button mapping", null).chevron(this);
+        Ui.Setting padMap = new Ui.Setting(this, "🕹️", "Mapeamento de botões", null).chevron(this);
         padMap.view.setOnClickListener(v -> PadMapUi.forDefault(this, () -> padMap.value(PadMapUi.label(this, null))));
         padMap.value(PadMapUi.label(this, null));
         ctl.addView(padMap.view);
@@ -390,11 +390,11 @@ public final class MainActivity extends Activity {
         Ui.Setting crt = new Ui.Setting(this, "📼", "CRT filter", null).chevron(this);   // PEANUTS: the default for every game (CrtFilter)
         crt.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Filtro CRT")
                 .setSingleChoiceItems(CrtFilter.MODES, CrtFilter.mode(this), (d, w) -> { CrtFilter.modeDefault(this, w); crt.value(CrtFilter.label(w)); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show());
+                .setNegativeButton("Cancelar", null).show());
         crt.value(CrtFilter.label(CrtFilter.mode(this)));
         perf.addView(crt.view);
         if (dev.peanuts.CompanionCrt.supported())   // PEANUTS: the CRT filter on the companion's page too (dev.peanuts.CompanionCrt; Android 13 and later)
-            perf.addView(new Ui.Setting(this, "🖥️", "CRT filter on the bottom screen", null).toggle(this, CrtFilter.bottom(this), (b, on) -> CrtFilter.bottom(this, on))
+            perf.addView(new Ui.Setting(this, "🖥️", "Filtro CRT na tela de baixo", null).toggle(this, CrtFilter.bottom(this), (b, on) -> CrtFilter.bottom(this, on))
                     .value("O mesmo visual na tela do companion de um jogo").view);
         drsRow = new Ui.Setting(this, "📐", "Dynamic resolution", v -> DrsSlider.dialog(this, "", Prefs.drs(this), null, true, w -> Prefs.drsDefault(this, w),
                 this::refreshSettings)).chevron(this);
@@ -415,7 +415,7 @@ public final class MainActivity extends Activity {
         usersRow.view.setOnClickListener(v -> UsersUi.dialog(this, () -> usersRow.value(UsersUi.summary(this))));
         usersRow.value(UsersUi.summary(this));
         sys.addView(usersRow.view);
-        Ui.Setting advRow = new Ui.Setting(this, "🛠️", "Advanced", null).chevron(this);   // every switch the host offers, by area, with search (AdvancedPage.java)
+        Ui.Setting advRow = new Ui.Setting(this, "🛠️", "Avançado", null).chevron(this);   // every switch the host offers, by area, with search (AdvancedPage.java)
         advRow.view.setOnClickListener(v -> AdvancedPage.show(this, null, null, () -> advRow.value(AdvancedSettings.count(this, null) == 0 ? "Search every switch; each starts at Auto" : AdvancedSettings.count(this, null) + " set")));
         advRow.value(AdvancedSettings.count(this, null) == 0 ? "Search every switch; each starts at Auto" : AdvancedSettings.count(this, null) + " set");
         sys.addView(advRow.view);
@@ -425,7 +425,7 @@ public final class MainActivity extends Activity {
         sys.addView(new Ui.Setting(this, "🔆", "Keep the screen on while preparing", null).toggle(this, Prefs.keepScreenPreparing(this), (b, on) -> Prefs.keepScreenPreparing(this, on))
                 .value("Enquanto o Início mostra um jogo sendo preparado").view);   // the game, pack and save folders, kept across updates (Folders.java)
 
-        Ui.add(content, Ui.section(this, "Help"), Ui.SECTION_GAP);
+        Ui.add(content, Ui.section(this, "Ajuda"), Ui.SECTION_GAP);
         LinearLayout help = settingsCard(content);
         help.addView(new Ui.Setting(this, "📋", "Readiness check", v -> startActivityForResult(new Intent(this, ReadinessActivity.class), ReadinessActivity.REQUEST))
                 .value("Este celular roda seus jogos?").chevron(this).view);   // (ReadinessActivity.java)
@@ -447,7 +447,7 @@ public final class MainActivity extends Activity {
             help.addView(adb.view);
         }
 
-        Ui.add(content, Ui.section(this, "About"), Ui.SECTION_GAP);
+        Ui.add(content, Ui.section(this, "Sobre"), Ui.SECTION_GAP);
         LinearLayout about = Ui.add(content, Ui.card(this), 8);
         TextView tag = Ui.chip(this, Prefs.buildTag(this));   // which build this is (also the first line of every log)
         tag.setTextIsSelectable(true);
@@ -948,9 +948,9 @@ public final class MainActivity extends Activity {
         if (noProfile == null)
             pack.addView(new Ui.Setting(this, "📲", "Import pack…", v -> PackUi.importPick(this, g)).value("Um .zip ou uma pasta de pack").chevron(this).view);
         pack.addView(new Ui.Setting(this, "📁", "Folders", v -> Folders.dialog(this, g)).value("Pastas de jogo, pack e save").chevron(this).view);
-        Ui.add(content, Ui.section(this, "More"), 16);
+        Ui.add(content, Ui.section(this, "Mais"), 16);
         LinearLayout more = Ui.add(content, Ui.listCard(this), 6);
-        CharSequence played = dev.peanuts.launch.PlayTime.line(this, g.titleId); if (played != null) more.addView(new Ui.Setting(this, "⏱️", "Played", null).value(played).view);   // PEANUTS: total play time (dev.peanuts.launch.PlayTime)
+        CharSequence played = dev.peanuts.launch.PlayTime.line(this, g.titleId); if (played != null) more.addView(new Ui.Setting(this, "⏱️", "Jogado", null).value(played).view);   // PEANUTS: total play time (dev.peanuts.launch.PlayTime)
         if (noProfile == null && Shortcuts.supported(this))
             more.addView(new Ui.Setting(this, "🏠", "Add to home screen", v -> Shortcuts.pin(this, g)).value("Um atalho que inicia este jogo").chevron(this).view);
         more.addView(new Ui.Setting(this, "📨", "Share log…", v -> dev.peanuts.ui.BuildLogUi.shareLog(this, g.titleId, g.name, null, () -> shareLog(g.titleId))).value("A execução ou preparação mais recente deste jogo").chevron(this).view);   // PEANUTS: one row asks which (dev.peanuts.ui.BuildLogUi.shareLog; upstream: Share log, shareLog(g.titleId))
@@ -993,7 +993,7 @@ public final class MainActivity extends Activity {
     boolean needAccess() {
         if (Environment.isExternalStorageManager()) return false;
         new PadFocus.Builder(this).setTitle("Permitir acesso aos arquivos").setMessage("O app precisa de Acesso a todos os arquivos para ler o dump do jogo. Permita e depois volte.")
-                .setPositiveButton("Abrir configurações", (d, w) -> openAccessSettings()).setNegativeButton("Cancel", null).show();
+                .setPositiveButton("Abrir configurações", (d, w) -> openAccessSettings()).setNegativeButton("Cancelar", null).show();
         return true;
     }
 
@@ -1012,7 +1012,7 @@ public final class MainActivity extends Activity {
                     if (w == 0) pickFolder(PICK_GAME, "Pick your dump folder (with base/, and updates/ if any)");
                     else pickNup();
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /**
@@ -1028,7 +1028,7 @@ public final class MainActivity extends Activity {
                     else if (w == 1) { Toast.makeText(this, "Escolha a pasta do seu dump (com base/, e updates/ se tiver)", Toast.LENGTH_LONG).show(); GameCopy.pickTree(this); }
                     else openAccessSettings();
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** The file picker for a .nup used where it is (PickedNup) */
@@ -1309,7 +1309,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Outro dump de " + name + " is on your list:" + s + "\n\nUse " + game.getName() + " instead? Only the list entry changes: no dump, pack or save is deleted.")
                 .setPositiveButton("Replace", (d, w) -> then.accept(dirs))
                 .setNeutralButton("Manter os dois", (d, w) -> then.accept(null))
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** These game paths' list entries go (exact paths, as the list keeps them); nothing on the storage changes */
@@ -1401,11 +1401,11 @@ public final class MainActivity extends Activity {
                 .setMessage("Este jogo é uma cópia no armazenamento do app (" + g.gameDir + "). Remove the list entry only, or delete the copy as well (it cannot be undone; "
                         + "your original dump, the pack and your saves" + (save != null ? " (" + save.getPath() + ")" : "") + " stay).")
                 .setPositiveButton("Só remover", (d, w) -> drop.run())
-                .setNeutralButton("Apagar a cópia", (d, w) -> Ui.confirmDanger(this, "Delete the copy?", "Deleted: " + g.gameDir + ". This cannot be undone.", "Delete", () -> {
+                .setNeutralButton("Apagar a cópia", (d, w) -> Ui.confirmDanger(this, "Delete the copy?", "Deleted: " + g.gameDir + ". This cannot be undone.", "Apagar", () -> {
                     drop.run();
                     if (!GameCopy.deleteCopy(this, new File(g.gameDir))) error("Not all of " + g.gameDir + " could be deleted.");
                 }))
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     void launch(Game card) {
@@ -1450,7 +1450,7 @@ public final class MainActivity extends Activity {
         String gone = gone(g);
         if (gone != null) {
             Ui.explain(this, "Game file gone", GameFile.goneText(new File(g.gameDir).getName()), gone)
-                    .setPositiveButton("Escolher de novo", (d, w) -> relink(g)).setNeutralButton("Remove", (d, w) -> confirmRemove(g)).setNegativeButton("Cancel", null).show();
+                    .setPositiveButton("Escolher de novo", (d, w) -> relink(g)).setNeutralButton("Remove", (d, w) -> confirmRemove(g)).setNegativeButton("Cancelar", null).show();
             return;
         }
         String why = Profile.missing(g.titleId, g.name);
@@ -1485,7 +1485,7 @@ public final class MainActivity extends Activity {
             if (!playAnyway.contains(g.gameDir)) {
                 Ui.explain(this, "Untested game version", b.message + "\n\n" + PrepareText.ANYWAY_WARNING, b.detail + "\nPack: " + g.packDir)
                         .setPositiveButton("Jogar assim mesmo", (d, w) -> { playAnyway.add(g.gameDir); launch(g); })
-                        .setNegativeButton("Cancel", null).show();
+                        .setNegativeButton("Cancelar", null).show();
                 return;
             }
             android.util.Log.w("nxnative", g.titleId + ": Play anyway: " + b.kind + ": " + b.detail);
@@ -1528,7 +1528,7 @@ public final class MainActivity extends Activity {
             AlertDialog.Builder b = new PadFocus.Builder(this).setTitle("Faltam shaders")
                     .setMessage((dump ? Ondevice.shadersText(new File(g.packDir), g.titleId) : "Without them the game draws nothing.")
                             + "\n\n" + lp)
-                    .setNeutralButton("Escolher pasta de pack", (d, w) -> pickPack.run()).setNegativeButton("Cancel", null);
+                    .setNeutralButton("Escolher pasta de pack", (d, w) -> pickPack.run()).setNegativeButton("Cancelar", null);
             if (dump) b.setPositiveButton("Prepare", (d, w) -> Ondevice.prepare(this, gd, false));
             else b.setPositiveButton("Iniciar assim mesmo", (d, w) -> start(g));
             b.show();
@@ -1564,7 +1564,7 @@ public final class MainActivity extends Activity {
         boolean dump = Ondevice.isDump(gd);
         AlertDialog.Builder b = Ui.explain(this, "The pack cannot start this game", why + (dump ? "\n\nPrepare again rewrites the game's code from your dump (a few minutes; shaders are kept)." : ""),
                         (detail.isEmpty() ? "" : detail + "\n") + "Pack: " + g.packDir)
-                .setNegativeButton("Cancel", null).setNeutralButton("Escolher pasta de pack", (d, w) -> pickPack.run());
+                .setNegativeButton("Cancelar", null).setNeutralButton("Escolher pasta de pack", (d, w) -> pickPack.run());
         if (dump) b.setPositiveButton("Preparar de novo", (d, w) -> Ondevice.prepare(this, gd, false));
         b.show();
     }
@@ -1580,7 +1580,7 @@ public final class MainActivity extends Activity {
                         dev.peanuts.ui.DriverActivity.openForGame(this, g.titleId, g.name);
                     })
                     .setNeutralButton("Jogar assim mesmo", (d, w) -> startWithDriver(g))
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancelar", null).show();
             return;
         }
         // A known bad build (KnownDrivers) on this GPU: asked at each start, the player decides
@@ -1593,7 +1593,7 @@ public final class MainActivity extends Activity {
                         dev.peanuts.ui.DriverActivity.openForGame(this, g.titleId, g.name);
                     })
                     .setNeutralButton("Jogar assim mesmo", (d, w) -> startWithDriver(g))
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancelar", null).show();
             return;
         }
         startWithDriver(g);
@@ -1624,7 +1624,7 @@ public final class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         Overlay.rows(this, box, null);
         dev.peanuts.overlay.HudSettings.rows(this, box);   // PEANUTS: overlay style and preset
-        Ui.sheet(this, "Overlay", box).setPositiveButton("Done", null).setOnDismissListener(d -> refreshSettings()).show();
+        Ui.sheet(this, "Overlay", box).setPositiveButton("Pronto", null).setOnDismissListener(d -> refreshSettings()).show();
     }
 
     private String resLabel() { return Prefs.windowName(Prefs.window(this), true); }
@@ -1633,7 +1633,7 @@ public final class MainActivity extends Activity {
     private void gameRes() {
         int i = Math.max(0, java.util.Arrays.asList(Prefs.WINDOWS).indexOf(Prefs.window(this)));
         new PadFocus.Builder(this).setTitle("Resolução do jogo").setSingleChoiceItems(Prefs.WINDOW_NAMES, i, (d, w) -> { Prefs.window(this, Prefs.WINDOWS[w]); refreshSettings(); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     static String capLabel(int v) { return v < 0 ? "Default" : v == 0 ? "The game's own" : v + " fps"; }
@@ -1651,7 +1651,7 @@ public final class MainActivity extends Activity {
         }
         new PadFocus.Builder(this).setTitle("Limite de FPS")
                 .setSingleChoiceItems(labels, checked, (d, w) -> { Prefs.fpsCap(this, w == 0 ? -1 : Prefs.FPS_CAPS[w - 1]); refreshSettings(); d.dismiss(); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** Frame generation's settings and the Lossless.dll found (or a manual pick when it is in none of the known places) */
@@ -1661,7 +1661,7 @@ public final class MainActivity extends Activity {
         File dll = Lsfg.find(this);
         Lsfg.rows(this, box, Lsfg.note + (dll != null ? "" : ". Put it in Documents/Emulation/bios or Switch2, or pick it."), () -> {});
         Ui.add(box, Ui.small(this, "Ported from Eden (GPL-3.0-or-later). Lossless.dll is yours; it is never part of the app."), 10);
-        Ui.sheet(this, "Geração de quadros", box).setPositiveButton("Done", null).setOnDismissListener(d -> refreshSettings())
+        Ui.sheet(this, "Geração de quadros", box).setPositiveButton("Pronto", null).setOnDismissListener(d -> refreshSettings())
                 .setNeutralButton("Escolher Lossless.dll", (d, w) -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                     startActivityForResult(i, PICK_DLL);
@@ -1712,6 +1712,6 @@ public final class MainActivity extends Activity {
     private static String rotationLabel(boolean auto) { return auto ? "Automatic: the game follows the phone's rotation, portrait too" : "Landscape: the game window stays horizontal on a phone"; }
     /** A default's choice in Settings (no "Default" entry: this is the default) */
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
-        new PadFocus.Builder(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton("Cancel", null).show();
+        new PadFocus.Builder(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton("Cancelar", null).show();
     }
 }

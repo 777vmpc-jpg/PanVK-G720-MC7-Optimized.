@@ -239,8 +239,8 @@ public final class CheatsBridge {
                 .setNeutralButton(a.getString(R.string.cheats_remove), (x, y) -> new PadFocus.Builder(a).setTitle(a.getString(R.string.cheats_remove) + " " + s.name + "?")
                         .setMessage("Os cheats dele saem do painel do jogo a partir do próximo início, e os arquivos são apagados deste aparelho. O jogo e os saves não mudam.")
                         .setPositiveButton(a.getString(R.string.cheats_remove), (u, v) -> { CheatSources.remove(folder, s.id); again.run(); })
-                        .setNegativeButton("Cancel", null).show())
-                .setNegativeButton("Cancel", null).show();
+                        .setNegativeButton("Cancelar", null).show())
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static void pick(Activity a, Intent i, int request) {

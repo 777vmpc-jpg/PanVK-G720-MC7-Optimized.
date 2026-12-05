@@ -475,7 +475,7 @@ public final class GameSheet {
         under.addView(liveLeft, PUi.wrap());
         PUi.add(c, under, 6);
         PUi.add(c, PUi.small(a, "It goes on with the screens off and when you leave the app."), 6);
-        Button stop = PUi.button(a, "Stop", PUi.Kind.TONAL, v -> stopAsk());
+        Button stop = PUi.button(a, "Parar", PUi.Kind.TONAL, v -> stopAsk());
         Button open = PUi.button(a, "Abrir Preparações", PUi.Kind.QUIET, Haptics.on(Haptics.Word.CLICK, v -> BuildsPage.open(a, titleId)));
         LinearLayout buttons = PUi.row(a);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
@@ -511,7 +511,7 @@ public final class GameSheet {
 
     private void stopAsk() {
         PUi.confirmDanger(a, "Stop the build?", "The build of " + name + " stops. What it made so far is kept, and the next build goes on from there.",
-                "Stop", () -> { Haptics.play(a.getWindow().getDecorView(), Haptics.Word.CLICK); BuildPipeline.cancel(a); });
+                "Parar", () -> { Haptics.play(a.getWindow().getDecorView(), Haptics.Word.CLICK); BuildPipeline.cancel(a); });
     }
 
     /** This game waits in the queue: its place, the game before it, Remove from queue and Open Builds */
@@ -715,7 +715,7 @@ public final class GameSheet {
         // a list's row: "Update 1.2.0" over its line, else "Update" over "None found" (as Base and DLC)
         View up = fileCard(wide, "update", wide || chosenUpdate == null || probing != null ? "Update" : "Update " + upValue,
                 wide ? upValue : probing != null ? "Reading " + upLine : chosenUpdate == null ? (out ? upValue + ". " + upLine : upValue) : upLine, wide ? upLine : null, updateGone && probing == null ? R.color.bn_danger : 0, null,
-                upMark, pick == null ? null : new Object[] {chosenUpdate == null ? "Choose" : "Choose another", pick});
+                upMark, pick == null ? null : new Object[] {chosenUpdate == null ? "Choose" : "Escolher outro", pick});
         place(row, list, up, 1);
         explain(up, () -> {
             if (probing != null) { show(start("update", "update", "Update", "Reading the update you picked: its version decides what the build makes, so Build waits "
@@ -725,8 +725,8 @@ public final class GameSheet {
                     : (newest != null && chosenUpdate.version == newest.version ? "The newest update found in your folders." : "The update you picked."))
                     + (again ? " The game's .nup holds " + (inside(title) == 0 ? "no update" : "update " + versionWords(inside(title))) + " now: " + upLine + "." : "") + (title.supportedBuilds.isEmpty() ? ""
                     : " This app version builds " + supportedShortText() + "." + (vs == LibraryScanner.VersionState.SUPPORTED_OTHER ? " Its first build is slower: it looks at every shader."
-                    : vs == LibraryScanner.VersionState.UNSUPPORTED ? " " + (out ? "Choose" : "Choose another") + " has the others found and No update, or Build anyway below tries this one." : ""));
-            show(start("update", "update", "Update " + upValue, text, chosenUpdate == null ? null : chosenUpdate.file.getName()), keys(building ? null : new String[] {"A", chosenUpdate == null ? "Choose" : "Choose another"},
+                    : vs == LibraryScanner.VersionState.UNSUPPORTED ? " " + (out ? "Choose" : "Escolher outro") + " has the others found and No update, or Build anyway below tries this one." : ""));
+            show(start("update", "update", "Update " + upValue, text, chosenUpdate == null ? null : chosenUpdate.file.getName()), keys(building ? null : new String[] {"A", chosenUpdate == null ? "Choose" : "Escolher outro"},
                     yKey(), new String[] {"B", "Back"}));
         });
         // DLC
@@ -848,7 +848,7 @@ public final class GameSheet {
             d.dismiss();
             Haptics.play(a.getWindow().getDecorView(), Haptics.Word.TICK);
             chooseUpdate(w < ups.size() ? ups.get(w) : null, w == 0);
-        }).setPositiveButton("Escolher um arquivo…", (d, w) -> pickUpdateFile()).setNegativeButton("Cancel", null).show();
+        }).setPositiveButton("Escolher um arquivo…", (d, w) -> pickUpdateFile()).setNegativeButton("Cancelar", null).show();
     }
 
     /** u: the update that goes in (null: none). The newest found is no choice of its own: a newer one found later goes in by itself, as before */
@@ -871,12 +871,12 @@ public final class GameSheet {
         boolean[] in = new boolean[all.size()];
         for (int i = 0; i < in.length; i++) { labels[i] = dlcName(all.get(i), all); in[i] = c.dlc(all.get(i).titleId); }
         new AlertDialog.Builder(a).setTitle("DLC que entra").setMultiChoiceItems(labels, in, (d, w, on) -> in[w] = on)
-                .setPositiveButton("Done", (d, w) -> {
+                .setPositiveButton("Pronto", (d, w) -> {
                     List<String> out = new ArrayList<>(c.without);   // one not found now stays left out
                     for (int i = 0; i < in.length; i++) { out.remove(all.get(i).titleId.toUpperCase(Locale.ROOT)); if (!in[i]) out.add(all.get(i).titleId); }
                     PeanutsPrefs.skipDlc(a, titleId, out);
                     choiceChanged();
-                }).setNeutralButton("Adicionar um arquivo…", (d, w) -> pickDlcFile()).setNegativeButton("Cancel", null).show();
+                }).setNeutralButton("Adicionar um arquivo…", (d, w) -> pickDlcFile()).setNegativeButton("Cancelar", null).show();
     }
 
     /** A choice of what goes in: the page, and the cover's mark of whether this app knows the version */
@@ -1003,7 +1003,7 @@ public final class GameSheet {
         View kitRow = KitsUi.sheetRow(a, titleId, title.name, title.packDir);   // the game's build kit and What's new (dev.peanuts.build.Kits)
         if (kitRow != null) list.addView(kitRow);
         // Space
-        PUi.Setting space = new PUi.Setting(a, "💾", "Space", null);
+        PUi.Setting space = new PUi.Setting(a, "💾", "Espaço", null);
         tile(space, "storage");
         list.addView(space.view);
         space(space);
@@ -1114,7 +1114,7 @@ public final class GameSheet {
             col.addView(bar, lp);
         }
         String said = row.value.getText().toString();
-        explain(row.view, () -> show(start("space", "storage", warn != null ? "Low disk space" : "Space", "What the build needs: the .nup it imports and the pack it makes, a rough "
+        explain(row.view, () -> show(start("space", "storage", warn != null ? "Low disk space" : "Espaço", "What the build needs: the .nup it imports and the pack it makes, a rough "
                 + "estimate. A warning never stops Build: the build checks the space itself before it imports.", said), keys(yKey(), new String[] {"B", "Back"})));
     }
 
@@ -1203,11 +1203,11 @@ public final class GameSheet {
         BottomScreen.Explain e = start("live", "build", "Building", step + ". It goes on with the screens off and when you leave the app. Stop keeps what it made so far.", null);
         if (n != null) {
             e.rows = new ArrayList<>();
-            e.rows.add(new CharSequence[] {"Done", n.percent + " %"});
+            e.rows.add(new CharSequence[] {"Pronto", n.percent + " %"});
             String left = BuildTime.leftWords(n.left);
             if (!left.isEmpty()) e.rows.add(new CharSequence[] {"Left", left.replace(" left", "")});
         }
-        show(e, keys(new String[] {"A", "Stop"}, new String[] {"B", "Back"}));
+        show(e, keys(new String[] {"A", "Parar"}, new String[] {"B", "Back"}));
     }
 
     private String[] yKey() {
@@ -1402,7 +1402,7 @@ public final class GameSheet {
         new AlertDialog.Builder(a).setTitle("Destino da preparação").setSingleChoiceItems(labels, dirs.indexOf(chosen) + 1, (d, w) -> {
             d.dismiss();
             chooseBuildFolder(w == 0 ? null : dirs.get(w - 1));
-        }).setPositiveButton("Adicionar pasta…", (d, w) -> LibrarySettings.addBuildFolder(a)).setNegativeButton("Cancel", null).show();
+        }).setPositiveButton("Adicionar pasta…", (d, w) -> LibrarySettings.addBuildFolder(a)).setNegativeButton("Cancelar", null).show();
     }
 
     void chooseBuildFolder(String path) {

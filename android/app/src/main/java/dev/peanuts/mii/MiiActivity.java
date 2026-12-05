@@ -244,7 +244,7 @@ public final class MiiActivity extends Activity {
             int over = found - already - add.size();
             if (over > 0) msg.append(" ").append(over).append(" more do not fit: a console keeps ").append(MiiStore.MAX_MIIS).append(".");
             b.setTitle(add.size() == 1 ? "Import 1 Mii?" : "Import " + add.size() + " Miis?").setMessage(msg)
-                    .setNegativeButton("Cancel", null)
+                    .setNegativeButton("Cancelar", null)
                     .setPositiveButton("Import", (x, w) -> {
                         miis.addAll(add);
                         if (!save()) return;
@@ -298,7 +298,7 @@ public final class MiiActivity extends Activity {
         col.addView(card, PUi.fill());
         PUi.add(col, PUi.button(c, "Editar " + m.name, PUi.Kind.PRIMARY, Feel.button(v -> MiiEditor.edit(this, EDIT, focused))), 12);
         View dup = PUi.button(c, "Duplicate", PUi.Kind.TONAL, Feel.button(v -> duplicate(m)));
-        View del = PUi.button(c, "Delete", PUi.Kind.DANGER, Feel.button(v -> delete(m)));
+        View del = PUi.button(c, "Apagar", PUi.Kind.DANGER, Feel.button(v -> delete(m)));
         PUi.add(col, PUi.pair(c, dup, del), 8);
         return col;
     }
@@ -313,7 +313,7 @@ public final class MiiActivity extends Activity {
     }
 
     private void delete(MiiStore.Mii m) {
-        PUi.confirmDanger(this, "Delete " + m.name + "?", "Games no longer list this Mii. A game that saved it keeps its own copy. A user whose picture it was keeps their background.", "Delete", () -> {
+        PUi.confirmDanger(this, "Delete " + m.name + "?", "Games no longer list this Mii. A game that saved it keeps its own copy. A user whose picture it was keeps their background.", "Apagar", () -> {
             miis.remove(m);
             if (!save()) return;
             dev.peanuts.users.UserImages.miiGone(this, MiiStore.hex(m.createId));   // games no longer get it as a user's picture

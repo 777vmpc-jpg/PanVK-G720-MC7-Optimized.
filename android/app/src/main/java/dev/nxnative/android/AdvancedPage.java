@@ -38,7 +38,7 @@ final class AdvancedPage {
         Runnable[] fill = new Runnable[1];
         TextView reset = pill(a, "Reset all", v -> Ui.confirmDanger(a, "Reset all", titleId == null ? "Every row you set under Advanced goes back to Auto, for every game." : "Every row you set for " + name + " goes back to Auto.",
                 "Reset all", () -> { AdvancedSettings.resetAll(a, titleId); fill[0].run(); }));
-        content.addView(Ui.header(a, Ui.back(a, v -> back.run()), "Advanced", name, reset));
+        content.addView(Ui.header(a, Ui.back(a, v -> back.run()), "Avançado", name, reset));
         Ui.add(content, Ui.small(a, titleId == null ? "Toda chave começa em Auto: nada é gravado e o app decide. Uma mudança vale no próximo início; uma linha no env.txt ou no Ambiente extra tem prioridade."
                 : "For " + name + " only; these win over Settings > Advanced. Auto writes nothing. A change applies at the next start."), 6);
         EditText q = new EditText(a);
@@ -252,13 +252,13 @@ final class AdvancedPage {
             s.value(own != null ? r.optionLabel(own) : "Auto" + (r.deflt.isEmpty() ? "" : ": " + r.deflt));
             s.tag(a, own != null ? "Changed" : null, false);
         };
-        Ui.sheet(a, r.developer() ? r.name : r.title(), box).setPositiveButton("Save", (x, w) -> {
+        Ui.sheet(a, r.developer() ? r.name : r.title(), box).setPositiveButton("Salvar", (x, w) -> {
             String v = t.getText().toString().trim();
             if (v.isEmpty()) AdvancedSettings.set(a, r.name, titleId, null);
             else if (r.accepts(v)) AdvancedSettings.set(a, r.name, titleId, v);
             else android.widget.Toast.makeText(a, "Valor não aceito por esta opção", android.widget.Toast.LENGTH_SHORT).show();
             after.run();
-        }).setNeutralButton("Auto", (x, w) -> { AdvancedSettings.set(a, r.name, titleId, null); after.run(); }).setNegativeButton("Cancel", null).show();
+        }).setNeutralButton("Auto", (x, w) -> { AdvancedSettings.set(a, r.name, titleId, null); after.run(); }).setNegativeButton("Cancelar", null).show();
     }
 
     private static String trim(double d) { return d == Math.rint(d) ? Long.toString((long) d) : Double.toString(d); }

@@ -63,7 +63,7 @@ public final class GameHelp {
         m.put("Preparing", "The preparation of this game that runs now: forget it, or delete its files.");
         m.put("Export pack…", "Saves the game's pack as one .zip, in a folder you pick.");
         m.put("Import pack…", "Takes a pack from a .zip or a folder. It is checked before it replaces anything.");
-        m.put("Folders", "Where the game's files, its pack and its saves are.");
+        m.put("Pastas", "Where the game's files, its pack and its saves are.");
         m.put("Add to home screen", "A shortcut on the phone's home screen that starts this game.");
         // Help
         m.put("Played", "The time you played this game in this app, counted only while it runs.");
@@ -83,10 +83,10 @@ public final class GameHelp {
         ALL = Collections.unmodifiableMap(m);
     }
 
-    /** Rows that do something (a backup, a build, a share), whose value line says what they do rather than how they are set: the second screen shows no "Now" for them */
+    /** Rows that do something (a backup, a build, a share), whose value line says what they do rather than how they are set: the second screen shows no "Agora" for them */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
             "Back up saves", "Restore saves", "Import save", "Copy to another user", "Delete save data", "Prepare again", "Preparing",
-            "Export pack…", "Import pack…", "Install from file", "Folders", "Add to home screen", "Share log…", "Share log", "Share build log"));
+            "Export pack…", "Import pack…", "Install from file", "Pastas", "Add to home screen", "Share log…", "Share log", "Share build log"));
 
     /** Whether the row does something rather than hold a setting */
     public static boolean action(String title) { return title != null && ACTIONS.contains(title.trim()); }

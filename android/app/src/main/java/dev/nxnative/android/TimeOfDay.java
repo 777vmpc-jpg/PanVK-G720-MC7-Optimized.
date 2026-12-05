@@ -16,15 +16,15 @@ final class TimeOfDay {
     /** The row's value: the chosen time, or the phone's clock */
     static String label(Context c) {
         String t = Prefs.timeOverride(c);
-        return t.isEmpty() ? "The phone's clock" : t.replace('T', ' ');
+        return t.isEmpty() ? "O relógio do celular" : t.replace('T', ' ');
     }
 
     /** The choice dialog (a date and time, or the phone's clock); done runs after a change so the caller redraws its row */
     static void dialog(Activity a, Runnable done) {
-        String[] items = {"Pick a date and time…", "The phone's clock"};
+        String[] items = {"Pick a date and time…", "O relógio do celular"};
         new AlertDialog.Builder(a).setTitle("Hora do dia")
                 .setItems(items, (d, w) -> { if (w == 0) pickDate(a, done); else { Prefs.timeOverride(a, null); done.run(); } })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** The system date picker, then the system time picker; the result goes through valid() before it is stored (DM_TIME's format) */

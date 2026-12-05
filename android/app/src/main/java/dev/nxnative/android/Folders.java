@@ -92,7 +92,7 @@ final class Folders {
         Ui.explain(a, "Save folder gone", GameFile.saveGoneText(gone.getName()), gone.getPath())
                 .setPositiveButton("Usar o save do app", (x, w) -> { Prefs.folder(a, "save_" + g.titleId, null); a.refresh(); })
                 .setNeutralButton("Escolher a pasta", (x, w) -> { current = g; a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** The default pack folder (the Folders "Default" button): packFor without the picked folder */
@@ -155,7 +155,7 @@ final class Folders {
         if (list.size() == 1) { dialog(a, list.get(0)); return; }
         String[] names = new String[list.size()];
         for (int i = 0; i < names.length; i++) names[i] = list.get(i).name + "  (" + list.get(i).titleId + ")";
-        new PadFocus.Builder(a).setTitle("Pastas de qual jogo?").setItems(names, (d, w) -> dialog(a, list.get(w))).setNegativeButton("Cancel", null).show();
+        new PadFocus.Builder(a).setTitle("Pastas de qual jogo?").setItems(names, (d, w) -> dialog(a, list.get(w))).setNegativeButton("Cancelar", null).show();
     }
 
     static void dialog(MainActivity a, Game g) {
@@ -187,7 +187,7 @@ final class Folders {
                 "Pick…", v -> { d[0].dismiss(); a.pickFolder(PICK_SAVE, "Pick the folder for " + g.name + "'s save"); },
                 savePicked ? "Default" : null, v -> { d[0].dismiss(); Prefs.folder(a, saveKey, null); dialog(a, g); });
         Ui.add(box, Ui.small(a, "Isto é mantido quando o app atualiza. Escolher uma pasta nunca move, copia ou apaga nada sem perguntar."), 16);
-        d[0] = Ui.sheet(a, "Pastas · " + g.name, box).setPositiveButton("Done", null).show();
+        d[0] = Ui.sheet(a, "Pastas · " + g.name, box).setPositiveButton("Pronto", null).show();
     }
 
     /** One folder: a soft card with its name, its path (selectable) and its buttons */
@@ -276,7 +276,7 @@ final class Folders {
                         });
                     }, "nx-save-copy").start())
                     .setNeutralButton("Usar vazio", (x, w) -> { Prefs.folder(a, key, dir.getPath()); dialog(a, g); })
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancelar", null).show();
             return;
         }
         Prefs.folder(a, key, dir.getPath());

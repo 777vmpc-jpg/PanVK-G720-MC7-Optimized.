@@ -65,7 +65,7 @@ final class ResScale {
                 set(a, id, w == 0 ? null : QUARTERS[w - 1]);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Cancelar", null).show();
         }).value(SHORT[index(quarters(a, id))] + (own(a, id) ? "" : " (default)")).chevron(a);
         return s.note(NOTE);
     }
@@ -78,7 +78,7 @@ final class ResScale {
                     global(a, QUARTERS[w]);
                     s[0].value(NAMES[index(global(a))]);
                     d.dismiss();
-                }).setNegativeButton("Cancel", null).show()).chevron(a);
+                }).setNegativeButton("Cancelar", null).show()).chevron(a);
         return s[0].value(NAMES[index(global(a))]).note(NOTE);
     }
 }

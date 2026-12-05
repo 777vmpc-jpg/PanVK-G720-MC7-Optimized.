@@ -107,7 +107,7 @@ public final class PlayTime {
             long ms = Long.parseLong(p[1]), end = Long.parseLong(p[2]);
             if (ms < 60_000 || Math.abs(System.currentTimeMillis() - end) > 120_000) return null;
             PlayLedger.Entry all = PlayLedger.parse(read(file(c))).get(p[0].toUpperCase(java.util.Locale.ROOT));
-            String name = p.length > 3 && !p[3].trim().isEmpty() ? p[3].trim() : "Played";
+            String name = p.length > 3 && !p[3].trim().isEmpty() ? p[3].trim() : "Jogado";
             return name + ": " + PlayLedger.text(ms) + " this time" + (all != null && all.ms > ms ? ", " + PlayLedger.text(all.ms) + " in all" : "");
         } catch (RuntimeException e) { return null; }
     }

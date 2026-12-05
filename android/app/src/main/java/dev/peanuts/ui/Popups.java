@@ -62,7 +62,7 @@ public final class Popups {
 
     // ---- Settings › App › Pop-ups
 
-    static final String[] PLACES = {"Top center", "Top left", "Top right", "Bottom left", "Bottom center", "Bottom right"};
+    static final String[] PLACES = {"Centro superior", "Top left", "Top right", "Bottom left", "Bottom center", "Bottom right"};
     private static final int[] GRAVITY = {Gravity.TOP | Gravity.CENTER_HORIZONTAL, Gravity.TOP | Gravity.LEFT, Gravity.TOP | Gravity.RIGHT,
             Gravity.BOTTOM | Gravity.LEFT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, Gravity.BOTTOM | Gravity.RIGHT};
 
@@ -70,11 +70,11 @@ public final class Popups {
     private enum Edge { TOP, LEFT, BOTTOM, RIGHT }
 
     private static final Edge[] EDGE = {Edge.TOP, Edge.TOP, Edge.TOP, Edge.LEFT, Edge.BOTTOM, Edge.RIGHT};
-    static final String[] TIMES = {"2 seconds", "3 seconds", "5 seconds", "8 seconds"};
+    static final String[] TIMES = {"2 seconds", "3 segundos", "5 seconds", "8 seconds"};
     private static final int[] SECONDS = {2, 3, 5, 8};
     static final String[] SIZES = {"Small", "Normal", "Large"};
     private static final float[] SP = {12, 14, 17};
-    static final String[] AT_ONCE = {"Up to four", "Up to two", "One at a time"};
+    static final String[] AT_ONCE = {"Até quatro", "Up to two", "One at a time"};
     private static final int[] MAX = {PopupQueue.ON_SCREEN, 2, 1};
 
     @SuppressWarnings("deprecation")
@@ -90,11 +90,11 @@ public final class Popups {
     /** The rows of Settings › App › Pop-ups, added to the card Settings builds its rows in (SettingsSections puts them in their group) */
     public static void rows(Activity a, LinearLayout card) {
         toggle(a, card, "Pop-ups", "popups_on", "Short messages over the game, like when the second screen hides or comes back.");
-        choice(a, card, "Pop-up place", "popups_place", PLACES, 0);
-        choice(a, card, "Pop-up time", "popups_time", TIMES, 1);
-        choice(a, card, "Pop-up size", "popups_size", SIZES, 1);
-        choice(a, card, "Pop-ups at once", "popups_at_once", AT_ONCE, 0);
-        toggle(a, card, "Pop-up sound", "popups_sound", "The menus' soft open sound when a pop-up comes, while Sounds is on.");
+        choice(a, card, "Posição dos avisos", "popups_place", PLACES, 0);
+        choice(a, card, "Tempo dos avisos", "popups_time", TIMES, 1);
+        choice(a, card, "Tamanho dos avisos", "popups_size", SIZES, 1);
+        choice(a, card, "Avisos ao mesmo tempo", "popups_at_once", AT_ONCE, 0);
+        toggle(a, card, "Som dos avisos", "popups_sound", "The menus' soft open sound when a pop-up comes, while Sounds is on.");
     }
 
     private static void toggle(Activity a, LinearLayout card, String title, String key, String line) {
@@ -113,7 +113,7 @@ public final class Popups {
                     d.dismiss();
                     sample(a);
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancelar", null)
                 .show()));
         card.addView(r.view);
     }

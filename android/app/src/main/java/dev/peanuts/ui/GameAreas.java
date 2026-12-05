@@ -12,14 +12,14 @@ import java.util.Map;
  * The areas of a game's page (GamePage), as data: each area's label, icon
  * and line, and for every row upstream's GameSettings and MainActivity.gameTab build, the area, the group and the Peanuts icon it gets. Keyed by the
  * row's title as upstream builds it. A row this table does not know (upstream added one) goes to the area of the heading it was built under, in a
- * group "More", with its own emoji, so nothing is lost after an update. Plain Java, no Android: peanuts/tests/test_game_page.py runs GameAreasJvmTest on it.
+ * group "Mais", with its own emoji, so nothing is lost after an update. Plain Java, no Android: peanuts/tests/test_game_page.py runs GameAreasJvmTest on it.
  */
 public final class GameAreas {
     private GameAreas() {}
 
     public static final String GRAPHICS = "graphics", MODS = "mods", SAVES = "saves", OPTIONS = "options", CONTROLS = "controls", COMPANION = "companion",
             BUILD = "build", FILES = "files", HELP = "help", ADVANCED = "advanced", AMIIBO = "amiibo";
-    public static final String MORE = "More";
+    public static final String MORE = "Mais";
 
     /** One area: its key, its label on its tile and over its page, its Peanuts icon, and the line the bottom screen and a phone's page show under its name */
     public static final class Area {
@@ -29,7 +29,7 @@ public final class GameAreas {
 
     /** The areas in the order of their tiles; Advanced last, as a quieter tile across the width */
     public static final List<Area> ALL = Collections.unmodifiableList(Arrays.asList(
-            new Area(GRAPHICS, "Graphics", "picture", "How the game is drawn and how fast it runs. What is not set here follows Settings."),
+            new Area(GRAPHICS, "Gráficos", "picture", "How the game is drawn and how fast it runs. What is not set here follows Settings."),
             new Area(MODS, "Mods & Cheats", "mods", "Cheats and mods you added from this device. A cheat works at once in the game, a mod from its next start."),
             new Area(SAVES, "Saves", "saves", "The game's saves: back one up, bring one back, or give it to another user."),
             new Area(OPTIONS, "Game options", "game", "The game's own switches and its language. Most apply from the next start."),
@@ -38,8 +38,8 @@ public final class GameAreas {
             new Area(COMPANION, "Companion", "companion", "The second screen's page made for this game, and what that screen shows while it runs."),
             new Area(BUILD, "Build", "build", "Makes the game from your files: the base, its update and DLC, where it goes and how long it takes."),
             new Area(FILES, "Files", "storage", "The game's files, its pack, its folders and its shortcut."),
-            new Area(HELP, "Help", "info", "Your play time, the newest log for a bug report, and the game's details."),
-            new Area(ADVANCED, "Advanced", "settings", "For testing and troubleshooting. Each switch starts at Auto.")));
+            new Area(HELP, "Ajuda", "info", "Your play time, the newest log for a bug report, and the game's details."),
+            new Area(ADVANCED, "Avançado", "settings", "For testing and troubleshooting. Each switch starts at Auto.")));
 
     public static Area area(String key) {
         for (Area a : ALL) if (a.key.equals(key)) return a;
@@ -72,22 +72,22 @@ public final class GameAreas {
 
     static {
         group(GRAPHICS, "Driver", "GPU driver", "driver");
-        group(GRAPHICS, "Picture", "Resolution", "resolution", "Window", "window", "3D scene", "scene", "Upscaling quality", "pie", "Graphics quality", "quality",
-                "Console mode", "docked", "Resolution scale", "scale", "Upscaler", "upscale", "Motion clarity", "clarity", "Sharpness", "contrast",
+        group(GRAPHICS, "Imagem", "Resolução", "resolution", "Janela", "window", "3D scene", "scene", "Upscaling quality", "pie", "Graphics quality", "quality",
+                "Console mode", "docked", "Resolution scale", "scale", "Upscaler", "upscale", "Nitidez em movimento", "clarity", "Sharpness", "contrast",
                 "Temporal sharpness", "contrast", "FSR sharpness", "contrast", "Display", "display", "Aspect ratio", "aspect");
-        group(GRAPHICS, "Speed", "Frame rate cap", "gauge", "Hold 60 fps", "lock", "Full game speed", "fast-forward", "Dynamic resolution", "dynamic");
+        group(GRAPHICS, "Velocidade", "Frame rate cap", "gauge", "Hold 60 fps", "lock", "Full game speed", "fast-forward", "Resolução dinâmica", "dynamic");
         group(OPTIONS, "Game options", "Switch 2 Edition", "cartridge", "Full vegetation", "leaf", "Hidden layers off", "layers", "Cheats", "mods",
                 "Cheat files", "folder", "Link Play", "link", "Game language", "language", "Time of day", "sun", "amiibo", "amiibo");
-        group(CONTROLS, "Controls", "Rumble", "rumble", "Button mapping", "buttons", "Motion sensitivity", "aim");
+        group(CONTROLS, "Controls", "Vibração", "rumble", "Mapeamento de botões", "buttons", "Sensibilidade do movimento", "aim");
         group(COMPANION, "Companion", "Dual-screen companion", "companion", "Install from file", "pack-in", "Second screen", "screens-cover");
         group(SAVES, "Saves", "Back up saves", "save-up", "Restore saves", "history", "Import save", "save-down", "Copy to another user", "users",
                 "Delete save data", "trash");
         group(BUILD, "Prepare", "Prepare again", "prism", "Preparing", "hourglass");
         group(FILES, "Pack", "Export pack…", "pack-out", "Import pack…", "pack-in");
-        group(FILES, "On this device", "Folders", "folder", "Add to home screen", "shortcut");
-        group(HELP, "Help", "Played", "clock", "Share log…", "share", "Share log", "share", "Share build log", "log-build");
-        group(ADVANCED, "Advanced", "GPU timing", "timing", "Instanced draws", "copies", "Classic render passes", "passes", "Background pipelines", "pipeline",
-                "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search", "Extra environment", "terminal");
+        group(FILES, "On this device", "Pastas", "folder", "Add to home screen", "shortcut");
+        group(HELP, "Ajuda", "Jogado", "clock", "Share log…", "share", "Share log", "share", "Share build log", "log-build");
+        group(ADVANCED, "Avançado", "Tempo da GPU", "timing", "Instanced draws", "copies", "Classic render passes", "passes", "Background pipelines", "pipeline",
+                "RAM saver", "memory", "Usar núcleos rápidos", "cores", "Pausar ao voltar", "pause", "Chaves avançadas", "search", "Extra environment", "terminal");
     }
 
     /** The headings upstream builds its rows under (its sections and the Saves and Storage tabs' labels), to the area a row it adds later goes to */

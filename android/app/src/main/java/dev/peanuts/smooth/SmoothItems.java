@@ -15,7 +15,7 @@ public final class SmoothItems {
     private SmoothItems() {}
 
     /** The setting's name, the one place the Smooth classes take it from (SettingsSections, SettingsHelp and LibrarySettings spell it too; the test holds them to it) */
-    public static final String NAME = "Smooth Experience";
+    public static final String NAME = "Experiência Suave";
 
     // The items' keys (PeanutsPrefs: "smooth_<key>")
     public static final String START_LOG = "start_log", WARM = "warm", SKIP = "skip";
@@ -27,9 +27,9 @@ public final class SmoothItems {
     }
 
     public static final List<Item> ALL = Collections.unmodifiableList(java.util.Arrays.asList(
-            new Item(START_LOG, "Start screen", "The game's cover and a peanut instead of log lines, until the game shows."),
-            new Item(WARM, "Preparing graphics notice", "No notice while the game makes graphics in the background. On a first run parts of the picture may be missing for a moment."),
-            new Item(SKIP, "Graphics driver notice", "No notice when the graphics driver left out parts of the picture.")));
+            new Item(START_LOG, "Tela inicial", "The game's cover and a peanut instead of log lines, until the game shows."),
+            new Item(WARM, "Aviso de preparação gráfica", "No notice while the game makes graphics in the background. On a first run parts of the picture may be missing for a moment."),
+            new Item(SKIP, "Aviso do driver gráfico", "No notice when the graphics driver left out parts of the picture.")));
 
     public static Item of(String key) {
         for (Item it : ALL) if (it.key.equals(key)) return it;

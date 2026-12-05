@@ -381,7 +381,7 @@ public final class BottomPanel extends Presentation {
         exNowBox = PUi.inner(c, R.color.bn_tint);
         int q = PUi.dp(c, 12);
         exNowBox.setPadding(q, PUi.dp(c, 10), q, PUi.dp(c, 10));
-        exNowBox.addView(PUi.text(c, "Now", 12, R.color.bn_text_2, 700));
+        exNowBox.addView(PUi.text(c, "Agora", 12, R.color.bn_text_2, 700));
         exNow = PUi.text(c, "", 15, R.color.bn_text, 600);
         exNow.setMaxLines(4);
         exNow.setEllipsize(TextUtils.TruncateAt.END);

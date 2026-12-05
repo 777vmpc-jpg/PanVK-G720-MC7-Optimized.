@@ -93,7 +93,7 @@ final class Prefs {
 
     /** Game settings › Display (per game): false = Fit (keep aspect, letterboxed; the default), true = Stretch to screen (DM_VK_STRETCH=1: the picture fills the display) */
     /** Settings › Screen rotation: false = Landscape (the default: the game window is locked to landscape on a phone), true = Automatic (no orientation request, the window follows the display, portrait too) */
-    static final String[] ROTATION_NAMES = {"Landscape", "Automatic"};
+    static final String[] ROTATION_NAMES = {"Paisagem", "Automático"};
     static boolean rotationAuto(Context c) { return of(c).getBoolean("rotation_auto", false); }
     static void rotationAuto(Context c, boolean on) { of(c).edit().putBoolean("rotation_auto", on).commit(); }
     static final String[] DISPLAY_NAMES = {"Fit (keep aspect)", "Stretch to screen"};
@@ -350,7 +350,7 @@ final class Prefs {
         e.commit();
     }
 
-    /** A recommended value's short name, as the player reads it (a changed row's "Recommended: …" line, a list's "Recommended (…)"): the preset's label, the driver's name
+    /** A recommended value's short name, as the player reads it (a changed row's "Recomendado: …" line, a list's "Recommended (…)"): the preset's label, the driver's name
      *  without its version, the Upscaler's or Dynamic resolution's name as its list shows it, a cap in fps, On / Off */
     static String recName(Context c, String titleId, String setting, String v) {
         if (setting.equals(Recommend.RES_PRESET)) { ResPresets.Preset p = ResPresets.of(ResPresets.presets(Profile.of(titleId)), v); return p == null ? v : p.label; }

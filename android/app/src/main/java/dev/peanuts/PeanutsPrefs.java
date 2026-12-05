@@ -232,7 +232,7 @@ public final class PeanutsPrefs {
     }
     /** What those games show there: their live stats (dev.peanuts.ui.StatsView, the default) or their cover */
     public static final String GAMES_STATS = "stats", GAMES_COVER = "cover";
-    /** A player who had "Games without a companion" on before the stats page existed keeps the cover they had; turning it on later starts on the stats page */
+    /** A player who had "Jogos sem companion" on before the stats page existed keeps the cover they had; turning it on later starts on the stats page */
     public static String bottomScreenGamesPage(Context c) {
         SharedPreferences p = of(c);
         if (!p.contains("bottom_screen_games_page") && p.getBoolean("bottom_screen_games", false)) { p.edit().putString("bottom_screen_games_page", GAMES_COVER).apply(); return GAMES_COVER; }

@@ -423,7 +423,7 @@ public final class SettingsPage {
     }
 
     /** The groups of Settings › Users that the users' part draws itself (its Users cards, Who's playing? and the Miis) */
-    private static final java.util.List<String> USERS_OWN = java.util.Arrays.asList("Users", "Miis");
+    private static final java.util.List<String> USERS_OWN = java.util.Arrays.asList("Usuários", "Miis");
 
     /** The section's groups in the table's order, each a heading over a card of its rows, into into, but those in skip; first: nothing above yet. Still first */
     private static boolean cards(Activity a, SettingsSections.Section s, Map<String, List<Item>> groups, LinearLayout into, boolean first, java.util.Collection<String> skip) {
@@ -782,7 +782,7 @@ public final class SettingsPage {
      */
     static void adopt(View row, String title) {
         if (pane == null || owner == null || owner != row.getContext()) return;
-        SettingsSections.Place p = SettingsSections.place(title, "Library");
+        SettingsSections.Place p = SettingsSections.place(title, "Biblioteca");
         likeUpstream(row);
         places.put(row, new Explained(title, p));
         rowIcon(row);
@@ -1008,7 +1008,7 @@ public final class SettingsPage {
         }
         List<AdvancedPort.Hit> adv = AdvancedPort.find(a, query);
         if (!adv.isEmpty()) {
-            PUi.add(out, PUi.section(a, "Advanced"), 16);
+            PUi.add(out, PUi.section(a, "Avançado"), 16);
             LinearLayout card = PUi.add(out, PUi.listCard(a), 6);
             int shown = Math.min(adv.size(), 5);
             for (int i = 0; i < shown; i++) {

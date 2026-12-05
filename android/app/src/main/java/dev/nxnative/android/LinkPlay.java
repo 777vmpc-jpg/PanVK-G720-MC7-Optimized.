@@ -52,7 +52,7 @@ final class LinkPlay {
                         if (p(a).edit().putString(k("mode", id), "off").commit()) done.run();
                         else Toast.makeText(a, "Não foi possível salvar as configurações do Link Play.", Toast.LENGTH_LONG).show();
                     } else visit(a, g, done);
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton("Cancelar", null).show();
     }
 
     private static void visit(MainActivity a, Game g, Runnable done) {
@@ -82,7 +82,7 @@ final class LinkPlay {
         inet.setOnCheckedChangeListener((v, on) -> { code.setEnabled(on); code.setError(null); addr.setError(null); });
         Ui.add(box, code, 8);
         box.addView(Ui.small(a, "Salvo para a próxima vez, mesmo com o Link Play desligado. Vale no próximo início do jogo. No jogo: PC > Link Play > Conexão local > Visitar."));
-        AlertDialog d = Ui.sheet(a, "Entrar no host do PC", box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        AlertDialog d = Ui.sheet(a, "Entrar no host do PC", box).setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create();
         d.setOnShowListener(ignored -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String address = addr.getText().toString(), rawCode = code.getText().toString();
             String error = LinkPlayConfig.addressError(address, inet.isChecked());
