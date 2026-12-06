@@ -34,6 +34,11 @@ static inline bool p40_totk_upload_host(const char *build){
 static inline bool p40_hogwarts_host(const char *build){
     return p1_is_0111(build)&&p1_title("/0100F7E00C70E000");
 }
+/* P55: Sparkling ZERO tested on the reviewed 0.1.11 host.
+ * Do not extend all FC/TOTK command rewriting to this title. */
+static inline bool p55_sparking_host(const char *build){
+    return p1_is_0111(build)&&p1_title("/010035F022078000");
+}
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
 }
