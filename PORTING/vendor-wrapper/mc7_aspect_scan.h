@@ -111,8 +111,23 @@ static const char p57_fc_plan[]=
     "DM_PROBE_FRAMES=1500-8000\n"
     "DM_PROBE_LIMIT=6\n"
     "MC7_FC_CAMERA_TRACE=1\n";
-/* Read exactly the current launcher's pack, not an older game directory. */
-static bool p57_current_pack_ok(void){
+/* P58: use the original game camera until the CO-OP gameplay path has
+ * been observed. No P54/P56 instructions, fake shape or cover. Only the
+ * host's existing developer trace service is used, on the exact build. */
+static const char p58_fc_plan[]=
+    "DM_VK_STRETCH=0\n"
+    "DM_VK_PICTURE_SIZE=100\n"
+    "MC7_ULTRAWIDE_COVER=0\n"
+    "MC7_ASPECT_SCAN=0\n"
+    "DM_DEVTOOLS=1\n"
+    "DM_PROBE_FRAMES=4500-16000\n"
+    "DM_PROBE_LIMIT=4\n"
+    "MC7_FC_CAMERA_TRACE=2\n";
+/* The constructor at 0x5c32300 assigns vtable 0xc8b2238; the named
+ * FifaCamera::GameplayBehavior allocation at 0x5c322c8 calls it.
+ * The following entries are in that vtable. Do not assume which one
+ * implements CO-OP or which controls projection without runtime hits. */
+static bool p58_current_pack_ok(void){
     const char *bid=getenv("PN_BUILD_ID");
     if(!bid||strlen(bid)!=64||strncasecmp(bid,"464512b32a94dd3b6517a5b5d711d0d0",32))return false;
     for(unsigned i=32;i<64;i++)if(bid[i]!='0')return false;
@@ -123,25 +138,36 @@ static bool p57_current_pack_ok(void){
     if(!p48_join(path,sizeof path,root,"main.patched.bin"))return false;
     int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if(fd<0)return false;
-    uint32_t a=0,b=0;
-    bool ok=pread(fd,&a,4,0x1973950)==4&&pread(fd,&b,4,0x99fe1e0)==4&&
-            a==0xd10703ffu&&b==0xf9400028u;
+    static const struct {uint64_t off;uint32_t word;} checks[]={
+       {0x5c322c8,0x91217042u},{0x5c32300,0xfc1c0fe8u},
+       {0x5c32318,0x90036408u},{0x5c3231c,0x9108e108u},
+       {0x5c28e70,0xd102c3ffu},{0x5c2be10,0x6dbd23e9u},
+       {0x5c2bf40,0xd10283ffu},{0x1973950,0xd10703ffu}
+    };
+    bool ok=true;
+    for(size_t i=0;i<sizeof checks/sizeof checks[0];i++){
+        uint32_t w=0;
+        if(pread(fd,&w,4,(off_t)checks[i].off)!=4||w!=checks[i].word){ok=false;break;}
+    }
+    static const struct {uint64_t off,target;} vt[]={
+        {0xc8b2260,0x5c28e70},{0xc8b2270,0x5c2be10},{0xc8b2278,0x5c2bf40}};
+    for(size_t i=0;ok&&i<sizeof vt/sizeof vt[0];i++){
+        uint64_t w=0;
+        if(pread(fd,&w,8,(off_t)vt[i].off)!=8||w!=vt[i].target)ok=false;
+    }
     close(fd);return ok;
 }
 static void p57_camera_trace(void){
     const char *opt=getenv("MC7_FC_CAMERA_TRACE"),*dev=getenv("DM_DEVTOOLS");
-    if(!opt||strcmp(opt,"1")||!dev||strcmp(dev,"1"))return;
+    if(!opt||strcmp(opt,"2")||!dev||strcmp(dev,"1"))return;
     if(getenv("DM_PROBE")||getenv("DM_PROBE_LIVE")){
-        LOGI("P57 existing user probes retained");return;
+        LOGI("P58 existing user probes retained");return;
     }
-    if(!p57_current_pack_ok()){LOGI("P57 camera trace skipped: exact current pack/entry signatures not verified");return;}
+    if(!p58_current_pack_ok()){LOGI("P58 camera trace skipped: exact current pack/entry/vtable signatures not verified");return;}
     static atomic_bool once;
     if(atomic_exchange(&once,true))return;
-    /* Host's documented live probe service. Entry instructions are
-     * non-PC-relative; x16 is caller-scratch at both function entries.
-     * A diagnostic trap still incurs overhead even after the print limit. */
-    if(setenv("DM_PROBE_LIVE","1973950,99fe1e0",1)){
-        LOGE("P57 cannot set live probe environment");return;
+    if(setenv("DM_PROBE_LIVE","5c28e70,5c2be10,5c2bf40,1973950",1)){
+        LOGE("P58 cannot set live probe environment");return;
     }
     void (*changed)(void)=(void(*)(void))dlsym(RTLD_DEFAULT,"nxhost_env_changed");
     void *h=NULL;
@@ -151,8 +177,9 @@ static void p57_camera_trace(void){
     }
     if(changed)changed();
     if(h)dlclose(h);
-    LOGI("P57 camera trace requested: projection entry=0x1973950 copy entry=0x99fe1e0; host notify=%s; verify probe installation/hits in game log",changed?"yes":"not exported");
+    LOGI("P58 CO-OP gameplay path trace requested: 5c28e70,5c2be10,5c2bf40,1973950; host notify=%s; probe installation and hits must be checked in NXNative report",changed?"yes":"not exported (P57 host polling worked)");
 }
+
 /* Hogwarts: command-line resolution parser calls the same helper with
  * ResX= at 0x16156f0 and ResY= at 0x1615748, ForceRes is checked at
  * 0x1615814. Use the host's pre-load game arguments, NOT a global
@@ -178,7 +205,8 @@ static bool p54_owned(const char *buf,size_t n){
            (n==sizeof p52_good_plan-1&&!memcmp(buf,p52_good_plan,n))||
            (n==sizeof p53_plan-1&&!memcmp(buf,p53_plan,n))||
            (n==sizeof p54_fc_plan-1&&!memcmp(buf,p54_fc_plan,n))||
-           (n==sizeof p56_fc_plan-1&&!memcmp(buf,p56_fc_plan,n));
+           (n==sizeof p56_fc_plan-1&&!memcmp(buf,p56_fc_plan,n))||
+           (n==sizeof p57_fc_plan-1&&!memcmp(buf,p57_fc_plan,n));
 }
 /* Migration is limited to exact previously generated config contents.
  * Never replace a custom env file or an existing unrelated plan. */
@@ -205,7 +233,7 @@ static void p52_repair(void){
     char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p54-%ld.tmp",(long)getpid());
     int out=openat(d,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){close(d);return;}
-    bool ok=p54_write(out,p57_fc_plan);
+    bool ok=p54_write(out,p58_fc_plan);
     if(close(out))ok=false;
     struct stat now;
     if(ok&&(fstatat(d,name,&now,AT_SYMLINK_NOFOLLOW)||now.st_ino!=st.st_ino||now.st_size!=st.st_size||now.st_mtime!=st.st_mtime))ok=false;
@@ -216,7 +244,7 @@ static void p52_repair(void){
         if(mark>=0)close(mark);
     }
     close(d);
-    LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to P57 camera trace configuration":"not changed");
+    LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to P58 original-camera CO-OP trace configuration":"not changed");
 }
 static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     const char *opt=getenv("MC7_NATIVE_WIDE");
@@ -258,7 +286,7 @@ static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P54 already staged once; will not recreate removed settings");close(d);return true;}
     int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){LOGI("P54 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
-    bool ok=p54_write(out,fc?p57_fc_plan:p54_hg_plan);
+    bool ok=p54_write(out,fc?p58_fc_plan:p54_hg_plan);
     if(close(out))ok=false;
     if(!ok){unlinkat(d,name,0);close(d);LOGE("P54 staging failed");return false;}
     int m=openat(d,marker,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
