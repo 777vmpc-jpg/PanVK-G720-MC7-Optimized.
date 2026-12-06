@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.54 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.55 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -647,6 +647,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
+#include "mc7_defer_destroy.h"
 #include "mc7_nan_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -2304,7 +2305,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const
         atomic_store(&p41_pipes_native,(PFN_vkCreateGraphicsPipelines)real);
         return (PFN_vkVoidFunction)p41_fork_pipelines;
     }
-    return mc7_dd_wrap(name,real);
+    return mc7_df_wrap(name,mc7_dd_wrap(name,real));
 }
 static bool p41_fork_hooks(void){
     const char *e=getenv("MC7_FORK_HOOKS");
@@ -2763,7 +2764,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
-    return mc7_dd_wrap(name,intercept_device(name, real));
+    return mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)));
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
 {
@@ -2962,7 +2963,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         atomic_store(&native_extbuf,(PFN_vkGetPhysicalDeviceExternalBufferProperties)gipa(inst,"vkGetPhysicalDeviceExternalBufferProperties"));
         return (PFN_vkVoidFunction)bridge_create_device;
     }
-    return mc7_dd_wrap(name,intercept_device(name, real));
+    return mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)));
 }
 
 struct bridge_device {
