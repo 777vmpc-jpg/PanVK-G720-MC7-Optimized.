@@ -326,3 +326,68 @@ extern "C" int mc7_hogwarts_solar_math(const uint32_t *w,size_t n,uint32_t **out
         *out=copy;*out_n=res.size();return static_cast<int>(divisions+roots+stores);
     }catch(const std::bad_alloc&){return 0;}
 }
+
+
+/* B14 experimental: exact base variant of the captured 80x51 lighting
+ * fragment. Guard only Log2 and InverseSqrt domain errors. Leave positive
+ * normal finite values unchanged and keep pre-existing NaN/Inf observable.
+ * Negative and zero/subnormal inputs are floored for Log2; for InverseSqrt
+ * they yield zero. No output clamps, integer variant or other shader edits.
+ * All candidates pass input/output validation before native creation. */
+extern "C" int mc7_hogwarts_lowres_math(const uint32_t *w,size_t n,uint32_t **out,size_t *out_n){
+    *out=nullptr;*out_n=0;
+    if(!w||n!=13410||w[0]!=0x07230203u||w[3]>1048576u)return 0;
+    uint64_t hash=1469598103934665603ull;
+    const auto *bytes=reinterpret_cast<const unsigned char*>(w);
+    for(size_t i=0;i<n*4;i++){hash^=bytes[i];hash*=1099511628211ull;}
+    if(hash!=UINT64_C(0x11acb95cc9e7c3fd))return 0;
+    try{
+        spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);
+        if(!val.Validate(w,n))return 0;
+        constexpr uint32_t u=1,f=4,b=277,glsl=2629;
+        uint32_t id=w[3];std::vector<uint32_t> decl,res(w,w+5);
+        auto emit=[](std::vector<uint32_t>& v,uint32_t op,std::initializer_list<uint32_t> args){
+            v.push_back((uint32_t(args.size()+1)<<16)|op);v.insert(v.end(),args.begin(),args.end());
+        };
+        auto constant=[&](uint32_t t,uint32_t x){uint32_t v=id++;emit(decl,43,{t,v,x});return v;};
+        const uint32_t mask=constant(u,0x7fffffffu),small=constant(u,0x00800000u),
+            inf=constant(u,0x7f800000u),sign=constant(u,0x80000000u),
+            floor=constant(f,0x00800000u),one=constant(f,0x3f800000u),zero=constant(f,0);
+        bool inserted=false;unsigned logs=0,roots=0;
+        for(size_t i=5;i<n;){
+            const uint32_t *p=w+i;unsigned len=p[0]>>16,op=p[0]&65535u;
+            if(!len||len>n-i)return 0;
+            if(op==54&&!inserted){res.insert(res.end(),decl.begin(),decl.end());inserted=true;}
+            if(op==12&&len==6&&p[1]==f&&p[3]==glsl&&(p[4]==30||p[4]==32)){
+                if(!inserted)return 0;
+                const bool root=p[4]==32;
+                const uint32_t bits=id++,mag=id++,low=id++,neg=id++,finite=id++,bad0=id++,bad=id++,safe=id++;
+                emit(res,124,{u,bits,p[5]});
+                emit(res,199,{u,mag,bits,mask});
+                emit(res,176,{b,low,mag,small});
+                emit(res,174,{b,neg,bits,sign});
+                emit(res,176,{b,finite,mag,inf});
+                emit(res,166,{b,bad0,low,neg});
+                emit(res,167,{b,bad,bad0,finite});
+                emit(res,169,{f,safe,bad,root?one:floor,p[5]});
+                if(root){
+                    uint32_t raw=id++;
+                    emit(res,12,{f,raw,glsl,32,safe});
+                    emit(res,169,{f,p[2],bad,zero,raw});
+                    roots++;
+                }else{
+                    emit(res,12,{f,p[2],glsl,30,safe});
+                    logs++;
+                }
+            }else res.insert(res.end(),p,p+len);
+            i+=len;
+        }
+        if(!inserted||logs!=9||roots!=4)return 0;
+        res[3]=id;
+        if(!val.Validate(res))return 0;
+        auto *copy=static_cast<uint32_t*>(std::malloc(res.size()*4));
+        if(!copy)return 0;
+        std::memcpy(copy,res.data(),res.size()*4);
+        *out=copy;*out_n=res.size();return int(logs+roots);
+    }catch(const std::bad_alloc&){return 0;}
+}
