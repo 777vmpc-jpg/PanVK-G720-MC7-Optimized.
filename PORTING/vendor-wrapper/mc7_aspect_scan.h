@@ -1,5 +1,5 @@
 /* P48: read-only aspect discovery for the two reviewed game builds.
- * No guest memory patching, no root, no executable export or network.
+ * No guest memory patching, no root, no network. P50 local file export.
  * Scan only main.patched.bin next to matching main.fixups.tsv, with
  * bounded directory traversal and small, bounded log records. */
 #pragma once
@@ -8,6 +8,7 @@
 #include <sys/types.h>
 #include <stdint.h>
 #include <ctype.h>
+#include "mc7_aspect_export.h"
 struct p48_job {char id[17],home[1024],romfs[1024],profile[1024];unsigned dirs,found;};
 static bool p48_join(char *out,size_t cap,const char *a,const char *b){
     int n=snprintf(out,cap,"%s/%s",a,b);return n>0&&(size_t)n<cap;
@@ -95,12 +96,14 @@ static bool p48_scan(struct p48_job *j,const char *dir){
         p+=(uint64_t)n&~UINT64_C(3);
     }
     LOGI("P49 literal xrefs hits=%u printed=%u",xhits,xprinted);
-    free(buf);close(fd);
+    free(buf);
+    p50_export(j->id,b,dir,fd);
+    close(fd);
     LOGI("P49 aspect scan done build=%s scanned=%llu bytes ro_hits=%u printed=%u text_pairs=%u printed=%u size_pairs=%u printed=%u (candidates only, no patch applied)",b,(unsigned long long)off,hits,printed,th,tp,pairs,pair_printed);
     j->found++;return true;
 }
 static bool p48_skip(const char *n){
-    return n[0]=='.'||!strcmp(n,"Android")||!strcmp(n,"DCIM")||!strcmp(n,"Pictures")||!strcmp(n,"Movies")||!strcmp(n,"Music")||!strcmp(n,"save")||!strcmp(n,"saves")||!strcmp(n,"romfs")||!strcmp(n,"RomFS")||!strcmp(n,"Data")||!strcmp(n,"Patch")||!strcmp(n,"temp")||!strcmp(n,"cache");
+    return n[0]=='.'||!strcmp(n,"MC7-Aspect")||!strcmp(n,"Android")||!strcmp(n,"DCIM")||!strcmp(n,"Pictures")||!strcmp(n,"Movies")||!strcmp(n,"Music")||!strcmp(n,"save")||!strcmp(n,"saves")||!strcmp(n,"romfs")||!strcmp(n,"RomFS")||!strcmp(n,"Data")||!strcmp(n,"Patch")||!strcmp(n,"temp")||!strcmp(n,"cache");
 }
 static void p48_walk(struct p48_job *j,const char *dir,unsigned depth){
     if(!dir||dir[0]!='/'||j->dirs>=1500||j->found>=1)return;
@@ -154,5 +157,5 @@ static void p48_start(const char *build){
     pthread_t t;int r=pthread_create(&t,NULL,p48_worker,j);
     if(r){free(j);atomic_store(&started,false);LOGE("P48 collection worker failed: %d",r);return;}
     pthread_detach(t);
-    LOGI("P48 read-only aspect collection started; send this driver log after COMPLETE or NOT_FOUND");
+    LOGI("P50 aspect scan and local export started; check Download/MC7-Aspect and P50 export status");
 }
