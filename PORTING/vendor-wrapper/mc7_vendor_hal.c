@@ -352,6 +352,13 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     pthread_mutex_unlock(&memory_lock);
     return m; /* Vulkan requires external synchronization for this memory. */
 }
+/* FC27-specific correctness experiment. No effect on other titles. */
+static bool mc7_fc27_active(void)
+{
+    const char *temp=getenv("DM_TEMP");
+    const char *p=temp?strstr(temp,"/0100C49025D3E000"):NULL;
+    return p&&(p[17]=='\0'||p[17]=='/');
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -423,6 +430,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (etc_mode?strcmp(etc_mode,"0")!=0:!fc_copy_guard);
     if(fc_copy_guard&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
+    if(nx_compat_mode()&&mc7_fc27_active()){
+        VkBool32 requested=info->pEnabledFeatures?info->pEnabledFeatures->dualSrcBlend:VK_FALSE;
+        for(const VkBaseInStructure *p=h;p;p=p->pNext){
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2){
+                requested=((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend;
+                break;
+            }
+        }
+        VkPhysicalDeviceFeatures2 caps={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        if(query)query(pd,&caps);
+        LOGI("FC27 dualsrc native=%d requested=%u (read-only audit)",query?(int)caps.features.dualSrcBlend:-1,(unsigned)requested);
+    }
     const void *original_chain=ci.pNext;
     if(nx_compat_mode()&&query&&h&&h->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
        h->pNext&&h->pNext->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES&&
@@ -1184,6 +1203,7 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
+#include "mc7_fc_dualsrc.h"
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
 static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
@@ -1202,6 +1222,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     const VkAllocationCallbacks *a,VkShaderModule *out){
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    /* Pass dual-source modules byte-for-byte to native Mali before any
+     * optimizer or bridge cache lookup, including on newer host revisions.
+     * Do not synthesize a missing second output or claim the feature. */
+    if(mc7_fc27_active()&&ci&&ci->codeSize%4==0&&
+       mc7_fc_dualsrc(ci->pCode,ci->codeSize/4)){
+        static atomic_uint_fast64_t count;
+        uint64_t k=atomic_fetch_add_explicit(&count,1,memory_order_relaxed)+1;
+        VkResult result=fn(dev,ci,a,out);
+        if(k<=16||!(k&127u))LOGI("FC27 dualsrc original modules=%llu bytes=%zu native_result=%d",
+            (unsigned long long)k,ci->codeSize,result);
+        return result;
+    }
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     pthread_once(&r64_cache_once,r64_cache_init);
