@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.75 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.76 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -651,6 +651,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_refresh.h"
 #include "mc7_nan_bits.h"
 #include "mc7_tbuf_bits.h"
+#include "mc7_tbuf_atom.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -2254,6 +2255,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&tbk,1)+1,bb=atomic_fetch_add(&tbb,(unsigned)tc)+(unsigned)tc;
             if(k<=8||!(k&127u))LOGI("P41 integer-bit texel buffers: %u modules, %u bindings retyped uint (last %016llx)",k,bb,(unsigned long long)h);}
     }
+    /* P41 (118.40.76): storage texel buffer atomics past element 65535 split
+     * into a load, the operation and a store there (mc7_tbuf_atom.h). */
+    uint32_t *ta=NULL;const VkShaderModuleCreateInfo *pre_ta=ci;VkShaderModuleCreateInfo tam;
+    if(mc7_ta_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t an=0;int ac=0;
+        ta=mc7_ta_apply(ci->pCode,ci->codeSize/4,&an,&ac);
+        if(ta){tam=*ci;tam.pCode=ta;tam.codeSize=an*4;ci=&tam;
+            static atomic_uint tak;static atomic_uint tas;
+            unsigned k=atomic_fetch_add(&tak,1)+1,ss=atomic_fetch_add(&tas,(unsigned)ac)+(unsigned)ac;
+            if(k<=16||!(k&63u))LOGI("P41 texel buffer atomics split: %u modules, %u atomics (last %016llx)",k,ss,(unsigned long long)h);}
+    }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
     if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
@@ -2266,12 +2278,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
+    if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+        ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
-    free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
+    free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);

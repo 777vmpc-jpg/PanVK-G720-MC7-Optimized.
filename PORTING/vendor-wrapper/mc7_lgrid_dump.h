@@ -142,6 +142,18 @@ static void mc7_lg_tick(VkDevice dev){
     LOGI("%s",line);
     LOGI("P41 light grid snapshot %u: highest index A %u B %u C %u D %u; slots past their count holding bits %llu (words wholly past every count %llu)",
         n,maxidx[0],maxidx[1],maxidx[2],maxidx[3],(unsigned long long)stale,(unsigned long long)beyond);
+    /* 118.40.76: cells with lights in list A whose used slots are all zero,
+     * below and past element 65535 (the driver dropped atomics past it) */
+    {   uint32_t lit[2]={0},empty[2]={0};
+        for(uint32_t ci=0;ci<cells;ci++){
+            uint32_t a=(c[ci]>>22)&1023u;if(!a)continue;
+            int hi=(uint64_t)ci*k>=65536u;lit[hi]++;
+            bool allz=true;for(uint32_t s=0;s<a&&s<k;s++)if(d[(uint64_t)ci*k+s]>>22){allz=false;break;}
+            if(allz)empty[hi]++;
+        }
+        LOGI("P41 light grid snapshot %u: cells with lights whose slots are all zero: %u of %u below element 65536, %u of %u past it",
+            n,empty[0],lit[0],empty[1],lit[1]);
+    }
     char name[64];
     snprintf(name,sizeof(name),"lgrid_%u_count.bin",slot);mc7_lg_write(name,c,cr);
     snprintf(name,sizeof(name),"lgrid_%u_data.bin",slot);mc7_lg_write(name,d,dr);

@@ -330,6 +330,7 @@ static void mc7_tp_fill(void *ptr,bool all){
 static atomic_int mc7_tp_state;   /* 0 idle, 1 recording, 2 recorded, 3 reported / off */
 static atomic_uint mc7_tp_begins;
 static volatile uint32_t *mc7_tp_ptr;
+static bool mc7_tp_split;
 static VkDevice mc7_tp_dev;
 static VkPipeline mc7_tp_pipe;static VkPipelineLayout mc7_tp_pl;static VkDescriptorSet mc7_tp_set;
 static VkDescriptorType mc7_tp_type(uint32_t i){
@@ -413,8 +414,8 @@ static void mc7_tp_report(void){
             if(big[mc7_tp_ai[i]]==(1u<<i))aok++;else if(n<(int)sizeof(b)-48)n+=snprintf(b+n,sizeof(b)-n," or[%u]=%08x",mc7_tp_ai[i],big[mc7_tp_ai[i]]);
         }
         if(!n)snprintf(b,sizeof(b)," -");
-        LOGI("P41 texel probe 1 MiB R32_UINT texel buffer: textureSize %u imageSize %u (want %u); reads %u/16, stores %u/16, atomic ORs %u/16 right;%s",
-             sz[0],sz[1],(unsigned)MC7_TP_BIG,rok,sok,aok,b);
+        LOGI("P41 texel probe 1 MiB R32_UINT texel buffer: textureSize %u imageSize %u (want %u); reads %u/16, stores %u/16, atomic ORs %u/16 right (atomics past 65535 %s);%s",
+             sz[0],sz[1],(unsigned)MC7_TP_BIG,rok,sok,aok,mc7_tp_split?"split into load / op / store":"as the driver does them",b);
     }
     atomic_store(&mc7_tp_state,3);
 }
@@ -505,6 +506,10 @@ static void mc7_tp_begin(VkDevice dev,VkCommandBuffer cb,const VkCommandBufferBe
         upd(dev,12,wr,0,NULL);
         VkPipelineLayoutCreateInfo plci={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl};
         VkShaderModuleCreateInfo smci={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_tp_spv),.pCode=mc7_tp_spv};
+        /* 118.40.76: the probe's atomics go through the same split the host's
+         * modules get (mc7_tbuf_atom.h), so its last line checks the fix */
+        size_t tan=0;int tac=0;uint32_t *tasp=mc7_ta_on()>0?mc7_ta_apply(mc7_tp_spv,sizeof(mc7_tp_spv)/4,&tan,&tac):NULL;
+        if(tasp){smci.pCode=tasp;smci.codeSize=tan*4;mc7_tp_split=true;}
         if((r=mkpl(dev,&plci,NULL,&pl)))why="pipeline layout";
         else if((r=mksm(dev,&smci,NULL,&sm)))why="shader";
         else{
@@ -512,6 +517,7 @@ static void mc7_tp_begin(VkDevice dev,VkCommandBuffer cb,const VkCommandBufferBe
                 .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=sm,.pName="main"},.layout=pl};
             if((r=mkcp(dev,VK_NULL_HANDLE,1,&cci,NULL,&pipe)))why="pipeline";
         }
+        free(tasp);
     }
     if(why){LOGI("P41 texel probe not run: %s (%d)",why,r);atomic_store(&mc7_tp_state,3);return;}
     /* (the objects live for the process: one probe) */

@@ -15,7 +15,8 @@
  * 3. Light records: RGBA32 texel buffer views (107/109) are remembered; each
  *    light grid snapshot also dumps the newest four and summarizes them as
  *    7-vec4 light records (position / inverse radius, colour / falloff, ...).
- * MC7_FOG_SCAN=0 off. */
+ * MC7_FOG_SCAN=1 (118.40.76: opt-in; the 118.40.75 scans found no NaN or
+ * infinity in the fog volumes). */
 #pragma once
 
 /* ---------- 1. device facts ---------- */
@@ -108,7 +109,7 @@ static int mc7_fs_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_FOG_SCAN"),*b=getenv("DM_BUILD_COMMIT");
     if(!e&&!b&&!getenv("DM_TEMP"))return 0;
-    v=e?strcmp(e,"0")!=0:p40_hogwarts_host(b);
+    v=e&&strcmp(e,"0")!=0;(void)b;
     atomic_store(&on,v);
     LOGI("P41 fog volume scan: %s (MC7_FOG_SCAN=0/1)",v?"on":"off");
     return v;

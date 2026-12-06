@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * P41 (118.40.75): every compute dispatch between two full barriers
- * (Hogwarts by default; MC7_SERIAL_DISPATCH=0 off, 1 every title).
+ * (MC7_SERIAL_DISPATCH=1; 118.40.76: opt-in, the 118.40.75 test showed the
+ * blocks were not an ordering problem but atomics, mc7_tbuf_atom.h).
  *
  * The host leaves the barrier after a dispatch pending and orders
  * dispatches only through the game's barriers, narrowed to compute writes ->
@@ -24,7 +25,7 @@ static int mc7_sd_on(void){
     if(!nx_compat_mode()){atomic_store(&on,0);return 0;}
     const char *e=getenv("MC7_SERIAL_DISPATCH"),*b=getenv("DM_BUILD_COMMIT");
     if(!e&&!b&&!getenv("DM_TEMP"))return 0;
-    v=e?strcmp(e,"0")!=0:p40_hogwarts_host(b);
+    v=e&&strcmp(e,"0")!=0;(void)b;
     atomic_store(&on,v);
     LOGI("P41 compute dispatches between full barriers: %s (MC7_SERIAL_DISPATCH=0/1)",v?"on":"off");
     return v;

@@ -84,11 +84,17 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Diferenças de log PanVK × Mali que sobram: null descriptors (sim × não), alinhamento de storage (4 × 64), GPL. O Peanuts não põe barreira entre dispatches seguidos ("Dispatch order") e estreita as barreiras do jogo (`vka_gbar.c`).
 - **118.40.75 (um teste só):** dispatches entre barreiras completas (`mc7_serial.h`, `MC7_SERIAL_DISPATCH=0` desliga); snapshots da grade de luz e dos registros de luz a cada 20 s (`lgrid_*`), leitura dos volumes 3D da névoa com contagem de NaN/inf (`fog_*`, `MC7_FOG_SCAN=0` desliga), teste de GPU com contas em denormais e buffer de 1 MiB, e propriedades de float controls do driver (`mc7_diag75.h`).
 
+### Causa dos blocos do banco, do céu e da névoa (118.40.75 → .76)
+- O teste de GPU da .75 mostrou que **o OR atômico num texel buffer falha a partir do elemento 65.536** na Mali (0/16). Leituras e escritas normais nesses índices funcionam (16/16). As barreiras completas (`MC7_SERIAL_DISPATCH`) não mudaram nada.
+- As grades de luz lidas do jogo confirmam: todo bloco com slots abaixo de 65.536 tem as luzes certas, e **todo bloco acima tem só zeros** (listas A e B). A grade tem 7680 blocos × 32 slots = 245.760 elementos, montada com `imageAtomicOr` em `e46d9341679b3e90` / `b2ba5ef1fa6143d6`. Esses blocos acendem com a luz 0 no lugar das suas, o que dá os quadrados de 64 px, a mancha do céu (blocos distantes) e a névoa errada.
+- **Correção (118.40.76, `mc7_tbuf_atom.h`):** todo atômico sobre `OpImageTexelPointer` de imagem Buffer vira `if (índice < 65536) atômico; else ler / operar / escrever`. É exato quando uma thread é dona da palavra, como na grade de luz. Fica ligado no modo Peanuts; `MC7_TBUF_ATOMIC=0` desliga. Validado no lavapipe com todas as operações atômicas, e no CI (`test_tbuf_atom`).
+- `MC7_SERIAL_DISPATCH` e `MC7_FOG_SCAN` passaram a ser opcionais. A grade de luz continua sendo lida a cada 20 s, para confirmar a correção.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
 
 ## Pendências gerais
-1. Hogwarts: analisar o teste da 118.40.75 (banco e penhasco: grade de luz, registros de luz, volumes da névoa) e corrigir o que sobrar.
+1. Hogwarts: confirmar a 118.40.76 no banco e no penhasco (a linha `cells with lights whose slots are all zero` deve dar 0 dos dois lados).
 2. FC 27: torcida piscando.
 3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.
