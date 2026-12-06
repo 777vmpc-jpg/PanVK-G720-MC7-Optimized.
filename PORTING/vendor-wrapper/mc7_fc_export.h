@@ -4,14 +4,18 @@
 #pragma once
 #define MC7_FC_DIR "/storage/emulated/0/Download/MC7-FC27"
 #define MC7_FC_TSV MC7_FC_DIR "/mc7-fc-dual-want.tsv"
-static bool mc7_fc_export_title(void){
+/* Title recognition is independent of public diagnostics: the private
+ * dual-source sidecar must remain active when exports are disabled. */
+static bool mc7_fc_title(void){
     const char *s=getenv("DM_TEMP");
-    const char *o=getenv("MC7_FC_EXPORT");
-    if(o&&!strcmp(o,"0"))return false;
     if(!s)return false;
     const char suffix[]="/temp/0100C49025D3E000";
     size_t n=strlen(s),m=sizeof(suffix)-1;
     return n>=m&&s[0]=='/'&&!strcmp(s+n-m,suffix);
+}
+static bool mc7_fc_export_title(void){
+    const char *o=getenv("MC7_FC_EXPORT");
+    return o&&!strcmp(o,"1")&&mc7_fc_title();
 }
 static bool mc7_fc_export_dir(void){
     if(mkdir(MC7_FC_DIR,0755)&&errno!=EEXIST)return false;
