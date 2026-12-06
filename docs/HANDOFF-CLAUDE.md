@@ -38,7 +38,10 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 | 118.40.57 | 47597085393 | `MC7_DRAW_LIST` grava janela limitada após `MC7_DRAW_DELAY` s (ainda deu tela preta no Hogwarts) |
 | 118.40.58 | 47597813227 | `MC7_PIPE_LIST=1`: lista pipelines na criação, sem ganchos de draw → `Download/MC7/pipelines_list.txt` |
 | 118.40.59 | 47598859316 | `MC7_SHADER_DUMP=2`: exporta só shaders compute |
-| **118.40.60** | **47625684888** | **`MC7_SG32=1/2/3`**: informa subgrupo de 32 lanes ao Peanuts (1 = fragment, 2 = fragment+compute, 3 = compute) e liga `DM_VK_QUAD_SHFL=1` |
+| 118.40.60 | 47625684888 | `MC7_SG32=1/2/3`: informa subgrupo de 32 lanes ao Peanuts (1 = fragment, 2 = fragment+compute, 3 = compute) e liga `DM_VK_QUAD_SHFL=1` |
+| 118.40.62 | — | Emulação de feedback loop ligada por padrão no Hogwarts (`MC7_FBL_EMU=0` desliga) |
+| 118.40.64 | — | `MC7_3D_FLAT=1` (deu tela preta; não usar) |
+| **118.40.65** | **47651941417** | **Os 16 shaders compute de névoa volumétrica do Hogwarts viram no-op por padrão** (`MC7_HOGWARTS_FOG=1` mantém a névoa) |
 
 ## Arquivos de diagnóstico no celular
 - `Download/MC7/` (só existe com alguma opção de dump/lista ligada): `dump/<hash>.spv`, `patches/<hash>.spv` (substitui módulo pelo hash FNV-1a64 do SPIR-V), `pipelines.txt`, `pipelines_list.txt`, `draws.txt`.
@@ -66,11 +69,18 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - **Teste pendente (driver 118.40.60):** `MC7_SG32=1`, depois `2`, depois `3`, um por vez, no pátio e na parede de pedra. Pedir vídeo + `mc7_display` com a linha `P41 subgroups reported as 32 lanes`. Pode dar defeito pior ou tela preta.
 - Outros testes já disponíveis: `MC7_PIPE_LIST=1` e `MC7_SHADER_DUMP=2`, para ver os pipelines de sombra e os shaders compute de luz.
 
+### Resultado (118.40.61–65)
+- `MC7_SG32` 1/2/3, sincronização, feedback loop, shaders de ruído, injeção do light grid (`e46d9341679b3e90`, `b2ba5ef1fa6143d6`), sombra do sol, histórico e filtragem dos volumes: **nenhum é a causa**.
+- **Causa:** os 16 shaders compute de *light scattering* da névoa volumétrica (4x4x4, dois volumes RGBA16F de 28x16x64). Com eles vazios, os blocos quadrados somem e as sombras ficam certas. Perde-se a névoa e os raios de luz, e algumas áreas ficam mais escuras.
+- Hashes: `0a4b689403f966eb 127b85027a354d8a 2da9733debad4268 41bd450effb03f20 430db5dd5445cb22 4420891a7999bde9 73b042a22999865c 8ebb93e5db3554e0 9420b5783138298d 9f699474a96265fb bf481d75c0bc62df ceba3eb55d0767cd d50d368b6aa7c466 e7723325a335802c f4892419743fdcaf f5180b57a4af3260`.
+- Desde a 118.40.65, o driver troca esses módulos por um compute vazio (`mc7_shader_io.h`, `mc7_hl_fog_nop`). Não precisa mais da pasta `Download/MC7/patches`.
+- Hipótese ainda não testada para recuperar a névoa: as escritas `image3D` caem na imagem errada por causa da emulação de push descriptors (`MC7_PUSH_EMU=0`).
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
 
 ## Pendências gerais
-1. Hogwarts: resultado do `MC7_SG32` (1/2/3).
+1. Hogwarts: confirmar a 118.40.65 (sombras certas sem patches); depois tentar recuperar a névoa.
 2. FC 27: torcida piscando.
 3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.
