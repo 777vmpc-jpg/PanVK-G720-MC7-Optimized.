@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.59 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.60 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2767,6 +2767,40 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
+/* P41 (118.40.60): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+ * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
+ * the host rewrite every subgroup shader as one-invocation subgroups, which
+ * breaks warp-wide work (tile light lists, reductions, quad shuffles).
+ * Reported here as a fixed 32 so the host runs the modules as built in the
+ * chosen stages (others keep one lane), and its quad-shuffle rewrite
+ * (DM_VK_QUAD_SHFL) is turned on for pixel shaders.
+ *   MC7_SG32=1 fragment, 2 fragment+compute, 3 compute */
+static int mc7_sg32_mode(void){
+    static int m=-1;
+    if(m<0){const char *e=getenv("MC7_SG32");m=e?atoi(e):0;if(m<0||m>3)m=0;
+        if(m){setenv("DM_VK_QUAD_SHFL","1",0);
+            LOGI("P41 subgroups reported as 32 lanes in %s (MC7_SG32=%d); DM_VK_QUAD_SHFL=%s",m==1?"fragment":m==2?"fragment+compute":"compute",m,getenv("DM_VK_QUAD_SHFL"));}}
+    return m;
+}
+static void mc7_sg32_props(VkPhysicalDeviceProperties2 *out){
+    int m=mc7_sg32_mode();if(!m||!out)return;
+    VkShaderStageFlags keep=(m==1?VK_SHADER_STAGE_FRAGMENT_BIT:m==2?(VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_COMPUTE_BIT):VK_SHADER_STAGE_COMPUTE_BIT);
+    for(VkBaseOutStructure *p=(VkBaseOutStructure *)out->pNext;p;p=p->pNext){
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES){
+            VkPhysicalDeviceVulkan11Properties *d=(VkPhysicalDeviceVulkan11Properties *)p;
+            d->subgroupSize=32;d->subgroupSupportedStages&=keep;
+        }else if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES){
+            VkPhysicalDeviceSubgroupProperties *d=(VkPhysicalDeviceSubgroupProperties *)p;
+            d->subgroupSize=32;d->supportedStages&=keep;
+        }else if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES){
+            VkPhysicalDeviceVulkan13Properties *d=(VkPhysicalDeviceVulkan13Properties *)p;
+            d->minSubgroupSize=d->maxSubgroupSize=32;d->requiredSubgroupSizeStages=0;
+        }else if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES){
+            VkPhysicalDeviceSubgroupSizeControlProperties *d=(VkPhysicalDeviceSubgroupSizeControlProperties *)p;
+            d->minSubgroupSize=d->maxSubgroupSize=32;d->requiredSubgroupSizeStages=0;
+        }
+    }
+}
 static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *out)
 {
     PFN_vkGetPhysicalDeviceProperties2 fn = atomic_load(&native_props2);
@@ -2776,6 +2810,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
     static atomic_uint p2_diag_count;
     unsigned p2_diag=atomic_fetch_add_explicit(&p2_diag_count,1,memory_order_relaxed)+1;
     if(p2_diag<=16||!(p2_diag&255u))LOGI("R118 diagnostic P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+    mc7_sg32_props(out);
     for (VkBaseOutStructure *p = (VkBaseOutStructure *)out->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
