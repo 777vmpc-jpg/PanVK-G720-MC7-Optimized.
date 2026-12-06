@@ -76,7 +76,21 @@ static bool p43_cover_region(VkImageBlit *r,VkExtent2D e){
 }
 static VKAPI_ATTR void VKAPI_CALL p43_cover_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageBlit *regions,VkFilter filter){
     VkExtent2D e;VkImageBlit copy;
-    if(p43_cover_enabled()&&src!=dst&&sl==VK_IMAGE_LAYOUT_GENERAL&&dl==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL&&n==1&&regions&&p43_cover_extent(cb,dst,&e)){
+    bool active=p43_cover_enabled();
+    bool reviewed=p40_fc_etc_host(getenv("DM_BUILD_COMMIT"))||p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    if((active||reviewed)&&src!=dst&&sl==VK_IMAGE_LAYOUT_GENERAL&&dl==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL&&n==1&&regions&&p43_cover_extent(cb,dst,&e)){
+        const VkImageBlit *v=regions;
+        static atomic_uint geometry;
+        unsigned g=atomic_fetch_add(&geometry,1)+1;
+        if(g<=4||!(g&4095u)){
+            LOGI("P54 blit geometry: src=%lldx%lld dst=%lldx%lld swap=%ux%u crop=%u",
+                 (long long)llabs((int64_t)v->srcOffsets[1].x-v->srcOffsets[0].x),
+                 (long long)llabs((int64_t)v->srcOffsets[1].y-v->srcOffsets[0].y),
+                 (long long)llabs((int64_t)v->dstOffsets[1].x-v->dstOffsets[0].x),
+                 (long long)llabs((int64_t)v->dstOffsets[1].y-v->dstOffsets[0].y),e.width,e.height,(unsigned)active);
+        }
+        if(!active){r32_blit(cb,src,sl,dst,dl,n,regions,filter);return;}
+
         copy=*regions;
         if(p43_cover_region(&copy,e)){
             static atomic_uint calls;unsigned k=atomic_fetch_add(&calls,1)+1;
