@@ -17,10 +17,15 @@ static bool p48_build(const char *id,const char *b){
     if(!strcmp(id,"0100C49025D3E000"))return !strcmp(b,"570dc9f1750fa7ea9df20b95b482d039")||!strcmp(b,"464512b32a94dd3b6517a5b5d711d0d0");
     return !strcmp(b,"0c00fc37b0610fbdb2cf73aed0cc73e7")||!strcmp(b,"70658a5c238d69c24698fded6a34efa6");
 }
-static bool p48_word(uint32_t w){
-    return w==0x3fe38e39u||w==0x3fe38e38u||w==0x3f100000u||
-        (w&0x7fffffe0u)==(0x52800000u|(0x8e39u<<5))||
-        (w&0x7fffffe0u)==(0x72a00000u|(0x3fe3u<<5));
+/* Distinguish float constants from compiler magic integer divisors.
+ * Scan data independently of text budget; report only adjacent MOVZ/MOVK
+ * pairs actually constructing a known aspect or reciprocal. */
+static bool p49_float(uint32_t w){
+    return w==0x3fe38e39u||w==0x3fe38e38u||w==0x3f100000u;
+}
+static bool p49_pair(uint32_t a,uint32_t b){
+    if((a&0xff800000u)!=0x52800000u||(b&0xffe00000u)!=0x72a00000u||(a&31)!=(b&31))return false;
+    return p49_float(((a>>5)&65535u)|(((b>>5)&65535u)<<16));
 }
 static void p48_context(int fd,uint64_t off,uint64_t end,const char *b,const char *kind){
     uint64_t start=off>=24?off-24:0;
@@ -54,13 +59,17 @@ static bool p48_scan(struct p48_job *j,const char *dir){
     if(text>end){close(fd);return false;}
     LOGI("P48 aspect module title=%s build=%s text=0x%llx ro=0x%llx data=0x%llx scan_end=0x%llx",j->id,b,(unsigned long long)text,(unsigned long long)ro,(unsigned long long)data,(unsigned long long)end);
     uint32_t *buf=malloc(65536);if(!buf){close(fd);return false;}
-    uint64_t off=0;unsigned hits=0,printed=0,pairs=0,pair_printed=0;uint32_t prev=0;
+    uint64_t off=0;unsigned hits=0,printed=0,pairs=0,pair_printed=0,th=0,tp=0;uint32_t prev=0;
     while(off+4<=end){
         size_t want=end-off<65536?(size_t)(end-off):65536;
         ssize_t n=pread(fd,buf,want,(off_t)off);if(n<4)break;
         for(size_t k=0;k<(size_t)n/4;k++){
             uint64_t pos=off+k*4;uint32_t w=buf[k];
-            if(p48_word(w)){hits++;if(printed<384){p48_context(fd,pos,end,b,pos<text?"text":"ro");printed++;}}
+            if(pos>=text&&p49_float(w)){hits++;if(printed<256){p48_context(fd,pos,end,b,"ro_float");printed++;}}
+            if(pos>=4&&pos<text&&p49_pair(prev,w)){th++;if(tp<128){p48_context(fd,pos-4,end,b,"text_float_pair");tp++;}}
+            if(pos>=text&&((prev==0x1c71c71cu&&w==0x3ffc71c7u)||(prev==0&&w==0x3fe20000u))){
+                hits++;if(printed<256){p48_context(fd,pos-4,end,b,"ro_double");printed++;}
+            }
             if(pos>=4&&((prev==1920&&w==1080)||(prev==1280&&w==720)||(prev==1600&&w==900))){
                 pairs++;if(pair_printed<96){p48_context(fd,pos-4,end,b,"size_pair");pair_printed++;}
             }
@@ -69,7 +78,7 @@ static bool p48_scan(struct p48_job *j,const char *dir){
         off+=(uint64_t)n&~UINT64_C(3);
     }
     free(buf);close(fd);
-    LOGI("P48 aspect scan done build=%s scanned=%llu bytes ratio_hits=%u printed=%u size_pairs=%u printed=%u (candidates only, no patch applied)",b,(unsigned long long)off,hits,printed,pairs,pair_printed);
+    LOGI("P49 aspect scan done build=%s scanned=%llu bytes ro_hits=%u printed=%u text_pairs=%u printed=%u size_pairs=%u printed=%u (candidates only, no patch applied)",b,(unsigned long long)off,hits,printed,th,tp,pairs,pair_printed);
     j->found++;return true;
 }
 static bool p48_skip(const char *n){
