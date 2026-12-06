@@ -199,11 +199,9 @@ static bool hg10_read(int fd,void *p,size_t n,uint64_t off,uint64_t total){
     }
     return true;
 }
-int mc7_hg_export_solar(const char *src){
-    const uint64_t keys[]={UINT64_C(0x56aa7ed34e604447),UINT64_C(0x5b59a46259f6f575),
-        UINT64_C(0x6336e6cfdc398308),UINT64_C(0x942304d841a15467)};
-    const char *dst="/storage/emulated/0/Download/Hogwarts-solar-shaders.bin";
-    char tmp[]="/storage/emulated/0/Download/.Hogwarts-solar-XXXXXX";
+/* B13: share the previously tested bounded reader. All callers supply
+ * fragment keys first, then vertex keys; destination is fixed by caller. */
+static int hg_export_keys(const char *src,const uint64_t *keys,unsigned key_count,const char *dst,char *tmp){
     int fd=-1,out=-1,result=-1;unsigned count=0,found=0;bool made=false;
     unsigned char h[128];struct stat st,after;size_t sum=0;
     fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
@@ -220,7 +218,7 @@ int mc7_hg_export_solar(const char *src){
     out=mkstemp(tmp);if(out<0)goto done;
     made=true;
     if(!writeall(out,"MC7HG02\n",8))goto done;
-    for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++){
+    for(unsigned k=0;k<key_count;k++){
         uint32_t lo=0,hi=ne;unsigned char e[64];bool hit=false;
         while(lo<hi){
             uint32_t mid=lo+(hi-lo)/2;
@@ -250,7 +248,7 @@ int mc7_hg_export_solar(const char *src){
         }
         found++;
     }
-    if(found!=4||!count||fstat(fd,&after)||st.st_size!=after.st_size||
+    if(found!=key_count||!count||fstat(fd,&after)||st.st_size!=after.st_size||
        st.st_mtim.tv_sec!=after.st_mtim.tv_sec||st.st_mtim.tv_nsec!=after.st_mtim.tv_nsec)goto done;
     if(close(out)){out=-1;goto done;}out=-1;
     if(rename(tmp,dst))goto done;
@@ -260,4 +258,17 @@ done:
     if(made)unlink(tmp);
     if(fd>=0)close(fd);
     return result;
+}
+
+int mc7_hg_export_solar(const char *src){
+    const uint64_t keys[]={UINT64_C(0x56aa7ed34e604447),UINT64_C(0x5b59a46259f6f575),
+        UINT64_C(0x6336e6cfdc398308),UINT64_C(0x942304d841a15467)};
+    char tmp[]="/storage/emulated/0/Download/.Hogwarts-solar-XXXXXX";
+    return hg_export_keys(src,keys,4,"/storage/emulated/0/Download/Hogwarts-solar-shaders.bin",tmp);
+}
+int mc7_hg_export_lowres(const char *src){
+    const uint64_t keys[]={UINT64_C(0x8653bb0c8ed32404),UINT64_C(0x6acad7c9db255f6d),
+        UINT64_C(0x9bf9a3df94b6cc3f)};
+    char tmp[]="/storage/emulated/0/Download/.Hogwarts-lowres-XXXXXX";
+    return hg_export_keys(src,keys,3,"/storage/emulated/0/Download/Hogwarts-lowres-shaders.bin",tmp);
 }
