@@ -1,8 +1,8 @@
-name: B 20 R2
+name: B 21
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-b20-r2]
+    branches: [mali/mc7-b21]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -287,21 +287,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="B 20 R2",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts unified conservative host barriers, fresh views, pool feedback early tests off, sized storage hazard tracking, synchronous compute pipeline misses, and native compression-control requests for private sampled attachments when supported; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.89",
+          meta = dict(schemaVersion=1, name="B 21",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts light-grid texel buffer submission snapshot experiment, pending GPU-write tracking preserved; B20 broad policy and native attachment compression now opt-in; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.90",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=B-20-R2.zip
+          archive=B-21.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: B-20-R2
+          name: B-21
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
