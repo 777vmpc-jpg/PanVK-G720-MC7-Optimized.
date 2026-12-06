@@ -1,8 +1,8 @@
-name: B 21
+name: B 22
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-b21]
+    branches: [mali/mc7-b22]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -102,6 +102,17 @@ jobs:
           grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
           python3 PORTING/vendor-wrapper/build_etc_probe.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp dist/research/mc7_bc_etc2_linear.spv bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
           test -s bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_atomic_probe.comp -o /tmp/mc7-atomic-probe.spv
+          spirv-val --target-env vulkan1.1 /tmp/mc7-atomic-probe.spv
+          spirv-dis /tmp/mc7-atomic-probe.spv -o /tmp/mc7-atomic-probe.spvasm
+          grep -q OpImageTexelPointer /tmp/mc7-atomic-probe.spvasm
+          test "$(grep -c OpAtomicOr /tmp/mc7-atomic-probe.spvasm)" -eq 2
+          python3 - <<'PY'
+          import pathlib, struct
+          data=pathlib.Path('/tmp/mc7-atomic-probe.spv').read_bytes()
+          words=struct.unpack('<'+'I'*(len(data)//4),data)
+          pathlib.Path('bc-upstream/src/compat/bc/mc7_atomic_probe_spv.h').write_text('#pragma once\n#include <stdint.h>\nstatic const uint32_t mc7_atomic_probe_spv[] = {\n'+','.join(hex(x)+'u' for x in words)+'\n};\n')
+          PY
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
@@ -287,21 +298,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="B 21",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts light-grid texel buffer submission snapshot experiment, pending GPU-write tracking preserved; B20 broad policy and native attachment compression now opt-in; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.90",
+          meta = dict(schemaVersion=1, name="B 22",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts B21 light-grid policy plus native R32UI atomic/SSBO startup probe for Arm erratum 3843108; diagnostic only; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.91",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=B-21.zip
+          archive=B-22.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: B-21
+          name: B-22
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
