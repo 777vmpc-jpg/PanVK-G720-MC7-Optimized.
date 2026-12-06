@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 16 | R118 P40 118.40.84 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 17 | R118 P40 118.40.85 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.84: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.85: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -1033,6 +1033,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("B07 Hogwarts feedback isolation: skip_fs=%s setenv=%d (diagnostic; MC7_HOGWARTS_FBL_ISOLATE=0 off)",active?active:"unset",sr);
         }
         LOGI("B16 Hogwarts feedback fragment: %s",getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"original draws enabled");
+        /* B17: isolate dispatch ordering on the exact reviewed host.
+         * The B16 tbuf log's "DM_VK_TBUF_GW=0: the CPU's copy" is help
+         * text, not the active value. All 32 recorded reads were in place.
+         * Use the host's existing explicit post-dispatch memory barrier
+         * rather than force copies or introduce driver-side barriers in
+         * active rendering passes. This is an A/B correctness test and
+         * may cost GPU time. Explicit host settings remain authoritative. */
+        const char *strict_compute=getenv("MC7_HOGWARTS_COMPUTE_ORDER");
+        if(!strict_compute||strcmp(strict_compute,"0"))
+            setenv("DM_VK_DISPATCH_ORDER","1",0);
+        LOGI("B17 Hogwarts dispatch order=%s (MC7_HOGWARTS_COMPUTE_ORDER=0 disables default)",
+            getenv("DM_VK_DISPATCH_ORDER")?getenv("DM_VK_DISPATCH_ORDER"):"host");
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
@@ -3114,7 +3126,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.84): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.85): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
