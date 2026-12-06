@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 08 | R118 P40 118.40.76 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 09 | R118 P40 118.40.77 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.76: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.77: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -1036,12 +1036,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * shaders whose output turns the lighting black on this compiler.
          * MC7_NANSCAN=0 turns it off; it costs frame time. */
         const char *ns=getenv("MC7_NANSCAN");
-        if(ns&&!strcmp(ns,"1")){
+        /* B09: diagnostic only, not a lighting repair. The host scanner
+         * records float attachments and storage images with invalid texels,
+         * together with draw/dispatch shader keys. Mode 1 avoids the mode 2
+         * forced intra-pass splits. Start early enough to see initial
+         * lighting data; keep the host's line cap. The host may refuse
+         * scanning if push descriptor support is unavailable.
+         * MC7_NANSCAN=0 disables the default; explicit host settings win. */
+        if(!ns||!strcmp(ns,"1")){
             setenv("DM_VK_NANSCAN","1",0);
-            setenv("DM_VK_NANSCAN_FROM","900",0);
+            setenv("DM_VK_NANSCAN_FROM","0",0);
             setenv("DM_VK_NANSCAN_LINES","300",0);
         }
-        LOGI("P40 Hogwarts NaN scan=%s from=%s (MC7_NANSCAN=1 enables)",
+        LOGI("P40 Hogwarts NaN scan=%s from=%s (B09 diagnostic default; MC7_NANSCAN=0 disables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
     /* P40 (118.40.52): no mid-pass submission splits on this tiler. The host
@@ -2994,7 +3001,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.76): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.77): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
