@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.66 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.67 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -644,6 +644,47 @@ static bool p40_nan_guard_on(void){
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 #include "mc7_fc_export.h"
+extern int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t cap);
+static atomic_bool mc7_fc_dual_lib_selected;
+static void mc7_fc_dual_lib_prepare(const VkDeviceCreateInfo *info){
+    const char *option=getenv("MC7_FC_DUAL_LIB");
+    if((option&&!strcmp(option,"0"))||!mc7_fc_export_title()||getenv("DM_VK_SHLIB"))return;
+    VkBool32 dual=info->pEnabledFeatures?info->pEnabledFeatures->dualSrcBlend:VK_FALSE;
+    for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext)
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2){
+            dual=((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend;break;
+        }
+    if(!dual){LOGI("FC27 dual library skipped: host did not request dualSrcBlend");return;}
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    static bool attempted;
+    pthread_mutex_lock(&mu);
+    if(!attempted){
+        attempted=true;
+        const char *dir=getenv("DM_TEMP");
+        const char suffix[]="/temp/0100C49025D3E000";
+        size_t base=strlen(dir)-(sizeof(suffix)-1);
+        char source[1400],dest[1200];
+        int n=base<=1024?snprintf(source,sizeof(source),"%.*s/packs/0100C49025D3E000/shaders/v-67daf7a35f16/dmsh_vk.lib",(int)base,dir):-1;
+        int count=n>0&&(size_t)n<sizeof(source)?mc7_fc_build_dual_library(source,dir,dest,sizeof(dest)):-1;
+        if(count>0&&setenv("DM_VK_SHLIB",dest,0)==0){
+            atomic_store(&mc7_fc_dual_lib_selected,true);
+            LOGI("FC27 dual library: %d additional validated variants; host override=%s",count,dest);
+        }else LOGI("FC27 dual library: unavailable, original pack retained (%d)",count);
+    }
+    pthread_mutex_unlock(&mu);
+}
+static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
+    if(!ci||!ci->pCode||ci->codeSize<20||ci->codeSize%4||ci->pCode[0]!=0x07230203u)return false;
+    size_t n=ci->codeSize/4;bool frag=false,index=false;
+    for(size_t i=5;i<n;){
+        unsigned len=ci->pCode[i]>>16,op=ci->pCode[i]&65535u;
+        if(!len||len>n-i)return false;
+        if(op==15&&len>=4&&ci->pCode[i+1]==4)frag=true;
+        if(op==71&&len==4&&ci->pCode[i+2]==32&&ci->pCode[i+3]==1)index=true;
+        i+=len;
+    }
+    return frag&&index;
+}
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
@@ -654,7 +695,7 @@ static bool p40_nan_guard_on(void){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.66: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.67: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -703,6 +744,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
     mc7_fc_export_prepare();
+    mc7_fc_dual_lib_prepare(info);
     /* P40: the emulated feedback-loop extensions stay off the vendor device. */
     VkDeviceCreateInfo fbl_info;const char *fbl_names[256];
     if(p40_fbl_emu()&&info->enabledExtensionCount<=256){
@@ -2419,6 +2461,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
             if(r==VK_SUCCESS)return r;
         }
     }
+    if(atomic_load(&mc7_fc_dual_lib_selected)&&mc7_fc_index1(ci))
+        return fn(dev,ci,a,out); /* preserve dual-source interface verbatim */
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     size_t input_n=ci->codeSize/4;
@@ -2784,7 +2828,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.66): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.67): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
