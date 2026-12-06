@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78 Hogwarts Perf | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.79 Hogwarts Safe | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3361,9 +3361,9 @@ static void mc7_performance_defaults(void)
     bool totk_pacing=p40_totk_upload_host(build);
     /* P42: only the already recognized Hogwarts host, using real completed
      * frame durations. Leave thermal cap and clock-floor policy unchanged.
-     * MC7_HOGWARTS_ADPF=0 returns to the 118.40.77 profile. */
+     * MC7_HOGWARTS_ADPF=1 opts into the experimental .78 hints; default is .77. */
     const char *hg_adpf=getenv("MC7_HOGWARTS_ADPF");
-    bool hg_frame=p40_hogwarts_host(build)&&(!hg_adpf||strcmp(hg_adpf,"0"));
+    bool hg_frame=p40_hogwarts_host(build)&&hg_adpf&&!strcmp(hg_adpf,"1");
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||hg_frame);
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
