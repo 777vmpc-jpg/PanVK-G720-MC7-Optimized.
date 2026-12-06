@@ -1,0 +1,37 @@
+#version 450
+layout(local_size_x = 16) in;
+layout(set = 0, binding = 0) uniform samplerBuffer fF;
+layout(set = 0, binding = 1) uniform usamplerBuffer uF;
+layout(set = 0, binding = 2) uniform samplerBuffer fU;
+layout(set = 0, binding = 3) uniform usamplerBuffer uU;
+layout(set = 0, binding = 4) uniform samplerBuffer f4;
+layout(set = 0, binding = 5, std430) buffer S { uint w[]; } s;
+layout(set = 0, binding = 6, r32f) uniform writeonly imageBuffer sF;
+layout(set = 0, binding = 7) uniform writeonly imageBuffer sU;
+layout(set = 0, binding = 8, r32ui) uniform writeonly uimageBuffer sUU;
+layout(set = 0, binding = 9) uniform writeonly uimageBuffer sUF;
+void main()
+{
+    uint i = gl_LocalInvocationID.x;
+    uint o = 256u;
+    s.w[o + 0u * 16u + i] = floatBitsToUint(texelFetch(fF, int(i)).x);
+    s.w[o + 1u * 16u + i] = texelFetch(uF, int(i)).x;
+    s.w[o + 2u * 16u + i] = floatBitsToUint(texelFetch(fU, int(i)).x);
+    s.w[o + 3u * 16u + i] = texelFetch(uU, int(i)).x;
+    s.w[o + 4u * 16u + i] = floatBitsToUint(texelFetch(f4, int(i >> 2))[i & 3u]);
+    float v = uintBitsToFloat(s.w[i]);
+    s.w[o + 5u * 16u + i] = floatBitsToUint(v);
+    imageStore(sF, int(i), vec4(v));
+    imageStore(sU, int(i), vec4(v));
+    imageStore(sUU, int(i), uvec4(s.w[i]));
+    imageStore(sUF, int(i), uvec4(s.w[i]));
+    float x = uintBitsToFloat(s.w[i]);
+    s.w[o + 7u * 16u + i] = isnan(x) ? 1u : 0u;
+    s.w[o + 8u * 16u + i] = isinf(x) ? 1u : 0u;
+    float y = uintBitsToFloat(s.w[32u + i]);
+    s.w[o + 9u * 16u + i] = uint(int(y));
+    s.w[o + 10u * 16u + i] = uint(y);
+    memoryBarrierBuffer();
+    barrier();
+    if (i == 0u) s.w[o + 6u * 16u] = 0xC0FFEE41u;
+}

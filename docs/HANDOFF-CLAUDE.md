@@ -1,0 +1,86 @@
+# Passagem de contexto para uma nova sessão do Claude
+
+Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que continua aqui.
+
+## Regras de conversa
+- Responder sempre em **português**, curto e direto.
+- Sempre que houver build novo, mandar o link do run do GitHub Actions.
+- O usuário **não quer APK**: preferir sempre correções só no driver (ID9).
+- Nunca fazer commit da keystore (`*.jks`, senhas). Nunca colocar dados de jogo, chaves ou dados pessoais no repositório ou em pedidos externos.
+- Commits sem linhas de coautoria de IA.
+- Não reconstruir patches privados de terceiros (faux123).
+- Testar **uma opção por vez**, sempre do mesmo ponto do jogo, e pedir: vídeo + `.7z` do log do Peanuts + `mc7_display_...txt`.
+- Conferir na **primeira linha** do `mc7_display_...txt` a versão do driver. O usuário várias vezes testou com a versão antiga (118.40.56) sem perceber.
+
+## Aparelho e jogos
+- POCO X7 Pro, MediaTek MT6899, GPU **Mali-G720 MC7**, Android 17 (HyperOS 4), SDK 37.
+- Emulador: **Peanuts Native** 0.1.11 (`dev.nxnative.android.peanuts`), replay NVN → Vulkan.
+- Jogos: FC 27 `0100C49025D3E000`, Hogwarts Legacy `0100F7E00C70E000`, TOTK `0100F2C0115B6000`.
+- Drivers no Peanuts: **ID9 = "MC7 Mali Vendor HAL Bridge"** (nosso wrapper sobre o `/vendor/lib64/hw/vulkan.mali.so` da Arm); ID20 = PanVK.
+
+## Repositório e build
+- Repo: `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (o nome termina com ponto; para clonar: `https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized..git`).
+- Branch de trabalho: **`p40-push-emulation`**.
+- Código do driver: `PORTING/vendor-wrapper/` (principal: `mc7_vendor_hal.c`; módulos `mc7_*.h`).
+- Workflow: `.github/workflows/build-mc7-vendor-wrapper.yml`. O build é disparado manualmente:
+  `gh workflow run build-mc7-vendor-wrapper.yml --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --ref p40-push-emulation`
+  Ver status: `gh run list --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --limit 3`
+- A cada build, subir a versão em **três lugares**: string do cabeçalho em `mc7_vendor_hal.c` (`"... 118.40.NN | native ID9 bridge"`) e `packageVersion` + nomes do zip/artefato no workflow. Um `sed -i 's/118\.40\.NN/118.40.MM/g'` nos dois arquivos resolve.
+- O build usa `-Wall -Wextra -Werror`: variável não usada quebra o build.
+- Link de cada build: `https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./actions/runs/<id>`.
+
+## Versões recentes do driver ID9
+| Versão | Run | O que mudou |
+|---|---|---|
+| 118.40.54 | 47589871203 | `MC7_DENORM=1` (DenormPreserve em todo shader) |
+| 118.40.55 | 47591912085 | `MC7_DEFER_DESTROY=1` (adia destruição de imagens/views pequenas) |
+| 118.40.56 | 47593453961 | `MC7_TBUF_REFRESH=1` (piorou; deixar desligado) |
+| 118.40.57 | 47597085393 | `MC7_DRAW_LIST` grava janela limitada após `MC7_DRAW_DELAY` s (ainda deu tela preta no Hogwarts) |
+| 118.40.58 | 47597813227 | `MC7_PIPE_LIST=1`: lista pipelines na criação, sem ganchos de draw → `Download/MC7/pipelines_list.txt` |
+| 118.40.59 | 47598859316 | `MC7_SHADER_DUMP=2`: exporta só shaders compute |
+| 118.40.60 | 47625684888 | `MC7_SG32=1/2/3`: informa subgrupo de 32 lanes ao Peanuts (1 = fragment, 2 = fragment+compute, 3 = compute) e liga `DM_VK_QUAD_SHFL=1` |
+| 118.40.62 | — | Emulação de feedback loop ligada por padrão no Hogwarts (`MC7_FBL_EMU=0` desliga) |
+| 118.40.64 | — | `MC7_3D_FLAT=1` (deu tela preta; não usar) |
+| **118.40.65** | **47651941417** | **Os 16 shaders compute de névoa volumétrica do Hogwarts viram no-op por padrão** (`MC7_HOGWARTS_FOG=1` mantém a névoa) |
+
+## Arquivos de diagnóstico no celular
+- `Download/MC7/` (só existe com alguma opção de dump/lista ligada): `dump/<hash>.spv`, `patches/<hash>.spv` (substitui módulo pelo hash FNV-1a64 do SPIR-V), `pipelines.txt`, `pipelines_list.txt`, `draws.txt`.
+- Log do driver: `Download/MC7-Logs/mc7_display_*.txt` (limite de 8 MB).
+- Log do Peanuts: `.7z` com `<titleid>-<data>.log` (o usuário exporta pelo app).
+
+## FC 27: torcida piscando (não resolvido)
+- Os torcedores e as pessoas fora do campo piscam no início da partida, na animação do juiz e quando o jogador não está com a bola. Acontece no ID9, no PanVK e no Peanuts 0.1.11 original.
+- VS da torcida: `e38404aa6d2bcaa9` (instanciado, ~257 instâncias por draw). `MC7_HIDE_VS=e38404aa6d2bcaa9` faz a torcida sumir, mas as placas coloridas continuam. FS da arquibancada: `25847b9f4e6e7779`.
+- A torcida lê dados por instância via "buffer textures" (imagens de 16384 texels por linha, copiadas pelo `vka_tbuf.c` do Peanuts).
+- Descartado: dual-source, DenormPreserve, patch de escala de render, draws pulados por pipeline assíncrono, re-cópia das buffer textures (`MC7_TBUF_REFRESH` piorou).
+- `MC7_DEFER_DESTROY=1` melhorou um pouco.
+- Melhor configuração até agora: ID9 + 30 fps + escala 2x + `MC7_DEFER_DESTROY=1`.
+- Referência: o MaliPeanutGPT (`Elphari97/peanuts-native-mali`) lista "flicker de luz/exposição no FC27" como problema conhecido.
+
+## Hogwarts Legacy: sombras e luz erradas (investigação atual)
+- Com `MC7_DENORM` + `MC7_DEFER_DESTROY` + `MC7_HOGWARTS_SYNC` ligados, apareceu um bloco preto com borda azul no céu, no penhasco depois da caverna. **Com o ambiente limpo, o bloco some.** Para o Hogwarts, deixar o Ambiente extra vazio.
+- No ambiente limpo, o personagem **não projeta sombra** no pátio, e a parede de pedra mostra **retângulos de luz com borda reta**.
+- `draws.txt` (driver .56) mostra ~2.700 draws só de profundidade por quadro (D24S8 = VkFormat 129 e D32F = 126). Os passes de sombra existem e são desenhados.
+- `MC7_DRAW_LIST` dá **tela preta** no Hogwarts, mesmo na versão .57. Usar `MC7_PIPE_LIST` no lugar.
+- **Pista principal:** o log do Peanuts mostra a biblioteca de shaders do Hogwarts montada para **subgrupos de 64 lanes**. A Mali tem subgrupo fixo de **16**, e o Peanuts não consegue fixar o tamanho. Então ele reescreve **todo shader com operações de subgrupo como subgrupos de 1 invocação** (`vka_shader.c` `sg_plan` / `single_lane`, `vka_spvpatch.c` `vka_spv_subgroup_single`).
+  - O aviso no log é limitado a 8 linhas, então são mais shaders do que aparece.
+  - Os shaders compute `fe9df5f7d8a06ff7` e `86aef1f38321c21d` leem texel buffers de 30720 e 983040 bytes, com cara de lista de luzes por bloco. Uma reescrita de 1 lane quebrada explicaria os retângulos de luz e as sombras.
+  - Os 1.770 VS/FS exportados não têm nenhuma capability de subgrupo, o que é coerente com a reescrita.
+- **Teste pendente (driver 118.40.60):** `MC7_SG32=1`, depois `2`, depois `3`, um por vez, no pátio e na parede de pedra. Pedir vídeo + `mc7_display` com a linha `P41 subgroups reported as 32 lanes`. Pode dar defeito pior ou tela preta.
+- Outros testes já disponíveis: `MC7_PIPE_LIST=1` e `MC7_SHADER_DUMP=2`, para ver os pipelines de sombra e os shaders compute de luz.
+
+### Resultado (118.40.61–65)
+- `MC7_SG32` 1/2/3, sincronização, feedback loop, shaders de ruído, injeção do light grid (`e46d9341679b3e90`, `b2ba5ef1fa6143d6`), sombra do sol, histórico e filtragem dos volumes: **nenhum é a causa**.
+- **Causa:** os 16 shaders compute de *light scattering* da névoa volumétrica (4x4x4, dois volumes RGBA16F de 28x16x64). Com eles vazios, os blocos quadrados somem e as sombras ficam certas. Perde-se a névoa e os raios de luz, e algumas áreas ficam mais escuras.
+- Hashes: `0a4b689403f966eb 127b85027a354d8a 2da9733debad4268 41bd450effb03f20 430db5dd5445cb22 4420891a7999bde9 73b042a22999865c 8ebb93e5db3554e0 9420b5783138298d 9f699474a96265fb bf481d75c0bc62df ceba3eb55d0767cd d50d368b6aa7c466 e7723325a335802c f4892419743fdcaf f5180b57a4af3260`.
+- Desde a 118.40.65, o driver troca esses módulos por um compute vazio (`mc7_shader_io.h`, `mc7_hl_fog_nop`). Não precisa mais da pasta `Download/MC7/patches`.
+- Hipótese ainda não testada para recuperar a névoa: as escritas `image3D` caem na imagem errada por causa da emulação de push descriptors (`MC7_PUSH_EMU=0`).
+
+## Código do Peanuts (para consulta)
+- Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
+- Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
+
+## Pendências gerais
+1. Hogwarts: confirmar a 118.40.65 (sombras certas sem patches); depois tentar recuperar a névoa.
+2. FC 27: torcida piscando.
+3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.
