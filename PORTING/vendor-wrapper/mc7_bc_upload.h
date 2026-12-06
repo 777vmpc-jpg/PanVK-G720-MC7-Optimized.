@@ -536,14 +536,15 @@ static bool mc7_is_flat3d(VkImage img){
  * fog scattering shaders write their 3D volumes (no writes: right; zero
  * writes: wrong). Test of writes landing past the image's memory: 3D storage
  * images report 4x their vendor size (below the host's 4 MiB dedicated
- * limit), so the host leaves room after each. MC7_3D_PAD=0 off. */
+ * limit), so the host leaves room after each. Opt-in since 118.40.68
+ * (MC7_3D_PAD=1): the blocks stayed. */
 struct mc7_pad3d { VkImage img; uint32_t w,h,d,fmt,usage,flags,natural; };
 static struct mc7_pad3d mc7_pad3d_tab[256];
 static int mc7_pad3d_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     const char *e=getenv("MC7_3D_PAD");
-    v=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    v=e&&strcmp(e,"0")!=0;   /* 118.40.68: opt-in; the padding did not remove the blocks */
     atomic_store(&on,v);
     LOGI("P41 3D storage images padded 4x in memory: %s (MC7_3D_PAD=0/1)",v?"on":"off");
     return v;
@@ -586,6 +587,22 @@ static VKAPI_ATTR void VKAPI_CALL mc7_img_req2(VkDevice dev,const VkImageMemoryR
     if(!fn){BC_FN(PFN_vkGetImageMemoryRequirements2,k,"vkGetImageMemoryRequirements2KHR",dev);fn=k;}
     if(!fn)return;
     fn(dev,i,r);if(i&&r)mc7_pad3d_req(i->image,&r->memoryRequirements);
+}
+/* 118.40.68: diagnostic: texel buffer view formats and sizes (Hogwarts'
+ * light grid: 30720 and 983040 bytes), the first 48 distinct pairs. */
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferViewCreateInfo *ci,const VkAllocationCallbacks *a,VkBufferView *out){
+    BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=fn(dev,ci,a,out);
+    if(ci&&nx_compat_mode()){
+        static struct { int f; uint64_t range; } seen[48];static int ns;static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+        int fmt=(int)ci->format;uint64_t rg=ci->range;bool fresh=false;
+        pthread_mutex_lock(&mu);
+        if(ns<48){int i=0;while(i<ns&&!(seen[i].f==fmt&&seen[i].range==rg))i++;
+            if(i==ns){seen[ns].f=fmt;seen[ns].range=rg;ns++;fresh=true;}}
+        pthread_mutex_unlock(&mu);
+        if(fresh)LOGI("P41 texel buffer view VkFormat %d range %llu offset %llu result %d",fmt,(unsigned long long)rg,(unsigned long long)ci->offset,r);
+    }
+    return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();

@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.67 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.68 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -650,10 +650,11 @@ static bool p40_nan_guard_on(void){
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
 #include "mc7_nan_bits.h"
+#include "mc7_tbuf_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.67: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.68: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -2206,6 +2207,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&mods,1)+1;uint64_t t=atomic_fetch_add(&tests,rw)+rw;
             if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
     }
+    /* P41 (118.40.68): float texel buffers read only as integer bits,
+     * retyped uint (mc7_tbuf_bits.h). Opt-in: MC7_TBUF_BITS=1. */
+    static atomic_int tb_on=-1;
+    int tbo=atomic_load(&tb_on);
+    if(tbo<0&&nx_compat_mode()){
+        const char *e=getenv("MC7_TBUF_BITS");
+        if(e||getenv("DM_TEMP")){
+            tbo=e&&!strcmp(e,"1");atomic_store(&tb_on,tbo);
+            LOGI("P41 integer-bit texel buffer reads retyped uint: %s (MC7_TBUF_BITS=1)",tbo?"on":"off");
+        }
+    }
+    uint32_t *tb=NULL;const VkShaderModuleCreateInfo *pre_tb=ci;VkShaderModuleCreateInfo tbm;
+    if(tbo>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t tn=0;int tc=0;
+        tb=mc7_tbits_apply(ci->pCode,ci->codeSize/4,&tn,&tc);
+        if(tb){tbm=*ci;tbm.pCode=tb;tbm.codeSize=tn*4;ci=&tbm;
+            static atomic_uint tbk;static atomic_uint tbb;
+            unsigned k=atomic_fetch_add(&tbk,1)+1,bb=atomic_fetch_add(&tbb,(unsigned)tc)+(unsigned)tc;
+            if(k<=8||!(k&127u))LOGI("P41 integer-bit texel buffers: %u modules, %u bindings retyped uint (last %016llx)",k,bb,(unsigned long long)h);}
+    }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
     if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
@@ -2218,6 +2239,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
+    if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+        ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
+    free(tb);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     free(nb);
     free(p);
@@ -2695,6 +2719,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkCreateImage,bc_create_image);
         BC_ROUTE(vkDestroyImage,bc_destroy_image);
         BC_ROUTE(vkGetImageMemoryRequirements,mc7_img_req);
+        BC_ROUTE(vkCreateBufferView,mc7_bview_log);
         BC_ROUTE(vkGetImageMemoryRequirements2,mc7_img_req2);
         BC_ROUTE(vkGetImageMemoryRequirements2KHR,mc7_img_req2);
         BC_ROUTE(vkCreateImageView,bc_create_view);
@@ -2784,7 +2809,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.67): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.68): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
