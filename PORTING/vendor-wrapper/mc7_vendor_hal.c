@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.95 FC COOP Camera | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.96 FC COOP Projection | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -928,17 +928,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * as placed memory. Anonymous backing avoids the rejected file VMAs. */
     if(r==VK_SUCCESS&&getenv("DM_TEMP")){
         if(p40_fc_etc_host(host_build)){
-            const char *trace=getenv("MC7_FC_CAMERA_TRACE");
-            const char *plan=getenv("DM_ASPECT_PLAN"),*options=getenv("DM_OPTION_PATCHES");
+            const char *trace=getenv("MC7_FC_CAMERA_TRACE"),*proj=getenv("MC7_FC_PROJECTION");
+            const char *plan=getenv("DM_ASPECT_PLAN"),*options=getenv("DM_OPTION_PATCHES"),*bid=getenv("PN_BUILD_ID");
             bool previous=plan&&(!strcmp(plan,P53_FC_PLAN)||!strcmp(plan,P54_FC_ASPECT));
-            bool own=trace&&!strcmp(trace,"2");
-            if(previous||own){
+            bool exact=bid&&strlen(bid)==64&&!strncasecmp(bid,"464512b32a94dd3b6517a5b5d711d0d0",32)&&!strcmp(bid+32,"00000000000000000000000000000000");
+            bool active=exact&&proj&&!strcmp(proj,"1")&&options&&!strcmp(options,P59_FC_OPTIONS)&&(!plan||!*plan);
+            if(active){
+                setenv("DM_VK_PICTURE_ASPECT","2712:1220",1);
+                setenv("DM_VK_STRETCH","0",1);
+                setenv("MC7_ULTRAWIDE_COVER","0",1);
+                LOGI("P59 FC gameplay projection options present: 20:9 perspective with full display Fit; no cover; verify loader patches and 2D HUD");
+            }else if(previous||(trace&&!strcmp(trace,"2"))||proj){
                 unsetenv("DM_VK_PICTURE_ASPECT");
                 setenv("DM_VK_STRETCH","0",1);
                 setenv("MC7_ULTRAWIDE_COVER","0",1);
-                LOGI("P58 actual-source Fit: no artificial ratio; previous startup camera patch=%u options=%u",(unsigned)previous,(unsigned)(options&&*options));
-                if(own&&!previous&&(!options||!*options))p57_camera_trace();
-                else LOGI("P58 restart required to remove previous guest camera patch");
+                LOGI("P59 FC original Fit until exact projection plan is loaded; restart after migration");
             }
         }else if(p40_hogwarts_host(host_build)){
             const char *args=getenv("DM_GAME_ARGS_ADD");
