@@ -532,6 +532,61 @@ static bool mc7_is_flat3d(VkImage img){
     for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
     pthread_mutex_unlock(&r47_image_mu);return f;
 }
+/* 118.40.67: Hogwarts' light grid cells (64 px) go wrong exactly when the
+ * fog scattering shaders write their 3D volumes (no writes: right; zero
+ * writes: wrong). Test of writes landing past the image's memory: 3D storage
+ * images report 4x their vendor size (below the host's 4 MiB dedicated
+ * limit), so the host leaves room after each. MC7_3D_PAD=0 off. */
+struct mc7_pad3d { VkImage img; uint32_t w,h,d,fmt,usage,flags,natural; };
+static struct mc7_pad3d mc7_pad3d_tab[256];
+static int mc7_pad3d_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    const char *e=getenv("MC7_3D_PAD");
+    v=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    atomic_store(&on,v);
+    LOGI("P41 3D storage images padded 4x in memory: %s (MC7_3D_PAD=0/1)",v?"on":"off");
+    return v;
+}
+static void mc7_pad3d_note(VkImage img,const VkImageCreateInfo *ci){
+    if(!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_STORAGE_BIT)||!mc7_pad3d_on())return;
+    uint32_t bpp=ci->format==VK_FORMAT_R16G16B16A16_SFLOAT?8:ci->format==VK_FORMAT_R32G32B32A32_SFLOAT?16:4;
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(!mc7_pad3d_tab[k].img){mc7_pad3d_tab[k]=(struct mc7_pad3d){img,ci->extent.width,ci->extent.height,ci->extent.depth,
+        (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};break;}
+    pthread_mutex_unlock(&r47_image_mu);
+}
+static void mc7_pad3d_forget(VkImage img){
+    if(!img)return;
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img)mc7_pad3d_tab[k].img=VK_NULL_HANDLE;
+    pthread_mutex_unlock(&r47_image_mu);
+}
+static void mc7_pad3d_req(VkImage img,VkMemoryRequirements *r){
+    if(!r||!img)return;
+    struct mc7_pad3d p={0};
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){p=mc7_pad3d_tab[k];break;}
+    pthread_mutex_unlock(&r47_image_mu);
+    if(!p.img)return;
+    VkDeviceSize v=r->size,n=v*4;
+    if(n>=(4ull<<20))n=v*2<(4ull<<20)?(4ull<<20)-65536:v;
+    if(n<v)n=v;
+    r->size=n;
+    static atomic_uint cnt;if(atomic_fetch_add(&cnt,1)<24)
+        LOGI("P41 3D storage image %ux%ux%u VkFormat %u usage 0x%x flags 0x%x: vendor size %llu align %llu (texels x bpp %u), reported %llu",
+            p.w,p.h,p.d,p.fmt,p.usage,p.flags,(unsigned long long)v,(unsigned long long)r->alignment,p.natural,(unsigned long long)n);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_img_req(VkDevice dev,VkImage img,VkMemoryRequirements *r){
+    BC_FN(PFN_vkGetImageMemoryRequirements,fn,"vkGetImageMemoryRequirements",dev);if(!fn)return;
+    fn(dev,img,r);mc7_pad3d_req(img,r);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_img_req2(VkDevice dev,const VkImageMemoryRequirementsInfo2 *i,VkMemoryRequirements2 *r){
+    BC_FN(PFN_vkGetImageMemoryRequirements2,fn,"vkGetImageMemoryRequirements2",dev);
+    if(!fn){BC_FN(PFN_vkGetImageMemoryRequirements2,k,"vkGetImageMemoryRequirements2KHR",dev);fn=k;}
+    if(!fn)return;
+    fn(dev,i,r);if(i&&r)mc7_pad3d_req(i->image,&r->memoryRequirements);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -547,6 +602,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                     ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
         }
         VkResult r=fn(dev,ci,a,out);
+        if(r==VK_SUCCESS&&nx_compat_mode())mc7_pad3d_note(*out,ci);
         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
             for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
             pthread_mutex_unlock(&r47_image_mu);}
@@ -683,6 +739,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+    mc7_pad3d_forget(img);
     if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;

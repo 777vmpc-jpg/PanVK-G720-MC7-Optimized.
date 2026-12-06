@@ -92,8 +92,9 @@ static void mc7_mod_forget(VkShaderModule m){
  * them the shadows and local lights are right (fog in-scattering and light
  * shafts are lost). 118.40.65 made them no-ops, which left the volumes with
  * stale memory: a black cloud with a blue edge in the sky. Since 118.40.66
- * they write zero (mc7_hl_fog_zero.h). Default for Hogwarts;
- * MC7_HOGWARTS_FOG=1 keeps the originals, =2 no-ops as in 118.40.65. */
+ * they write zero (mc7_hl_fog_zero.h), which brought the blocks back: the
+ * writes themselves are the trigger. Since 118.40.67 the originals are kept
+ * (with MC7_3D_PAD on); MC7_HOGWARTS_FOG=2 no-ops, 3 zero writes. */
 #include "mc7_hl_fog_zero.h"
 /* #version 450, local_size 4x4x4, void main(){} (glslang, SPIR-V 1.3) */
 static const uint32_t mc7_nop_cs444[]={
@@ -112,9 +113,9 @@ static int mc7_hl_fog_mode(void){   /* 0 keep, 1 zero, 2 no-op */
     static atomic_int mode=-1;int v=atomic_load(&mode);
     if(v>=0)return v;
     const char *e=getenv("MC7_HOGWARTS_FOG");
-    v=!p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))?0:!e||!strcmp(e,"0")?1:!strcmp(e,"2")?2:0;
+    v=!p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||!e?0:!strcmp(e,"2")?2:!strcmp(e,"3")?1:0;
     atomic_store(&mode,v);
-    LOGI("P41 Hogwarts volumetric fog shaders: %s (MC7_HOGWARTS_FOG=1 keeps them, 2 no-ops)",v==1?"write zero":v==2?"no-ops":"kept");
+    LOGI("P41 Hogwarts volumetric fog shaders: %s (MC7_HOGWARTS_FOG=2 no-ops, 3 zero writes)",v==1?"write zero":v==2?"no-ops":"kept");
     return v;
 }
 static uint32_t *mc7_hl_fog_nop(uint64_t h,size_t *size){
