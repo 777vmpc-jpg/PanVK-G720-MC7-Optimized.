@@ -76,11 +76,19 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Desde a 118.40.65, o driver troca esses módulos por um compute vazio (`mc7_shader_io.h`, `mc7_hl_fog_nop`). Não precisa mais da pasta `Download/MC7/patches`.
 - Hipótese ainda não testada para recuperar a névoa: as escritas `image3D` caem na imagem errada por causa da emulação de push descriptors (`MC7_PUSH_EMU=0`).
 
+### Resultado (118.40.66–75)
+- A causa dos blocos das paredes não era a névoa: era a **Mali convertendo** texel buffers inteiros lidos como float (teste de GPU da .69: leitura float de view R32UI dá 1 → 1.0). O faux123 corrigiu o mesmo no PanVK 1.1.8.
+- Correção na .70/.73: **gêmeo float** para views R32/RG32/RGBA32 UINT/SINT (`mc7_tbuf_twin.h`) e leituras só de bits retipadas para uint (`mc7_tbuf_bits.h`). As paredes da caverna ficaram certas. Ligado por padrão no Hogwarts.
+- O teste de GPU também mostrou: escrita float sem formato em view R32UI e escrita uint sem formato em view R32F **convertem** na Mali. `isnan`, `isinf`, float→int e float→uint batem com o Switch. `MC7_SBUF_BITS=1` piora (pontilhado): fica desligado.
+- Ainda errados na .73: blocos de 64 px no **piso do banco**, mancha azul/preta no **céu** (borda em degraus também na grade de 64 px) e blocos de ~45 px da **névoa** (volume 28x16x64).
+- Diferenças de log PanVK × Mali que sobram: null descriptors (sim × não), alinhamento de storage (4 × 64), GPL. O Peanuts não põe barreira entre dispatches seguidos ("Dispatch order") e estreita as barreiras do jogo (`vka_gbar.c`).
+- **118.40.75 (um teste só):** dispatches entre barreiras completas (`mc7_serial.h`, `MC7_SERIAL_DISPATCH=0` desliga); snapshots da grade de luz e dos registros de luz a cada 20 s (`lgrid_*`), leitura dos volumes 3D da névoa com contagem de NaN/inf (`fog_*`, `MC7_FOG_SCAN=0` desliga), teste de GPU com contas em denormais e buffer de 1 MiB, e propriedades de float controls do driver (`mc7_diag75.h`).
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
 
 ## Pendências gerais
-1. Hogwarts: confirmar a 118.40.65 (sombras certas sem patches); depois tentar recuperar a névoa.
+1. Hogwarts: analisar o teste da 118.40.75 (banco e penhasco: grade de luz, registros de luz, volumes da névoa) e corrigir o que sobrar.
 2. FC 27: torcida piscando.
 3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.

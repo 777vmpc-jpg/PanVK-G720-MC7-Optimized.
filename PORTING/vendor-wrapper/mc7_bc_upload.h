@@ -595,7 +595,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferV
     BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
-    if(r==VK_SUCCESS)mc7_lg_view(ci);
+    if(r==VK_SUCCESS){mc7_lg_view(ci);mc7_ld_view(ci);}
     if(ci&&nx_compat_mode()){
         /* 118.40.73: each format once (the first 48 (format, range) pairs
          * were all vertex data) */
@@ -624,7 +624,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                     ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
         }
         VkResult r=fn(dev,ci,a,out);
-        if(r==VK_SUCCESS&&nx_compat_mode())mc7_pad3d_note(*out,ci);
+        if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
             for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
             pthread_mutex_unlock(&r47_image_mu);}
@@ -761,7 +761,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
-    mc7_pad3d_forget(img);
+    mc7_pad3d_forget(img);mc7_fs_forget(img);
     if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
@@ -868,7 +868,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkComman
     p22_thread_policy();
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkBeginCommandBuffer fn=c->native_begin;if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;mc7_tp_begin(c->dev,cb,bi);mc7_lg_tick(c->dev);}return r;
+    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;mc7_tp_begin(c->dev,cb,bi);mc7_lg_tick(c->dev);mc7_d75_props(c->dev);mc7_fs_begin(c->dev,cb,bi);mc7_sd_init(c->dev);}return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;

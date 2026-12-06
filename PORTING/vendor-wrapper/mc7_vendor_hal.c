@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.74 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.75 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1992,6 +1992,8 @@ static void p26_sample_pressure(unsigned available){
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_texel_probe.h"
 #include "mc7_lgrid_dump.h"
+#include "mc7_diag75.h"
+#include "mc7_serial.h"
 #include "mc7_bc_upload.h"
 #include "mc7_tbuf_twin.h"
 #include "mc7_bindless_fill.h"
@@ -2779,6 +2781,12 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             atomic_store(&r48_other_descriptor_api,true);
 #undef MC7_PREFIX
         BC_RECORD(vkCmdPushConstants,bc_push,bc_native_push)
+        if(real){   /* P41 (118.40.75): mc7_serial.h */
+            BC_RECORD(vkCmdDispatch,mc7_sd_dispatch,mc7_sd_native_dispatch)
+            BC_RECORD(vkCmdDispatchIndirect,mc7_sd_indirect,mc7_sd_native_indirect)
+            BC_RECORD(vkCmdDispatchBase,mc7_sd_base,mc7_sd_native_base)
+            if(!strcmp(name,"vkCmdDispatchBaseKHR")){atomic_store(&mc7_sd_native_base,(PFN_vkCmdDispatchBase)real);return (PFN_vkVoidFunction)mc7_sd_base;}
+        }
         BC_RECORD(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
         BC_RECORD(vkCmdCopyImageToBuffer,r32_readback,r32_native_readback)
         BC_RECORD(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)

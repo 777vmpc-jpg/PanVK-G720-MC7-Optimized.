@@ -3,10 +3,11 @@
  * two R32_UINT buffer textures in placed guest memory: a count word per
  * cell (list A << 22 | list B << 13 | list C << 7 | list D) and K slots per
  * cell (K = data range / count range), each slot one index of every list
- * ORed in. Every 15 s (4 times) the newest pair is read through the placed
+ * ORed in. Every 15 s (118.40.75: every 20 s all session) the newest pair is read through the placed
  * mapping the bridge made (tracked_memory alias), summarized in the log
  * (cells, lights per cell, cells at the cap, slots past a count that hold
- * bits) and written to Download/MC7/lgrid_<n>_{count,data}.bin.
+ * bits) and written to Download/MC7/lgrid_<n>_{count,data}.bin (118.40.75:
+ * <n> is a file slot 1..20 reused in turn, so the files are the last 20).
  * MC7_LGRID_DUMP=0 off (default on for Hogwarts). */
 #pragma once
 #include <time.h>
@@ -16,6 +17,7 @@ static struct { VkBuffer b; VkDeviceSize off,range; uint64_t seq; } mc7_lg_views
 static unsigned mc7_lg_nv;static uint64_t mc7_lg_seq;
 static pthread_mutex_t mc7_lg_mu=PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint mc7_lg_dumps;
+static void mc7_ld_dump(VkDevice dev,unsigned n);
 static int mc7_lg_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
@@ -85,12 +87,12 @@ static void mc7_lg_write(const char *name,const void *p,size_t n){
 }
 static void mc7_lg_tick(VkDevice dev){
     static atomic_uint calls;static _Atomic int64_t next_ms;
-    if((atomic_fetch_add_explicit(&calls,1,memory_order_relaxed)&255u)||!mc7_lg_on()||atomic_load(&mc7_lg_dumps)>=4)return;
+    if((atomic_fetch_add_explicit(&calls,1,memory_order_relaxed)&255u)||!mc7_lg_on())return;
     struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);int64_t now=(int64_t)ts.tv_sec*1000+ts.tv_nsec/1000000;
     int64_t due=atomic_load(&next_ms);
-    if(!due){atomic_store(&next_ms,now+15000);return;}
+    if(!due){atomic_store(&next_ms,now+20000);return;}
     if(now<due)return;
-    atomic_store(&next_ms,now+15000);
+    atomic_store(&next_ms,now+20000);
     /* the newest pair: a count view of range R and a data view of k*R */
     VkBuffer cb=VK_NULL_HANDLE,db=VK_NULL_HANDLE;VkDeviceSize co=0,cr=0,dof=0,dr=0;uint64_t best=0;
     pthread_mutex_lock(&mc7_lg_mu);
@@ -108,10 +110,10 @@ static void mc7_lg_tick(VkDevice dev){
     uint32_t *c=malloc(cr),*d=malloc(dr);
     if(!c||!d){free(c);free(d);return;}
     memcpy(c,cp,cr);memcpy(d,dp,dr);
-    unsigned n=atomic_fetch_add(&mc7_lg_dumps,1)+1;
+    unsigned n=atomic_fetch_add(&mc7_lg_dumps,1)+1,slot=(n-1)%20+1;
     uint32_t cells=(uint32_t)(cr/4),k=(uint32_t)(dr/cr);
     static const int sh[4]={22,13,7,0},bits[4]={10,9,6,7};
-    char line[900];int L=snprintf(line,sizeof(line),"P41 light grid snapshot %u: %u cells, %u slots a cell;",n,cells,k);
+    char line[900];int L=snprintf(line,sizeof(line),"P41 light grid snapshot %u (files %u): %u cells, %u slots a cell;",n,slot,cells,k);
     uint64_t stale=0,beyond=0;uint32_t maxidx[4]={0};
     for(int li=0;li<4;li++){
         uint32_t nz=0,mx=0,cap=0,over=0,h[5]={0};
@@ -141,7 +143,8 @@ static void mc7_lg_tick(VkDevice dev){
     LOGI("P41 light grid snapshot %u: highest index A %u B %u C %u D %u; slots past their count holding bits %llu (words wholly past every count %llu)",
         n,maxidx[0],maxidx[1],maxidx[2],maxidx[3],(unsigned long long)stale,(unsigned long long)beyond);
     char name[64];
-    snprintf(name,sizeof(name),"lgrid_%u_count.bin",n);mc7_lg_write(name,c,cr);
-    snprintf(name,sizeof(name),"lgrid_%u_data.bin",n);mc7_lg_write(name,d,dr);
+    snprintf(name,sizeof(name),"lgrid_%u_count.bin",slot);mc7_lg_write(name,c,cr);
+    snprintf(name,sizeof(name),"lgrid_%u_data.bin",slot);mc7_lg_write(name,d,dr);
     free(c);free(d);
+    mc7_ld_dump(dev,slot);
 }
