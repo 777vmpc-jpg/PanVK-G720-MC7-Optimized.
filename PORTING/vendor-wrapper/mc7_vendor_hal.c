@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 22 | R118 P40 118.40.91 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 23 | R118 P40 118.40.92 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1057,10 +1057,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * No descriptor rewrites, resource substitutions or public dumps. */
         const char *isolate=getenv("MC7_HOGWARTS_FBL_ISOLATE");
         /* B16: isolate only the feedback draw, keep all 18 compute modules active. */
-        if(!isolate||strcmp(isolate,"0")){
+        if(isolate&&!strcmp(isolate,"1")){
             int sr=setenv("DM_VK_SKIP_FS","a11fb1bc400662ed",0);
             const char *active=getenv("DM_VK_SKIP_FS");
-            LOGI("B07 Hogwarts feedback isolation: skip_fs=%s setenv=%d (diagnostic; MC7_HOGWARTS_FBL_ISOLATE=0 off)",active?active:"unset",sr);
+            LOGI("B07 Hogwarts feedback isolation: skip_fs=%s setenv=%d (diagnostic; MC7_HOGWARTS_FBL_ISOLATE=1 opt-in)",active?active:"unset",sr);
         }
         LOGI("B16 Hogwarts feedback fragment: %s",getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"original draws enabled");
         /* B20: coordinated conservative rendering policy for Hogwarts,
@@ -1108,6 +1108,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             getenv("DM_VK_TBUF_COPY")?getenv("DM_VK_TBUF_COPY"):"host",
             getenv("DM_VK_TBUF_GW")?getenv("DM_VK_TBUF_GW"):"host",
             getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host");
+        /* B23: preserve lighting passes instead of silently skipping a pending
+         * pipeline. Keep the existing texel-write hazard tracking. This is a
+         * host ordering workaround, not a repair of Arm erratum 3843108. */
+        const char *lighting=getenv("MC7_HOGWARTS_LIGHTING_SAFE");
+        if(!lighting||strcmp(lighting,"0")){
+            setenv("DM_VK_CS_ASYNC","0",1);
+            setenv("DM_VK_CS_ASYNC_RETYPE","0",1);
+            setenv("DM_VK_PSO_ASYNC","0",1);
+            setenv("DM_VK_BAR_KEEP","0",1);
+            setenv("DM_VK_BAR_SCOPED","0",1);
+            setenv("DM_VK_BAR_NARROW","0",1);
+            setenv("DM_VK_DLOOP_KEEP","0",1);
+            LOGI("B23 Hogwarts lighting-safe: synchronous pipeline misses, full host barriers, original feedback draws (MC7_HOGWARTS_LIGHTING_SAFE=0 rolls back policy)");
+        }
         LOGI("B20 R2 Hogwarts compute pipelines: async=%s retype_async=%s depth_loop_keep=%s",
             getenv("DM_VK_CS_ASYNC")?getenv("DM_VK_CS_ASYNC"):"host",
             getenv("DM_VK_CS_ASYNC_RETYPE")?getenv("DM_VK_CS_ASYNC_RETYPE"):"host",
@@ -2471,6 +2485,56 @@ static void mc7_hg_capture(uint64_t h,const VkShaderModuleCreateInfo *ci){
 done:
     pthread_mutex_unlock(&mu);
 }
+/* B23: identify actual modules using buffer image atomic pointers. The
+ * private B22 probe alone cannot establish that a game shader hits the erratum.
+ * SPIR-V opcodes follow the Khronos grammar. Never modify a module here. */
+static void b23_atomic_sites(const VkShaderModuleCreateInfo *ci,uint64_t h){
+    if(!ci||!ci->pCode||ci->codeSize<20||ci->codeSize%4||ci->codeSize>16u*1024u*1024u)return;
+    const uint32_t *w=ci->pCode;
+    const size_t n=ci->codeSize/4;
+    if(w[0]!=0x07230203u||!w[3]||w[3]>1048576u)return;
+    bool candidate=false;
+    for(size_t i=5;i<n;){
+        unsigned len=w[i]>>16,op=w[i]&65535u;
+        if(!len||len>n-i)return;
+        if(op==60u)candidate=true; /* OpImageTexelPointer */
+        i+=len;
+    }
+    if(!candidate)return;
+    uint32_t *type=calloc(w[3],sizeof(*type)),*base=calloc(w[3],sizeof(*base));
+    unsigned char *dim=calloc(w[3],1),*ptr=calloc(w[3],1);
+    if(!type||!base||!dim||!ptr)goto done;
+    const uint32_t bound=w[3];
+    for(size_t i=5;i<n;){
+        unsigned len=w[i]>>16,op=w[i]&65535u;
+        if(op==25u&&len>=9&&w[i+1]<bound)dim[w[i+1]]=w[i+3]==5u; /* OpTypeImage, DimBuffer */
+        else if((op==28u||op==29u)&&len>=3&&w[i+1]<bound)base[w[i+1]]=w[i+2];
+        else if(op==32u&&len>=4&&w[i+1]<bound)base[w[i+1]]=w[i+3]; /* pointer */
+        else if((op==59u||op==61u||op==65u||op==66u||op==67u||op==70u||op==83u||op==55u||op==60u||op==245u||op==169u)&&len>=3&&w[i+2]<bound)
+            type[w[i+2]]=w[i+1];
+        i+=len;
+    }
+    unsigned sites=0,unknown=0,atomics=0;
+    for(size_t i=5;i<n;){
+        unsigned len=w[i]>>16,op=w[i]&65535u;
+        if(op==60u&&len>=6&&w[i+2]<bound&&w[i+3]<bound){
+            uint32_t t=type[w[i+3]];
+            for(unsigned j=0;j<8&&t&&t<bound&&base[t];j++)t=base[t];
+            if(t&&t<bound&&dim[t]){ptr[w[i+2]]=1;sites++;}
+            else if(!t||t>=bound)unknown++;
+        }
+        i+=len;
+    }
+    for(size_t i=5;i<n;){
+        unsigned len=w[i]>>16,op=w[i]&65535u;
+        unsigned operand=(op==228u||op==319u)?1u:3u;
+        if(((op>=227u&&op<=242u)||op==318u||op==319u||op==6035u||op==5614u||op==5615u)&&len>operand&&w[i+operand]<bound&&ptr[w[i+operand]])atomics++;
+        i+=len;
+    }
+    if(sites||unknown)LOGI("B23 Hogwarts atomic audit hash=%016llx buffer_ptrs=%u direct_atomics=%u unknown_ptrs=%u (not rewritten)",(unsigned long long)h,sites,atomics,unknown);
+done:
+    free(type);free(base);free(dim);free(ptr);
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2478,6 +2542,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     mc7_fc_export_library();
     size_t bytes=0;uint64_t h=0;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    if(p1_title("/0100F7E00C70E000"))b23_atomic_sites(ci,h);
     /* B14: only the captured float-output base variant of the 80x51 pass.
      * Keep external patches authoritative and the integer variant intact. */
     if(!p&&ci&&ci->pCode&&!ci->pNext&&!ci->flags&&p1_title("/0100F7E00C70E000")){
