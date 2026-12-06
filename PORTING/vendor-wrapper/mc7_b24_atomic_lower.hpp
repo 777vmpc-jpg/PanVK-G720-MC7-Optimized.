@@ -91,7 +91,9 @@ static bool mc7_b24_lower(const uint32_t *w,size_t n,uint32_t set_no,
         i+=l;
     }
     for(const auto& x:sites)if(!uses.count(x.first))return false;
-    uint32_t id=b,arr=id++,structure=id++,sp=id++,ep=id++,zero=id++,alias=id++;
+    uint32_t id=b,arr=id++,structure=id++,sp=id++,ep=0,zero=id++,alias=id++;
+    for(uint32_t i=1;i<b;i++)if(ptr_class[i]==12&&pt[i]==scalar){ep=i;break;}
+    bool new_ep=!ep;if(new_ep)ep=id++;
     std::vector<uint32_t> v(w,w+5);
     auto emit=[&](uint32_t op,std::initializer_list<uint32_t> a){
         v.push_back((uint32_t(a.size()+1)<<16)|op);v.insert(v.end(),a.begin(),a.end());
@@ -108,7 +110,7 @@ static bool mc7_b24_lower(const uint32_t *w,size_t n,uint32_t set_no,
         }
         if(i==first_fn){
             emit(29,{arr,scalar});emit(30,{structure,arr});
-            emit(32,{sp,12,structure});emit(32,{ep,12,scalar});
+            emit(32,{sp,12,structure});if(new_ep)emit(32,{ep,12,scalar});
             emit(43,{scalar,zero,0});emit(59,{sp,alias,12});
         }
         if(o==15&&w[1]>=0x00010400u){
