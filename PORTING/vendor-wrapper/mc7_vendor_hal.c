@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 05 | R118 P40 118.40.73 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 06 | R118 P40 118.40.74 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.73: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.74: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -2324,9 +2324,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* B05: separate the two buffer-only compute modules from the sixteen
      * volumetric image modules. Restore only the buffer-only pair, without
      * B04 arithmetic edits. Keep the tested B02 no-op for the 3D group.
-     * MC7_HOGWARTS_BUFFER_RESTORE=0 restores the entire B02 workaround. */
+     * B06 defaults to the entire B02 workaround; MC7_HOGWARTS_BUFFER_RESTORE=1 is diagnostic only. */
     const char *buffer_opt=hg_target?getenv("MC7_HOGWARTS_BUFFER_RESTORE"):NULL;
-    bool buffer_restore=hg_target&&(!buffer_opt||strcmp(buffer_opt,"0"))&&
+    bool buffer_restore=hg_target&&buffer_opt&&!strcmp(buffer_opt,"1")&&
         (h==UINT64_C(0xb2ba5ef1fa6143d6)||h==UINT64_C(0xe46d9341679b3e90));
     if(!p&&buffer_restore&&(!grade_opt||strcmp(grade_opt,"0")))
         LOGI("B05 Hogwarts: restoring buffer-only shader %016llx; volumetric group remains disabled",(unsigned long long)h);
@@ -2982,7 +2982,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.73): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
