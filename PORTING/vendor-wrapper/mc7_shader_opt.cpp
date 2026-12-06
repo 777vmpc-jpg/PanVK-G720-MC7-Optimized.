@@ -164,3 +164,86 @@ extern "C" int mc7_hogwarts_empty_compute(const uint32_t *w,size_t n,uint32_t **
         *out=p;*out_n=v.size();return 1;
     }catch(const std::bad_alloc&){return 0;}
 }
+
+
+/* B04: preserve original Hogwarts lighting computations. Sanitize only the
+ * float32 channels of the captured modules' image stores, including a
+ * float4-to-integer4 bitcast used by the retyped buffer variant.
+ * Test the IEEE exponent as integers, not OpIsNan (which the native
+ * compiler may fold under its float mode). No subgroup or format spoofing.
+ * Require every image store to match the observed shape; validate input
+ * and output and refuse the whole rewrite on any unexpected instruction. */
+extern "C" int mc7_hogwarts_finite_stores(const uint32_t *w,size_t n,uint32_t **out,size_t *out_n){
+    *out=nullptr;*out_n=0;
+    if(!w||n<5||n>4194304||w[0]!=0x07230203u||!w[3]||w[3]>1048576)return 0;
+    try {
+        spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);
+        if(!val.Validate(w,n))return 0;
+        uint32_t bound=w[3],id=bound,u=0,b=0,f=0,uv=0,bv=0,fv=0;
+        unsigned entries=0,stores=0;
+        size_t first_fn=0;
+        std::vector<uint32_t> type(bound),source(bound),vbase(bound),vlen(bound),intwidth(bound);
+        for(size_t i=5;i<n;){
+            const auto *p=w+i;unsigned len=p[0]>>16,op=p[0]&65535u;
+            if(!len||len>n-i)return 0;
+            if(op==15){if(len<4||p[1]!=5||++entries!=1)return 0;}
+            if(op==20&&len==2)b=p[1];
+            if(op==21&&len==4&&p[1]<bound){intwidth[p[1]]=p[2];if(p[2]==32&&p[3]==0)u=p[1];}
+            if(op==22&&len==3&&p[2]==32)f=p[1];
+            if(op==23&&len==4&&p[1]<bound){vbase[p[1]]=p[2];vlen[p[1]]=p[3];}
+            if((op==80||op==124)&&len>=4&&p[2]<bound){
+                type[p[2]]=p[1];if(op==124&&len==4)source[p[2]]=p[3];
+            }
+            if(op==54&&!first_fn)first_fn=i;
+            if(op==99)++stores;
+            i+=len;
+        }
+        if(entries!=1||!first_fn||!u||!f||!b||stores<1||stores>4)return 0;
+        for(uint32_t k=1;k<bound;k++)if(vlen[k]==4){
+            if(vbase[k]==u)uv=k;
+            if(vbase[k]==f)fv=k;
+            if(vbase[k]==b)bv=k;
+        }
+        if(!fv)return 0;
+        std::vector<uint32_t> decl,res(w,w+5);
+        auto emit=[](std::vector<uint32_t>& v,uint32_t op,std::initializer_list<uint32_t> a){
+            v.push_back((uint32_t(a.size()+1)<<16)|op);v.insert(v.end(),a.begin(),a.end());
+        };
+        if(!uv){uv=id++;emit(decl,23,{uv,u,4});}
+        if(!bv){bv=id++;emit(decl,23,{bv,b,4});}
+        uint32_t mask=id++,m4=id++,z=id++,z4=id++;
+        emit(decl,43,{u,mask,0x7f800000u});
+        emit(decl,44,{uv,m4,mask,mask,mask,mask});
+        emit(decl,43,{u,z,0});
+        emit(decl,44,{uv,z4,z,z,z,z});
+        for(size_t i=5;i<n;){
+            const auto *p=w+i;unsigned len=p[0]>>16,op=p[0]&65535u;
+            if(i==first_fn)res.insert(res.end(),decl.begin(),decl.end());
+            if(op==99){
+                if(len<4||p[3]>=bound)return 0;
+                uint32_t t=type[p[3]];
+                if(!t||t>=bound||vlen[t]!=4)return 0;
+                bool isfloat=vbase[t]==f;
+                uint32_t from=source[p[3]];
+                if(!isfloat&&(!vbase[t]||vbase[t]>=bound||intwidth[vbase[t]]!=32||
+                   !from||from>=bound||type[from]!=fv))return 0;
+                uint32_t bits=p[3];
+                if(t!=uv){bits=id++;emit(res,124,{uv,bits,p[3]});}
+                uint32_t exp=id++,bad=id++,safe=id++;
+                emit(res,199,{uv,exp,bits,m4});
+                emit(res,170,{bv,bad,exp,m4});
+                emit(res,169,{uv,safe,bad,z4,bits});
+                uint32_t tex=safe;
+                if(t!=uv){tex=id++;emit(res,124,{t,tex,safe});}
+                size_t at=res.size();res.insert(res.end(),p,p+len);res[at+3]=tex;
+            }else res.insert(res.end(),p,p+len);
+            i+=len;
+        }
+        res[3]=id;
+        if(!val.Validate(res))return 0;
+        auto *copy=static_cast<uint32_t*>(std::malloc(res.size()*sizeof(uint32_t)));
+        if(!copy)return 0;
+        std::memcpy(copy,res.data(),res.size()*sizeof(uint32_t));
+        *out=copy;*out_n=res.size();return static_cast<int>(stores);
+    }catch(const std::bad_alloc&){return 0;}
+}
