@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.81 Hogwarts Visual | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82 FC27 Performance | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1052,6 +1052,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * before its learned format lists. Costs framebuffer compression on
      * those images. FC only; MC7_FC_MUTABLE=0 keeps the format lists. */
     if(r==VK_SUCCESS&&p40_fc_etc_host(host_build)){
+        const char *cover=getenv("MC7_ULTRAWIDE_COVER");
+        if(!cover||strcmp(cover,"0")){
+            setenv("DM_VK_PRETRANSFORM","0",0);
+            LOGI("P45 FC27 proportional cover: Stretch on ordinary fullscreen swapchain blits; Fit unchanged");
+        }
+        /* Native probe showed mismatched texel integer reads converted
+         * numerically. Reuse the proven Hogwarts bit-reading workaround
+         * on this title only; leave native storage descriptors intact. */
+        const char *crowd=getenv("MC7_FC_CROWD_BITS");
+        if(!crowd||strcmp(crowd,"0")){
+            setenv("MC7_TBUF_BITS","1",0);
+            setenv("MC7_TBUF_TWIN","1",0);
+            setenv("DM_VK_TBUF_GW","1",0);
+            setenv("DM_VK_SB_GW","1",0);
+            LOGI("P45 FC27 crowd: typed texel reads and GPU-written buffer tracking (MC7_FC_CROWD_BITS=0 disables defaults)");
+        }
+        const VkPhysicalDeviceFeatures *feat=accepted->pEnabledFeatures;
+        for(const VkBaseInStructure *p=(const VkBaseInStructure *)accepted->pNext;p;p=p->pNext)
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)feat=&((const VkPhysicalDeviceFeatures2 *)p)->features;
+        LOGI("P45 FC27 accepted native dualSrcBlend=%u; missing MOD_DUAL variants must be supplied by host shader pack",feat?feat->dualSrcBlend:0);
         const char *mut=getenv("MC7_FC_MUTABLE");
         if(!mut||strcmp(mut,"0"))setenv("DM_VK_UBWC","0",0);
         LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
@@ -3339,6 +3359,28 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","1",0);
         setenv("DM_VK_PSO_SLOTS","1",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
+        /* P45: adaptive CPU preparation, never more than two prewarms
+         * and only with measured startup headroom. Retain live PSI and
+         * image working-set protections. Keep missing PSOs synchronous. */
+        const char *perf=getenv("MC7_FC_PERF");
+        if(!perf||strcmp(perf,"0")){
+            double psi=r106_psi_avg10("/proc/pressure/memory","some");
+            bool ample=avail>=3584u&&(psi<0.0||psi<1.0);
+            bool low=!avail||avail<1536u||(psi>=5.0);
+            setenv("DM_VK_PREWARM",ample?"2":"1",1);
+            setenv("DM_VK_PSO_SLOTS",ample?"2":"1",1);
+            setenv("DM_VK_PREWARM_MEM_MB","3072",0);
+            setenv("DM_VK_PSO_PREP_THREADS",ample?"4":"2",0);
+            setenv("DM_VK_UPLOAD_MT",low?"1":"3",0);
+            setenv("DM_VK_IMG_PSI","1",0);
+            setenv("DM_VK_PSO_ASYNC","0",1);
+            setenv("DM_VK_CS_ASYNC","0",1);
+            setenv("DM_VK_DRV_MEMO","1",0);
+            setenv("DM_VK_PUSH_DEDUP","1",0);
+            setenv("PN_LOCK_SPIN","50",0);
+            LOGI("P45 FC27 perf: avail=%u MiB psi=%.2f prewarm=%s slots=%s upload_workers=%s lock_spin=%s; no skipped pipelines",
+                avail,psi,getenv("DM_VK_PREWARM"),getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_UPLOAD_MT"),getenv("PN_LOCK_SPIN"));
+        }
         /* 118.40.23: the crowd test (DM_VK_BAR_KEEP=0, one GPU-timed frame
          * in 600) did not restore the stands; both cost frame time, so the
          * host defaults are back (BAR_KEEP=1 from the reviewed-host block).
