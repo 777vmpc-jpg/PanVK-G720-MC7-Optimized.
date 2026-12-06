@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.67 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.68 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.67: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.68: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -747,6 +747,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
     mc7_fc_export_prepare();
+    /* FC27 A/B: keep the validated shader sidecar; isolate the host's
+     * compute-dispatch ordering policy before the real game device starts.
+     * No fabricated firstInstance, no queue-idle waits, no other game changes. */
+    if(p1_title("/0100C49025D3E000")){
+        const char *order=getenv("MC7_FC_COMPUTE_ORDER");
+        if(!order||strcmp(order,"0"))setenv("DM_VK_DISPATCH_ORDER","1",1);
+        LOGI("FC27 compute ordering A/B: DM_VK_DISPATCH_ORDER=%s (host policy; indirect base instance not emulated)",
+             getenv("DM_VK_DISPATCH_ORDER")?getenv("DM_VK_DISPATCH_ORDER"):"host");
+    }
     mc7_fc_dual_lib_prepare(info);
     /* P40: the emulated feedback-loop extensions stay off the vendor device. */
     VkDeviceCreateInfo fbl_info;const char *fbl_names[256];
@@ -2855,7 +2864,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.67): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.68): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
