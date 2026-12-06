@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.69 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.70 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -654,7 +654,7 @@ static bool p40_nan_guard_on(void){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.69: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.70: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -1992,6 +1992,7 @@ static void p26_sample_pressure(unsigned available){
 static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_texel_probe.h"
 #include "mc7_bc_upload.h"
+#include "mc7_tbuf_twin.h"
 #include "mc7_bindless_fill.h"
 #include "mc7_push_emu.h"
 static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescriptorSetAllocateInfo *ai,VkDescriptorSet *out){
@@ -2208,7 +2209,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&mods,1)+1;uint64_t t=atomic_fetch_add(&tests,rw)+rw;
             if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
     }
-    /* P41 (118.40.69): float texel buffers read only as integer bits,
+    /* P41 (118.40.70): float texel buffers read only as integer bits,
      * retyped uint (mc7_tbuf_bits.h). Opt-in: MC7_TBUF_BITS=1. */
     static atomic_int tb_on=-1;
     int tbo=atomic_load(&tb_on);
@@ -2721,6 +2722,8 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkDestroyImage,bc_destroy_image);
         BC_ROUTE(vkGetImageMemoryRequirements,mc7_img_req);
         BC_ROUTE(vkCreateBufferView,mc7_bview_log);
+        BC_ROUTE(vkDestroyBufferView,mc7_tw_destroy_view);
+        BC_ROUTE(vkUpdateDescriptorSets,mc7_tw_update_sets);
         BC_ROUTE(vkGetImageMemoryRequirements2,mc7_img_req2);
         BC_ROUTE(vkGetImageMemoryRequirements2KHR,mc7_img_req2);
         BC_ROUTE(vkCreateImageView,bc_create_view);
@@ -2810,7 +2813,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.69): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.70): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).

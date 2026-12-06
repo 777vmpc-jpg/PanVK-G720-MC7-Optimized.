@@ -588,11 +588,13 @@ static VKAPI_ATTR void VKAPI_CALL mc7_img_req2(VkDevice dev,const VkImageMemoryR
     if(!fn)return;
     fn(dev,i,r);if(i&&r)mc7_pad3d_req(i->image,&r->memoryRequirements);
 }
+static void mc7_tw_created(VkDevice dev,const VkBufferViewCreateInfo *ci,VkBufferView view);
 /* 118.40.68: diagnostic: texel buffer view formats and sizes (Hogwarts'
  * light grid: 30720 and 983040 bytes), the first 48 distinct pairs. */
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferViewCreateInfo *ci,const VkAllocationCallbacks *a,VkBufferView *out){
     BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
     if(ci&&nx_compat_mode()){
         static struct { int f; uint64_t range; } seen[48];static int ns;static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
         int fmt=(int)ci->format;uint64_t rg=ci->range;bool fresh=false;
