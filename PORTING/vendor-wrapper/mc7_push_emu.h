@@ -189,10 +189,9 @@ static VKAPI_ATTR void VKAPI_CALL p40_push_set(VkCommandBuffer cb,VkPipelineBind
         if(f<=8||!(f&1023u))LOGE("P40 push emulation: push dropped (tracked=%d layout=%d set=%d writes=%u)",c!=NULL,l!=VK_NULL_HANDLE,s!=VK_NULL_HANDLE,n);
         return;
     }
-    VkWriteDescriptorSet copy[64],tw[64];VkBufferView twv[128];
+    VkWriteDescriptorSet copy[64];
     for(uint32_t i=0;i<n;i++){copy[i]=w[i];copy[i].dstSet=s;}
-    const VkWriteDescriptorSet *use=mc7_tw_writes(n,copy,tw,64,twv,128);   /* (mc7_tbuf_twin.h) */
-    up(c->dev,n,use?use:copy,0,NULL);
+    mc7_tw_apply_updates(c->dev,up,n,copy,0,NULL);
     bc_sets(cb,bp,pl,set,1,&s,0,NULL);
     if(calls<=4||!(calls&4095u))LOGI("P40 push emulation: pushes=%llu dropped=%llu",
         (unsigned long long)calls,(unsigned long long)atomic_load_explicit(&p40_push_failed,memory_order_relaxed));
