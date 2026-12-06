@@ -21,7 +21,7 @@ static uint64_t mc7_spv_hash(const uint32_t *w,size_t bytes){
     return h;
 }
 static pthread_mutex_t mc7_io_mu=PTHREAD_MUTEX_INITIALIZER;
-struct mc7_mod_entry { VkShaderModule m; uint64_t h; struct mc7_mod_entry *next; };
+struct mc7_mod_entry { VkShaderModule m; uint64_t h; bool dual; struct mc7_mod_entry *next; };
 static struct mc7_mod_entry *mc7_mod_map[512];
 static atomic_int mc7_io_state=-1;   /* bit0 dump on, bit1 patches dir present */
 static atomic_uint mc7_dumped,mc7_patched,mc7_pipes_logged;
@@ -79,9 +79,9 @@ static void mc7_dump_module(uint64_t h,const uint32_t *w,size_t bytes){
     if(done!=bytes||rc){unlink(path);return;}
     atomic_fetch_add(&mc7_dumped,1);
 }
-static void mc7_mod_remember(VkShaderModule m,uint64_t h){
+static void mc7_mod_remember(VkShaderModule m,uint64_t h,bool dual){
     struct mc7_mod_entry *e=malloc(sizeof(*e));if(!e)return;
-    e->m=m;e->h=h;unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
+    e->m=m;e->h=h;e->dual=dual;unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
     pthread_mutex_lock(&mc7_io_mu);e->next=mc7_mod_map[k];mc7_mod_map[k]=e;pthread_mutex_unlock(&mc7_io_mu);
 }
 static uint64_t mc7_mod_hash(VkShaderModule m){
@@ -89,6 +89,12 @@ static uint64_t mc7_mod_hash(VkShaderModule m){
     pthread_mutex_lock(&mc7_io_mu);
     for(struct mc7_mod_entry *e=mc7_mod_map[k];e;e=e->next)if(e->m==m){h=e->h;break;}
     pthread_mutex_unlock(&mc7_io_mu);return h;
+}
+static bool mc7_mod_is_dual(VkShaderModule m){
+    bool dual=false;unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
+    pthread_mutex_lock(&mc7_io_mu);
+    for(struct mc7_mod_entry *e=mc7_mod_map[k];e;e=e->next)if(e->m==m){dual=e->dual;break;}
+    pthread_mutex_unlock(&mc7_io_mu);return dual;
 }
 static void mc7_mod_forget(VkShaderModule m){
     unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
