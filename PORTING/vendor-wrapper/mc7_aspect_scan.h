@@ -60,68 +60,130 @@ static const char p53_plan[]=
     "DM_VK_STRETCH=0\n"
     "DM_VK_PICTURE_SIZE=100\n"
     "MC7_ASPECT_SCAN=0\n";
-/* Repair only the complete, byte-identical config produced by .88.
- * Readiness can load this driver before the host loader parses the plan.
- * Java may already have read the old file; restart once more in that case. */
+/* P54: FC ViewDefinition reflection (main+0xd2566c8, field table
+ * 0xcca5bd8) identifies DesiredAspectRatio at +0x14 and
+ * EnableFixedAspectRatio at +0x24. The default constructor and four
+ * default/template paths store halfword 0x0100 at +0x24. Preserve the
+ * upper byte (other field) and set just the low boolean. The loader's
+ * checked option and aspect plans validate expected bytes before writes.
+ * This is a camera candidate, not proof that every scene/HUD uses it. */
+#define P54_FC_ASPECT "464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,398ee33f"
+#define P54_FC_OPTIONS "464512b32a94dd3b6517a5b5d711d0d0,m0x7e83c8,09208052,29208052;464512b32a94dd3b6517a5b5d711d0d0,m0x70e3c3c,1b208052,3b208052;464512b32a94dd3b6517a5b5d711d0d0,m0x70e3e9c,0b208052,2b208052;464512b32a94dd3b6517a5b5d711d0d0,m0x99fe1c8,08208052,28208052;464512b32a94dd3b6517a5b5d711d0d0,m0x99fe3ec,0a208052,2a208052"
+#define P54_HG_ARGS "-ResX=1600 -ResY=720 -ForceRes"
+static const char p54_fc_plan[]=
+    "DM_OPTION_PATCHES=" P54_FC_OPTIONS "\n"
+    "DM_ASPECT_PLAN=" P54_FC_ASPECT "\n"
+    "DM_VK_PICTURE_ASPECT=2712:1220\n"
+    "DM_VK_STRETCH=0\n"
+    "DM_VK_PICTURE_SIZE=100\n"
+    "MC7_ULTRAWIDE_COVER=0\n"
+    "MC7_ASPECT_SCAN=0\n";
+/* Hogwarts: command-line resolution parser calls the same helper with
+ * ResX= at 0x16156f0 and ResY= at 0x1615748, ForceRes is checked at
+ * 0x1615814. Use the host's pre-load game arguments, NOT a global
+ * constant patch, and Fit to actual rendered extent. */
+static const char p54_hg_plan[]=
+    "DM_GAME_ARGS_ADD=" P54_HG_ARGS "\n"
+    "DM_VK_STRETCH=0\n"
+    "DM_VK_PICTURE_SIZE=100\n"
+    "MC7_ULTRAWIDE_COVER=0\n"
+    "MC7_ASPECT_SCAN=0\n";
+static bool p54_write(int fd,const char *plan){
+    size_t pos=0,len=strlen(plan);
+    while(pos<len){
+        ssize_t n=write(fd,plan+pos,len-pos);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return false;
+        pos+=(size_t)n;
+    }
+    return fsync(fd)==0;
+}
+static bool p54_owned(const char *buf,size_t n){
+    return (n==sizeof p52_bad_plan-1&&!memcmp(buf,p52_bad_plan,n))||
+           (n==sizeof p52_good_plan-1&&!memcmp(buf,p52_good_plan,n))||
+           (n==sizeof p53_plan-1&&!memcmp(buf,p53_plan,n));
+}
+/* Migration is limited to exact previously generated config contents.
+ * Never replace a custom env file or an existing unrelated plan. */
 static void p52_repair(void){
     static atomic_bool attempted;
     if(atomic_exchange(&attempted,true))return;
     char app[128];mc7_log_app(app,sizeof app);
     if(strcmp(app,"dev.nxnative.android.peanuts_game")&&strcmp(app,"dev.nxnative.android.peanuts")&&strcmp(app,"dev.nxnative.android.peanuts_game_game"))return;
+    const char *opt=getenv("MC7_NATIVE_WIDE");
+    if(opt&&!strcmp(opt,"0"))return;
     int d=open("/storage/emulated/0/Android/data/dev.nxnative.android.peanuts/files",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
-    if(d<0){LOGI("P52 recovery folder unavailable errno=%d",errno);return;}
+    if(d<0){LOGI("P54 recovery folder unavailable errno=%d",errno);return;}
     const char *name="env-0100C49025D3E000.txt";
     int fd=openat(d,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if(fd<0){close(d);return;}
-    struct stat st;char buf[sizeof p52_good_plan];
+    struct stat st;char buf[sizeof p53_plan+1];
     bool match=false;
-    if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size==(off_t)(sizeof p52_bad_plan-1)){ssize_t n=read(fd,buf,sizeof buf);match=n==(ssize_t)(sizeof p52_bad_plan-1)&&(!memcmp(buf,p52_bad_plan,sizeof p52_bad_plan-1)||!memcmp(buf,p52_good_plan,sizeof p52_good_plan-1));}
+    if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>0&&(uint64_t)st.st_size<sizeof buf){
+        ssize_t n=read(fd,buf,sizeof buf);
+        match=n==st.st_size&&p54_owned(buf,(size_t)n);
+    }
     close(fd);
     if(!match){close(d);return;}
-    char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p52-%ld.tmp",(long)getpid());
+    char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p54-%ld.tmp",(long)getpid());
     int out=openat(d,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){close(d);return;}
-    size_t pos=0;bool ok=true;
-    while(pos<sizeof p53_plan-1){ssize_t n=write(out,p53_plan+pos,sizeof p53_plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
-    if(ok&&fsync(out))ok=false;
+    bool ok=p54_write(out,p54_fc_plan);
     if(close(out))ok=false;
     struct stat now;
     if(ok&&(fstatat(d,name,&now,AT_SYMLINK_NOFOLLOW)||now.st_ino!=st.st_ino||now.st_size!=st.st_size||now.st_mtime!=st.st_mtime))ok=false;
     if(ok&&renameat(d,tmp,d,name))ok=false;
     if(!ok)unlinkat(d,tmp,0);
     close(d);
-    LOGI("P53 old configuration %s; restart the app if the old plan was already read",ok?"migrated to exact output-width candidate":"not changed");
+    LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to ViewDefinition candidate":"not changed");
 }
-/* P51: staged, exact-build FC candidate, read by the launcher BEFORE
- * the loader seals guest code. Never overwrite an existing user config.
- * The game binary remains read-only. No automatic Hogwarts patch. */
-static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end){
+static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     const char *opt=getenv("MC7_NATIVE_WIDE");
     if(opt&&!strcmp(opt,"0"))return false;
-    if(strcmp(j->id,"0100C49025D3E000")||strcmp(build,"464512b32a94dd3b6517a5b5d711d0d0"))return false;
-    if(getenv("DM_ASPECT_PLAN")&&*getenv("DM_ASPECT_PLAN")){LOGI("P51 existing aspect plan active; retained");return true;}
-    static const struct {uint64_t off;uint32_t expected;} rows[]={{0x97c2c6c,0x5280a008},{0x97c2ce0,0x5280f008},{0xbf41cb0,1920}};
-    for(size_t i=0;i<sizeof rows/sizeof rows[0];i++){
-        uint32_t old=0;if(rows[i].off+4>end||pread(fd,&old,4,(off_t)rows[i].off)!=4||old!=rows[i].expected){LOGI("P53 FC output expected word mismatch at 0x%llx; no config written",(unsigned long long)rows[i].off);return false;}
+    bool fc=!strcmp(j->id,"0100C49025D3E000")&&!strcmp(build,"464512b32a94dd3b6517a5b5d711d0d0");
+    bool hg=!strcmp(j->id,"0100F7E00C70E000")&&!strcmp(build,"0c00fc37b0610fbdb2cf73aed0cc73e7");
+    if(!fc&&!hg)return false;
+    if((fc&&((getenv("DM_ASPECT_PLAN")&&*getenv("DM_ASPECT_PLAN"))||(getenv("DM_OPTION_PATCHES")&&*getenv("DM_OPTION_PATCHES"))))||
+       (hg&&getenv("DM_GAME_ARGS_ADD")&&*getenv("DM_GAME_ARGS_ADD"))){
+        LOGI("P54 existing startup plan/arguments retained");return true;
+    }
+    if(fc){
+        static const struct {uint64_t off;uint32_t expected;} rows[]={
+            {0xbf4be34,0x3fe38e39u},{0x7e83c8,0x52802009u},{0x70e3c3c,0x5280201bu},
+            {0x70e3e9c,0x5280200bu},{0x99fe1c8,0x52802008u},{0x99fe3ec,0x5280200au}};
+        for(size_t i=0;i<sizeof rows/sizeof rows[0];i++){
+            uint32_t old=0;
+            if(rows[i].off+4>end||pread(fd,&old,4,(off_t)rows[i].off)!=4||old!=rows[i].expected){
+                LOGI("P54 FC expected word mismatch at 0x%llx; no config written",(unsigned long long)rows[i].off);return false;
+            }
+        }
+    }else{
+        static const struct {uint64_t off;const char *s;} names[]={
+            {0x7af0aad,"ResX="},{0x79f3939,"ResY="},{0x79f393f,"ForceRes"}};
+        for(size_t i=0;i<sizeof names/sizeof names[0];i++){
+            char b[16];size_t n=strlen(names[i].s)+1;
+            if(names[i].off+n>end||pread(fd,b,n,(off_t)names[i].off)!=(ssize_t)n||memcmp(b,names[i].s,n)){
+                LOGI("P54 Hogwarts argument signature mismatch; no config written");return false;
+            }
+        }
     }
     if(j->home[0]!='/')return false;
-    int d=open(j->home,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(d<0){LOGE("P51 HOME unavailable errno=%d",errno);return false;}
-    const char *name="env-0100C49025D3E000.txt",*marker="MC7-P51-FC-aspect-attempted";
+    int d=open(j->home,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(d<0){LOGE("P54 HOME unavailable errno=%d",errno);return false;}
+    const char *name=fc?"env-0100C49025D3E000.txt":"env-0100F7E00C70E000.txt";
+    const char *marker=fc?"MC7-P54-FC-attempted":"MC7-P54-HG-attempted";
     struct stat st;
-    if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P51 already staged once; will not recreate removed settings");close(d);return true;}
+    if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P54 already staged once; will not recreate removed settings");close(d);return true;}
     int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
-    if(out<0){LOGI("P51 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
-    const char *plan=p53_plan;
-    size_t pos=0;bool ok=true;
-    while(pos<strlen(plan)){ssize_t n=write(out,plan+pos,strlen(plan)-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
-    if(ok&&fsync(out))ok=false;
+    if(out<0){LOGI("P54 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
+    bool ok=p54_write(out,fc?p54_fc_plan:p54_hg_plan);
     if(close(out))ok=false;
-    if(!ok){unlinkat(d,name,0);close(d);LOGE("P51 staging failed; original files unchanged");return false;}
+    if(!ok){unlinkat(d,name,0);close(d);LOGE("P54 staging failed");return false;}
     int m=openat(d,marker,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(m>=0)close(m);
-    else LOGI("P51 marker unavailable; disable MC7_NATIVE_WIDE before removing staged config");
+    else LOGI("P54 marker unavailable; disable MC7_NATIVE_WIDE before removing staged config");
     close(d);
-    LOGI("P53 FC output-width candidate staged for NEXT startup; experimental, camera/HUD not yet verified; remove env-0100C49025D3E000.txt to revert");
+    LOGI("P54 %s staged for NEXT startup; experimental; remove %s to revert",fc?"FC ViewDefinition candidate":"Hogwarts native resolution arguments",name);
     return true;
 }
 static bool p48_scan(struct p48_job *j,const char *dir){
@@ -148,11 +210,10 @@ static bool p48_scan(struct p48_job *j,const char *dir){
     LOGI("P48 aspect module title=%s build=%s text=0x%llx ro=0x%llx data=0x%llx scan_end=0x%llx",j->id,b,(unsigned long long)text,(unsigned long long)ro,(unsigned long long)data,(unsigned long long)end);
     /* P51 uses the already verified on-disk word, not a guessed memory patch.
      * Only diagnostic mode explicitly requested repeats the large scan/export. */
-    bool staged=p51_fc_plan(j,b,fd,end);
+    bool staged=p54_stage(j,b,fd,end);
     const char *diag=getenv("MC7_ASPECT_EXPORT");
     if(!diag||strcmp(diag,"1")){
-        if(strcmp(j->id,"0100C49025D3E000"))LOGI("P51 Hogwarts aspect constant shared; no unsafe global patch staged");
-        else if(!staged)LOGI("P51 FC plan not staged; inspect preceding reason");
+        if(!staged)LOGI("P54 plan not staged; inspect preceding reason");
         close(fd);j->found++;return true;
     }
     uint32_t *buf=malloc(65536);if(!buf){close(fd);return false;}
@@ -253,5 +314,5 @@ static void p48_start(const char *build){
     pthread_t t;int r=pthread_create(&t,NULL,p48_worker,j);
     if(r){free(j);atomic_store(&started,false);LOGE("P48 collection worker failed: %d",r);return;}
     pthread_detach(t);
-    LOGI("P51 native aspect staging started; FC exact build only, Hogwarts remains unchanged");
+    LOGI("P54 exact-build native wide experiment staging; FC ViewDefinition and Hogwarts engine arguments");
 }
