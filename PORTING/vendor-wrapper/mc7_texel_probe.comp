@@ -25,6 +25,12 @@ void main()
     imageStore(sU, int(i), vec4(v));
     imageStore(sUU, int(i), uvec4(s.w[i]));
     imageStore(sUF, int(i), uvec4(s.w[i]));
+    float x = uintBitsToFloat(s.w[i]);
+    s.w[o + 7u * 16u + i] = isnan(x) ? 1u : 0u;
+    s.w[o + 8u * 16u + i] = isinf(x) ? 1u : 0u;
+    float y = uintBitsToFloat(s.w[32u + i]);
+    s.w[o + 9u * 16u + i] = uint(int(y));
+    s.w[o + 10u * 16u + i] = uint(y);
     memoryBarrierBuffer();
     barrier();
     if (i == 0u) s.w[o + 6u * 16u] = 0xC0FFEE41u;
