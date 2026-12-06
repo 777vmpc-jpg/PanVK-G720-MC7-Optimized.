@@ -37,6 +37,41 @@ static void p48_context(int fd,uint64_t off,uint64_t end,const char *b,const cha
     for(size_t k=0;k<(size_t)got/4;k++){int n=snprintf(buf+used,sizeof buf-used,"%s%08x",k?",":"",w[k]);if(n<0||(size_t)n>=sizeof buf-used)break;used+=(size_t)n;}
     LOGI("P48 aspect candidate build=%s kind=%s off=0x%llx context_start=0x%llx words=%s",b,kind,(unsigned long long)off,(unsigned long long)start,buf);
 }
+/* P51: staged, exact-build FC candidate, read by the launcher BEFORE
+ * the loader seals guest code. Never overwrite an existing user config.
+ * The game binary remains read-only. No automatic Hogwarts patch. */
+static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end){
+    const char *opt=getenv("MC7_NATIVE_WIDE");
+    if(opt&&!strcmp(opt,"0"))return false;
+    if(strcmp(j->id,"0100C49025D3E000")||strcmp(build,"464512b32a94dd3b6517a5b5d711d0d0"))return false;
+    if(getenv("DM_ASPECT_PLAN")&&*getenv("DM_ASPECT_PLAN")){LOGI("P51 existing aspect plan active; retained");return true;}
+    uint32_t old=0;const uint64_t off=UINT64_C(0xbf4be34);
+    if(off+4>end||pread(fd,&old,4,(off_t)off)!=4||old!=0x3fe38e39u){LOGI("P51 FC expected word mismatch; no config written");return false;}
+    if(j->home[0]!='/')return false;
+    int d=open(j->home,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(d<0){LOGE("P51 HOME unavailable errno=%d",errno);return false;}
+    const char *name="env-0100C49025D3E000.txt",*marker="MC7-P51-FC-aspect-attempted";
+    struct stat st;
+    if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P51 already staged once; will not recreate removed settings");close(d);return true;}
+    int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+    if(out<0){LOGI("P51 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
+    static const char plan[]=
+        "DM_ASPECT_PLAN=464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,3fe38e39\n"
+        "DM_VK_PICTURE_ASPECT=2712:1220\n"
+        "DM_VK_STRETCH=0\n"
+        "DM_VK_PICTURE_SIZE=100\n"
+        "MC7_ASPECT_SCAN=0\n";
+    size_t pos=0;bool ok=true;
+    while(pos<sizeof plan-1){ssize_t n=write(out,plan+pos,sizeof plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
+    if(ok&&fsync(out))ok=false;
+    if(close(out))ok=false;
+    if(!ok){unlinkat(d,name,0);close(d);LOGE("P51 staging failed; original files unchanged");return false;}
+    int m=openat(d,marker,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+    if(m>=0)close(m);
+    else LOGI("P51 marker unavailable; disable MC7_NATIVE_WIDE before removing staged config");
+    close(d);
+    LOGI("P51 FC native aspect candidate staged for NEXT startup; experimental, camera/HUD not yet verified; remove env-0100C49025D3E000.txt to revert");
+    return true;
+}
 static bool p48_scan(struct p48_job *j,const char *dir){
     char path[1200],b[40]="";uint64_t text=0,ro=0,data=0,fl=0;
     if(!p48_join(path,sizeof path,dir,"main.fixups.tsv"))return false;
@@ -59,6 +94,15 @@ static bool p48_scan(struct p48_job *j,const char *dir){
     uint64_t end=(uint64_t)st.st_size;if(fl&&fl<end)end=fl;if(data>text&&data<end)end=data;
     if(text>end){close(fd);return false;}
     LOGI("P48 aspect module title=%s build=%s text=0x%llx ro=0x%llx data=0x%llx scan_end=0x%llx",j->id,b,(unsigned long long)text,(unsigned long long)ro,(unsigned long long)data,(unsigned long long)end);
+    /* P51 uses the already verified on-disk word, not a guessed memory patch.
+     * Only diagnostic mode explicitly requested repeats the large scan/export. */
+    bool staged=p51_fc_plan(j,b,fd,end);
+    const char *diag=getenv("MC7_ASPECT_EXPORT");
+    if(!diag||strcmp(diag,"1")){
+        if(strcmp(j->id,"0100C49025D3E000"))LOGI("P51 Hogwarts aspect constant shared; no unsafe global patch staged");
+        else if(!staged)LOGI("P51 FC plan not staged; inspect preceding reason");
+        close(fd);j->found++;return true;
+    }
     uint32_t *buf=malloc(65536);if(!buf){close(fd);return false;}
     uint64_t off=0;unsigned hits=0,printed=0,pairs=0,pair_printed=0,th=0,tp=0;uint32_t prev=0;
     uint64_t refs[256];unsigned nr=0;
@@ -157,5 +201,5 @@ static void p48_start(const char *build){
     pthread_t t;int r=pthread_create(&t,NULL,p48_worker,j);
     if(r){free(j);atomic_store(&started,false);LOGE("P48 collection worker failed: %d",r);return;}
     pthread_detach(t);
-    LOGI("P50 aspect scan and local export started; check Download/MC7-Aspect and P50 export status");
+    LOGI("P51 native aspect staging started; FC exact build only, Hogwarts remains unchanged");
 }
