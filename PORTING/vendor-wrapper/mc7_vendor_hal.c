@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.80 Proportional Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.81 Hogwarts Visual | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -951,6 +951,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * MC7_HOGWARTS_SYNC=1 compiles on the frame path again. This lives
          * here because Hogwarts leaves mc7_performance_defaults through the
          * compatibility fallback. */
+        /* P44 visual stability: missing PSOs must not skip a draw or
+         * dispatch that initializes persistent effects. The guest's own
+         * barriers are retained, but the host may no longer narrow or
+         * defer them across draws. Snapshot CPU-written texel buffers;
+         * keep GPU-written ranges on the host's GPU-aware path.
+         * This is a title-specific conservative profile, not a claim
+         * that every flicker is caused by synchronization. */
+        const char *visual=getenv("MC7_HOGWARTS_VISUAL_SAFE");
+        bool visual_safe=!visual||strcmp(visual,"0");
+        if(visual_safe){
+            setenv("DM_VK_PSO_ASYNC","0",1);
+            setenv("DM_VK_CS_ASYNC","0",1);
+            setenv("DM_VK_CS_ASYNC_RETYPE","0",1);
+            setenv("DM_VK_BAR_KEEP","0",1);
+            setenv("DM_VK_BAR_NARROW","0",1);
+            setenv("DM_VK_BAR_SCOPED","0",1);
+            setenv("DM_VK_TBUF_COPY","1",1);
+            setenv("DM_VK_TBUF_GW","1",1);
+            setenv("DM_VK_SB_GW","1",1);
+            LOGI("P44 Hogwarts visual safe: synchronous graphics/compute PSOs, full guest barriers, texel snapshots and GPU-write tracking (MC7_HOGWARTS_VISUAL_SAFE=0 restores previous defaults)");
+        }
         const char *hsync=getenv("MC7_HOGWARTS_SYNC");
         if(hsync&&!strcmp(hsync,"1"))setenv("DM_VK_PSO_ASYNC","0",1);
         /* Loading: four prewarm compiles at once waited 27.6 s for memory
