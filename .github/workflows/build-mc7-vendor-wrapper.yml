@@ -1,8 +1,8 @@
-name: Guilda T-118
+name: MC7 R118 FC27 DualSrc
 on:
   workflow_dispatch:
   push:
-    branches: [mali/guilda-t118]
+    branches: [mali/mc7-r118-fc27-dualsrc]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -131,6 +131,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
           /tmp/test-maps-prefix
+      - name: Test FC27 dual-source interface parser
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_dualsrc.c -o /tmp/test-fc-dualsrc
+          /tmp/test-fc-dualsrc
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -199,20 +203,20 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="Guilda T-118",
-                      description="R115 performance and warm shader cache restored; FC-only texture and sampler lookup A/B; thermal telemetry, native resolution, ARM64",
-                      author="MC7 experimental port", packageVersion="118",
+          meta = dict(schemaVersion=1, name="MC7 R118 FC27 DualSrc",
+                      description="R118 baseline; FC27 dual-source shader preservation and native feature audit; experimental ID9 bridge, ARM64",
+                      author="MC7 experimental port", packageVersion="118.41",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          (cd dist/package && zip -9 ../Guilda-T-118.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/Guilda-T-118.zip
-          test "$(unzip -Z1 dist/Guilda-T-118.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum dist/Guilda-T-118.zip
+          (cd dist/package && zip -9 ../MC7-R118-FC27-DualSrc.zip libvulkan_mc7_vendor.so meta.json)
+          unzip -tq dist/MC7-R118-FC27-DualSrc.zip
+          test "$(unzip -Z1 dist/MC7-R118-FC27-DualSrc.zip | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum dist/MC7-R118-FC27-DualSrc.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Guilda-T-118
+          name: MC7-R118-FC27-DualSrc
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
