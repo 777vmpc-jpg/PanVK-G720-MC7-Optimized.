@@ -1,0 +1,32 @@
+name: B24 atomic lowering tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/mc7-b24-atomic-lowering]
+    paths:
+      - .github/workflows/test-mc7-b24-atomic.yml
+      - PORTING/vendor-wrapper/mc7_b24_atomic_lower.hpp
+      - PORTING/vendor-wrapper/test_b24_atomic_lower.cpp
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install shader validation tools
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
+      - name: Compile and validate real texel atomic lowering
+        run: |
+          set -euxo pipefail
+          c++ -std=c++17 -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_b24_atomic_lower.cpp -o /tmp/lower
+          for env in vulkan1.1 vulkan1.2; do
+            glslangValidator -V --target-env "$env" -S comp PORTING/vendor-wrapper/mc7_atomic_probe.comp -o /tmp/in.spv
+            spirv-val --target-env "$env" /tmp/in.spv
+            /tmp/lower /tmp/in.spv /tmp/out.spv
+            spirv-val --target-env "$env" /tmp/out.spv
+            spirv-dis /tmp/out.spv -o /tmp/out.txt
+            ! grep -q OpImageTexelPointer /tmp/out.txt
+            grep -q 'Binding 2' /tmp/out.txt
+            test "$(grep -c OpAtomicOr /tmp/out.txt)" -eq 2
+          done
