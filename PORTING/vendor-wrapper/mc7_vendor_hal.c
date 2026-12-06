@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82 FC27 Performance | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83 SGSR Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -446,6 +446,7 @@ struct tracked_memory {
 };
 static void bc_destroy_device(VkDevice dev);
 static void p43_cover_cleanup(VkDevice dev,VkSwapchainKHR swap);
+static void p46_forget(VkDevice dev,VkPipelineLayout layout);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
@@ -1135,6 +1136,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
+    p46_forget(dev,VK_NULL_HANDLE);
     p43_cover_cleanup(dev,VK_NULL_HANDLE);
     bc_destroy_device(dev);
     pthread_mutex_lock(&memory_lock);
@@ -2139,6 +2141,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_present_cover.h"
+#include "mc7_present_sgsr_cover.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
 
@@ -2336,7 +2339,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
-    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&h&&out&&(h==P46_SGSR_HASH||(atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
@@ -2444,7 +2447,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
-    if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    if(dr==VK_SUCCESS){mc7_dd_notes(n,ci,out);p46_note(dev,n,ci,out);}
     return dr;
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
@@ -2785,7 +2788,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             if(!strcmp(name,"vkCreateDescriptorSetLayout"))return (PFN_vkVoidFunction)p40e_create_dsl;
             if(!strcmp(name,"vkDestroyDescriptorSetLayout"))return (PFN_vkVoidFunction)p40e_destroy_dsl;
             if(!strcmp(name,"vkCreatePipelineLayout"))return (PFN_vkVoidFunction)p40e_create_pl;
-            if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p40e_destroy_pl;
+            if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p46_destroy_layout;
         }
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
@@ -2801,6 +2804,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     {
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
+        BC_ROUTE(vkDestroyPipelineLayout,p46_destroy_layout);
         BC_ROUTE(vkCreateSwapchainKHR,p43_cover_create);
         BC_ROUTE(vkGetSwapchainImagesKHR,p43_cover_images);
         BC_ROUTE(vkDestroySwapchainKHR,p43_cover_destroy);
@@ -2845,7 +2849,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
            MC7_PREFIX("vkCmdExecuteGeneratedCommands"))
             atomic_store(&r48_other_descriptor_api,true);
 #undef MC7_PREFIX
-        BC_RECORD(vkCmdPushConstants,bc_push,bc_native_push)
+        BC_RECORD(vkCmdPushConstants,p46_push,bc_native_push)
         if(real){   /* P41 (118.40.75): mc7_serial.h */
             BC_RECORD(vkCmdDispatch,mc7_sd_dispatch,mc7_sd_native_dispatch)
             BC_RECORD(vkCmdDispatchIndirect,mc7_sd_indirect,mc7_sd_native_indirect)
@@ -2900,7 +2904,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             PFN_vkVoidFunction next=intercept_device(name,real);
             atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
-            return (PFN_vkVoidFunction)p40_fbl_pipelines;
+            return (PFN_vkVoidFunction)p46_fbl_pipelines;
         }
     }
     if(nx_compat_mode()){
