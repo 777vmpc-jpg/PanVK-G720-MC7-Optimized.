@@ -247,3 +247,82 @@ extern "C" int mc7_hogwarts_finite_stores(const uint32_t *w,size_t n,uint32_t **
         *out=copy;*out_n=res.size();return static_cast<int>(stores);
     }catch(const std::bad_alloc&){return 0;}
 }
+
+
+/* B11: exact two captured fragment modules, not the eighteen compute
+ * modules. Guard zero/subnormal/nonfinite denominators and invalid
+ * inverse square root inputs before arithmetic; check output scalar bits
+ * independently of floating point fast math. Preserve all valid FP16
+ * representable results and the original shader interfaces.
+ * Neutral encoded normal 0.5 for invalid RGB in pass A; zero otherwise.
+ * Input and output validated by SPIRV-Tools; fail closed. */
+extern "C" int mc7_hogwarts_solar_math(const uint32_t *w,size_t n,uint32_t **out,size_t *out_n){
+    *out=nullptr;*out_n=0;
+    if(!w||(n!=2779&&n!=913)||w[0]!=0x07230203u)return 0;
+    uint64_t h=1469598103934665603ull;
+    const auto *bytes=reinterpret_cast<const unsigned char*>(w);
+    for(size_t i=0;i<n*4;i++){h^=bytes[i];h*=1099511628211ull;}
+    const bool a=h==UINT64_C(0xd08c9cff9f506395)&&n==2779;
+    if(!a&&(h!=UINT64_C(0x14422fd791b24640)||n!=913))return 0;
+    try {
+        spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);
+        if(!val.Validate(w,n))return 0;
+        const uint32_t u=1,f=4,b=a?148:167,one=a?719:141,zero=a?473:165;
+        uint32_t id=w[3];
+        std::vector<uint32_t> decl,res(w,w+5);
+        auto emit=[](std::vector<uint32_t>& v,uint32_t op,std::initializer_list<uint32_t> args){
+            v.push_back((uint32_t(args.size()+1)<<16)|op);v.insert(v.end(),args.begin(),args.end());
+        };
+        auto uc=[&](uint32_t x){uint32_t t=id++;emit(decl,43,{u,t,x});return t;};
+        const uint32_t mask=uc(0x7fffffffu),small=uc(0x00800000u),inf=uc(0x7f800000u),
+            sign=uc(0x80000000u),maxhalf=uc(0x477fe000u);
+        unsigned divisions=0,roots=0,stores=0;bool inserted=false;
+        for(size_t i=5;i<n;){
+            const uint32_t *p=w+i;unsigned len=p[0]>>16,op=p[0]&65535u;
+            if(!len||len>n-i)return 0;
+            if(op==54&&!inserted){res.insert(res.end(),decl.begin(),decl.end());inserted=true;}
+            const bool div=op==136&&len==5&&p[1]==f;
+            const bool root=a&&op==12&&len==6&&p[1]==f&&p[3]==386&&p[4]==32;
+            if(div||root){
+                uint32_t operand=p[div?4:5],bits=id++,mag=id++,low=id++,high=id++,bad=id++;
+                emit(res,124,{u,bits,operand});
+                emit(res,199,{u,mag,bits,mask});
+                emit(res,176,{b,low,mag,small}); // unsigned less than
+                emit(res,174,{b,high,mag,inf});
+                emit(res,166,{b,bad,low,high});
+                if(root){
+                    uint32_t neg=id++,any=id++;
+                    emit(res,174,{b,neg,bits,sign});
+                    emit(res,166,{b,any,bad,neg});bad=any;
+                }
+                uint32_t safe=id++,raw=id++;
+                emit(res,169,{f,safe,bad,one,operand});
+                if(div){emit(res,136,{f,raw,p[3],safe});divisions++;}
+                else {emit(res,12,{f,raw,p[3],p[4],safe});roots++;}
+                emit(res,169,{f,p[2],bad,zero,raw});
+            }else if(op==62&&len==3&&((a&&(p[1]==1011||p[1]==1013||p[1]==1015||p[1]==1017))||
+                         (!a&&(p[1]==217||p[1]==219||p[1]==220||p[1]==221)))){
+                uint32_t bits=id++,mag=id++,bad=id++,over=id++,sg=id++,capbits=id++,cap=id++,limited=id++,safe=id++;
+                emit(res,124,{u,bits,p[2]});
+                emit(res,199,{u,mag,bits,mask});
+                emit(res,174,{b,bad,mag,inf});
+                emit(res,172,{b,over,mag,maxhalf});
+                emit(res,199,{u,sg,bits,sign});
+                emit(res,197,{u,capbits,sg,maxhalf});
+                emit(res,124,{f,cap,capbits});
+                emit(res,169,{f,limited,over,cap,p[2]});
+                uint32_t fallback=a&&p[1]!=1017?400:zero;
+                emit(res,169,{f,safe,bad,fallback,limited});
+                emit(res,62,{p[1],safe});stores++;
+            }else res.insert(res.end(),p,p+len);
+            i+=len;
+        }
+        if(!inserted||divisions!=(a?7u:5u)||roots!=(a?1u:0u)||stores!=4)return 0;
+        res[3]=id;
+        if(!val.Validate(res))return 0;
+        auto *copy=static_cast<uint32_t*>(std::malloc(res.size()*4));
+        if(!copy)return 0;
+        std::memcpy(copy,res.data(),res.size()*4);
+        *out=copy;*out_n=res.size();return static_cast<int>(divisions+roots+stores);
+    }catch(const std::bad_alloc&){return 0;}
+}
