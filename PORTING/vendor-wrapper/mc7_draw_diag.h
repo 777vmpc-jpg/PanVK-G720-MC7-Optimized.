@@ -1,3 +1,4 @@
+#include <time.h>
 /* P41 (118.40.53): draw list and draw hiding for finding FC 27's crowd on
  * the Mali-G720, with no host change. All opt-in through Extra environment:
  *   MC7_DRAW_LIST=<n>      every n-th frame (n frames apart) is written whole to Download/MC7/draws.txt, 8 frames at most
@@ -75,17 +76,26 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
     struct mc7_dd_pipe pp=mc7_dd_find(mc7_dd_cur);
     int hide=(mc7_dd_fs&&pp.f&&mc7_dd_in(mc7_dd_fs,pp.f))||(mc7_dd_vs&&pp.v&&mc7_dd_in(mc7_dd_vs,pp.v))||
         (mc7_dd_lo>=0&&(int)n>=mc7_dd_lo&&(int)n<=mc7_dd_hi);
-    if(mc7_dd_every>0&&fr%(unsigned)mc7_dd_every==0&&atomic_load(&mc7_dd_listed)<=8){
-        char line[220];int l=snprintf(line,sizeof(line),"frame %llu draw %llu vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s\n",
-            (unsigned long long)fr,(unsigned long long)n,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,pp.fmt,pp.depth,pp.dual,hide?" HIDDEN":"");
-        if(l>0&&line[l-1]=='\n')line[l-1]=0;
-        LOGI("DRAW %s",line);
-        if(l>0&&!line[l-1])line[l-1]='\n';
-        pthread_mutex_lock(&mc7_io_mu);
-        mkdir(MC7_IO_DIR,0775);
-        int fd=open(MC7_IO_DIR "/draws.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
-        if(fd>=0){ssize_t w=write(fd,line,l);(void)w;close(fd);}
-        pthread_mutex_unlock(&mc7_io_mu);
+    /* MC7_DRAW_LIST=<n>: after MC7_DRAW_DELAY seconds (default 40) the next n draws are listed, then it stops */
+    if(mc7_dd_every>0){
+        static struct timespec t0;static int t0set;static int fd=-2;static atomic_int done;
+        struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
+        if(!t0set){t0=now;t0set=1;}
+        const char *ds=getenv("MC7_DRAW_DELAY");int dl=ds?atoi(ds):40;
+        if(now.tv_sec-t0.tv_sec>=dl&&atomic_load(&done)<mc7_dd_every){
+            int k=atomic_fetch_add(&done,1);
+            if(k<mc7_dd_every){
+                char line[220];int l=snprintf(line,sizeof(line),"draw %d vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s\n",
+                    k,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,pp.fmt,pp.depth,pp.dual,hide?" HIDDEN":"");
+                if(l>0){
+                    pthread_mutex_lock(&mc7_io_mu);
+                    if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/draws.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 draw list started (%d draws)",mc7_dd_every);}
+                    if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
+                    if(k==mc7_dd_every-1){if(fd>=0)close(fd);fd=-1;LOGI("P41 draw list finished");}
+                    pthread_mutex_unlock(&mc7_io_mu);
+                }
+            }
+        }
     }
     return hide;
 }
