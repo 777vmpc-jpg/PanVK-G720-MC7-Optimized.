@@ -118,7 +118,7 @@ static const VkWriteDescriptorSet *mc7_tw_writes(uint32_t n,const VkWriteDescrip
     for(uint32_t i=0;i<n;i++){
         out[i]=w[i];
         if(w[i].descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER||!w[i].pTexelBufferView)continue;
-        if(used+w[i].descriptorCount>vs_cap){changed=false;break;}
+        if(w[i].descriptorCount>vs_cap-used){changed=false;break;}
         VkBufferView *dst=vs+used;
         for(uint32_t j=0;j<w[i].descriptorCount;j++){
             VkBufferView v=w[i].pTexelBufferView[j];int f=v?mc7_tw_find(v):-1;
@@ -130,10 +130,41 @@ static const VkWriteDescriptorSet *mc7_tw_writes(uint32_t n,const VkWriteDescrip
     pthread_mutex_unlock(&mc7_tw_mu);
     return changed?out:NULL;
 }
+/* P44: large descriptor updates used to silently bypass the twin mapping
+ * whenever the fixed scratch arrays overflowed. Size scratch for the whole
+ * original update, preserving order and VkCopyDescriptorSet semantics. */
+static void mc7_tw_apply_updates(VkDevice dev,PFN_vkUpdateDescriptorSets fn,
+    uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
+    if(!n||!w||!atomic_load(&mc7_tw_live)){fn(dev,n,w,m,c);return;}
+    uint64_t count=0;
+    for(uint32_t i=0;i<n;i++)
+        if(w[i].descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER&&w[i].pTexelBufferView)
+            count+=w[i].descriptorCount;
+    if(!count){fn(dev,n,w,m,c);return;}
+    VkWriteDescriptorSet local[128],*copy=local;
+    VkBufferView small[256],*views=small;
+    if(count>UINT32_MAX||count>SIZE_MAX/sizeof(*views)||(uint64_t)n*sizeof(*copy)>SIZE_MAX)goto fail;
+    if(n>128){copy=malloc((size_t)n*sizeof(*copy));if(!copy)goto fail;}
+    if(count>256){views=malloc((size_t)count*sizeof(*views));if(!views)goto fail;}
+    {
+        const VkWriteDescriptorSet *use=mc7_tw_writes(n,w,copy,n,views,(uint32_t)count);
+        fn(dev,n,use?use:w,m,c);
+        if(copy!=local||views!=small){
+            static atomic_uint logged;
+            if(atomic_fetch_add(&logged,1)<4)LOGI("P44 twin descriptor large batch: writes=%u views=%llu",n,(unsigned long long)count);
+        }
+    }
+    if(copy!=local)free(copy);
+    if(views!=small)free(views);
+    return;
+fail:
+    if(copy!=local)free(copy);
+    if(views!=small)free(views);
+    {static atomic_uint failures;if(atomic_fetch_add(&failures,1)<8)LOGE("P44 twin scratch unavailable: native descriptor batch retained");}
+    fn(dev,n,w,m,c);
+}
 static VKAPI_ATTR void VKAPI_CALL mc7_tw_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,
     uint32_t m,const VkCopyDescriptorSet *c){
     MC7_TW_FN(PFN_vkUpdateDescriptorSets,fn,"vkUpdateDescriptorSets",dev);if(!fn)return;
-    VkWriteDescriptorSet copy[128];VkBufferView views[256];
-    const VkWriteDescriptorSet *use=mc7_tw_writes(n,w,copy,128,views,256);
-    fn(dev,n,use?use:w,m,c);
+    mc7_tw_apply_updates(dev,fn,n,w,m,c);
 }
