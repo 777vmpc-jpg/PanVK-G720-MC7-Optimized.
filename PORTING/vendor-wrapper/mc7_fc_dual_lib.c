@@ -181,3 +181,83 @@ done:
     if(fd>=0)close(fd);
     return result;
 }
+
+
+/* B10: export only the four shader keys implicated by B09's NaN scan.
+ * MSVK v1 layout checked against dmsh_abi_vk.h at host 663e598b3c93.
+ * Read only the header, binary-search entries, and selected module bytes;
+ * never map or copy the ~922 MB library. No shader modification.
+ * File MC7HG02\n, then records: LE u64 key, u32 variant, u32 bytes, SPIR-V. */
+static bool hg10_read(int fd,void *p,size_t n,uint64_t off,uint64_t total){
+    if(off>total||n>total-off)return false;
+    unsigned char *b=p;
+    while(n){
+        ssize_t z=pread(fd,b,n,(off_t)off);
+        if(z<0&&errno==EINTR)continue;
+        if(z<=0)return false;
+        b+=z;n-=(size_t)z;off+=(size_t)z;
+    }
+    return true;
+}
+int mc7_hg_export_solar(const char *src){
+    const uint64_t keys[]={UINT64_C(0x56aa7ed34e604447),UINT64_C(0x5b59a46259f6f575),
+        UINT64_C(0x6336e6cfdc398308),UINT64_C(0x942304d841a15467)};
+    const char *dst="/storage/emulated/0/Download/Hogwarts-solar-shaders.bin";
+    char tmp[]="/storage/emulated/0/Download/.Hogwarts-solar-XXXXXX";
+    int fd=-1,out=-1,result=-1;unsigned count=0,found=0;bool made=false;
+    unsigned char h[128];struct stat st,after;size_t sum=0;
+    fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0||fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<128||
+       st.st_size>INT64_C(4294967296))goto done;
+    uint64_t total=(uint64_t)st.st_size;
+    if(!hg10_read(fd,h,sizeof(h),0,total)||memcmp(h,"MSVK",4)||u32(h+4)!=1||
+       memcmp(h+24,"67daf7a35f16",12)||memcmp(h+40,"0100F7E00C70E000",16))goto done;
+    uint32_t ne=u32(h+72),eo=u32(h+76),nm=u32(h+88),mo=u32(h+92);
+    uint64_t bo=u64(h+96),bs=u64(h+104);
+    if(!ne||!nm||ne>1000000||nm>2000000||eo<128||
+       (uint64_t)eo+64ull*ne>mo||(uint64_t)mo+16ull*nm>bo||
+       bo>total||bs>total-bo)goto done;
+    out=mkstemp(tmp);if(out<0)goto done;
+    made=true;
+    if(!writeall(out,"MC7HG02\n",8))goto done;
+    for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++){
+        uint32_t lo=0,hi=ne;unsigned char e[64];bool hit=false;
+        while(lo<hi){
+            uint32_t mid=lo+(hi-lo)/2;
+            if(!hg10_read(fd,e,sizeof(e),(uint64_t)eo+64ull*mid,total))goto done;
+            uint64_t key=u64(e);
+            if(key==keys[k]){hit=true;break;}
+            if(key<keys[k])lo=mid+1;else hi=mid;
+        }
+        if(!hit||e[16]!=(k<2?4:0))goto done;
+        uint32_t first=u32(e+20),n=e[17];
+        if(!n||n>32||first>nm||n>nm-first)goto done;
+        for(uint32_t j=0;j<n;j++){
+            unsigned char m[16];if(!hg10_read(fd,m,sizeof(m),(uint64_t)mo+16ull*(first+j),total))goto done;
+            uint32_t raw=u32(m+4),stored=u32(m+8);
+            uint64_t off=u32(m)|((uint64_t)m[14]<<32)|((uint64_t)m[15]<<40);
+            if(raw<20||raw%4||raw>4u*1024u*1024u||!stored||stored>8u*1024u*1024u||
+               off>bs||stored>bs-off||m[13]>1||sum+raw>32u*1024u*1024u)goto done;
+            unsigned char *z=malloc(stored),*w=malloc(raw);
+            bool ok=z&&w&&hg10_read(fd,z,stored,bo+off,total);
+            if(ok&&m[13]==0){ok=raw==stored;if(ok)memcpy(w,z,raw);}
+            else if(ok){size_t nraw=ZSTD_decompress(w,raw,z,stored);ok=!ZSTD_isError(nraw)&&nraw==raw;}
+            if(ok)ok=u32(w)==0x07230203u;
+            uint64_t key=keys[k];uint32_t fields[2]={m[12],raw};
+            if(ok)ok=writeall(out,&key,8)&&writeall(out,fields,8)&&writeall(out,w,raw);
+            free(z);free(w);if(!ok)goto done;
+            count++;sum+=raw;
+        }
+        found++;
+    }
+    if(found!=4||!count||fstat(fd,&after)||st.st_size!=after.st_size||
+       st.st_mtim.tv_sec!=after.st_mtim.tv_sec||st.st_mtim.tv_nsec!=after.st_mtim.tv_nsec)goto done;
+    if(close(out)){out=-1;goto done;}out=-1;
+    if(rename(tmp,dst))goto done;
+    made=false;result=(int)count;
+done:
+    if(out>=0)close(out);
+    if(made)unlink(tmp);
+    if(fd>=0)close(fd);
+    return result;
+}
