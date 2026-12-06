@@ -39,7 +39,7 @@ static int mc7_io_init(void){
     bool dump=d?strcmp(d,"0")!=0:mc7_fc_export_title();
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;
-        if(!strcmp(d,"2"))s|=4;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
+        if(d&&!strcmp(d,"2"))s|=4;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
     struct stat ps;if(!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
     atomic_store(&mc7_io_state,s);
     LOGI("P40 shader io: dump=%d%s patches=%d (%s; MC7_SHADER_DUMP=0/1, 2 compute only)",s&1,(s&4)?" compute":"",(s>>1)&1,MC7_IO_DIR);
