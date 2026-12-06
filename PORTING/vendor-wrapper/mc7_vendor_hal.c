@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 21 | R118 P40 118.40.90 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 22 | R118 P40 118.40.91 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -420,6 +420,7 @@ struct tracked_device {
     bool astc_enabled,astc_decode_mode;
     uint32_t probe_family;
     bool probe_etc_pending;
+    bool probe_atomic_pending;
     bool probe_fc_blit;
     VkQueue probe_queue;
     pthread_t probe_queue_thread;
@@ -1259,6 +1260,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->probe_etc_pending=robust&&single_queue&&etc_host&&
         (sdk>=37?(etc&&!strcmp(etc,"1")):(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)));
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
+    const char *atomic_opt=getenv("MC7_HOGWARTS_ATOMIC_PROBE");
+    d->probe_atomic_pending=single_queue&&p40_hogwarts_host(host_build)&&
+        (!atomic_opt||strcmp(atomic_opt,"0"));
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
@@ -2293,6 +2297,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
+#include "mc7_atomic_probe.h"
 #include "mc7_shader_cache.h"
 
 /* The loader can still be attaching dispatch state while this callback
@@ -2309,7 +2314,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
-    if(d&&d->probe_etc_pending&&family==d->probe_family){
+    if(d&&(d->probe_etc_pending||d->probe_atomic_pending)&&family==d->probe_family){
         d->probe_queue=*queue;
         d->probe_queue_thread=pthread_self();
     }
@@ -2331,12 +2336,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory;
     uint32_t family=0;
-    bool fc_blit=false;
+    bool fc_blit=false,run_etc=false,run_atomic=false;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
-    if(d&&d->probe_etc_pending&&d->probe_queue&&pthread_equal(d->probe_queue_thread,pthread_self())){
-        d->probe_etc_pending=false;
+    if(d&&(d->probe_etc_pending||d->probe_atomic_pending)&&d->probe_queue&&pthread_equal(d->probe_queue_thread,pthread_self())){
+        run_etc=d->probe_etc_pending;run_atomic=d->probe_atomic_pending;
+        d->probe_etc_pending=false;d->probe_atomic_pending=false;
         queue=d->probe_queue;
         pd=d->physical;
         memory=d->memory;
@@ -2346,8 +2352,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     pthread_mutex_unlock(&memory_lock);
     if(!queue)return result;
 
-    LOGI("P40 startup: running texture probe after host queue acquisition");
-    r31_probe_etc(dev,pd,queue,family,&memory);
+    if(run_atomic)b22_atomic_probe(dev,pd,queue,family,&memory);
+    if(run_etc){
+        LOGI("P40 startup: running texture probe after host queue acquisition");
+        r31_probe_etc(dev,pd,queue,family,&memory);
+    }
     if(fc_blit&&atomic_load(&r32_etc_passed_device)==dev){
         unsigned modes=p40_fc_etc_blit_caps(dev,pd,family);
         atomic_store_explicit(&p40_fc_etc_blit_modes,modes,memory_order_relaxed);
@@ -3194,7 +3203,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.90): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.91): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
