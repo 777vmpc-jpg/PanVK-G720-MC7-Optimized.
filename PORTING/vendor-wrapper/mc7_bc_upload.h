@@ -531,6 +531,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format)){
         VkResult r=fn(dev,ci,a,out);
+        /* 118.40.63: diagnostic: 3D images and 32-bit float images with
+         * sampled use, with whether the vendor driver filters the format
+         * linearly (Hogwarts' volumetric fog draws 64-pixel blocks). */
+        if(r==VK_SUCCESS&&nx_compat_mode()&&ci&&(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&
+           (ci->imageType==VK_IMAGE_TYPE_3D||ci->format==VK_FORMAT_R32G32B32A32_SFLOAT||ci->format==VK_FORMAT_R32G32_SFLOAT||ci->format==VK_FORMAT_R32_SFLOAT)){
+            static atomic_uint n3d;unsigned k=atomic_fetch_add(&n3d,1);
+            if(k<40){VkPhysicalDevice pd=VK_NULL_HANDLE;VkFormatProperties fp={0};
+                PFN_vkGetPhysicalDeviceFormatProperties q=atomic_load(&bc_native_format);
+                (void)r32_etc_device(dev,&pd);if(q&&pd)q(pd,ci->format,&fp);
+                LOGI("P41 image %s VkFormat %d %ux%ux%u levels %u layers %u usage 0x%x flags 0x%x: vendor linear filter %s, storage %s",
+                    ci->imageType==VK_IMAGE_TYPE_3D?"3D":"2D",(int)ci->format,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers,
+                    ci->usage,ci->flags,pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)?"yes":"NO"):"?",
+                    pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)?"yes":"no"):"?");}
+        }
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
         if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
