@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.89 FC Aspect Endian Fix | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.90 FC Native Output Candidate | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -926,6 +926,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     /* The reviewed Hogwarts shader pools need bounds that can be validated
      * as placed memory. Anonymous backing avoids the rejected file VMAs. */
+    if(r==VK_SUCCESS&&p40_fc_etc_host(host_build)&&getenv("DM_TEMP")){
+        const char *plan=getenv("DM_ASPECT_PLAN");
+        if(plan&&(!strcmp(plan,P53_FC_PLAN)||!strcmp(plan,"464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,398ee33f"))){
+            /* Game module already loaded. Fit to the actual rendered source,
+             * never force a 16:9 picture into a 20:9 rectangle. */
+            unsetenv("DM_VK_PICTURE_ASPECT");
+            setenv("DM_VK_STRETCH","0",1);
+            setenv("MC7_ULTRAWIDE_COVER","0",1);
+            LOGI("P53 native output: actual source Fit; no aspect override or crop; inspect output geometry");
+        }
+    }
     if(r==VK_SUCCESS)p48_start(host_build);
     if(r==VK_SUCCESS&&p40_hogwarts_host(host_build)){
         setenv("DM_MEM_FILEBACK","0",0);
