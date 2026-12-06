@@ -49,6 +49,17 @@ static const char p52_good_plan[]=
         "DM_VK_STRETCH=0\n"
         "DM_VK_PICTURE_SIZE=100\n"
         "MC7_ASPECT_SCAN=0\n";
+/* P53: exact FC output-mode candidates. No global 16:9 float edit.
+ * The loader needs a non-16:9 shape to compute widths; once it has run,
+ * remove the presentation shape override so Fit uses the actual source.
+ * An unchanged 16:9 source must retain bars rather than fake widescreen. */
+#define P53_FC_PLAN "464512b32a94dd3b6517a5b5d711d0d0,width_movz,m0x97c2c6c,08a08052;464512b32a94dd3b6517a5b5d711d0d0,width_movz,m0x97c2ce0,08f08052;464512b32a94dd3b6517a5b5d711d0d0,width_u32,m0xbf41cb0,80070000"
+static const char p53_plan[]=
+    "DM_ASPECT_PLAN=" P53_FC_PLAN "\n"
+    "DM_VK_PICTURE_ASPECT=2712:1220\n"
+    "DM_VK_STRETCH=0\n"
+    "DM_VK_PICTURE_SIZE=100\n"
+    "MC7_ASPECT_SCAN=0\n";
 /* Repair only the complete, byte-identical config produced by .88.
  * Readiness can load this driver before the host loader parses the plan.
  * Java may already have read the old file; restart once more in that case. */
@@ -62,15 +73,16 @@ static void p52_repair(void){
     const char *name="env-0100C49025D3E000.txt";
     int fd=openat(d,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if(fd<0){close(d);return;}
-    struct stat st;char buf[sizeof p52_bad_plan];
-    bool match=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size==(off_t)(sizeof p52_bad_plan-1)&&read(fd,buf,sizeof buf)==(ssize_t)(sizeof p52_bad_plan-1)&&!memcmp(buf,p52_bad_plan,sizeof p52_bad_plan-1);
+    struct stat st;char buf[sizeof p52_good_plan];
+    bool match=false;
+    if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size==(off_t)(sizeof p52_bad_plan-1)){ssize_t n=read(fd,buf,sizeof buf);match=n==(ssize_t)(sizeof p52_bad_plan-1)&&(!memcmp(buf,p52_bad_plan,sizeof p52_bad_plan-1)||!memcmp(buf,p52_good_plan,sizeof p52_good_plan-1));}
     close(fd);
     if(!match){close(d);return;}
     char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p52-%ld.tmp",(long)getpid());
     int out=openat(d,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){close(d);return;}
     size_t pos=0;bool ok=true;
-    while(pos<sizeof p52_good_plan-1){ssize_t n=write(out,p52_good_plan+pos,sizeof p52_good_plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
+    while(pos<sizeof p53_plan-1){ssize_t n=write(out,p53_plan+pos,sizeof p53_plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
     if(ok&&fsync(out))ok=false;
     if(close(out))ok=false;
     struct stat now;
@@ -78,7 +90,7 @@ static void p52_repair(void){
     if(ok&&renameat(d,tmp,d,name))ok=false;
     if(!ok)unlinkat(d,tmp,0);
     close(d);
-    LOGI("P52 old .88 configuration %s; restart the app if the old plan was already read",ok?"repaired (398ee33f)":"not changed");
+    LOGI("P53 old configuration %s; restart the app if the old plan was already read",ok?"migrated to exact output-width candidate":"not changed");
 }
 /* P51: staged, exact-build FC candidate, read by the launcher BEFORE
  * the loader seals guest code. Never overwrite an existing user config.
@@ -88,8 +100,10 @@ static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end)
     if(opt&&!strcmp(opt,"0"))return false;
     if(strcmp(j->id,"0100C49025D3E000")||strcmp(build,"464512b32a94dd3b6517a5b5d711d0d0"))return false;
     if(getenv("DM_ASPECT_PLAN")&&*getenv("DM_ASPECT_PLAN")){LOGI("P51 existing aspect plan active; retained");return true;}
-    uint32_t old=0;const uint64_t off=UINT64_C(0xbf4be34);
-    if(off+4>end||pread(fd,&old,4,(off_t)off)!=4||old!=0x3fe38e39u){LOGI("P51 FC expected word mismatch; no config written");return false;}
+    static const struct {uint64_t off;uint32_t expected;} rows[]={{0x97c2c6c,0x5280a008},{0x97c2ce0,0x5280f008},{0xbf41cb0,1920}};
+    for(size_t i=0;i<sizeof rows/sizeof rows[0];i++){
+        uint32_t old=0;if(rows[i].off+4>end||pread(fd,&old,4,(off_t)rows[i].off)!=4||old!=rows[i].expected){LOGI("P53 FC output expected word mismatch at 0x%llx; no config written",(unsigned long long)rows[i].off);return false;}
+    }
     if(j->home[0]!='/')return false;
     int d=open(j->home,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(d<0){LOGE("P51 HOME unavailable errno=%d",errno);return false;}
     const char *name="env-0100C49025D3E000.txt",*marker="MC7-P51-FC-aspect-attempted";
@@ -97,7 +111,7 @@ static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end)
     if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P51 already staged once; will not recreate removed settings");close(d);return true;}
     int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){LOGI("P51 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
-    const char *plan=p52_good_plan;
+    const char *plan=p53_plan;
     size_t pos=0;bool ok=true;
     while(pos<strlen(plan)){ssize_t n=write(out,plan+pos,strlen(plan)-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
     if(ok&&fsync(out))ok=false;
@@ -107,7 +121,7 @@ static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end)
     if(m>=0)close(m);
     else LOGI("P51 marker unavailable; disable MC7_NATIVE_WIDE before removing staged config");
     close(d);
-    LOGI("P51 FC native aspect candidate staged for NEXT startup; experimental, camera/HUD not yet verified; remove env-0100C49025D3E000.txt to revert");
+    LOGI("P53 FC output-width candidate staged for NEXT startup; experimental, camera/HUD not yet verified; remove env-0100C49025D3E000.txt to revert");
     return true;
 }
 static bool p48_scan(struct p48_job *j,const char *dir){
