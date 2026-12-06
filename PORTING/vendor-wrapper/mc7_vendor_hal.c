@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92 Sparking ZERO Memory Fix | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.93 FC View Copy Experiment | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -929,9 +929,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(r==VK_SUCCESS&&getenv("DM_TEMP")){
         if(p40_fc_etc_host(host_build)){
             const char *plan=getenv("DM_ASPECT_PLAN"),*options=getenv("DM_OPTION_PATCHES");
-            if(plan&&options&&!strcmp(plan,P54_FC_ASPECT)&&!strcmp(options,P54_FC_OPTIONS)){
+            if(plan&&options&&!strcmp(plan,P54_FC_ASPECT)&&(!strcmp(options,P54_FC_OPTIONS)||!strcmp(options,P56_FC_OPTIONS))){
                 setenv("MC7_ULTRAWIDE_COVER","0",1);
-                LOGI("P54 FC ViewDefinition configuration present: fixed aspect plus desired ratio; projection/HUD not yet verified");
+                LOGI("P56 FC ViewDefinition configuration present; copy plan and projection/HUD require runtime verification");
             }else if(plan&&(!strcmp(plan,P53_FC_PLAN)||!strcmp(plan,P54_FC_ASPECT))){
                 unsetenv("DM_VK_PICTURE_ASPECT");
                 setenv("DM_VK_STRETCH","0",1);
