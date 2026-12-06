@@ -37,9 +37,24 @@ static bool mc7_spv_is_id(uint32_t op,uint32_t j){
 /* Set-0 bindings (one bit per binding, 1024 bindings) of non-arrayed float
  * texel buffers whose every fetched lane is only bit-cast to an integer.
  * Returns how many, 0 when none or the module cannot be read. */
+/* 118.40.78: does the module declare a Buffer image (OpTypeImage Dim 5)?
+ * Types come before the first function, so the scan stops there: most
+ * modules have none and skip the per-id tables below. */
+static bool mc7_spv_has_buffer_image(const uint32_t *w,size_t n){
+    if(!w||n<5||w[0]!=0x07230203u)return false;
+    for(size_t i=5;i<n;){
+        uint32_t wc=w[i]>>16,op=w[i]&65535u;
+        if(!wc||wc>n-i)return true;   /* (malformed: let the full scan decide) */
+        if(op==54)return false;        /* OpFunction */
+        if(op==25&&wc>=4&&w[i+3]==5)return true;
+        i+=wc;
+    }
+    return false;
+}
 static int mc7_tbits_scan(const uint32_t *w,size_t n,uint64_t mask[16]){
     memset(mask,0,16*sizeof(uint64_t));
     if(!w||n<5||w[0]!=0x07230203u||w[3]<2||w[3]>(1u<<22))return 0;
+    if(!mc7_spv_has_buffer_image(w,n))return 0;
     uint32_t b=w[3];
     /* per id: kind (1 float scalar type, 2 int scalar type, 3 vector of int,
      * 4 float texel buffer image, 5 sampled image of 4, 6 pointer to 4/5,

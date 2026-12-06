@@ -916,11 +916,14 @@ static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint
             return;
         }
     }
-    if(fn)fn(cb,point,p);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&mc7_dt_on()>0){   /* P42 (mc7_draw_time.h) */
+        uint64_t t=mc7_dt_now();if(fn)fn(cb,point,p);mc7_dt_call(1,t);mc7_dt_flags|=MC7_DT_PIPE;
+    }else if(fn)fn(cb,point,p);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&atomic_load_explicit(&r55_graphics_dedup,memory_order_relaxed)){struct bc_cmd *c=bc_find_cmd(cb);if(c&&c->pool_dedup&&!c->pool_keep_pipeline)mc7_pool_bind_clear(&c->graphics_pool);}
 }
 static VKAPI_ATTR void VKAPI_CALL bc_push(VkCommandBuffer cb,VkPipelineLayout l,VkShaderStageFlags st,uint32_t off,uint32_t size,const void *data){
     PFN_vkCmdPushConstants fn=atomic_load(&bc_native_push);if(fn)fn(cb,l,st,off,size,data);
+    mc7_dt_flags|=MC7_DT_PC;
     if(!(st&VK_SHADER_STAGE_COMPUTE_BIT))return;
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return;
     if(size>256||!data){c->overflow=true;return;}
@@ -946,7 +949,9 @@ static VKAPI_ATTR void VKAPI_CALL bc_sets(VkCommandBuffer cb,VkPipelineBindPoint
             if(mc7_pool_bind_repeat(&c->graphics_pool,l,first,n,sets,ndyn)){c->pool_skipped++;return;}
         }
     }
-    if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&mc7_dt_on()>0){   /* P42 (mc7_draw_time.h) */
+        uint64_t t=mc7_dt_now();if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);mc7_dt_call(2,t);mc7_dt_flags|=MC7_DT_SETS;
+    }else if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);
     if(point!=VK_PIPELINE_BIND_POINT_COMPUTE)return;
     struct bc_cmd *c=bc_find_cmd(cb);if(!c||!n)return;
     if(c->r58_push_tracking){if(!r58_journal_bind(&c->r58_journal,l,first,n,sets,ndyn,offsets))c->overflow=true;return;}

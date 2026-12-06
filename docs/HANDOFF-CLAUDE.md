@@ -90,6 +90,12 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - **Correção (118.40.76, `mc7_tbuf_atom.h`):** todo atômico sobre `OpImageTexelPointer` de imagem Buffer vira `if (índice < 65536) atômico; else ler / operar / escrever`. É exato quando uma thread é dona da palavra, como na grade de luz. Fica ligado no modo Peanuts; `MC7_TBUF_ATOMIC=0` desliga. Validado no lavapipe com todas as operações atômicas, e no CI (`test_tbuf_atom`).
 - `MC7_SERIAL_DISPATCH` e `MC7_FOG_SCAN` passaram a ser opcionais. A grade de luz continua sendo lida a cada 20 s, para confirmar a correção.
 
+### Otimização e ultrawide (118.40.78)
+- **FC 27, gargalo principal:** nos logs do host (12-05), cada `vkCmdDraw` leva ~2 ms no driver da Arm (425 draws = 827 ms por quadro; encoder bloqueado ~3,6 vezes por draw). No PanVK são 0,01–0,2 ms; no Hogwarts, 5,6 µs. O FC troca o vertex input dinâmico antes de 86 % dos draws (Hogwarts 23 %).
+- 118.40.78: o FC roda **sem vertex input dinâmico** por padrão (o host põe o layout nos pipelines; `MC7_DYN_VIN=1` volta). Cada draw é cronometrado e classificado pela mudança de estado anterior; uma linha `P42 draws in 10 s` a cada 10 s (`mc7_draw_time.h`, `MC7_DRAW_TIME=0` desliga).
+- Passes de SPIR-V com checagem rápida: o de atômicos ficou ~9x mais rápido em módulos sem `OpImageTexelPointer`; o de bits ~22 %.
+- **Ultrawide (teste):** pacote separado "UW TEST" (`-DMC7_UW_BUILD=1`, `mc7_uw.h`). Vertex shaders com atributos e transformação ganham `gl_Position.x *= k` (spec constant 19779). Pipelines com alvo de cor ou depth com stencil recebem k = (16/9)/aspecto da tela. Usar com "Esticar" no Peanuts. Limites: culling do jogo nas bordas, efeitos que reconstroem posição pela profundidade ficam errados nas laterais.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.

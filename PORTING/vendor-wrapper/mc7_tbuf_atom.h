@@ -57,6 +57,10 @@ static bool mc7_ta_is_term(uint32_t op){
 static uint32_t *mc7_ta_apply(const uint32_t *w,size_t nw,size_t *out_n,int *count){
     *count=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
+    /* 118.40.78: quick look first: no OpImageTexelPointer (60), nothing to do */
+    {   bool tp=false;
+        for(size_t i=5;i<nw&&!tp;){uint32_t l=w[i]>>16;if(!l||l>nw-i)break;tp=(w[i]&0xffffu)==60;i+=l;}
+        if(!tp)return NULL; }
     uint32_t bound=w[3];
     if(!bound||bound>(1u<<22))return NULL;
     /* per id: type of the value (pointers, images), and for types their shape */

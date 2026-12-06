@@ -71,6 +71,9 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
 }
 /* Called with log_lock held. Retry if early loading precedes available
  * storage; do not request privileges or change Android storage policy. */
+#ifndef MC7_UW_BUILD   /* P42: 1 in the ultrawide test copy (mc7_uw.h) */
+#define MC7_UW_BUILD 0
+#endif
 static void open_public_log(void)
 {
     time_t now=time(NULL);
@@ -97,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.77 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -652,6 +655,8 @@ static bool p40_nan_guard_on(void){
 #include "mc7_nan_bits.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
+#include "mc7_draw_time.h"
+#include "mc7_uw.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -687,6 +692,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
         atomic_store(&p40_vtx_real_known,true);
     }
     if(p40_fbl_emu())p40_fbl_features(f);
+    mc7_fc_vin_features(f);   /* P42 (118.40.78): FC 27 without dynamic vertex input */
     if(!f->features.vertexPipelineStoresAndAtomics&&p40_vtx_spoof()){
         f->features.vertexPipelineStoresAndAtomics=VK_TRUE;
         static atomic_uint reported;
@@ -2266,6 +2272,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&tak,1)+1,ss=atomic_fetch_add(&tas,(unsigned)ac)+(unsigned)ac;
             if(k<=16||!(k&63u))LOGI("P41 texel buffer atomics split: %u modules, %u atomics (last %016llx)",k,ss,(unsigned long long)h);}
     }
+    /* P42 (118.40.78): ultrawide test, vertex shaders squeezed by a
+     * specialization constant the pipeline sets (mc7_uw.h) */
+    uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;
+    if(mc7_uw_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un);
+        if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
+    }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
     if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
@@ -2278,6 +2291,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
+    if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+        ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
+    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
@@ -2285,14 +2301,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
-    free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
+    free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -2831,17 +2847,28 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         return (PFN_vkVoidFunction)bridge_unmap2;
     return real;
 }
+static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
+/* P42 (118.40.78): the ultrawide test sits in front of whatever the bridge
+ * returns for pipeline and swapchain creation (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
+{
+    PFN_vkVoidFunction f=bridge_gdpa_inner(dev,name);
+    if(!f||!name||mc7_uw_on()<=0)return f;
+    if(!strcmp(name,"vkCreateGraphicsPipelines")){atomic_store(&mc7_uw_pipes_next,(PFN_vkCreateGraphicsPipelines)f);return (PFN_vkVoidFunction)mc7_uw_pipelines;}
+    if(!strcmp(name,"vkCreateSwapchainKHR")){atomic_store(&mc7_uw_swap_next,(PFN_vkCreateSwapchainKHR)f);return (PFN_vkVoidFunction)mc7_uw_swapchain;}
+    return f;
+}
+static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if(p40_fbl_emu()){
         if(!strcmp(name,"vkCmdSetAttachmentFeedbackLoopEnableEXT"))return (PFN_vkVoidFunction)p40_fbl_enable;
-        if(real&&!strcmp(name,"vkCmdDraw")){p40_fbl_draw_n=(PFN_vkCmdDraw)real;return (PFN_vkVoidFunction)p40_fbl_draw;}
-        if(real&&!strcmp(name,"vkCmdDrawIndexed")){p40_fbl_drawi_n=(PFN_vkCmdDrawIndexed)real;return (PFN_vkVoidFunction)p40_fbl_drawi;}
-        if(real&&!strcmp(name,"vkCmdDrawIndirect")){p40_fbl_drawn_n=(PFN_vkCmdDrawIndirect)real;return (PFN_vkVoidFunction)p40_fbl_drawn;}
-        if(real&&!strcmp(name,"vkCmdDrawIndexedIndirect")){p40_fbl_drawin_n=(PFN_vkCmdDrawIndexedIndirect)real;return (PFN_vkVoidFunction)p40_fbl_drawin;}
+        if(real&&!strcmp(name,"vkCmdDraw")){p40_fbl_draw_n=(PFN_vkCmdDraw)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_draw);}
+        if(real&&!strcmp(name,"vkCmdDrawIndexed")){p40_fbl_drawi_n=(PFN_vkCmdDrawIndexed)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawi);}
+        if(real&&!strcmp(name,"vkCmdDrawIndirect")){p40_fbl_drawn_n=(PFN_vkCmdDrawIndirect)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawn);}
+        if(real&&!strcmp(name,"vkCmdDrawIndexedIndirect")){p40_fbl_drawin_n=(PFN_vkCmdDrawIndexedIndirect)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawin);}
         if(real&&(!strcmp(name,"vkCmdBeginRendering")||!strcmp(name,"vkCmdBeginRenderingKHR"))){
             atomic_store(&p40_fbl_begin_native,(PFN_vkCmdBeginRendering)real);return (PFN_vkVoidFunction)p40_fbl_begin;}
         if(real&&(!strcmp(name,"vkCmdEndRendering")||!strcmp(name,"vkCmdEndRenderingKHR"))){
@@ -2861,7 +2888,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
-    return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
+    return mc7_dt_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)))));
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
