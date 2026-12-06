@@ -1,8 +1,8 @@
-name: B 02
+name: B 03
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-b02]
+    branches: [mali/mc7-b03]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -285,21 +285,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="B 02",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts targeted 18 compute shader grade-light workaround (disable with MC7_HOGWARTS_GRADE=0); ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.70",
+          meta = dict(schemaVersion=1, name="B 03",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts targeted 18 compute shader workaround preserved; capture original 18 modules in one Download file for lighting restoration (MC7_HOGWARTS_CAPTURE=0 disables capture); ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.71",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=B-02.zip
+          archive=B-03.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: B-02
+          name: B-03
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
