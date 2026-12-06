@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 23 | R118 P40 118.40.92 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 24 Hybrid Lab | R118 P40 118.40.93 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1002,6 +1002,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("B20 R2 Hogwarts attachment compression: native extension=%u feature enabled=%u; private sampled attachments only",
             (unsigned)b20_have_ic,(unsigned)enabled);
     }
+    if(r==VK_SUCCESS&&p40_hogwarts_host(host_build)){
+        bool bda=false,fbl=false,fbl_dynamic=false;
+        for(const VkBaseInStructure *p=(const VkBaseInStructure *)accepted->pNext;p;p=p->pNext){
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                bda=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)
+                bda=((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT)
+                fbl=((const VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT *)p)->attachmentFeedbackLoopLayout;
+            if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT)
+                fbl_dynamic=((const VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT *)p)->attachmentFeedbackLoopDynamicState;
+        }
+        LOGI("B24 accepted native feature chain bda=%u feedback_layout=%u feedback_dynamic=%u extensions=%u/%u (no Vulkan version spoof)",
+            (unsigned)bda,(unsigned)fbl,(unsigned)fbl_dynamic,
+            (unsigned)p8_has_ext(accepted,VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME),
+            (unsigned)p8_has_ext(accepted,VK_EXT_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_EXTENSION_NAME));
+    }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     /* The reviewed Hogwarts shader pools need bounds that can be validated
@@ -1277,7 +1294,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *atomic_opt=getenv("MC7_HOGWARTS_ATOMIC_PROBE");
     d->probe_atomic_pending=single_queue&&p40_hogwarts_host(host_build)&&
         (!atomic_opt||strcmp(atomic_opt,"0"));
-    for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
+    for(const VkBaseInStructure *p=(const VkBaseInStructure *)accepted->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)
@@ -2350,7 +2367,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory;
     uint32_t family=0;
-    bool fc_blit=false,run_etc=false,run_atomic=false;
+    bool fc_blit=false,run_etc=false,run_atomic=false,bda_enabled=false;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
@@ -2362,11 +2379,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
         memory=d->memory;
         family=d->probe_family;
         fc_blit=d->probe_fc_blit;
+        bda_enabled=d->bc_enabled;
     }
     pthread_mutex_unlock(&memory_lock);
     if(!queue)return result;
 
-    if(run_atomic)b22_atomic_probe(dev,pd,queue,family,&memory);
+    if(run_atomic)b22_atomic_probe(dev,pd,queue,family,&memory,bda_enabled);
     if(run_etc){
         LOGI("P40 startup: running texture probe after host queue acquisition");
         r31_probe_etc(dev,pd,queue,family,&memory);
