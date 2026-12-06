@@ -2,6 +2,7 @@
  * B22: isolate Arm erratum 3843108, using only private resources.
  * No game shader, memory or descriptor is changed by this probe. */
 #include "bc/mc7_atomic_probe_spv.h"
+#include "bc/mc7_atomic_lowered_spv.h"
 static atomic_bool b22_atomic_tested;
 static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t family,
                             const VkPhysicalDeviceMemoryProperties *mp){
@@ -50,7 +51,7 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
     VkBufferView view=VK_NULL_HANDLE; VkDescriptorSetLayout layout=VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE; VkDescriptorSet ds=VK_NULL_HANDLE;
     VkPipelineLayout pipe_layout=VK_NULL_HANDLE; VkShaderModule shader=VK_NULL_HANDLE;
-    VkPipeline pipeline=VK_NULL_HANDLE; VkCommandPool commands=VK_NULL_HANDLE;
+    VkPipeline pipeline=VK_NULL_HANDLE,lowered=VK_NULL_HANDLE; VkShaderModule lowered_shader=VK_NULL_HANDLE; VkCommandPool commands=VK_NULL_HANDLE;
     VkCommandBuffer cmd=VK_NULL_HANDLE; void *ptr=NULL;
     VkResult r=VK_SUCCESS;unsigned stage=1;
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=TOTAL,
@@ -69,21 +70,24 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
     VkBufferViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,.buffer=buffer,.format=VK_FORMAT_R32_UINT,.range=N*4u};
     if((r=bv(dev,&vi,NULL,&view)))goto done;
     stage=2;
-    VkDescriptorSetLayoutBinding bs[2]={
+    VkDescriptorSetLayoutBinding bs[3]={
         {.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT},
-        {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT}};
-    VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=2,.pBindings=bs};
+        {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT},
+        {.binding=2,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT}};
+    VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=3,.pBindings=bs};
     if((r=sl(dev,&si,NULL,&layout)))goto done;
-    VkDescriptorPoolSize sizes[2]={{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1}};
+    VkDescriptorPoolSize sizes[2]={{VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2}};
     VkDescriptorPoolCreateInfo dpi={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=2,.pPoolSizes=sizes};
     if((r=dp(dev,&dpi,NULL,&pool)))goto done;
     VkDescriptorSetAllocateInfo di={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&layout};
     if((r=ads(dev,&di,&ds)))goto done;
     VkDescriptorBufferInfo info={.buffer=buffer,.offset=STRIDE,.range=N*4u};
-    VkWriteDescriptorSet writes[2]={
+    VkDescriptorBufferInfo alias={.buffer=buffer,.offset=vi.offset,.range=vi.range};
+    VkWriteDescriptorSet writes[3]={
       {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,.pTexelBufferView=&view},
-      {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&info}};
-    uds(dev,2,writes,0,NULL);
+      {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&info},
+      {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=2,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&alias}};
+    uds(dev,3,writes,0,NULL);
     VkPipelineLayoutCreateInfo pli={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout};
     if((r=pl(dev,&pli,NULL,&pipe_layout)))goto done;
     VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_atomic_probe_spv),.pCode=mc7_atomic_probe_spv};
@@ -91,9 +95,14 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.stage={
         .sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=shader,.pName="main"},.layout=pipe_layout};
     if((r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipeline)))goto done;
+    mi.pCode=mc7_atomic_lowered_spv;mi.codeSize=sizeof(mc7_atomic_lowered_spv);
+    if((r=sm(dev,&mi,NULL,&lowered_shader)))goto done;
+    ci.stage.module=lowered_shader;
+    if((r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&lowered)))goto done;
     stage=3;
     VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
     if((r=pc(dev,&cpi,NULL,&commands)))goto done;
+    VkCommandBuffer second=VK_NULL_HANDLE;
     VkCommandBufferAllocateInfo cai={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
     VkCommandBufferBeginInfo beg={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     if((r=ac(dev,&cai,&cmd))||(r=begin(cmd,&beg)))goto done;
@@ -117,9 +126,33 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
     }
     for(unsigned j=0;j<6;j++)LOGI("B22 atomic probe index=%u expected=0x%x texel=0x%x ssbo=0x%x",indices[j],1u<<j,tex[indices[j]],ss[indices[j]]);
     LOGI("B22 ARM 3843108 probe texel_mismatches=%u ssbo_mismatches=%u matches_16bit_wrap=%u",bt,bsb,(unsigned)(bt&&!bsb&&!wrap));
+    /* The generated B24 module has the very same atomic instructions but
+     * its image pointers now address the exact same underlying byte range
+     * through binding 2. Run only after the baseline is complete. */
+    stage=6;
+    memset(ptr,0,TOTAL);
+    if((r=ac(dev,&cai,&second))||(r=begin(second,&beg)))goto done;
+    bar(second,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+    bind(second,VK_PIPELINE_BIND_POINT_COMPUTE,lowered);
+    sets(second,VK_PIPELINE_BIND_POINT_COMPUTE,pipe_layout,0,1,&ds,0,NULL);
+    dispatch(second,1,1,1);
+    bar(second,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+    if((r=end(second)))goto done;
+    sub.pCommandBuffers=&second;
+    if((r=submit(q,1,&sub,VK_NULL_HANDLE))||(r=idle(q)))goto done;
+    atomic_thread_fence(memory_order_seq_cst);
+    stage=7;
+    unsigned lowered_bad=0,control_bad=0;
+    for(unsigned i=0;i<N;i++){
+        uint32_t expect=0;
+        for(unsigned j=0;j<6;j++)if(indices[j]==i)expect|=1u<<j;
+        lowered_bad+=tex[i]!=expect;control_bad+=ss[i]!=expect;
+    }
+    LOGI("B24 lowered alias GPU test mismatches=%u control=%u same_buffer_range=1 (private test, not game shader)",lowered_bad,control_bad);
 done:
     LOGI("B22 atomic probe finished stage=%u result=%d",stage,r);
     if(commands)dpc(dev,commands,NULL);if(pipeline)dcp(dev,pipeline,NULL);
+    if(lowered)dcp(dev,lowered,NULL);if(lowered_shader)dsm(dev,lowered_shader,NULL);
     if(shader)dsm(dev,shader,NULL);if(pipe_layout)dpl(dev,pipe_layout,NULL);
     if(pool)ddp(dev,pool,NULL);if(layout)dsl(dev,layout,NULL);
     if(view)dbv(dev,view,NULL);if(ptr)unmap(dev,mem);
