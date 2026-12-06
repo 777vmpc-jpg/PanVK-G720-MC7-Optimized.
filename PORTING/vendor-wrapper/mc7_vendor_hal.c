@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83 SGSR Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84 Poco Balanced Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -931,7 +931,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         /* Prefer ordinary, unrotated presentation when the surface permits it.
          * Never disable the format-correct sampling path. */
         const char *cover=getenv("MC7_ULTRAWIDE_COVER");
-        if(!cover||strcmp(cover,"0")){setenv("DM_VK_PRETRANSFORM","0",0);LOGI("P43 cover: Stretch + fullscreen ordinary blit enables proportional crop; Fit unchanged; pretransform=%s",getenv("DM_VK_PRETRANSFORM"));}
+        if(!cover||strcmp(cover,"0")){setenv("DM_VK_PRETRANSFORM","0",0);LOGI("P47 balanced cover: Stretch enables bounded hybrid crop; Fit unchanged; pretransform=%s",getenv("DM_VK_PRETRANSFORM"));}
         /* 118.40.23: the earlier P40 diagnostics are no longer forced.
          * DM_VK_TABLE_POOL=0 cut Unreal's ShadowMapAOR (640 entries),
          * ReflectionTextureAOR (512) and LightProbesTextureAOR (784) to the
@@ -1056,7 +1056,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         const char *cover=getenv("MC7_ULTRAWIDE_COVER");
         if(!cover||strcmp(cover,"0")){
             setenv("DM_VK_PRETRANSFORM","0",0);
-            LOGI("P45 FC27 proportional cover: Stretch on ordinary fullscreen swapchain blits; Fit unchanged");
+            LOGI("P47 FC27 balanced cover: Stretch on supported present paths; Fit unchanged");
         }
         /* Native probe showed mismatched texel integer reads converted
          * numerically. Reuse the proven Hogwarts bit-reading workaround
