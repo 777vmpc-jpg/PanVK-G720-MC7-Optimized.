@@ -1,8 +1,8 @@
-name: MC7 118.40.80 Hogwarts Cover ID9
+name: MC7 118.40.81 Hogwarts Visual ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-118-40-80-cover]
+    branches: [mali/mc7-118-40-81-hogwarts-visual]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -98,6 +98,11 @@ jobs:
           /tmp/test-tbuf-atom /tmp/ta-in.spv /tmp/ta-out.spv 15
           spirv-val --target-env vulkan1.1 /tmp/ta-out.spv
           spirv-dis /tmp/ta-out.spv | grep -c OpImageRead
+      - name: Test large texel twin descriptor batches (P44)
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_tbuf_twin_batch.c -o /tmp/test-tbuf-twin
+          /tmp/test-tbuf-twin
       - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
         run: |
           set -euxo pipefail
@@ -279,20 +284,20 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9",
-                      description="Hogwarts Cover: proportional centered crop for ordinary fullscreen Stretch presentation blits; Fit unchanged; preserves .77 atomic workaround and .79 timing defaults. Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.80",
+                      description="Hogwarts Visual P44: synchronous PSOs, conservative host barriers, texel snapshots and large descriptor batch correction; preserves P43 cover and P41 atomic workaround. Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with synchronous pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.81",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.80.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.81.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.80
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.81
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
