@@ -37,6 +37,49 @@ static void p48_context(int fd,uint64_t off,uint64_t end,const char *b,const cha
     for(size_t k=0;k<(size_t)got/4;k++){int n=snprintf(buf+used,sizeof buf-used,"%s%08x",k?",":"",w[k]);if(n<0||(size_t)n>=sizeof buf-used)break;used+=(size_t)n;}
     LOGI("P48 aspect candidate build=%s kind=%s off=0x%llx context_start=0x%llx words=%s",b,kind,(unsigned long long)off,(unsigned long long)start,buf);
 }
+static const char p52_bad_plan[]=
+        "DM_ASPECT_PLAN=464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,3fe38e39\n"
+        "DM_VK_PICTURE_ASPECT=2712:1220\n"
+        "DM_VK_STRETCH=0\n"
+        "DM_VK_PICTURE_SIZE=100\n"
+        "MC7_ASPECT_SCAN=0\n";
+static const char p52_good_plan[]=
+        "DM_ASPECT_PLAN=464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,398ee33f\n"
+        "DM_VK_PICTURE_ASPECT=2712:1220\n"
+        "DM_VK_STRETCH=0\n"
+        "DM_VK_PICTURE_SIZE=100\n"
+        "MC7_ASPECT_SCAN=0\n";
+/* Repair only the complete, byte-identical config produced by .88.
+ * Readiness can load this driver before the host loader parses the plan.
+ * Java may already have read the old file; restart once more in that case. */
+static void p52_repair(void){
+    static atomic_bool attempted;
+    if(atomic_exchange(&attempted,true))return;
+    char app[128];mc7_log_app(app,sizeof app);
+    if(strcmp(app,"dev.nxnative.android.peanuts_game")&&strcmp(app,"dev.nxnative.android.peanuts")&&strcmp(app,"dev.nxnative.android.peanuts_game_game"))return;
+    int d=open("/storage/emulated/0/Android/data/dev.nxnative.android.peanuts/files",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(d<0){LOGI("P52 recovery folder unavailable errno=%d",errno);return;}
+    const char *name="env-0100C49025D3E000.txt";
+    int fd=openat(d,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0){close(d);return;}
+    struct stat st;char buf[sizeof p52_bad_plan];
+    bool match=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size==(off_t)(sizeof p52_bad_plan-1)&&read(fd,buf,sizeof buf)==(ssize_t)(sizeof p52_bad_plan-1)&&!memcmp(buf,p52_bad_plan,sizeof p52_bad_plan-1);
+    close(fd);
+    if(!match){close(d);return;}
+    char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p52-%ld.tmp",(long)getpid());
+    int out=openat(d,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+    if(out<0){close(d);return;}
+    size_t pos=0;bool ok=true;
+    while(pos<sizeof p52_good_plan-1){ssize_t n=write(out,p52_good_plan+pos,sizeof p52_good_plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
+    if(ok&&fsync(out))ok=false;
+    if(close(out))ok=false;
+    struct stat now;
+    if(ok&&(fstatat(d,name,&now,AT_SYMLINK_NOFOLLOW)||now.st_ino!=st.st_ino||now.st_size!=st.st_size||now.st_mtime!=st.st_mtime))ok=false;
+    if(ok&&renameat(d,tmp,d,name))ok=false;
+    if(!ok)unlinkat(d,tmp,0);
+    close(d);
+    LOGI("P52 old .88 configuration %s; restart the app if the old plan was already read",ok?"repaired (398ee33f)":"not changed");
+}
 /* P51: staged, exact-build FC candidate, read by the launcher BEFORE
  * the loader seals guest code. Never overwrite an existing user config.
  * The game binary remains read-only. No automatic Hogwarts patch. */
@@ -54,14 +97,9 @@ static bool p51_fc_plan(struct p48_job *j,const char *build,int fd,uint64_t end)
     if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P51 already staged once; will not recreate removed settings");close(d);return true;}
     int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){LOGI("P51 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
-    static const char plan[]=
-        "DM_ASPECT_PLAN=464512b32a94dd3b6517a5b5d711d0d0,ratio_f32,m0xbf4be34,3fe38e39\n"
-        "DM_VK_PICTURE_ASPECT=2712:1220\n"
-        "DM_VK_STRETCH=0\n"
-        "DM_VK_PICTURE_SIZE=100\n"
-        "MC7_ASPECT_SCAN=0\n";
+    const char *plan=p52_good_plan;
     size_t pos=0;bool ok=true;
-    while(pos<sizeof plan-1){ssize_t n=write(out,plan+pos,sizeof plan-1-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
+    while(pos<strlen(plan)){ssize_t n=write(out,plan+pos,strlen(plan)-pos);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}pos+=(size_t)n;}
     if(ok&&fsync(out))ok=false;
     if(close(out))ok=false;
     if(!ok){unlinkat(d,name,0);close(d);LOGE("P51 staging failed; original files unchanged");return false;}
