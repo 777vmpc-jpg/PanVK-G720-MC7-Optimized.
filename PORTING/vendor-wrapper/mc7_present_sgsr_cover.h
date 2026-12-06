@@ -30,10 +30,14 @@ static VKAPI_ATTR void VKAPI_CALL p46_destroy_layout(VkDevice dev,VkPipelineLayo
 }
 static VKAPI_ATTR void VKAPI_CALL p46_push(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stage,uint32_t off,uint32_t size,const void *data){
     uint32_t copy[20];
-    if(stage==VK_SHADER_STAGE_FRAGMENT_BIT&&off==0&&size==sizeof copy&&data&&p43_cover_enabled()){
+    if(stage==VK_SHADER_STAGE_FRAGMENT_BIT&&off==0&&size==sizeof copy&&data&&(p43_cover_enabled()||p46_title())){
         struct bc_cmd *c=bc_find_cmd(cb);bool found=false;
         if(c){pthread_mutex_lock(&p46_mu);for(unsigned j=0;j<32;j++)if(p46_layouts[j].dev==c->dev&&p46_layouts[j].layout==layout){found=true;break;}pthread_mutex_unlock(&p46_mu);}
-        if(found){memcpy(copy,data,sizeof copy);if(p46_crop_sgsr(copy)){
+        if(found){memcpy(copy,data,sizeof copy);
+            float geom[14];memcpy(geom,copy+6,sizeof geom);
+            static atomic_uint audit;unsigned n=atomic_fetch_add(&audit,1)+1;
+            if(n<=4||!(n&4095u))LOGI("P53 SGSR geometry: source=%.1fx%.1f destination=%.0fx%.0f (crop=%u)",fabsf(geom[4])*geom[8],fabsf(geom[5])*geom[9],geom[0],geom[1],(unsigned)p43_cover_enabled());
+            if(p43_cover_enabled()&&p46_crop_sgsr(copy)){
             static atomic_uint count;unsigned k=atomic_fetch_add(&count,1)+1;
             if(k<=4||!(k&4095u)){float f[14];memcpy(f,copy+6,sizeof f);LOGI("P47 SGSR balanced cover: %.0fx%.0f UV %.4f %.4f %.4f %.4f (max stretch 1.08; %u)",f[0],f[1],f[2],f[3],f[4],f[5],k);}
             data=copy;
