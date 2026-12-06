@@ -595,6 +595,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferV
     BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
+    if(r==VK_SUCCESS)mc7_lg_view(ci);
     if(ci&&nx_compat_mode()){
         /* 118.40.73: each format once (the first 48 (format, range) pairs
          * were all vertex data) */
@@ -867,7 +868,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkComman
     p22_thread_policy();
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkBeginCommandBuffer fn=c->native_begin;if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;mc7_tp_begin(c->dev,cb,bi);}return r;
+    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;mc7_tp_begin(c->dev,cb,bi);mc7_lg_tick(c->dev);}return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
