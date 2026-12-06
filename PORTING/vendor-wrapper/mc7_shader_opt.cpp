@@ -96,3 +96,71 @@ extern "C" int mc7_p37_retype(const uint32_t *words,size_t n,uint64_t um,uint64_
         *out=p;*out_n=nn;return 1;
     }catch(const std::bad_alloc&){return 0;}
 }
+
+
+/* B02 Hogwarts: a hash-gated compute no-op, matching the effect of the
+ * user's 18 tested replacement modules. Preserve original globals,
+ * interfaces, specialization and execution modes. Keep the old body
+ * unreachable, then remove dead functions only through the validator.
+ * No change for any other shader or game. */
+extern "C" int mc7_hogwarts_empty_compute(const uint32_t *w,size_t n,uint32_t **out,size_t *out_n){
+    *out=nullptr;*out_n=0;
+    if(!w||n<5||n>4194304||w[0]!=0x07230203u||w[3]<1||w[3]>1048574u)return 0;
+    try {
+        uint32_t entry=0,void_type=0,fn_type=0;
+        unsigned entries=0,found=0;
+        for(size_t i=5;i<n;){
+            const unsigned len=w[i]>>16,op=w[i]&65535u;
+            if(!len||len>n-i)return 0;
+            if(op==15){
+                if(len<4||w[i+1]!=5||++entries!=1)return 0;
+                entry=w[i+2];
+            }
+            i+=len;
+        }
+        if(entries!=1||!entry||entry>=w[3])return 0;
+        for(size_t i=5;i<n;){
+            const unsigned len=w[i]>>16,op=w[i]&65535u;
+            if(op==54&&len==5&&w[i+2]==entry){
+                if(++found!=1)return 0;
+                void_type=w[i+1];fn_type=w[i+4];
+            }
+            i+=len;
+        }
+        if(found!=1||!void_type||!fn_type)return 0;
+        bool is_void=false,is_void_fn=false;
+        for(size_t i=5;i<n;){
+            const unsigned len=w[i]>>16,op=w[i]&65535u;
+            if(op==19&&len==2&&w[i+1]==void_type)is_void=true;
+            if(op==33&&len==3&&w[i+1]==fn_type&&w[i+2]==void_type)is_void_fn=true;
+            i+=len;
+        }
+        if(!is_void||!is_void_fn)return 0;
+        std::vector<uint32_t> v(w,w+n);
+        const uint32_t id=w[3],label=id+1;
+        v[3]=id+2;
+        for(size_t i=5;i<n;){
+            const unsigned len=v[i]>>16,op=v[i]&65535u;
+            if(op==15&&v[i+2]==entry)v[i+2]=id;
+            if((op==16||op==331)&&len>=3&&v[i+1]==entry)v[i+1]=id;
+            i+=len;
+        }
+        const uint32_t body[]={ (5u<<16)|54u,void_type,id,0,fn_type,
+            (2u<<16)|248u,label,(1u<<16)|253u,(1u<<16)|56u };
+        v.insert(v.end(),body,body+sizeof(body)/sizeof(body[0]));
+        spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);
+        if(!val.Validate(v))return 0;
+        spvtools::Optimizer opt(SPV_ENV_VULKAN_1_3);
+        opt.RegisterPass(spvtools::CreateEliminateDeadFunctionsPass());
+        spvtools::OptimizerOptions options;
+        options.set_preserve_bindings(true);
+        options.set_preserve_spec_constants(true);
+        options.set_run_validator(true);
+        std::vector<uint32_t> trimmed;
+        if(opt.Run(v.data(),v.size(),&trimmed,options)&&val.Validate(trimmed))v.swap(trimmed);
+        auto *p=static_cast<uint32_t*>(std::malloc(v.size()*sizeof(uint32_t)));
+        if(!p)return 0;
+        std::memcpy(p,v.data(),v.size()*sizeof(uint32_t));
+        *out=p;*out_n=v.size();return 1;
+    }catch(const std::bad_alloc&){return 0;}
+}
