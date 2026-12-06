@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 20 R2 | R118 P40 118.40.89 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 21 | R118 P40 118.40.90 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -815,7 +815,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *b20_afbc=getenv("MC7_HOGWARTS_AFBC");
     const char *b20_policy=getenv("MC7_HOGWARTS_UNIFIED");
     bool b20_compression=nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))&&
-        (!b20_afbc||strcmp(b20_afbc,"0"))&&(!b20_policy||strcmp(b20_policy,"0"));
+        (b20_afbc&&!strcmp(b20_afbc,"1"))&&(!b20_policy||strcmp(b20_policy,"0"));
     bool b20_have_ic=false;
     bool p8_available[P8_EXT_COUNT]={0};
     uint32_t count=0;
@@ -1072,7 +1072,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * Retain explicit host overrides and the B19 rollback switches.
          * MC7_HOGWARTS_UNIFIED=0 leaves the B19 host policy unchanged. */
         const char *unified=getenv("MC7_HOGWARTS_UNIFIED");
-        if(!unified||strcmp(unified,"0")){
+        if(unified&&!strcmp(unified,"1")){
             setenv("DM_VK_BAR_KEEP","0",0);
             setenv("DM_VK_BAR_SCOPED","0",0);
             setenv("DM_VK_TEX_MEMO","0",0);
@@ -1087,6 +1087,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             getenv("DM_VK_BAR_SCOPED")?getenv("DM_VK_BAR_SCOPED"):"host",
             getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host",
             getenv("DM_VK_POOL_FB_EARLY")?getenv("DM_VK_POOL_FB_EARLY"):"host",
+            getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host");
+        /* B21: Hogwarts forward-lighting grid is read in-place by default
+         * (host tbuf_copy profile off). Snapshot CPU-written read-only texel
+         * ranges for each submission instead. Keep the native host's pending
+         * GPU-write path: do not copy stale CPU bytes for outstanding GPU
+         * stores. The host's vka_tbuf_path selects in-place for these reads.
+         * The documented Hogwarts copy policy tradeoff is potentially large;
+         * this is a correctness experiment, not a proven lighting fix.
+         * Remove the unsuccessful B20 broad policy and compression request
+         * from defaults. Both remain available as explicit opt-ins. */
+        const char *grid=getenv("MC7_HOGWARTS_LIGHT_GRID");
+        if(!grid||strcmp(grid,"0")){
+            setenv("DM_VK_TBUF_COPY","1",0);
+            setenv("DM_VK_TBUF_GW","1",0);
+            setenv("DM_VK_SB_GW","1",0);
+        }
+        LOGI("B21 Hogwarts light grid: tbuf_copy=%s tbuf_gw=%s sb_gw=%s (MC7_HOGWARTS_LIGHT_GRID=0 disables default)",
+            getenv("DM_VK_TBUF_COPY")?getenv("DM_VK_TBUF_COPY"):"host",
+            getenv("DM_VK_TBUF_GW")?getenv("DM_VK_TBUF_GW"):"host",
             getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host");
         LOGI("B20 R2 Hogwarts compute pipelines: async=%s retype_async=%s depth_loop_keep=%s",
             getenv("DM_VK_CS_ASYNC")?getenv("DM_VK_CS_ASYNC"):"host",
@@ -3175,7 +3194,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.89): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.90): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
