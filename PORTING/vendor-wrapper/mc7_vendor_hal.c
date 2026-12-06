@@ -645,6 +645,7 @@ static bool p40_nan_guard_on(void){
 }
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
+#include "mc7_narrow_rt.h"
 #include "mc7_nan_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -2193,13 +2194,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
     }
     VkResult r=r63_create_shader_inner(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -2306,7 +2308,53 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
     return dr;
 }
+static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
+/* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
+ * with an 8/16-bit integer colour target are replaced by a rewritten copy
+ * for the one vkCreateGraphicsPipelines call. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
+    PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
+    PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
+    uint32_t made=0;
+    for(uint32_t i=0;i<n&&mk&&rm;i++){
+        if(ci[i].stageCount>6||!ci[i].pStages)continue;
+        uint32_t mask=0;
+        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
+            if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+                const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
+                if(r->pColorAttachmentFormats)mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
+            }
+        if(!mask)continue;
+        for(uint32_t k=0;k<ci[i].stageCount;k++){
+            if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+            size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
+            if(!w)break;
+            size_t on=0;char err[96]="";uint32_t *o=mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err));
+            free(w);
+            if(!o)break;
+            if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
+                if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
+                memcpy(c,ci,n*sizeof(*c));}
+            VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
+            VkShaderModule nm=VK_NULL_HANDLE;
+            if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
+                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;made++;
+            }
+            free(o);break;
+        }
+    }
+    VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
+    if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+    if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
+        if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
+    return r;
+}
+static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     if(!p40_dual_approx_on()||!p40_dual_any(n,ci))return next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
