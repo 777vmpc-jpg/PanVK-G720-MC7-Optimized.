@@ -8,7 +8,7 @@
  * A frame ends at vkQueuePresentKHR. Lists are comma separated hex. */
 #include <pthread.h>
 #include <stdatomic.h>
-static int mc7_dd_on=-1,mc7_dd_every,mc7_dd_lo=-1,mc7_dd_hi=-1;
+static int mc7_dd_on=-1,mc7_dd_hooks,mc7_dd_plist,mc7_dd_every,mc7_dd_lo=-1,mc7_dd_hi=-1;
 static const char *mc7_dd_fs,*mc7_dd_vs;
 static atomic_ullong mc7_dd_frame,mc7_dd_idx;
 static atomic_int mc7_dd_listed;
@@ -29,7 +29,9 @@ static int mc7_dd_init(void){
     mc7_dd_fs=getenv("MC7_HIDE_FS");mc7_dd_vs=getenv("MC7_HIDE_VS");
     e=getenv("MC7_HIDE_IDX");
     if(e){int a=-1,b=-1;int k=sscanf(e,"%d-%d",&a,&b);if(k>=1){mc7_dd_lo=a;mc7_dd_hi=k>=2&&b>=a?b:a;}}
-    mc7_dd_on=(mc7_dd_every>0||(mc7_dd_fs&&*mc7_dd_fs)||(mc7_dd_vs&&*mc7_dd_vs)||mc7_dd_lo>=0)?1:0;
+    mc7_dd_hooks=(mc7_dd_every>0||(mc7_dd_fs&&*mc7_dd_fs)||(mc7_dd_vs&&*mc7_dd_vs)||mc7_dd_lo>=0)?1:0;
+    {const char *pl=getenv("MC7_PIPE_LIST");mc7_dd_plist=(pl&&atoi(pl)>0)?1:0;}
+    mc7_dd_on=(mc7_dd_hooks||mc7_dd_plist)?1:0;
     if(mc7_dd_on)LOGI("P41 draw diagnostic: list every %d frames, hide fs [%s] vs [%s] draws %d-%d",mc7_dd_every,
         mc7_dd_fs?mc7_dd_fs:"",mc7_dd_vs?mc7_dd_vs:"",mc7_dd_lo,mc7_dd_hi);
     return mc7_dd_on;
@@ -54,6 +56,17 @@ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
         if(!a->blendEnable)continue;
         VkBlendFactor f[4]={a->srcColorBlendFactor,a->dstColorBlendFactor,a->srcAlphaBlendFactor,a->dstAlphaBlendFactor};
         for(int j=0;j<4;j++)if(f[j]>=VK_BLEND_FACTOR_SRC1_COLOR&&f[j]<=VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA)e.dual=1;}
+    if(mc7_dd_plist){
+        const VkPipelineDepthStencilStateCreateInfo *ds=ci->pDepthStencilState;
+        const VkPipelineRasterizationStateCreateInfo *rs=ci->pRasterizationState;
+        char line[300];int l=snprintf(line,sizeof(line),"pipe vs %016llx fs %016llx stages %u colour fmt %d depth fmt %d dual %d depthtest %d write %d cmp %d bias %d cull %d\n",
+            (unsigned long long)e.v,(unsigned long long)e.f,ci->stageCount,e.fmt,e.depth,e.dual,ds?(int)ds->depthTestEnable:-1,ds?(int)ds->depthWriteEnable:-1,
+            ds?(int)ds->depthCompareOp:-1,rs?(int)rs->depthBiasEnable:-1,rs?(int)rs->cullMode:-1);
+        if(l>0){static int fd=-2;pthread_mutex_lock(&mc7_io_mu);
+            if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/pipelines_list.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 pipeline list: on (Download/MC7/pipelines_list.txt)");}
+            if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
+            pthread_mutex_unlock(&mc7_io_mu);}
+    }
     unsigned k=(unsigned)(((uintptr_t)p^((uintptr_t)p>>12))%MC7_DD_N);
     pthread_mutex_lock(&mc7_dd_mu);
     for(int i=0;i<MC7_DD_N;i++){unsigned j=(k+i)%MC7_DD_N;if(!mc7_dd_tab[j].p||mc7_dd_tab[j].p==p){mc7_dd_tab[j]=e;break;}}
@@ -123,7 +136,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresent
 }
 /* Last link of vkGetDeviceProcAddr: puts the hooks around whatever it chose. */
 static PFN_vkVoidFunction mc7_dd_wrap(const char *name,PFN_vkVoidFunction f){
-    if(!f||!name||mc7_dd_init()<=0)return f;
+    if(!f||!name||mc7_dd_init()<=0||!mc7_dd_hooks)return f;
 #define DD(n,nat,my) if(!strcmp(name,n)){nat=(__typeof__(nat))f;return (PFN_vkVoidFunction)my;}
     DD("vkCmdBindPipeline",mc7_dd_bind_n,mc7_dd_bind)
     DD("vkCmdDraw",mc7_dd_draw_n,mc7_dd_draw_f)
