@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.94 FC Camera Trace | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.95 FC COOP Camera | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -928,20 +928,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * as placed memory. Anonymous backing avoids the rejected file VMAs. */
     if(r==VK_SUCCESS&&getenv("DM_TEMP")){
         if(p40_fc_etc_host(host_build)){
+            const char *trace=getenv("MC7_FC_CAMERA_TRACE");
             const char *plan=getenv("DM_ASPECT_PLAN"),*options=getenv("DM_OPTION_PATCHES");
-            if(plan&&options&&!strcmp(plan,P54_FC_ASPECT)&&(!strcmp(options,P54_FC_OPTIONS)||!strcmp(options,P56_FC_OPTIONS))){
-                /* P56 log shows 1280x720 -> 2711x1220 without a crop.
-                 * Do not disguise this 16:9 source as a native wide frame. */
+            bool previous=plan&&(!strcmp(plan,P53_FC_PLAN)||!strcmp(plan,P54_FC_ASPECT));
+            bool own=trace&&!strcmp(trace,"2");
+            if(previous||own){
                 unsetenv("DM_VK_PICTURE_ASPECT");
                 setenv("DM_VK_STRETCH","0",1);
                 setenv("MC7_ULTRAWIDE_COVER","0",1);
-                LOGI("P57 FC real source Fit: no forced aspect or crop; P56 camera candidate retained for diagnostic comparison");
-                p57_camera_trace();
-            }else if(plan&&(!strcmp(plan,P53_FC_PLAN)||!strcmp(plan,P54_FC_ASPECT))){
-                unsetenv("DM_VK_PICTURE_ASPECT");
-                setenv("DM_VK_STRETCH","0",1);
-                setenv("MC7_ULTRAWIDE_COVER","0",1);
-                LOGI("P54 previous FC candidate: actual source Fit; restart to load new configuration");
+                LOGI("P58 actual-source Fit: no artificial ratio; previous startup camera patch=%u options=%u",(unsigned)previous,(unsigned)(options&&*options));
+                if(own&&!previous&&(!options||!*options))p57_camera_trace();
+                else LOGI("P58 restart required to remove previous guest camera patch");
             }
         }else if(p40_hogwarts_host(host_build)){
             const char *args=getenv("DM_GAME_ARGS_ADD");
