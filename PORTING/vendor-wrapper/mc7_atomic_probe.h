@@ -3,9 +3,10 @@
  * No game shader, memory or descriptor is changed by this probe. */
 #include "bc/mc7_atomic_probe_spv.h"
 #include "bc/mc7_atomic_lowered_spv.h"
+#include "bc/mc7_atomic_global_spv.h"
 static atomic_bool b22_atomic_tested;
 static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t family,
-                            const VkPhysicalDeviceMemoryProperties *mp){
+                            const VkPhysicalDeviceMemoryProperties *mp,bool bda_enabled){
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     PFN_vkGetPhysicalDeviceFormatProperties fp=atomic_load(&bc_native_format);
     PFN_vkGetPhysicalDeviceProperties2 pp=atomic_load(&native_props2);
@@ -41,22 +42,26 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
     B22_GET(vkCmdBindPipeline,bind); B22_GET(vkCmdBindDescriptorSets,sets);
     B22_GET(vkCmdDispatch,dispatch); B22_GET(vkQueueSubmit,submit);
     B22_GET(vkQueueWaitIdle,idle);
+    B22_GET(vkGetBufferDeviceAddress,addr); B22_GET(vkCmdPushConstants,push);
 #undef B22_GET
     if(!cb||!db||!req||!al||!fr||!bm||!map||!unmap||!bv||!dbv||!sl||!dsl||
        !dp||!ddp||!ads||!uds||!pl||!dpl||!sm||!dsm||!cp||!dcp||!pc||!dpc||
        !ac||!begin||!end||!bar||!bind||!sets||!dispatch||!submit||!idle){
         LOGI("B22 atomic probe unavailable: missing native functions");return;
     }
+    bda_enabled=bda_enabled&&addr&&push;
+    VkDeviceAddress gpu_address=0;
     VkBuffer buffer=VK_NULL_HANDLE; VkDeviceMemory mem=VK_NULL_HANDLE;
     VkBufferView view=VK_NULL_HANDLE; VkDescriptorSetLayout layout=VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE; VkDescriptorSet ds=VK_NULL_HANDLE;
     VkPipelineLayout pipe_layout=VK_NULL_HANDLE; VkShaderModule shader=VK_NULL_HANDLE;
-    VkPipeline pipeline=VK_NULL_HANDLE,lowered=VK_NULL_HANDLE; VkShaderModule lowered_shader=VK_NULL_HANDLE; VkCommandPool commands=VK_NULL_HANDLE;
+    VkPipeline pipeline=VK_NULL_HANDLE,lowered=VK_NULL_HANDLE,global=VK_NULL_HANDLE; VkShaderModule lowered_shader=VK_NULL_HANDLE,global_shader=VK_NULL_HANDLE; VkCommandPool commands=VK_NULL_HANDLE;
     VkCommandBuffer cmd=VK_NULL_HANDLE; void *ptr=NULL;
     VkResult r=VK_SUCCESS;unsigned stage=1;
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=TOTAL,
         .usage=VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         .sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+    if(bda_enabled)bi.usage|=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     if((r=cb(dev,&bi,NULL,&buffer)))goto done;
     VkMemoryRequirements mr;req(dev,buffer,&mr);uint32_t type=UINT32_MAX;
     const VkMemoryPropertyFlags need=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -64,9 +69,13 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
         (mp->memoryTypes[i].propertyFlags&need)==need){type=i;break;}
     if(type==UINT32_MAX){r=VK_ERROR_FEATURE_NOT_PRESENT;goto done;}
     VkMemoryAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=mr.size,.memoryTypeIndex=type};
+    VkMemoryAllocateFlagsInfo af={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+    if(bda_enabled)ai.pNext=&af;
     if((r=al(dev,&ai,NULL,&mem))||(r=bm(dev,buffer,mem,0))||
        (r=map(dev,mem,0,VK_WHOLE_SIZE,0,&ptr)))goto done;
     if(!ptr){r=VK_ERROR_MEMORY_MAP_FAILED;goto done;}memset(ptr,0,TOTAL);
+    if(bda_enabled){VkBufferDeviceAddressInfo ad={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=buffer};gpu_address=addr(dev,&ad);}
+    LOGI("B24 global address available=%u",(unsigned)(gpu_address!=0&&gpu_address%4u==0));
     VkBufferViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,.buffer=buffer,.format=VK_FORMAT_R32_UINT,.range=N*4u};
     if((r=bv(dev,&vi,NULL,&view)))goto done;
     stage=2;
@@ -89,6 +98,8 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
       {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=2,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&alias}};
     uds(dev,3,writes,0,NULL);
     VkPipelineLayoutCreateInfo pli={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout};
+    VkPushConstantRange pr={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.offset=0,.size=8};
+    if(gpu_address){pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&pr;}
     if((r=pl(dev,&pli,NULL,&pipe_layout)))goto done;
     VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_atomic_probe_spv),.pCode=mc7_atomic_probe_spv};
     if((r=sm(dev,&mi,NULL,&shader)))goto done;
@@ -149,9 +160,37 @@ static void b22_atomic_probe(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t
         lowered_bad+=tex[i]!=expect;control_bad+=ss[i]!=expect;
     }
     LOGI("B24 lowered alias GPU test mismatches=%u control=%u same_buffer_range=1 (private test, not game shader)",lowered_bad,control_bad);
+    if(!gpu_address||gpu_address%4u)goto done;
+    stage=8;
+    mi.pCode=mc7_atomic_global_spv;mi.codeSize=sizeof(mc7_atomic_global_spv);
+    if((r=sm(dev,&mi,NULL,&global_shader)))goto done;
+    ci.stage.module=global_shader;
+    if((r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&global)))goto done;
+    memset(ptr,0,TOTAL);
+    VkCommandBuffer third=VK_NULL_HANDLE;
+    if((r=ac(dev,&cai,&third))||(r=begin(third,&beg)))goto done;
+    bar(third,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
+    bind(third,VK_PIPELINE_BIND_POINT_COMPUTE,global);
+    sets(third,VK_PIPELINE_BIND_POINT_COMPUTE,pipe_layout,0,1,&ds,0,NULL);
+    push(third,pipe_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,8,&gpu_address);
+    dispatch(third,1,1,1);
+    bar(third,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+    if((r=end(third)))goto done;
+    sub.pCommandBuffers=&third;
+    if((r=submit(q,1,&sub,VK_NULL_HANDLE))||(r=idle(q)))goto done;
+    atomic_thread_fence(memory_order_seq_cst);
+    stage=9;
+    unsigned global_bad=0;control_bad=0;
+    for(unsigned i=0;i<N;i++){
+        uint32_t expect=0;
+        for(unsigned j=0;j<6;j++)if(indices[j]==i)expect|=1u<<j;
+        global_bad+=tex[i]!=expect;control_bad+=ss[i]!=expect;
+    }
+    LOGI("B24 physical storage GPU test mismatches=%u control=%u address_bits=64 (private test)",global_bad,control_bad);
 done:
     LOGI("B22 atomic probe finished stage=%u result=%d",stage,r);
     if(commands)dpc(dev,commands,NULL);if(pipeline)dcp(dev,pipeline,NULL);
+    if(global)dcp(dev,global,NULL);if(global_shader)dsm(dev,global_shader,NULL);
     if(lowered)dcp(dev,lowered,NULL);if(lowered_shader)dsm(dev,lowered_shader,NULL);
     if(shader)dsm(dev,shader,NULL);if(pipe_layout)dpl(dev,pipe_layout,NULL);
     if(pool)ddp(dev,pool,NULL);if(layout)dsl(dev,layout,NULL);
