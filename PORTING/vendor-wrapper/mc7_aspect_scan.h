@@ -123,6 +123,26 @@ static const char p58_fc_plan[]=
     "DM_PROBE_FRAMES=4500-16000\n"
     "DM_PROBE_LIMIT=4\n"
     "MC7_FC_CAMERA_TRACE=2\n";
+/* P59: the runtime-observed gameplay call at 0x5bff1cc is inside
+ * the function that constructs and stores projection at 0x5c0130c.
+ * Dimensions are converted in the dynamic branch and loaded in two
+ * fallback branches. They are subsequently used as -height/width at
+ * 0x5c01270, multiplied into the horizontal term at 0x5c0127c.
+ * Replace only these inputs by 20 and 9 (not framebuffer allocations).
+ * FOV/depth, view transforms, vertical coefficient and all other
+ * instructions remain unchanged. The host fits the precompensated
+ * 3D frame to the display. 2D HUD and alternate paths need visual
+ * validation: this is NOT a claim that all screens are corrected. */
+#define P59_FC_OPTIONS "464512b32a94dd3b6517a5b5d711d0d0,m0x5c005dc,09d8215e,0990261e;464512b32a94dd3b6517a5b5d711d0d0,m0x5c005e0,2bd8215e,0b50241e;464512b32a94dd3b6517a5b5d711d0d0,m0x5c005e8,089ea852,0834a852;464512b32a94dd3b6517a5b5d711d0d0,m0x5c005f0,e890a852,0822a852;464512b32a94dd3b6517a5b5d711d0d0,m0x5c005fc,089ea852,0834a852;464512b32a94dd3b6517a5b5d711d0d0,m0x5c00604,e890a852,0822a852"
+static const char p59_fc_plan[]=
+    "DM_OPTION_PATCHES=" P59_FC_OPTIONS "\n"
+    "DM_VK_PICTURE_ASPECT=2712:1220\n"
+    "DM_VK_STRETCH=0\n"
+    "DM_VK_PICTURE_SIZE=100\n"
+    "MC7_ULTRAWIDE_COVER=0\n"
+    "MC7_ASPECT_SCAN=0\n"
+    "MC7_FC_CAMERA_TRACE=0\n"
+    "MC7_FC_PROJECTION=1\n";
 /* The constructor at 0x5c32300 assigns vtable 0xc8b2238; the named
  * FifaCamera::GameplayBehavior allocation at 0x5c322c8 calls it.
  * The following entries are in that vtable. Do not assume which one
@@ -206,7 +226,8 @@ static bool p54_owned(const char *buf,size_t n){
            (n==sizeof p53_plan-1&&!memcmp(buf,p53_plan,n))||
            (n==sizeof p54_fc_plan-1&&!memcmp(buf,p54_fc_plan,n))||
            (n==sizeof p56_fc_plan-1&&!memcmp(buf,p56_fc_plan,n))||
-           (n==sizeof p57_fc_plan-1&&!memcmp(buf,p57_fc_plan,n));
+           (n==sizeof p57_fc_plan-1&&!memcmp(buf,p57_fc_plan,n))||
+           (n==sizeof p58_fc_plan-1&&!memcmp(buf,p58_fc_plan,n));
 }
 /* Migration is limited to exact previously generated config contents.
  * Never replace a custom env file or an existing unrelated plan. */
@@ -233,7 +254,7 @@ static void p52_repair(void){
     char tmp[80];snprintf(tmp,sizeof tmp,".mc7-p54-%ld.tmp",(long)getpid());
     int out=openat(d,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){close(d);return;}
-    bool ok=p54_write(out,p58_fc_plan);
+    bool ok=p54_write(out,p59_fc_plan);
     if(close(out))ok=false;
     struct stat now;
     if(ok&&(fstatat(d,name,&now,AT_SYMLINK_NOFOLLOW)||now.st_ino!=st.st_ino||now.st_size!=st.st_size||now.st_mtime!=st.st_mtime))ok=false;
@@ -244,7 +265,7 @@ static void p52_repair(void){
         if(mark>=0)close(mark);
     }
     close(d);
-    LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to P58 original-camera CO-OP trace configuration":"not changed");
+    LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to P59 gameplay projection configuration":"not changed");
 }
 static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     const char *opt=getenv("MC7_NATIVE_WIDE");
@@ -258,9 +279,8 @@ static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     }
     if(fc){
         static const struct {uint64_t off;uint32_t expected;} rows[]={
-            {0xbf4be34,0x3fe38e39u},{0x7e83c8,0x52802009u},{0x70e3c3c,0x5280201bu},
-            {0x70e3e9c,0x5280200bu},{0x99fe1c8,0x52802008u},{0x99fe3ec,0x5280200au},
-            {0x99fe1f4,0xb9401d09u},{0x99fe1f8,0xb9001c09u},{0x99fe21c,0xbd401900u},{0x99fe220,0xbd001800u},{0x99fe224,0xbd401100u},{0x99fe228,0xbd001000u},{0x99fe22c,0x39409109u},{0x99fe230,0x39009009u},{0x99fe234,0xbd401500u},{0x99fe238,0xbd001400u}};
+            {0x5c005dc,0x5e21d809u},{0x5c005e0,0x5e21d82bu},{0x5c005e8,0x52a89e08u},{0x5c005f0,0x52a890e8u},{0x5c005fc,0x52a89e08u},{0x5c00604,0x52a890e8u},
+            {0x5bff1cc,0xd63f0100u},{0x5c01270,0x1e2918c6u},{0x5c0127c,0x1e2608a4u},{0x5c0130c,0xad0a8111u}};
         for(size_t i=0;i<sizeof rows/sizeof rows[0];i++){
             uint32_t old=0;
             if(rows[i].off+4>end||pread(fd,&old,4,(off_t)rows[i].off)!=4||old!=rows[i].expected){
@@ -286,14 +306,14 @@ static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     if(!fstatat(d,marker,&st,AT_SYMLINK_NOFOLLOW)){LOGI("P54 already staged once; will not recreate removed settings");close(d);return true;}
     int out=openat(d,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(out<0){LOGI("P54 existing configuration or storage unavailable; no overwrite errno=%d",errno);close(d);return false;}
-    bool ok=p54_write(out,fc?p58_fc_plan:p54_hg_plan);
+    bool ok=p54_write(out,fc?p59_fc_plan:p54_hg_plan);
     if(close(out))ok=false;
     if(!ok){unlinkat(d,name,0);close(d);LOGE("P54 staging failed");return false;}
     int m=openat(d,marker,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
     if(m>=0)close(m);
     else LOGI("P54 marker unavailable; disable MC7_NATIVE_WIDE before removing staged config");
     close(d);
-    LOGI("P54 %s staged for NEXT startup; experimental; remove %s to revert",fc?"FC ViewDefinition copy candidate":"Hogwarts native resolution arguments",name);
+    LOGI("P54 %s staged for NEXT startup; experimental; remove %s to revert",fc?"FC gameplay projection candidate":"Hogwarts native resolution arguments",name);
     return true;
 }
 static bool p48_scan(struct p48_job *j,const char *dir){
