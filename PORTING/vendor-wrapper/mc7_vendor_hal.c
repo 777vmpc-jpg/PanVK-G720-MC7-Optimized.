@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 10 | R118 P40 118.40.78 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 11 | R118 P40 118.40.79 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.78: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.79: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -982,7 +982,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         extern int mc7_hg_export_solar(const char *);
         static atomic_bool solar_attempt;
         const char *solar=getenv("MC7_HOGWARTS_SOLAR_CAPTURE");
-        if((!solar||strcmp(solar,"0"))&&!atomic_exchange(&solar_attempt,true)){
+        if(solar&&!strcmp(solar,"1")&&!atomic_exchange(&solar_attempt,true)){
             const char *dir=getenv("DM_TEMP");
             const char suffix[]="/temp/0100F7E00C70E000";
             size_t n=dir?strlen(dir):0, m=sizeof(suffix)-1;
@@ -997,7 +997,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         /* Target only the two measured fragment stages; host's stats
          * need push descriptors and a non-encoder draw path. */
         const char *stats=getenv("MC7_HOGWARTS_SOLAR_STATS");
-        if(!stats||strcmp(stats,"0")){
+        if(stats&&!strcmp(stats,"1")){
             setenv("DM_VK_TEX_STATS","56aa7ed34e604447,5b59a46259f6f575",0);
             setenv("DM_VK_TEX_STATS_LINES","600",0);
         }
@@ -2281,6 +2281,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
  * The supplied replacements have empty GLCompute entry points.
  * Scope to Hogwarts, leave all other shaders and titles untouched. */
 extern int mc7_hogwarts_empty_compute(const uint32_t *,size_t,uint32_t **,size_t *);
+extern int mc7_hogwarts_solar_math(const uint32_t *,size_t,uint32_t **,size_t *);
 extern int mc7_hogwarts_finite_stores(const uint32_t *,size_t,uint32_t **,size_t *);
 static bool mc7_hogwarts_grade_hash(uint64_t h){
     if(!p1_title("/0100F7E00C70E000"))return false;
@@ -2359,6 +2360,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     mc7_fc_export_library();
     size_t bytes=0;uint64_t h=0;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    /* B11: exact byte identities of the two B10-captured fragment modules.
+     * Keep explicit external patches authoritative and preserve original
+     * if SPIRV validation or native creation refuses the candidate. */
+    if(!p&&ci&&ci->pCode&&!ci->pNext&&!ci->flags&&p1_title("/0100F7E00C70E000")&&
+       (h==UINT64_C(0xd08c9cff9f506395)||h==UINT64_C(0x14422fd791b24640))){
+        const char *solar_fix=getenv("MC7_HOGWARTS_SOLAR_FIX");
+        if(!solar_fix||strcmp(solar_fix,"0")){
+            uint32_t *fixed=NULL;size_t nw=0;
+            int edits=mc7_hogwarts_solar_math(ci->pCode,ci->codeSize/4,&fixed,&nw);
+            if(edits>0){
+                VkShaderModuleCreateInfo g=*ci;g.pCode=fixed;g.codeSize=nw*4;
+                VkResult gr=r63_create_shader_inner(dev,&g,a,out);
+                free(fixed);
+                LOGI("B11 Hogwarts solar math: %016llx guarded=%d native result=%d (MC7_HOGWARTS_SOLAR_FIX=0 off)",(unsigned long long)h,edits,gr);
+                if(gr==VK_SUCCESS){
+                    if(out&&*out){
+                        mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+                        if(atomic_load(&mc7_io_state)&1)mc7_mod_remember(*out,h,false);
+                    }
+                    return gr;
+                }
+            }else LOGI("B11 Hogwarts solar math: %016llx validation refused; original retained",(unsigned long long)h);
+        }
+    }
     /* External patches remain explicit overrides. Otherwise reproduce the
      * known workaround without files in Download. Validation failure or
      * vendor rejection preserves the original module. */
@@ -3026,7 +3051,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.78): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.79): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
