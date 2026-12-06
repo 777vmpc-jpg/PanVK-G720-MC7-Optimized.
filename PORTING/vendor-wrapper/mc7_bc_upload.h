@@ -540,7 +540,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format)){
-        VkResult r=fn(dev,ci,a,out);
+        VkResult r;
+        if(atomic_load_explicit(&b20_compression_device,memory_order_acquire)==dev&&b20_attachment_candidate(ci)){
+            /* Adapt the PanVK R13 AFBC avoidance through the public Vulkan
+             * interface. Never change format, tiling, dimensions or usage.
+             * The feature is recorded only after accepted device creation.
+             * Do not retry OOM/device loss or modify the caller's pNext. */
+            VkImageCompressionControlEXT control={
+                .sType=VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT,
+                .pNext=ci->pNext,.flags=VK_IMAGE_COMPRESSION_DISABLED_EXT};
+            VkImageCreateInfo mod=*ci;mod.pNext=&control;
+            r=fn(dev,&mod,a,out);
+            static atomic_uint reports;
+            unsigned n=atomic_fetch_add_explicit(&reports,1,memory_order_relaxed);
+            if(n<32)LOGI("B20 R2 Hogwarts attachment: no compression requested fmt=%u %ux%u usage=0x%x result=%d",
+                (unsigned)ci->format,ci->extent.width,ci->extent.height,(unsigned)ci->usage,r);
+            if(r==VK_ERROR_FORMAT_NOT_SUPPORTED||r==VK_ERROR_FEATURE_NOT_PRESENT){
+                r=fn(dev,ci,a,out);
+                if(n<32)LOGI("B20 R2 Hogwarts attachment: original creation fallback result=%d",r);
+            }
+        }else r=fn(dev,ci,a,out);
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
         if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
