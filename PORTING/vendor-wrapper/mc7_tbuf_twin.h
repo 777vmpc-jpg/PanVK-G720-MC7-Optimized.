@@ -16,6 +16,7 @@
  * integer view (atomics and r32ui stores need it). Default for Hogwarts;
  * MC7_TBUF_TWIN=1 elsewhere, 0 off. */
 #pragma once
+#define MC7_TW_FN(type,var,name,dev) type var=(type)r56_cached_proc(dev,name)
 enum { MC7_TW_N=8192 };
 static struct { VkBufferView k,v; } mc7_tw[MC7_TW_N];
 static pthread_mutex_t mc7_tw_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -89,17 +90,17 @@ static VkBufferView mc7_tw_take(VkBufferView k){
 static void mc7_tw_created(VkDevice dev,const VkBufferViewCreateInfo *ci,VkBufferView view){
     VkFormat f=ci?mc7_tw_format(ci->format):VK_FORMAT_UNDEFINED;
     if(f==VK_FORMAT_UNDEFINED||!view||!mc7_tw_on())return;
-    BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return;
+    MC7_TW_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return;
     VkBufferViewCreateInfo t=*ci;t.format=f;VkBufferView tv=VK_NULL_HANDLE;
     VkResult r=fn(dev,&t,NULL,&tv);
     if(r!=VK_SUCCESS||!tv){static atomic_uint nf;if(atomic_fetch_add(&nf,1)<4)LOGI("P41 float twin of VkFormat %d not made (%d)",(int)ci->format,r);return;}
-    if(!mc7_tw_put(view,tv)){BC_FN(PFN_vkDestroyBufferView,d,"vkDestroyBufferView",dev);if(d)d(dev,tv,NULL);return;}
+    if(!mc7_tw_put(view,tv)){MC7_TW_FN(PFN_vkDestroyBufferView,d,"vkDestroyBufferView",dev);if(d)d(dev,tv,NULL);return;}
     uint64_t k=atomic_fetch_add(&mc7_tw_made,1)+1;
     if(k<=4||!(k&4095u))LOGI("P41 float twins made: %llu (VkFormat %d -> %d, %llu bytes; %llu descriptors swapped so far)",
         (unsigned long long)k,(int)ci->format,(int)f,(unsigned long long)ci->range,(unsigned long long)atomic_load(&mc7_tw_swaps));
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_tw_destroy_view(VkDevice dev,VkBufferView view,const VkAllocationCallbacks *a){
-    BC_FN(PFN_vkDestroyBufferView,fn,"vkDestroyBufferView",dev);if(!fn)return;
+    MC7_TW_FN(PFN_vkDestroyBufferView,fn,"vkDestroyBufferView",dev);if(!fn)return;
     VkBufferView tv=view&&atomic_load(&mc7_tw_live)?mc7_tw_take(view):VK_NULL_HANDLE;
     if(tv)fn(dev,tv,NULL);
     fn(dev,view,a);
@@ -131,7 +132,7 @@ static const VkWriteDescriptorSet *mc7_tw_writes(uint32_t n,const VkWriteDescrip
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_tw_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,
     uint32_t m,const VkCopyDescriptorSet *c){
-    BC_FN(PFN_vkUpdateDescriptorSets,fn,"vkUpdateDescriptorSets",dev);if(!fn)return;
+    MC7_TW_FN(PFN_vkUpdateDescriptorSets,fn,"vkUpdateDescriptorSets",dev);if(!fn)return;
     VkWriteDescriptorSet copy[128];VkBufferView views[256];
     const VkWriteDescriptorSet *use=mc7_tw_writes(n,w,copy,128,views,256);
     fn(dev,n,use?use:w,m,c);
