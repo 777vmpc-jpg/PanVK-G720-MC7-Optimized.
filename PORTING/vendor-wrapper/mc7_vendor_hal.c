@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84 Poco Balanced Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.85 Aspect Diagnostic | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -489,6 +489,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
+#include "mc7_aspect_scan.h"
 #include "mc7_p33_budget.h"
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
@@ -924,6 +925,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
     /* The reviewed Hogwarts shader pools need bounds that can be validated
      * as placed memory. Anonymous backing avoids the rejected file VMAs. */
+    if(r==VK_SUCCESS)p48_start(host_build);
     if(r==VK_SUCCESS&&p40_hogwarts_host(host_build)){
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
