@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.68 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 01 | R118 P40 118.40.69 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -648,7 +648,7 @@ extern int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,s
 static atomic_bool mc7_fc_dual_lib_selected,mc7_fc_independent_blend;
 static void mc7_fc_dual_lib_prepare(const VkDeviceCreateInfo *info){
     const char *option=getenv("MC7_FC_DUAL_LIB");
-    if((option&&!strcmp(option,"0"))||!mc7_fc_export_title()||getenv("DM_VK_SHLIB"))return;
+    if((option&&!strcmp(option,"0"))||!mc7_fc_title()||getenv("DM_VK_SHLIB"))return;
     VkBool32 dual=info->pEnabledFeatures?info->pEnabledFeatures->dualSrcBlend:VK_FALSE;
     VkBool32 independent=info->pEnabledFeatures?info->pEnabledFeatures->independentBlend:VK_FALSE;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext)
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.68: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.69: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -2864,7 +2864,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.68): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.69): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
