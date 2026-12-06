@@ -125,6 +125,16 @@ jobs:
           words=struct.unpack('<'+'I'*(len(data)//4),data)
           pathlib.Path('bc-upstream/src/compat/bc/mc7_atomic_lowered_spv.h').write_text('#pragma once\n#include <stdint.h>\nstatic const uint32_t mc7_atomic_lowered_spv[] = {\n'+','.join(hex(x)+'u' for x in words)+'\n};\n')
           PY
+          glslangValidator -V --target-env vulkan1.2 -S comp PORTING/vendor-wrapper/mc7_atomic_global.comp -o /tmp/b24-global.spv
+          spirv-val --target-env vulkan1.2 /tmp/b24-global.spv
+          spirv-dis /tmp/b24-global.spv -o /tmp/b24-global.txt
+          grep -q PhysicalStorageBuffer64 /tmp/b24-global.txt
+          python3 - <<'PY'
+          import pathlib, struct
+          data=pathlib.Path('/tmp/b24-global.spv').read_bytes()
+          words=struct.unpack('<'+'I'*(len(data)//4),data)
+          pathlib.Path('bc-upstream/src/compat/bc/mc7_atomic_global_spv.h').write_text('#pragma once\n#include <stdint.h>\nstatic const uint32_t mc7_atomic_global_spv[] = {\n'+','.join(hex(x)+'u' for x in words)+'\n};\n')
+          PY
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
@@ -311,7 +321,7 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="B 24 Hybrid Lab",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts B24 hybrid lab: validated lowering of private atomic probe to an exact-range SSBO alias, native GPU comparison and capability audit. Game lowering not enabled; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, public export disabled by default; Hogwarts B24 hybrid lab: validated lowering of private atomic probe to an exact-range SSBO alias, native GPU comparison, physical 64-bit address probe and feedback capability audit. Game lowering not enabled; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
                       author="MC7 experimental port", packageVersion="118.40.93",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
