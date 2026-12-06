@@ -170,7 +170,7 @@ static bool p54_stage(struct p48_job *j,const char *build,int fd,uint64_t end){
     if(fc){
         static const struct {uint64_t off;uint32_t expected;} rows[]={
             {0xbf4be34,0x3fe38e39u},{0x7e83c8,0x52802009u},{0x70e3c3c,0x5280201bu},
-            {0x70e3e9c,0x5280200bu},{0x99fe1c8,0x52802008u},{0x99fe3ec,0x5280200au,
+            {0x70e3e9c,0x5280200bu},{0x99fe1c8,0x52802008u},{0x99fe3ec,0x5280200au},
             {0x99fe1f4,0xb9401d09u},{0x99fe1f8,0xb9001c09u},{0x99fe21c,0xbd401900u},{0x99fe220,0xbd001800u},{0x99fe224,0xbd401100u},{0x99fe228,0xbd001000u},{0x99fe22c,0x39409109u},{0x99fe230,0x39009009u},{0x99fe234,0xbd401500u},{0x99fe238,0xbd001400u}};
         for(size_t i=0;i<sizeof rows/sizeof rows[0];i++){
             uint32_t old=0;
