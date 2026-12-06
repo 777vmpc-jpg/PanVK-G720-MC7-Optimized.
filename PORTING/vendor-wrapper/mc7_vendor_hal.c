@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 13 | R118 P40 118.40.81 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 14 | R118 P40 118.40.82 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.81: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.82: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -999,7 +999,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         /* B13: read-only capture of the two newly implicated fragment
          * programs and their common vertex program. No library edits. */
         const char *lowres=getenv("MC7_HOGWARTS_LOWRES_CAPTURE");
-        if((!lowres||strcmp(lowres,"0"))&&!atomic_exchange(&lowres_attempt,true)){
+        if(lowres&&!strcmp(lowres,"1")&&!atomic_exchange(&lowres_attempt,true)){
             const char *dir=getenv("DM_TEMP");
             const char suffix[]="/temp/0100F7E00C70E000";
             size_t n=dir?strlen(dir):0,m=sizeof(suffix)-1;
@@ -1091,7 +1091,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * The targeted probe still ends its current pass for sampling.
          * Keep the B11 shader patch and all other rendering policy fixed.
          * Explicit host overrides win; MC7_NANSCAN=0 disables this test. */
-        if(!ns||!strcmp(ns,"1")||!strcmp(ns,"2")){
+        if(ns&&(!strcmp(ns,"1")||!strcmp(ns,"2"))){
             setenv("DM_VK_NANSCAN","2",0);
             setenv("DM_VK_NANSCAN_FS","8653bb0c8ed32404",0);
             setenv("DM_VK_NANSCAN_STEP","2147483647",0);
@@ -1099,7 +1099,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             setenv("DM_VK_NANSCAN_LINES","1200",0);
         }
         LOGI("B13 Hogwarts targeted input shader=%s",getenv("DM_VK_NANSCAN_FS")?getenv("DM_VK_NANSCAN_FS"):"off");
-        LOGI("B13 Hogwarts NaN scan=%s from=%s (diagnostic; MC7_NANSCAN=0 disables)",
+        LOGI("B14 Hogwarts NaN scan=%s from=%s (diagnostic opt-in; MC7_NANSCAN=2 enables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
     /* P40 (118.40.52): no mid-pass submission splits on this tiler. The host
@@ -2308,6 +2308,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
  * Scope to Hogwarts, leave all other shaders and titles untouched. */
 extern int mc7_hogwarts_empty_compute(const uint32_t *,size_t,uint32_t **,size_t *);
 extern int mc7_hogwarts_solar_math(const uint32_t *,size_t,uint32_t **,size_t *);
+extern int mc7_hogwarts_lowres_math(const uint32_t *,size_t,uint32_t **,size_t *);
 extern int mc7_hogwarts_finite_stores(const uint32_t *,size_t,uint32_t **,size_t *);
 static bool mc7_hogwarts_grade_hash(uint64_t h){
     if(!p1_title("/0100F7E00C70E000"))return false;
@@ -2386,6 +2387,32 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     mc7_fc_export_library();
     size_t bytes=0;uint64_t h=0;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    /* B14: only the captured float-output base variant of the 80x51 pass.
+     * Keep external patches authoritative and the integer variant intact. */
+    if(!p&&ci&&ci->pCode&&!ci->pNext&&!ci->flags&&p1_title("/0100F7E00C70E000")){
+        if(h==UINT64_C(0xc4eea0939887dbb7))
+            LOGI("B14 Hogwarts lowres integer variant observed; unchanged");
+        if(h==UINT64_C(0x11acb95cc9e7c3fd)){
+            const char *lowfix=getenv("MC7_HOGWARTS_LOWRES_FIX");
+            if(!lowfix||strcmp(lowfix,"0")){
+                uint32_t *fixed=NULL;size_t nw=0;
+                int edits=mc7_hogwarts_lowres_math(ci->pCode,ci->codeSize/4,&fixed,&nw);
+                if(edits>0){
+                    VkShaderModuleCreateInfo g=*ci;g.pCode=fixed;g.codeSize=nw*4;
+                    VkResult gr=r63_create_shader_inner(dev,&g,a,out);
+                    free(fixed);
+                    LOGI("B14 Hogwarts lowres math: %016llx guarded=%d native result=%d (MC7_HOGWARTS_LOWRES_FIX=0 off)",(unsigned long long)h,edits,gr);
+                    if(gr==VK_SUCCESS){
+                        if(out&&*out){
+                            mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+                            if(atomic_load(&mc7_io_state)&1)mc7_mod_remember(*out,h,false);
+                        }
+                        return gr;
+                    }
+                }else LOGI("B14 Hogwarts lowres math: validation refused; original retained");
+            }
+        }
+    }
     /* B11: exact byte identities of the two B10-captured fragment modules.
      * Keep explicit external patches authoritative and preserve original
      * if SPIRV validation or native creation refuses the candidate. */
@@ -3077,7 +3104,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.81): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.82): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
