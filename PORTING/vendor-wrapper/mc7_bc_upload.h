@@ -53,7 +53,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
-    bool fbl_in,fbl_has_depth,fbl_has_stencil; VkRenderingInfo fbl_ri;
+    bool fbl_in,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
     VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
 static void p40_push_pools_reset(struct bc_cmd *c);
 static void p40_push_pools_free(struct bc_cmd *c);

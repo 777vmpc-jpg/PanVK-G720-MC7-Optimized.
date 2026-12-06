@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.60 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.61 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -656,7 +656,10 @@ static bool p40_fbl_emu(void){
     /* 118.40.34 turned the picture black with it: opt-in only now. */
     const char *o=getenv("MC7_FBL_EMU");
     if(!o||strcmp(o,"1"))return false;
-    return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    bool on=nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    static atomic_bool said;
+    if(on&&!atomic_exchange(&said,true))LOGI("P41 feedback loop emulation: on (MC7_FBL_EMU=1); every attachment stored (MC7_FBL_STORE=0 keeps the host's), pass reopened before each self-sampling draw");
+    return on;
 }
 static bool p40_push_emu(void){
     const char *o=getenv("MC7_PUSH_EMU");
@@ -2746,6 +2749,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
     if(p40_fbl_emu()){
         if(!strcmp(name,"vkCmdSetAttachmentFeedbackLoopEnableEXT"))return (PFN_vkVoidFunction)p40_fbl_enable;
+        if(real&&!strcmp(name,"vkCmdDraw")){p40_fbl_draw_n=(PFN_vkCmdDraw)real;return (PFN_vkVoidFunction)p40_fbl_draw;}
+        if(real&&!strcmp(name,"vkCmdDrawIndexed")){p40_fbl_drawi_n=(PFN_vkCmdDrawIndexed)real;return (PFN_vkVoidFunction)p40_fbl_drawi;}
+        if(real&&!strcmp(name,"vkCmdDrawIndirect")){p40_fbl_drawn_n=(PFN_vkCmdDrawIndirect)real;return (PFN_vkVoidFunction)p40_fbl_drawn;}
+        if(real&&!strcmp(name,"vkCmdDrawIndexedIndirect")){p40_fbl_drawin_n=(PFN_vkCmdDrawIndexedIndirect)real;return (PFN_vkVoidFunction)p40_fbl_drawin;}
         if(real&&(!strcmp(name,"vkCmdBeginRendering")||!strcmp(name,"vkCmdBeginRenderingKHR"))){
             atomic_store(&p40_fbl_begin_native,(PFN_vkCmdBeginRendering)real);return (PFN_vkVoidFunction)p40_fbl_begin;}
         if(real&&(!strcmp(name,"vkCmdEndRendering")||!strcmp(name,"vkCmdEndRenderingKHR"))){
@@ -2767,7 +2774,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.60): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.61): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
