@@ -133,11 +133,12 @@ static VKAPI_ATTR void VKAPI_CALL p40_fbl_enable(VkCommandBuffer cb,VkImageAspec
     atomic_fetch_add_explicit(&p40_fbl_enables,1,memory_order_relaxed);
     struct bc_cmd *c=bc_find_cmd(cb);
     if(c){c->fbl_aspects=aspects;c->fbl_drawn=false;}
-    if(!aspects)return;
-    p40_fbl_split(cb,c,aspects);
+    /* B01: feedback enable is dynamic state, possibly recorded before
+     * vkCmdBeginRendering. Defer the split until the draw, when the actual
+     * rendering attachments are known. Avoid a split if no draw follows. */
 }
-/* 118.40.61: every draw while the loop is on samples what the draws before
- * it wrote: the pass is reopened again before each draw after the first. */
+/* Every feedback-enabled draw needs the prior attachment writes visible,
+ * including the first draw when feedback was enabled outside rendering. */
 static PFN_vkCmdDraw p40_fbl_draw_n;
 static PFN_vkCmdDrawIndexed p40_fbl_drawi_n;
 static PFN_vkCmdDrawIndirect p40_fbl_drawn_n;
@@ -145,8 +146,9 @@ static PFN_vkCmdDrawIndexedIndirect p40_fbl_drawin_n;
 static atomic_uint_fast64_t p40_fbl_resplits;
 static inline void p40_fbl_pre(VkCommandBuffer cb){
     struct bc_cmd *c=bc_find_cmd(cb);
-    if(!c||!c->fbl_aspects)return;
-    if(c->fbl_drawn){p40_fbl_split(cb,c,c->fbl_aspects);atomic_fetch_add_explicit(&p40_fbl_resplits,1,memory_order_relaxed);}
+    if(!c||!c->fbl_in||!c->fbl_aspects)return;
+    p40_fbl_split(cb,c,c->fbl_aspects);
+    if(c->fbl_drawn)atomic_fetch_add_explicit(&p40_fbl_resplits,1,memory_order_relaxed);
     c->fbl_drawn=true;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_fbl_draw(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
