@@ -134,6 +134,10 @@ static void p52_repair(void){
     if(ok&&(fstatat(d,name,&now,AT_SYMLINK_NOFOLLOW)||now.st_ino!=st.st_ino||now.st_size!=st.st_size||now.st_mtime!=st.st_mtime))ok=false;
     if(ok&&renameat(d,tmp,d,name))ok=false;
     if(!ok)unlinkat(d,tmp,0);
+    else {
+        int mark=openat(d,"MC7-P54-FC-attempted",O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0644);
+        if(mark>=0)close(mark);
+    }
     close(d);
     LOGI("P54 old FC configuration %s; restart the app if already read",ok?"migrated to ViewDefinition candidate":"not changed");
 }
