@@ -431,7 +431,17 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
        (out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)&&
        !(out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)){
         const char *e=getenv("MC7_R16_FILTER");
-        if(!e||strcmp(e,"0")){
+        /* B08: Hogwarts must use the vendor's actual format capabilities.
+         * The reviewed host selects nearest for unsupported combined views.
+         * Separate bindless samplers are not repaired by this change.
+         * Preserve other titles; explicit MC7_R16_FILTER=1 is experimental. */
+        bool hg=p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+        bool enable=e?strcmp(e,"0")!=0:!hg;
+        if(hg&&!enable){
+            static atomic_uint native_notes;
+            if(atomic_fetch_add(&native_notes,1)<12)LOGI("B08 Hogwarts native R16 filter: VkFormat %d optimal=0x%x (no linear bit added)",(int)f,(unsigned)out->optimalTilingFeatures);
+        }
+        if(enable){
             out->optimalTilingFeatures|=VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             static atomic_uint logged;
             if(atomic_fetch_add(&logged,1)<6)LOGI("P40 linear filtering reported for VkFormat %d (16-bit normalized; MC7_R16_FILTER=0 off)",(int)f);
