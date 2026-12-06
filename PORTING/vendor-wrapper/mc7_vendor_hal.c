@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 01 | R118 P40 118.40.69 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 02 | R118 P40 118.40.70 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.69: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.70: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -2233,6 +2233,28 @@ static bool r63_opt_enabled(void){
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out);
+/* B02: exact original-module hashes from patch-grade-luz-18.zip.
+ * The supplied replacements have empty GLCompute entry points.
+ * Scope to Hogwarts, leave all other shaders and titles untouched. */
+extern int mc7_hogwarts_empty_compute(const uint32_t *,size_t,uint32_t **,size_t *);
+static bool mc7_hogwarts_grade_hash(uint64_t h){
+    if(!p1_title("/0100F7E00C70E000"))return false;
+    const char *e=getenv("MC7_HOGWARTS_GRADE");
+    if(e&&!strcmp(e,"0"))return false;
+    switch(h){
+        case UINT64_C(0x9420b5783138298d): case UINT64_C(0x41bd450effb03f20):
+        case UINT64_C(0xf5180b57a4af3260): case UINT64_C(0xbf481d75c0bc62df):
+        case UINT64_C(0xb2ba5ef1fa6143d6): case UINT64_C(0x0a4b689403f966eb):
+        case UINT64_C(0x430db5dd5445cb22): case UINT64_C(0xe7723325a335802c):
+        case UINT64_C(0xd50d368b6aa7c466): case UINT64_C(0x73b042a22999865c):
+        case UINT64_C(0xe46d9341679b3e90): case UINT64_C(0x9f699474a96265fb):
+        case UINT64_C(0x127b85027a354d8a): case UINT64_C(0x4420891a7999bde9):
+        case UINT64_C(0xf4892419743fdcaf): case UINT64_C(0x2da9733debad4268):
+        case UINT64_C(0x8ebb93e5db3554e0): case UINT64_C(0xceba3eb55d0767cd):
+            return true;
+        default:return false;
+    }
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2240,6 +2262,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     mc7_fc_export_library();
     size_t bytes=0;uint64_t h=0;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    /* External patches remain explicit overrides. Otherwise reproduce the
+     * known workaround without files in Download. Validation failure or
+     * vendor rejection preserves the original module. */
+    if(!p&&h&&ci&&ci->pCode&&!ci->pNext&&!ci->flags&&mc7_hogwarts_grade_hash(h)){
+        uint32_t *grade=NULL;size_t grade_n=0;
+        if(mc7_hogwarts_empty_compute(ci->pCode,ci->codeSize/4,&grade,&grade_n)>0){
+            VkShaderModuleCreateInfo g=*ci;g.pCode=grade;g.codeSize=grade_n*4;
+            VkResult gr=r63_create_shader_inner(dev,&g,a,out);
+            free(grade);
+            LOGI("B02 Hogwarts grade workaround: %016llx result=%d (compute effect disabled; MC7_HOGWARTS_GRADE=0 off)",(unsigned long long)h,gr);
+            if(gr==VK_SUCCESS){
+                if(out&&*out&&(atomic_load(&mc7_io_state)&1))mc7_mod_remember(*out,h,false);
+                return gr;
+            }
+        }else LOGI("B02 Hogwarts grade workaround: %016llx validation refused; original retained",(unsigned long long)h);
+    }
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
@@ -2864,7 +2902,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.69): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.70): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
