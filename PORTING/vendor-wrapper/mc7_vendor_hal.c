@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.53 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.54 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -646,6 +646,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
+#include "mc7_denorm.h"
 #include "mc7_nan_bits.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -2193,7 +2194,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&mods,1)+1;uint64_t t=atomic_fetch_add(&tests,rw)+rw;
             if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
     }
-    VkResult r=r63_create_shader_inner(dev,ci,a,out);
+    uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
+    if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
+        if(dn){dm=*ci;dm.pCode=dn;dm.codeSize=dn_n*4;use=&dm;}
+    }
+    VkResult r=r63_create_shader_inner(dev,use,a,out);
+    if(dn){
+        static atomic_uint dnk;unsigned k=atomic_fetch_add(&dnk,1)+1;
+        if(k<=4||!(k&1023u))LOGI("P41 DenormPreserve: %u modules, last result %d",k,r);
+        if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
+        free(dn);
+    }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     free(nb);
     free(p);
