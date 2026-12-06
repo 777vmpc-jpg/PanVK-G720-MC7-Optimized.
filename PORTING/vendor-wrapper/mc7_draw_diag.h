@@ -72,7 +72,7 @@ static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
 }
 /* Decides one draw: logs it when its frame is listed, returns 1 to skip it. */
 static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
-    uint64_t n=atomic_fetch_add(&mc7_dd_idx,1),fr=atomic_load(&mc7_dd_frame);
+    uint64_t n=atomic_fetch_add(&mc7_dd_idx,1);
     struct mc7_dd_pipe pp=mc7_dd_find(mc7_dd_cur);
     int hide=(mc7_dd_fs&&pp.f&&mc7_dd_in(mc7_dd_fs,pp.f))||(mc7_dd_vs&&pp.v&&mc7_dd_in(mc7_dd_vs,pp.v))||
         (mc7_dd_lo>=0&&(int)n>=mc7_dd_lo&&(int)n<=mc7_dd_hi);
