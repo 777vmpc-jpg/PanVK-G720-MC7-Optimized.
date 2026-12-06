@@ -35,7 +35,7 @@ static VKAPI_ATTR void VKAPI_CALL p46_push(VkCommandBuffer cb,VkPipelineLayout l
         if(c){pthread_mutex_lock(&p46_mu);for(unsigned j=0;j<32;j++)if(p46_layouts[j].dev==c->dev&&p46_layouts[j].layout==layout){found=true;break;}pthread_mutex_unlock(&p46_mu);}
         if(found){memcpy(copy,data,sizeof copy);if(p46_crop_sgsr(copy)){
             static atomic_uint count;unsigned k=atomic_fetch_add(&count,1)+1;
-            if(k<=4||!(k&4095u))LOGI("P46 SGSR proportional cover applied: %u",k);
+            if(k<=4||!(k&4095u)){float f[14];memcpy(f,copy+6,sizeof f);LOGI("P47 SGSR balanced cover: %.0fx%.0f UV %.4f %.4f %.4f %.4f (max stretch 1.08; %u)",f[0],f[1],f[2],f[3],f[4],f[5],k);}
             data=copy;
         }}
     }
