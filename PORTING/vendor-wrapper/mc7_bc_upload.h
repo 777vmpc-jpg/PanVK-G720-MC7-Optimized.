@@ -526,11 +526,30 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
     pthread_mutex_unlock(&r47_image_mu);
 }
+static VkImage mc7_flat3d[256];
+static bool mc7_is_flat3d(VkImage img){
+    bool f=false;pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
+    pthread_mutex_unlock(&r47_image_mu);return f;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format)){
+        /* 118.40.64: MC7_3D_FLAT=1 makes 3D images without the 2D-array
+         * compatible flag (Hogwarts' fog volumes are written and sampled
+         * as 3D; a layout split between the two would draw blocks). */
+        VkImageCreateInfo flat;
+        if(nx_compat_mode()&&ci&&ci->imageType==VK_IMAGE_TYPE_3D&&(ci->flags&VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT)){
+            static int on=-1;if(on<0){const char *e=getenv("MC7_3D_FLAT");on=e&&!strcmp(e,"1");}
+            if(on){flat=*ci;flat.flags&=~(VkImageCreateFlags)VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;ci=&flat;
+                static atomic_uint nf;if(atomic_fetch_add(&nf,1)<8)LOGI("P41 3D image %ux%ux%u VkFormat %d made without the 2D-array flag (MC7_3D_FLAT=1)",
+                    ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
+        }
         VkResult r=fn(dev,ci,a,out);
+        if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
+            for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
+            pthread_mutex_unlock(&r47_image_mu);}
         /* 118.40.63: diagnostic: 3D images and 32-bit float images with
          * sampled use, with whether the vendor driver filters the format
          * linearly (Hogwarts' volumetric fog draws 64-pixel blocks). */
@@ -664,6 +683,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+    if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
     if(*p){struct bc_image *i=*p;*p=i->next;
@@ -675,6 +695,11 @@ static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,cons
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
     BC_FN(PFN_vkCreateImageView,fn,"vkCreateImageView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkFormat etc=VK_FORMAT_UNDEFINED;
+    /* MC7_3D_FLAT: a 2D / 2D-array view of a 3D image made without the
+     * 2D-array flag is not valid: refused, the host reads it as unbound. */
+    if(ci&&(ci->viewType==VK_IMAGE_VIEW_TYPE_2D||ci->viewType==VK_IMAGE_VIEW_TYPE_2D_ARRAY)&&mc7_is_flat3d(ci->image)){
+        static atomic_uint nr;if(atomic_fetch_add(&nr,1)<8)LOGI("P41 2D view of a flat 3D image refused (MC7_3D_FLAT=1)");
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
     if(etc&&r42_etc_mode(base)!=r42_etc_mode(ci->format))return VK_ERROR_FORMAT_NOT_SUPPORTED;
