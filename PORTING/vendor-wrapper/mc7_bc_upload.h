@@ -596,11 +596,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferV
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
     if(ci&&nx_compat_mode()){
-        static struct { int f; uint64_t range; } seen[48];static int ns;static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+        /* 118.40.73: each format once (the first 48 (format, range) pairs
+         * were all vertex data) */
+        static int seen[64];static int ns;static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
         int fmt=(int)ci->format;uint64_t rg=ci->range;bool fresh=false;
         pthread_mutex_lock(&mu);
-        if(ns<48){int i=0;while(i<ns&&!(seen[i].f==fmt&&seen[i].range==rg))i++;
-            if(i==ns){seen[ns].f=fmt;seen[ns].range=rg;ns++;fresh=true;}}
+        if(ns<64){int i=0;while(i<ns&&seen[i]!=fmt)i++;
+            if(i==ns){seen[ns++]=fmt;fresh=true;}}
         pthread_mutex_unlock(&mu);
         if(fresh)LOGI("P41 texel buffer view VkFormat %d range %llu offset %llu result %d",fmt,(unsigned long long)rg,(unsigned long long)ci->offset,r);
     }
