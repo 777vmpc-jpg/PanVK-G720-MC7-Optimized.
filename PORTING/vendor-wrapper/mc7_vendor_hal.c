@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 12 | R118 P40 118.40.80 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 13 | R118 P40 118.40.81 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.80: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.81: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -980,6 +980,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         /* B10: retrieve only the implicated shader modules from the installed
          * pack. The scanner's program keys are not driver FNV hashes. */
         extern int mc7_hg_export_solar(const char *);
+        extern int mc7_hg_export_lowres(const char *);
+        static atomic_bool lowres_attempt;
         static atomic_bool solar_attempt;
         const char *solar=getenv("MC7_HOGWARTS_SOLAR_CAPTURE");
         if(solar&&!strcmp(solar,"1")&&!atomic_exchange(&solar_attempt,true)){
@@ -993,6 +995,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if(len>0&&(size_t)len<sizeof(src))modules=mc7_hg_export_solar(src);
             }
             LOGI("B10 Hogwarts solar capture: modules=%d (positive: Download/Hogwarts-solar-shaders.bin; negative: refused/unavailable)",modules);
+        }
+        /* B13: read-only capture of the two newly implicated fragment
+         * programs and their common vertex program. No library edits. */
+        const char *lowres=getenv("MC7_HOGWARTS_LOWRES_CAPTURE");
+        if((!lowres||strcmp(lowres,"0"))&&!atomic_exchange(&lowres_attempt,true)){
+            const char *dir=getenv("DM_TEMP");
+            const char suffix[]="/temp/0100F7E00C70E000";
+            size_t n=dir?strlen(dir):0,m=sizeof(suffix)-1;
+            int modules=-1;
+            if(n>=m&&n-m<=1024&&!strcmp(dir+n-m,suffix)){
+                char src[1400];
+                int len=snprintf(src,sizeof(src),"%.*s/packs/0100F7E00C70E000/shaders/v-67daf7a35f16/dmsh_vk.lib",(int)(n-m),dir);
+                if(len>0&&(size_t)len<sizeof(src))modules=mc7_hg_export_lowres(src);
+            }
+            LOGI("B13 Hogwarts lowres capture: modules=%d (positive: Download/Hogwarts-lowres-shaders.bin; negative: refused/unavailable)",modules);
         }
         /* Target only the two measured fragment stages; host's stats
          * need push descriptors and a non-encoder draw path. */
@@ -1076,13 +1093,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * Explicit host overrides win; MC7_NANSCAN=0 disables this test. */
         if(!ns||!strcmp(ns,"1")||!strcmp(ns,"2")){
             setenv("DM_VK_NANSCAN","2",0);
-            setenv("DM_VK_NANSCAN_FS","56aa7ed34e604447",0);
+            setenv("DM_VK_NANSCAN_FS","8653bb0c8ed32404",0);
             setenv("DM_VK_NANSCAN_STEP","2147483647",0);
             setenv("DM_VK_NANSCAN_FROM","0",0);
             setenv("DM_VK_NANSCAN_LINES","1200",0);
         }
-        LOGI("B12 Hogwarts targeted input shader=%s",getenv("DM_VK_NANSCAN_FS")?getenv("DM_VK_NANSCAN_FS"):"off");
-        LOGI("B12 Hogwarts NaN scan=%s from=%s (diagnostic; MC7_NANSCAN=0 disables)",
+        LOGI("B13 Hogwarts targeted input shader=%s",getenv("DM_VK_NANSCAN_FS")?getenv("DM_VK_NANSCAN_FS"):"off");
+        LOGI("B13 Hogwarts NaN scan=%s from=%s (diagnostic; MC7_NANSCAN=0 disables)",
             getenv("DM_VK_NANSCAN")?getenv("DM_VK_NANSCAN"):"off",getenv("DM_VK_NANSCAN_FROM")?getenv("DM_VK_NANSCAN_FROM"):"-");
     }
     /* P40 (118.40.52): no mid-pass submission splits on this tiler. The host
@@ -3060,7 +3077,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.80): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.81): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
