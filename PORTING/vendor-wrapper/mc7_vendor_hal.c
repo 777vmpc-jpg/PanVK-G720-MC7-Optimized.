@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 03 | R118 P40 118.40.71 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 04 | R118 P40 118.40.72 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -698,7 +698,7 @@ static bool mc7_fc_index1(const VkShaderModuleCreateInfo *ci){
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
-    /* 118.40.71: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
+    /* 118.40.72: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
      * PanVK, which has the extensions, draws Hogwarts' light and shadow
      * right on this phone: its host log shows fragment a11fb1bc400662ed
      * sampling its own 128x128 colour attachment as a feedback loop. On
@@ -2237,6 +2237,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
  * The supplied replacements have empty GLCompute entry points.
  * Scope to Hogwarts, leave all other shaders and titles untouched. */
 extern int mc7_hogwarts_empty_compute(const uint32_t *,size_t,uint32_t **,size_t *);
+extern int mc7_hogwarts_finite_stores(const uint32_t *,size_t,uint32_t **,size_t *);
 static bool mc7_hogwarts_grade_hash(uint64_t h){
     if(!p1_title("/0100F7E00C70E000"))return false;
     switch(h){
@@ -2270,7 +2271,7 @@ static bool mc7_hg_write(int fd,const void *p,size_t n){
 }
 static void mc7_hg_capture(uint64_t h,const VkShaderModuleCreateInfo *ci){
     const char *opt=getenv("MC7_HOGWARTS_CAPTURE");
-    if((opt&&!strcmp(opt,"0"))||!ci||!ci->pCode||ci->codeSize<20||
+    if(!opt||strcmp(opt,"1")||!ci||!ci->pCode||ci->codeSize<20||
        ci->codeSize>4u*1024u*1024u||ci->codeSize%4||
        ci->pCode[0]!=0x07230203u||mc7_spv_stage(ci->pCode,ci->codeSize/4)!=5)return;
     static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
@@ -2321,6 +2322,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(hg_target)mc7_hg_capture(h,ci);
     const char *grade_opt=hg_target?getenv("MC7_HOGWARTS_GRADE"):NULL;
     if(!p&&hg_target&&(!grade_opt||strcmp(grade_opt,"0"))&&ci&&ci->pCode&&!ci->pNext&&!ci->flags){
+        const char *finite_opt=getenv("MC7_HOGWARTS_FINITE");
+        if(!finite_opt||strcmp(finite_opt,"0")){
+            uint32_t *fixed=NULL;size_t fixed_n=0;
+            int stores=mc7_hogwarts_finite_stores(ci->pCode,ci->codeSize/4,&fixed,&fixed_n);
+            if(stores>0){
+                VkShaderModuleCreateInfo g=*ci;g.pCode=fixed;g.codeSize=fixed_n*4;
+                VkResult gr=r63_create_shader_inner(dev,&g,a,out);
+                free(fixed);
+                LOGI("B04 Hogwarts finite stores: %016llx guarded=%d result=%d (original lighting active)",(unsigned long long)h,stores,gr);
+                if(gr==VK_SUCCESS){
+                    if(out&&*out&&(atomic_load(&mc7_io_state)&1))mc7_mod_remember(*out,h,false);
+                    return gr;
+                }
+            }else LOGI("B04 Hogwarts finite stores: %016llx validation refused; B02 fallback",(unsigned long long)h);
+        }
         uint32_t *grade=NULL;size_t grade_n=0;
         if(mc7_hogwarts_empty_compute(ci->pCode,ci->codeSize/4,&grade,&grade_n)>0){
             VkShaderModuleCreateInfo g=*ci;g.pCode=grade;g.codeSize=grade_n*4;
@@ -2957,7 +2973,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.71): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.72): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
