@@ -59,6 +59,19 @@ static uint32_t *mc7_ta_apply(const uint32_t *w,size_t nw,size_t *out_n,int *cou
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
     uint32_t bound=w[3];
     if(!bound||bound>(1u<<22))return NULL;
+    /* P42: cheap no-allocation rejection for modules that cannot have an
+     * atomic image pointer. Keep the original transform byte-for-byte for
+     * every candidate, including uncertain pointer shapes. */
+    bool has_texel_pointer=false,has_atomic=false;
+    for(size_t i=5;i<nw;){
+        uint32_t len=w[i]>>16,op=w[i]&0xffffu;
+        if(!len||len>nw-i)return NULL;
+        if(op==60)has_texel_pointer=true;
+        if(mc7_ta_is_atomic(op))has_atomic=true;
+        i+=len;
+        if(has_texel_pointer&&has_atomic)break;
+    }
+    if(!has_texel_pointer||!has_atomic)return NULL;
     /* per id: type of the value (pointers, images), and for types their shape */
     uint32_t *tyof=calloc(bound,4),*tkind=calloc(bound,4),*ta=calloc(bound,4),*tb=calloc(bound,4),*tc=calloc(bound,4);
     uint8_t *loophdr=calloc(bound,1);
