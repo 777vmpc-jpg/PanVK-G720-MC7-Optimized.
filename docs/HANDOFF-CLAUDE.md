@@ -95,6 +95,6 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
 
 ## Pendências gerais
-1. Hogwarts: confirmar a 118.40.76 no banco e no penhasco (a linha `cells with lights whose slots are all zero` deve dar 0 dos dois lados).
+1. Hogwarts: **resolvido na 118.40.76** (confirmado pelo usuário). Na 118.40.77 os diagnósticos ficaram opcionais: `MC7_LGRID_DUMP=1`, `MC7_TEXEL_PROBE=1`, `MC7_FOG_SCAN=1`, `MC7_SERIAL_DISPATCH=1`.
 2. FC 27: torcida piscando.
 3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.

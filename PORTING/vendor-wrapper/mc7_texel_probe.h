@@ -337,8 +337,8 @@ static VkDescriptorType mc7_tp_type(uint32_t i){
     return i<5||i==10?VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:i==5?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
 }
 static bool mc7_tp_on(void){
-    const char *e=getenv("MC7_TEXEL_PROBE");
-    return nx_compat_mode()&&(!e||strcmp(e,"0"));
+    const char *e=getenv("MC7_TEXEL_PROBE");   /* 118.40.77: opt-in (MC7_TEXEL_PROBE=1) */
+    return nx_compat_mode()&&e&&strcmp(e,"0");
 }
 static void mc7_tp_row(const char *what,const volatile uint32_t *got){
     char b[640];int n=0;unsigned ok=0;

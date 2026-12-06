@@ -8,7 +8,7 @@
  * (cells, lights per cell, cells at the cap, slots past a count that hold
  * bits) and written to Download/MC7/lgrid_<n>_{count,data}.bin (118.40.75:
  * <n> is a file slot 1..20 reused in turn, so the files are the last 20).
- * MC7_LGRID_DUMP=0 off (default on for Hogwarts). */
+ * MC7_LGRID_DUMP=1 on (118.40.77: opt-in; was on for Hogwarts). */
 #pragma once
 #include <time.h>
 enum { MC7_LG_BN=8192, MC7_LG_VN=16 };
@@ -24,7 +24,7 @@ static int mc7_lg_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_LGRID_DUMP"),*b=getenv("DM_BUILD_COMMIT");
     if(!e&&!b&&!getenv("DM_TEMP"))return 0;
-    v=e?strcmp(e,"0")!=0:p40_hogwarts_host(b);
+    v=e&&strcmp(e,"0")!=0;(void)b;   /* 118.40.77: opt-in, the grid is right since 118.40.76 */
     atomic_store(&on,v);
     LOGI("P41 light grid snapshots: %s (MC7_LGRID_DUMP=0/1)",v?"on":"off");
     return v;
