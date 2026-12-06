@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 20 | R118 P40 118.40.88 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 20 R2 | R118 P40 118.40.89 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -493,6 +493,7 @@ static atomic_bool p38_fc_pressure;
 static atomic_bool p40_fc_replay_affinity;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) p40_fc_etc_device;
+static _Atomic(VkDevice) b20_compression_device;
 static atomic_uint p40_fc_etc_blit_modes;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
@@ -611,6 +612,7 @@ static void p5_ext_audit(VkPhysicalDevice pd,const VkDeviceCreateInfo *ci){
     free(list);
 }
 #include "mc7_native_extensions.h"
+#include "mc7_b20_attachment.h"
 /* P40 Hogwarts: the vendor driver reports vertexPipelineStoresAndAtomics
  * false, so the host's texture-pool read feedback skips vertex stages and a
  * texture only a vertex shader reads through the pool is never made (8
@@ -810,9 +812,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
     const char *p8_opt=getenv("MC7_NATIVE_EXTENSIONS");
     bool p8=p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&(!p8_opt||strcmp(p8_opt,"0"));
+    const char *b20_afbc=getenv("MC7_HOGWARTS_AFBC");
+    const char *b20_policy=getenv("MC7_HOGWARTS_UNIFIED");
+    bool b20_compression=nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))&&
+        (!b20_afbc||strcmp(b20_afbc,"0"))&&(!b20_policy||strcmp(b20_policy,"0"));
+    bool b20_have_ic=false;
     bool p8_available[P8_EXT_COUNT]={0};
     uint32_t count=0;
-    if ((map2||p8) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
+    if ((map2||p8||b20_compression) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
         VkExtensionProperties *ex=calloc(count,sizeof(*ex));
         if (ex && en(pd,NULL,&count,ex)==VK_SUCCESS)
             for (uint32_t i=0;i<count;i++) {
@@ -820,6 +827,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if (!strcmp(ex[i].extensionName,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) have_dma=true;
                 if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
                 if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
+                if(!strcmp(ex[i].extensionName,VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME))b20_have_ic=true;
                 if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
                     if(!strcmp(ex[i].extensionName,p8_extensions[j]))p8_available[j]=true;
             }
@@ -834,8 +842,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *astc_host=getenv("DM_BUILD_COMMIT");
     bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
+    bool b20_add_ic=b20_compression&&b20_have_ic&&!p8_has_ext(info,VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME);
+    if ((add_ahb||add_dma||add_astc||p8||b20_add_ic) && info->enabledExtensionCount<4096) {
+        names=calloc(info->enabledExtensionCount+5+P8_EXT_COUNT,sizeof(*names));
         if (names) {
             for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
             if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -844,6 +853,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             ci.ppEnabledExtensionNames=names;
             if(p8)p8_add_exts(&ci,names,p8_available);
+            if(b20_add_ic&&!p8_has_ext(&ci,VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME))
+                names[ci.enabledExtensionCount++]=VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;
         }
     }
     /* NXNative explicitly disables these core robustness features. Clone
@@ -882,7 +893,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         c12=*(const VkPhysicalDeviceVulkan12Features *)h->pNext->pNext;
         c13=*(const VkPhysicalDeviceVulkan13Features *)h->pNext->pNext->pNext;
         supported.pNext=&s11;s11.pNext=&s12;s12.pNext=&s13;
-        if(p8&&p8_has_ext(&ci,"VK_EXT_image_compression_control")){ic.pNext=s13.pNext;s13.pNext=&ic;}
+        if((p8||b20_compression)&&p8_has_ext(&ci,"VK_EXT_image_compression_control")){ic.pNext=s13.pNext;s13.pNext=&ic;}
         if(p8&&p8_has_ext(&ci,"VK_EXT_subpass_merge_feedback")){sm.pNext=s13.pNext;s13.pNext=&sm;}
         if(p8&&p8_has_ext(&ci,"VK_KHR_maintenance6")){m6.pNext=s13.pNext;s13.pNext=&m6;}
         if(p8&&p8_has_ext(&ci,"VK_EXT_extended_dynamic_state3")){ds3.pNext=s13.pNext;s13.pNext=&ds3;}
@@ -912,6 +923,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                     ds3_enable.pNext=c13.pNext;c13.pNext=&ds3_enable;
                 }
             }
+        }
+        if(b20_compression&&!p8&&ic.imageCompressionControl&&
+           !p8_has_feature(original_chain,ic.sType)){
+            ic.pNext=c13.pNext;c13.pNext=&ic;
         }
         /* Core robustness and descriptor update-after-bind are not always
          * simultaneously supported. Preserve caller requests, but never
@@ -979,6 +994,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P8 native extension enablement added=%u feature_chain=%d",accepted->enabledExtensionCount-info->enabledExtensionCount,robust);
         if(robust&&p8)LOGI("P8 core enabled ycbcr=%u timeline=%u cache_control=%u sync2=%u dynamic_rendering=%u",
             c11.samplerYcbcrConversion,c12.timelineSemaphore,c13.pipelineCreationCacheControl,c13.synchronization2,c13.dynamicRendering);
+    }
+    if(r==VK_SUCCESS&&out&&*out&&b20_compression){
+        bool enabled=p8_has_ext(accepted,VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME)&&b20_compression_feature(accepted->pNext);
+        if(enabled)atomic_store_explicit(&b20_compression_device,*out,memory_order_release);
+        LOGI("B20 R2 Hogwarts attachment compression: native extension=%u feature enabled=%u; private sampled attachments only",
+            (unsigned)b20_have_ic,(unsigned)enabled);
     }
     free(names);
     LOGI("R118 CreateDevice intercepted: %d AHB=%d DMA=%d",r,ahb,dma&&fd);
@@ -1057,6 +1078,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             setenv("DM_VK_TEX_MEMO","0",0);
             setenv("DM_VK_POOL_FB_EARLY","0",0);
             setenv("DM_VK_SB_GW","1",0);
+            setenv("DM_VK_DLOOP_KEEP","0",0);
+            setenv("DM_VK_CS_ASYNC","0",0);
+            setenv("DM_VK_CS_ASYNC_RETYPE","0",0);
         }
         LOGI("B20 Hogwarts unified policy: bar_keep=%s bar_scoped=%s tex_memo=%s pool_fb_early=%s sb_gw=%s",
             getenv("DM_VK_BAR_KEEP")?getenv("DM_VK_BAR_KEEP"):"host",
@@ -1064,6 +1088,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host",
             getenv("DM_VK_POOL_FB_EARLY")?getenv("DM_VK_POOL_FB_EARLY"):"host",
             getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host");
+        LOGI("B20 R2 Hogwarts compute pipelines: async=%s retype_async=%s depth_loop_keep=%s",
+            getenv("DM_VK_CS_ASYNC")?getenv("DM_VK_CS_ASYNC"):"host",
+            getenv("DM_VK_CS_ASYNC_RETYPE")?getenv("DM_VK_CS_ASYNC_RETYPE"):"host",
+            getenv("DM_VK_DLOOP_KEEP")?getenv("DM_VK_DLOOP_KEEP"):"host");
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
@@ -1240,6 +1268,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+    VkDevice b20_dev=dev;
+    atomic_compare_exchange_strong(&b20_compression_device,&b20_dev,VK_NULL_HANDLE);
     VkDevice fc_etc_dev=dev;
     atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
@@ -3145,7 +3175,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.88): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.89): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
