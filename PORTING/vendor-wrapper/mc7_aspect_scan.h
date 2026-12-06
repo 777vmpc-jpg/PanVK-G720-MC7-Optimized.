@@ -143,63 +143,6 @@ static const char p59_fc_plan[]=
     "MC7_ASPECT_SCAN=0\n"
     "MC7_FC_CAMERA_TRACE=0\n"
     "MC7_FC_PROJECTION=1\n";
-/* The constructor at 0x5c32300 assigns vtable 0xc8b2238; the named
- * FifaCamera::GameplayBehavior allocation at 0x5c322c8 calls it.
- * The following entries are in that vtable. Do not assume which one
- * implements CO-OP or which controls projection without runtime hits. */
-static bool p58_current_pack_ok(void){
-    const char *bid=getenv("PN_BUILD_ID");
-    if(!bid||strlen(bid)!=64||strncasecmp(bid,"464512b32a94dd3b6517a5b5d711d0d0",32))return false;
-    for(unsigned i=32;i<64;i++)if(bid[i]!='0')return false;
-    const char *profile=getenv("DM_PROFILE_PATH");
-    if(!profile||profile[0]!='/'||strlen(profile)>=1024)return false;
-    char root[1024],path[1200];snprintf(root,sizeof root,"%s",profile);
-    p48_parent(root);p48_parent(root);
-    if(!p48_join(path,sizeof path,root,"main.patched.bin"))return false;
-    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-    if(fd<0)return false;
-    static const struct {uint64_t off;uint32_t word;} checks[]={
-       {0x5c322c8,0x91217042u},{0x5c32300,0xfc1c0fe8u},
-       {0x5c32318,0x90036408u},{0x5c3231c,0x9108e108u},
-       {0x5c28e70,0xd102c3ffu},{0x5c2be10,0x6dbd23e9u},
-       {0x5c2bf40,0xd10283ffu},{0x1973950,0xd10703ffu}
-    };
-    bool ok=true;
-    for(size_t i=0;i<sizeof checks/sizeof checks[0];i++){
-        uint32_t w=0;
-        if(pread(fd,&w,4,(off_t)checks[i].off)!=4||w!=checks[i].word){ok=false;break;}
-    }
-    static const struct {uint64_t off,target;} vt[]={
-        {0xc8b2260,0x5c28e70},{0xc8b2270,0x5c2be10},{0xc8b2278,0x5c2bf40}};
-    for(size_t i=0;ok&&i<sizeof vt/sizeof vt[0];i++){
-        uint64_t w=0;
-        if(pread(fd,&w,8,(off_t)vt[i].off)!=8||w!=vt[i].target)ok=false;
-    }
-    close(fd);return ok;
-}
-static void p57_camera_trace(void){
-    const char *opt=getenv("MC7_FC_CAMERA_TRACE"),*dev=getenv("DM_DEVTOOLS");
-    if(!opt||strcmp(opt,"2")||!dev||strcmp(dev,"1"))return;
-    if(getenv("DM_PROBE")||getenv("DM_PROBE_LIVE")){
-        LOGI("P58 existing user probes retained");return;
-    }
-    if(!p58_current_pack_ok()){LOGI("P58 camera trace skipped: exact current pack/entry/vtable signatures not verified");return;}
-    static atomic_bool once;
-    if(atomic_exchange(&once,true))return;
-    if(setenv("DM_PROBE_LIVE","5c28e70,5c2be10,5c2bf40,1973950",1)){
-        LOGE("P58 cannot set live probe environment");return;
-    }
-    void (*changed)(void)=(void(*)(void))dlsym(RTLD_DEFAULT,"nxhost_env_changed");
-    void *h=NULL;
-    if(!changed){
-        h=dlopen("libnxhost.so",RTLD_NOW|RTLD_NOLOAD);
-        if(h)changed=(void(*)(void))dlsym(h,"nxhost_env_changed");
-    }
-    if(changed)changed();
-    if(h)dlclose(h);
-    LOGI("P58 CO-OP gameplay path trace requested: 5c28e70,5c2be10,5c2bf40,1973950; host notify=%s; probe installation and hits must be checked in NXNative report",changed?"yes":"not exported (P57 host polling worked)");
-}
-
 /* Hogwarts: command-line resolution parser calls the same helper with
  * ResX= at 0x16156f0 and ResY= at 0x1615748, ForceRes is checked at
  * 0x1615814. Use the host's pre-load game arguments, NOT a global
