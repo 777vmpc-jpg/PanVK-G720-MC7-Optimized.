@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"B 19 | R118 P40 118.40.87 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"B 20 | R118 P40 118.40.88 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1041,6 +1041,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("B07 Hogwarts feedback isolation: skip_fs=%s setenv=%d (diagnostic; MC7_HOGWARTS_FBL_ISOLATE=0 off)",active?active:"unset",sr);
         }
         LOGI("B16 Hogwarts feedback fragment: %s",getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"original draws enabled");
+        /* B20: coordinated conservative rendering policy for Hogwarts,
+         * reviewed against host 663e598b3c93 vka_draw.c and vka_tex.c.
+         * End passes at game barriers rather than defer the hazard; use
+         * full barriers at existing stage-scoped sites; resolve texture
+         * views afresh; remove optional early tests added by pool feedback;
+         * track sized storage-buffer GPU writes as texel-buffer hazards.
+         * These are host mechanisms, not a claim to control native FPK.
+         * Retain explicit host overrides and the B19 rollback switches.
+         * MC7_HOGWARTS_UNIFIED=0 leaves the B19 host policy unchanged. */
+        const char *unified=getenv("MC7_HOGWARTS_UNIFIED");
+        if(!unified||strcmp(unified,"0")){
+            setenv("DM_VK_BAR_KEEP","0",0);
+            setenv("DM_VK_BAR_SCOPED","0",0);
+            setenv("DM_VK_TEX_MEMO","0",0);
+            setenv("DM_VK_POOL_FB_EARLY","0",0);
+            setenv("DM_VK_SB_GW","1",0);
+        }
+        LOGI("B20 Hogwarts unified policy: bar_keep=%s bar_scoped=%s tex_memo=%s pool_fb_early=%s sb_gw=%s",
+            getenv("DM_VK_BAR_KEEP")?getenv("DM_VK_BAR_KEEP"):"host",
+            getenv("DM_VK_BAR_SCOPED")?getenv("DM_VK_BAR_SCOPED"):"host",
+            getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host",
+            getenv("DM_VK_POOL_FB_EARLY")?getenv("DM_VK_POOL_FB_EARLY"):"host",
+            getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host");
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
@@ -3122,7 +3145,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))));
 }
-/* P41 (118.40.87): MC7_SG32 (opt-in). The host's Hogwarts shader library is
+/* P41 (118.40.88): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
  * the host rewrite every subgroup shader as one-invocation subgroups, which
  * breaks warp-wide work (tile light lists, reductions, quad shuffles).
