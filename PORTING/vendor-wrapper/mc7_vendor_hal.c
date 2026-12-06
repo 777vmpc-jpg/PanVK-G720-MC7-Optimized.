@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.79 Hogwarts Safe | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.80 Proportional Cover | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -445,6 +445,7 @@ struct tracked_memory {
     struct tracked_memory *next;
 };
 static void bc_destroy_device(VkDevice dev);
+static void p43_cover_cleanup(VkDevice dev,VkSwapchainKHR swap);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
@@ -926,6 +927,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         setenv("DM_MEM_FILEBACK","0",0);
         const char *fileback=getenv("DM_MEM_FILEBACK");
         LOGI("P40 Hogwarts shader pool fileback=%s",fileback?fileback:"host");
+        /* Prefer ordinary, unrotated presentation when the surface permits it.
+         * Never disable the format-correct sampling path. */
+        const char *cover=getenv("MC7_ULTRAWIDE_COVER");
+        if(!cover||strcmp(cover,"0")){setenv("DM_VK_PRETRANSFORM","0",0);LOGI("P43 cover: Stretch + fullscreen ordinary blit enables proportional crop; Fit unchanged; pretransform=%s",getenv("DM_VK_PRETRANSFORM"));}
         /* 118.40.23: the earlier P40 diagnostics are no longer forced.
          * DM_VK_TABLE_POOL=0 cut Unreal's ShadowMapAOR (640 entries),
          * ReflectionTextureAOR (512) and LightProbesTextureAOR (784) to the
@@ -1089,6 +1094,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
+    p43_cover_cleanup(dev,VK_NULL_HANDLE);
     bc_destroy_device(dev);
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
@@ -2091,6 +2097,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
     return r;
 }
 #include "mc7_etc_copy_guard.h"
+#include "mc7_present_cover.h"
 #include "mc7_etc_probe.h"
 #include "mc7_shader_cache.h"
 
@@ -2753,6 +2760,9 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     {
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
+        BC_ROUTE(vkCreateSwapchainKHR,p43_cover_create);
+        BC_ROUTE(vkGetSwapchainImagesKHR,p43_cover_images);
+        BC_ROUTE(vkDestroySwapchainKHR,p43_cover_destroy);
         BC_ROUTE(vkCreateShaderModule,r63_create_shader);
         BC_ROUTE(vkCreateDescriptorPool,r60_create_desc_pool);
         BC_ROUTE(vkAllocateDescriptorSets,p40_alloc_desc);
@@ -2804,7 +2814,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_RECORD(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
         BC_RECORD(vkCmdCopyImageToBuffer,r32_readback,r32_native_readback)
         BC_RECORD(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)
-        BC_RECORD(vkCmdBlitImage,r32_blit,r32_native_blit)
+        BC_RECORD(vkCmdBlitImage,p43_cover_blit,r32_native_blit)
         BC_RECORD(vkCmdClearColorImage,r32_clear,r32_native_clear)
         if(!strcmp(name,"vkCmdCopyBufferToImage2")||!strcmp(name,"vkCmdCopyBufferToImage2KHR")){
             atomic_store(&r32_native_upload2,(PFN_vkCmdCopyBufferToImage2)real);return (PFN_vkVoidFunction)r32_upload2;}
