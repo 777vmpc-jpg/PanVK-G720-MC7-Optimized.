@@ -60,12 +60,13 @@ static bool p48_scan(struct p48_job *j,const char *dir){
     LOGI("P48 aspect module title=%s build=%s text=0x%llx ro=0x%llx data=0x%llx scan_end=0x%llx",j->id,b,(unsigned long long)text,(unsigned long long)ro,(unsigned long long)data,(unsigned long long)end);
     uint32_t *buf=malloc(65536);if(!buf){close(fd);return false;}
     uint64_t off=0;unsigned hits=0,printed=0,pairs=0,pair_printed=0,th=0,tp=0;uint32_t prev=0;
+    uint64_t refs[256];unsigned nr=0;
     while(off+4<=end){
         size_t want=end-off<65536?(size_t)(end-off):65536;
         ssize_t n=pread(fd,buf,want,(off_t)off);if(n<4)break;
         for(size_t k=0;k<(size_t)n/4;k++){
             uint64_t pos=off+k*4;uint32_t w=buf[k];
-            if(pos>=text&&p49_float(w)){hits++;if(printed<256){p48_context(fd,pos,end,b,"ro_float");printed++;}}
+            if(pos>=text&&p49_float(w)){hits++;if(printed<256){p48_context(fd,pos,end,b,"ro_float");printed++;if(nr<256)refs[nr++]=pos;}}
             if(pos>=4&&pos<text&&p49_pair(prev,w)){th++;if(tp<128){p48_context(fd,pos-4,end,b,"text_float_pair");tp++;}}
             if(pos>=text&&((prev==0x1c71c71cu&&w==0x3ffc71c7u)||(prev==0&&w==0x3fe20000u))){
                 hits++;if(printed<256){p48_context(fd,pos-4,end,b,"ro_double");printed++;}
@@ -77,6 +78,23 @@ static bool p48_scan(struct p48_job *j,const char *dir){
         }
         off+=(uint64_t)n&~UINT64_C(3);
     }
+    /* Direct PC-relative float loads provide stronger evidence than a raw
+     * constant. Search only code, with a sorted list of reported RO offsets. */
+    unsigned xhits=0,xprinted=0;
+    for(uint64_t p=0;nr&&p+4<=text;){
+        size_t want=text-p<65536?(size_t)(text-p):65536;
+        ssize_t n=pread(fd,buf,want,(off_t)p);if(n<4)break;
+        for(size_t k=0;k<(size_t)n/4;k++){
+            uint32_t w=buf[k];uint64_t at=p+k*4;
+            if((w&0xff000000u)!=0x1c000000u)continue; /* LDR St, literal */
+            int64_t imm=(int64_t)((w>>5)&0x7ffffu);if(imm&0x40000)imm-=0x80000;
+            int64_t target=(int64_t)at+4*imm;if(target<0)continue;
+            unsigned lo=0,hi=nr;while(lo<hi){unsigned mid=lo+(hi-lo)/2;if(refs[mid]<(uint64_t)target)lo=mid+1;else hi=mid;}
+            if(lo<nr&&refs[lo]==(uint64_t)target){xhits++;if(xprinted<128){LOGI("P49 literal float xref target=0x%llx",(unsigned long long)target);p48_context(fd,at,text,b,"ldr_float_xref");xprinted++;}}
+        }
+        p+=(uint64_t)n&~UINT64_C(3);
+    }
+    LOGI("P49 literal xrefs hits=%u printed=%u",xhits,xprinted);
     free(buf);close(fd);
     LOGI("P49 aspect scan done build=%s scanned=%llu bytes ro_hits=%u printed=%u text_pairs=%u printed=%u size_pairs=%u printed=%u (candidates only, no patch applied)",b,(unsigned long long)off,hits,printed,th,tp,pairs,pair_printed);
     j->found++;return true;
