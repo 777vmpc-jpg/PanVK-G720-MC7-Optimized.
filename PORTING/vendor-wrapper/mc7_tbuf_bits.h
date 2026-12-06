@@ -40,6 +40,18 @@ static bool mc7_spv_is_id(uint32_t op,uint32_t j){
 static int mc7_tbits_scan(const uint32_t *w,size_t n,uint64_t mask[16]){
     memset(mask,0,16*sizeof(uint64_t));
     if(!w||n<5||w[0]!=0x07230203u||w[3]<2||w[3]>(1u<<22))return 0;
+    /* P45: skip the per-ID tables and two full scans when the module
+     * declares no Buffer image type at all. The original scan is unchanged
+     * for candidates, including nonstandard type flows. */
+    bool has_buffer=false;
+    for(size_t i=5;i<n;){
+        uint32_t wc=w[i]>>16,op=w[i]&65535u;
+        if(!wc||wc>n-i)return 0;
+        if(op==25&&wc>=9&&w[i+3]==5){has_buffer=true;break;}
+        if(op==54)break;
+        i+=wc;
+    }
+    if(!has_buffer)return 0;
     uint32_t b=w[3];
     /* per id: kind (1 float scalar type, 2 int scalar type, 3 vector of int,
      * 4 float texel buffer image, 5 sampled image of 4, 6 pointer to 4/5,
