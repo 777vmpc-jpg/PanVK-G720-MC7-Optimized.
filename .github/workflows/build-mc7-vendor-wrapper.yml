@@ -1,8 +1,8 @@
-name: MC7 P40 FC27 Export ID9
+name: MC7 P40 FC27 Dual Library ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-p40-fc27-export]
+    branches: [mali/mc7-p40-fc27-dual-library]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -197,6 +197,18 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Build Zstandard static for Android ARM64
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v1.5.7 https://github.com/facebook/zstd.git zstd
+          cmake -S zstd/build/cmake -B zstd-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF \
+            -DZSTD_BUILD_SHARED=OFF -DZSTD_BUILD_STATIC=ON -DZSTD_MULTITHREAD_SUPPORT=OFF
+          cmake --build zstd-android --target libzstd_static --parallel 4
+          test -s zstd-android/lib/libzstd.a
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -214,9 +226,12 @@ jobs:
             -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -fPIC -fvisibility=hidden \
             -c PORTING/vendor-wrapper/vka_spvpatch.c -o /tmp/mc7-spvpatch.o
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -fPIC -fvisibility=hidden \
+            -Wall -Wextra -Werror -Izstd/lib -Ispirv-tools/include \
+            -c PORTING/vendor-wrapper/mc7_fc_dual_lib.c -o /tmp/mc7-fc-dual.o
           "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
             -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
-            /tmp/mc7-hal.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o \
+            /tmp/mc7-hal.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o /tmp/mc7-fc-dual.o zstd-android/lib/libzstd.a \
             spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
             -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
           mkdir -p dist/debug
@@ -271,20 +286,20 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic shader export and dual-want capture; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.66",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. FC27 automatic validated dual-source shader library sidecar, shader export and dual-want capture; ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.67",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.66.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.67.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.66
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.67
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
