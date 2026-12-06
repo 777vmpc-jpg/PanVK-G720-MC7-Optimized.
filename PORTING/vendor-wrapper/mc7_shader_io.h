@@ -86,17 +86,15 @@ static void mc7_mod_forget(VkShaderModule m){
     if(*p){struct mc7_mod_entry *e=*p;*p=e->next;free(e);}
     pthread_mutex_unlock(&mc7_io_mu);
 }
-/* P41 (118.40.65): Hogwarts' volumetric fog light scattering. These 16
- * compute variants (4x4x4, two RGBA16F 28x16x64 volumes) leave square light
- * and shadow blocks of about 46x45 px on this GPU that turn with the camera;
- * with them as no-ops the shadows and local lights are right (fog
- * in-scattering and light shafts are lost). Default for Hogwarts;
- * MC7_HOGWARTS_FOG=1 keeps them. */
-static const uint64_t mc7_hl_fog_mods[16]={
-    0x0a4b689403f966ebull,0x127b85027a354d8aull,0x2da9733debad4268ull,0x41bd450effb03f20ull,
-    0x430db5dd5445cb22ull,0x4420891a7999bde9ull,0x73b042a22999865cull,0x8ebb93e5db3554e0ull,
-    0x9420b5783138298dull,0x9f699474a96265fbull,0xbf481d75c0bc62dfull,0xceba3eb55d0767cdull,
-    0xd50d368b6aa7c466ull,0xe7723325a335802cull,0xf4892419743fdcafull,0xf5180b57a4af3260ull};
+/* P41: Hogwarts' volumetric fog light scattering. These 16 compute variants
+ * (4x4x4, two RGBA16F 28x16x64 volumes) leave square light and shadow
+ * blocks of about 46x45 px on this GPU that turn with the camera; without
+ * them the shadows and local lights are right (fog in-scattering and light
+ * shafts are lost). 118.40.65 made them no-ops, which left the volumes with
+ * stale memory: a black cloud with a blue edge in the sky. Since 118.40.66
+ * they write zero (mc7_hl_fog_zero.h). Default for Hogwarts;
+ * MC7_HOGWARTS_FOG=1 keeps the originals, =2 no-ops as in 118.40.65. */
+#include "mc7_hl_fog_zero.h"
 /* #version 450, local_size 4x4x4, void main(){} (glslang, SPIR-V 1.3) */
 static const uint32_t mc7_nop_cs444[]={
     0x07230203,0x00010300,0x0008000b,0x0000000a,0x00000000,0x00020011,0x00000001,
@@ -110,22 +108,25 @@ static const uint32_t mc7_nop_cs444[]={
     0x00000007,0x00000009,0x00000008,0x00000008,0x00000008,0x00050036,0x00000002,
     0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,0x000100fd,0x00010038,
 };
-static int mc7_hl_fog_off(void){
-    static atomic_int on=-1;int v=atomic_load(&on);
+static int mc7_hl_fog_mode(void){   /* 0 keep, 1 zero, 2 no-op */
+    static atomic_int mode=-1;int v=atomic_load(&mode);
     if(v>=0)return v;
     const char *e=getenv("MC7_HOGWARTS_FOG");
-    v=p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))&&!(e&&strcmp(e,"0"));
-    atomic_store(&on,v);
-    LOGI("P41 Hogwarts volumetric fog shaders: %s (MC7_HOGWARTS_FOG=1 keeps them)",v?"replaced by no-ops":"kept");
+    v=!p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))?0:!e||!strcmp(e,"0")?1:!strcmp(e,"2")?2:0;
+    atomic_store(&mode,v);
+    LOGI("P41 Hogwarts volumetric fog shaders: %s (MC7_HOGWARTS_FOG=1 keeps them, 2 no-ops)",v==1?"write zero":v==2?"no-ops":"kept");
     return v;
 }
 static uint32_t *mc7_hl_fog_nop(uint64_t h,size_t *size){
-    bool hit=false;for(unsigned i=0;i<16;i++)if(mc7_hl_fog_mods[i]==h){hit=true;break;}
-    if(!hit||!mc7_hl_fog_off())return NULL;
-    uint32_t *b=malloc(sizeof(mc7_nop_cs444));if(!b)return NULL;
-    memcpy(b,mc7_nop_cs444,sizeof(mc7_nop_cs444));*size=sizeof(mc7_nop_cs444);
-    static atomic_uint n;unsigned k=atomic_fetch_add(&n,1)+1;
-    if(k<=16)LOGI("P41 Hogwarts fog shader %016llx replaced by a no-op (%u)",(unsigned long long)h,k);
+    int i=0;while(i<16&&mc7_hl_fog_mods[i].h!=h)i++;
+    if(i==16)return NULL;
+    int mode=mc7_hl_fog_mode();if(!mode)return NULL;
+    const uint32_t *w=mode==1?mc7_hl_fog_mods[i].w:mc7_nop_cs444;
+    size_t n=mode==1?mc7_hl_fog_mods[i].bytes:sizeof(mc7_nop_cs444);
+    uint32_t *b=malloc(n);if(!b)return NULL;
+    memcpy(b,w,n);*size=n;
+    static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,1)+1;
+    if(k<=16)LOGI("P41 Hogwarts fog shader %016llx replaced (%s, %u)",(unsigned long long)h,mode==1?"zero":"no-op",k);
     return b;
 }
 /* Called before vkCreateShaderModule: may replace the code (returns a
