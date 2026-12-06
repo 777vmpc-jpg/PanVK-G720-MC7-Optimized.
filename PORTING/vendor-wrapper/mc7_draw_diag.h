@@ -78,7 +78,11 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
     if(mc7_dd_every>0&&fr%(unsigned)mc7_dd_every==0&&atomic_load(&mc7_dd_listed)<=8){
         char line[220];int l=snprintf(line,sizeof(line),"frame %llu draw %llu vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s\n",
             (unsigned long long)fr,(unsigned long long)n,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,pp.fmt,pp.depth,pp.dual,hide?" HIDDEN":"");
+        if(l>0&&line[l-1]=='\n')line[l-1]=0;
+        LOGI("DRAW %s",line);
+        if(l>0&&!line[l-1])line[l-1]='\n';
         pthread_mutex_lock(&mc7_io_mu);
+        mkdir(MC7_IO_DIR,0775);
         int fd=open(MC7_IO_DIR "/draws.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
         if(fd>=0){ssize_t w=write(fd,line,l);(void)w;close(fd);}
         pthread_mutex_unlock(&mc7_io_mu);
@@ -103,6 +107,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);
+    if(f<=3)LOGI("P41 draw diagnostic: frame %llu presented",f);
     if(mc7_dd_every>0&&(f-1)%(unsigned)mc7_dd_every==0)atomic_fetch_add(&mc7_dd_listed,1);
     return mc7_dd_present_n(q,pi);
 }

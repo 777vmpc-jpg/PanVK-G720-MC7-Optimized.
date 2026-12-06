@@ -2950,7 +2950,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         atomic_store(&native_extbuf,(PFN_vkGetPhysicalDeviceExternalBufferProperties)gipa(inst,"vkGetPhysicalDeviceExternalBufferProperties"));
         return (PFN_vkVoidFunction)bridge_create_device;
     }
-    return intercept_device(name, real);
+    return mc7_dd_wrap(name,intercept_device(name, real));
 }
 
 struct bridge_device {
