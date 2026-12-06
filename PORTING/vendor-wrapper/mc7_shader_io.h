@@ -33,7 +33,10 @@ static int mc7_io_init(void){
     const char *d=getenv("MC7_SHADER_DUMP");
     /* The startup probe device comes before the host names the title
      * (DM_TEMP): decide only once it has, so the game's modules count. */
-    bool dump=d&&strcmp(d,"0")!=0;   /* 118.40.43: opt-in (MC7_SHADER_DUMP=1) */
+    /* Do not latch a title-less startup probe; FC27 dumps graphics modules
+     * automatically. Other titles retain the explicit opt-in. */
+    if(!d&&!getenv("DM_TEMP"))return 0;
+    bool dump=d?strcmp(d,"0")!=0:mc7_fc_export_title();
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;
         if(!strcmp(d,"2"))s|=4;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
@@ -65,7 +68,15 @@ static void mc7_dump_module(uint64_t h,const uint32_t *w,size_t bytes){
     if(atomic_load(&mc7_dumped)>=12000)return;
     char path[160];snprintf(path,sizeof(path),MC7_IO_DIR "/dump/%016llx.spv",(unsigned long long)h);
     int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);if(fd<0)return;
-    ssize_t r=write(fd,w,bytes);(void)r;close(fd);
+    size_t done=0;
+    while(done<bytes){
+        ssize_t r=write(fd,(const unsigned char *)w+done,bytes-done);
+        if(r<0&&errno==EINTR)continue;
+        if(r<=0)break;
+        done+=(size_t)r;
+    }
+    int rc=close(fd);
+    if(done!=bytes||rc){unlink(path);return;}
     atomic_fetch_add(&mc7_dumped,1);
 }
 static void mc7_mod_remember(VkShaderModule m,uint64_t h){
@@ -114,6 +125,13 @@ static void mc7_pipeline_note(const VkGraphicsPipelineCreateInfo *ci){
             for(uint32_t k=0;k<r->colorAttachmentCount&&n<240;k++)n+=snprintf(line+n,sizeof(line)-n,"%s%d",k?",":"",(int)r->pColorAttachmentFormats[k]);
             n+=snprintf(line+n,sizeof(line)-n," depth=%d",(int)r->depthAttachmentFormat);
         }
+    if(n>=0&&n<(int)sizeof(line)-2&&ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount){
+        const VkPipelineColorBlendAttachmentState *a=ci->pColorBlendState->pAttachments;
+        n+=snprintf(line+n,sizeof(line)-n," blend0=%u,%d,%d,%d,%d,%d,%d",
+            (unsigned)a->blendEnable,(int)a->srcColorBlendFactor,(int)a->dstColorBlendFactor,
+            (int)a->colorBlendOp,(int)a->srcAlphaBlendFactor,(int)a->dstAlphaBlendFactor,(int)a->alphaBlendOp);
+    }
+    if(n<0)return;
     if(n>=(int)sizeof(line)-2)n=sizeof(line)-2;
     line[n++]='\n';
     pthread_mutex_lock(&mc7_io_mu);
