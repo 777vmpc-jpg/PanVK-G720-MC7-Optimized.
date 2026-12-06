@@ -8,7 +8,7 @@ struct p43_swap {VkDevice dev; VkSwapchainKHR swap;VkExtent2D extent;uint32_t n;
 static struct p43_swap *p43_swaps;
 static bool p43_cover_enabled(void){
     const char *opt=getenv("MC7_ULTRAWIDE_COVER"),*stretch=getenv("DM_VK_STRETCH");
-    return p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))&&(!opt||strcmp(opt,"0"))&&stretch&&atoi(stretch)!=0;
+    return (p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||p40_fc_etc_host(getenv("DM_BUILD_COMMIT")))&&(!opt||strcmp(opt,"0"))&&stretch&&atoi(stretch)!=0;
 }
 static void p43_cover_cleanup(VkDevice dev,VkSwapchainKHR swap){
     pthread_mutex_lock(&p43_cover_mu);
