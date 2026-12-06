@@ -645,14 +645,16 @@ static bool p40_nan_guard_on(void){
 }
 #include "mc7_fc_export.h"
 extern int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t cap);
-static atomic_bool mc7_fc_dual_lib_selected;
+static atomic_bool mc7_fc_dual_lib_selected,mc7_fc_independent_blend;
 static void mc7_fc_dual_lib_prepare(const VkDeviceCreateInfo *info){
     const char *option=getenv("MC7_FC_DUAL_LIB");
     if((option&&!strcmp(option,"0"))||!mc7_fc_export_title()||getenv("DM_VK_SHLIB"))return;
     VkBool32 dual=info->pEnabledFeatures?info->pEnabledFeatures->dualSrcBlend:VK_FALSE;
+    VkBool32 independent=info->pEnabledFeatures?info->pEnabledFeatures->independentBlend:VK_FALSE;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext)
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2){
-            dual=((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend;break;
+            const VkPhysicalDeviceFeatures *f=&((const VkPhysicalDeviceFeatures2 *)p)->features;
+            dual=f->dualSrcBlend;independent=f->independentBlend;break;
         }
     if(!dual){LOGI("FC27 dual library skipped: host did not request dualSrcBlend");return;}
     static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
@@ -667,6 +669,7 @@ static void mc7_fc_dual_lib_prepare(const VkDeviceCreateInfo *info){
         int n=base<=1024?snprintf(source,sizeof(source),"%.*s/packs/0100C49025D3E000/shaders/v-67daf7a35f16/dmsh_vk.lib",(int)base,dir):-1;
         int count=n>0&&(size_t)n<sizeof(source)?mc7_fc_build_dual_library(source,dir,dest,sizeof(dest)):-1;
         if(count>0&&setenv("DM_VK_SHLIB",dest,0)==0){
+            atomic_store(&mc7_fc_independent_blend,independent!=0);
             atomic_store(&mc7_fc_dual_lib_selected,true);
             LOGI("FC27 dual library: %d additional validated variants; host override=%s",count,dest);
         }else LOGI("FC27 dual library: unavailable, original pack retained (%d)",count);
@@ -2264,9 +2267,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         free(dn);
     }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+    bool isdual=r==VK_SUCCESS&&atomic_load(&mc7_fc_dual_lib_selected)&&mc7_fc_index1(ci);
     free(nb);
     free(p);
-    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&h&&out&&(isdual||(atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h,isdual);
+    if(isdual){static atomic_uint accepted;unsigned k=atomic_fetch_add(&accepted,1)+1;
+        if(k<=12)LOGI("FC27 real dual-source shader accepted: module=%u hash=%016llx",k,(unsigned long long)h);}
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
@@ -2425,7 +2431,9 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    if(!p40_dual_approx_on()||!p40_dual_any(n,ci))return next(dev,cache,n,ci,a,out);
+    bool approx=p40_dual_approx_on();
+    bool real=atomic_load(&mc7_fc_dual_lib_selected)&&atomic_load(&mc7_fc_independent_blend);
+    if((!approx&&!real)||!n||!ci||!p40_dual_any(n,ci))return next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
     VkPipelineColorBlendAttachmentState *at=malloc((size_t)n*8*sizeof(*at));
@@ -2435,7 +2443,26 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
         const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
         if(!b||!b->pAttachments||b->attachmentCount>8)continue;
         bs[i]=*b;
-        for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
+        for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=approx?p40_dual_map(b->pAttachments[k]):b->pAttachments[k];
+        if(real&&!approx&&b->attachmentCount>1){
+            const VkPipelineColorBlendAttachmentState *t=&b->pAttachments[0];
+            bool src1=t->blendEnable&&(p40_dual_f(t->srcColorBlendFactor)||p40_dual_f(t->dstColorBlendFactor)||
+                p40_dual_f(t->srcAlphaBlendFactor)||p40_dual_f(t->dstAlphaBlendFactor));
+            bool dualmod=false,dynamic=false;
+            for(uint32_t k=0;ci[i].pStages&&k<ci[i].stageCount;k++)
+                if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+                    dualmod=mc7_mod_is_dual(ci[i].pStages[k].module);
+            const VkPipelineDynamicStateCreateInfo *dy=ci[i].pDynamicState;
+            for(uint32_t k=0;dy&&dy->pDynamicStates&&k<dy->dynamicStateCount;k++)
+                if(dy->pDynamicStates[k]==VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT||
+                   dy->pDynamicStates[k]==VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT||
+                   dy->pDynamicStates[k]==VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)dynamic=true;
+            if(src1&&dualmod&&!dynamic){
+                at[i*8+1].colorWriteMask=0;
+                static atomic_uint masked;
+                if(atomic_fetch_add(&masked,1)<12)LOGI("FC27 real dual-source pipeline: target 1 write mask disabled");
+            }
+        }
         bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
     }
     VkResult r=next(dev,cache,n,c,a,out);
