@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.91 Native ViewDefinition UE Resolution | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92 Sparking ZERO Memory Fix | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -947,6 +947,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 LOGI("P54 Hogwarts native resolution arguments present: 1600x720 ForceRes, actual source Fit");
             }
         }
+    }
+    /* P55: 2.0.76 host log pairs file-backed shader pools with placed map
+     * -5 and zero vertex streams. Disable file-backed pools before the
+     * host creates them. Retain VMA validation and native allocation.
+     * Independent opt-out for controlled comparison. */
+    if(r==VK_SUCCESS&&p55_sparking_host(host_build)){
+        const char *safe=getenv("MC7_SPARKING_SAFE");
+        if(!safe||strcmp(safe,"0")){
+            setenv("DM_MEM_FILEBACK","0",1);
+            setenv("DM_VK_PSO_ASYNC","0",1);
+            setenv("DM_VK_CS_ASYNC","0",1);
+            LOGI("P55 Sparking ZERO safe: anonymous pools, synchronous graphics/compute pipelines; native VMA checks retained (MC7_SPARKING_SAFE=0 disables)");
+        }else LOGI("P55 Sparking ZERO safe profile disabled");
     }
     if(r==VK_SUCCESS)p48_start(host_build);
     if(r==VK_SUCCESS&&p40_hogwarts_host(host_build)){
