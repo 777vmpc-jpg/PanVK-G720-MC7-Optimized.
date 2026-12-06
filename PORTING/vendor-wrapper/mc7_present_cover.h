@@ -3,6 +3,7 @@
  * proportional zoom, not a camera/FOV mod. No offscreen render target changes.
  * Valid only for the exact host's ordinary unrotated swapchain copy. */
 #pragma once
+#include "mc7_present_balance.h"
 static pthread_mutex_t p43_cover_mu=PTHREAD_MUTEX_INITIALIZER;
 struct p43_swap {VkDevice dev; VkSwapchainKHR swap;VkExtent2D extent;uint32_t n;VkImage imgs[16];struct p43_swap *next;};
 static struct p43_swap *p43_swaps;
@@ -64,8 +65,9 @@ static bool p43_cover_region(VkImageBlit *r,VkExtent2D e){
     if(x0<0||x1<=x0||y0<0||y1<0||y0==y1)return false;
     int64_t sw=x1-x0,sh=y1>y0?y1-y0:y0-y1;
     int64_t cw=sw,ch=sh;
-    if(sw*(int64_t)e.height<sh*(int64_t)e.width)ch=(sw*e.height+e.width/2)/e.width;
-    else if(sw*(int64_t)e.height>sh*(int64_t)e.width)cw=(sh*e.width+e.height/2)/e.height;
+    double ratio=((double)e.width/e.height)/((double)sw/sh);
+    if(ratio>1.0)ch=(int64_t)(sh*mc7_p47_keep(ratio)+0.5);
+    else if(ratio<1.0)cw=(int64_t)(sw*mc7_p47_keep(1.0/ratio)+0.5);
     if(cw<1||ch<1||cw>sw||ch>sh||(cw==sw&&ch==sh))return false;
     int64_t left=x0+(sw-cw)/2,low=(y0<y1?y0:y1)+(sh-ch)/2;
     r->srcOffsets[0].x=(int32_t)left;r->srcOffsets[1].x=(int32_t)(left+cw);
@@ -78,7 +80,7 @@ static VKAPI_ATTR void VKAPI_CALL p43_cover_blit(VkCommandBuffer cb,VkImage src,
         copy=*regions;
         if(p43_cover_region(&copy,e)){
             static atomic_uint calls;unsigned k=atomic_fetch_add(&calls,1)+1;
-            if(k<=4||!(k&4095u))LOGI("P43 proportional cover: crop %d,%d..%d,%d -> %ux%u (%u)",copy.srcOffsets[0].x,copy.srcOffsets[0].y,copy.srcOffsets[1].x,copy.srcOffsets[1].y,e.width,e.height,k);
+            if(k<=4||!(k&4095u))LOGI("P47 balanced blit: crop %d,%d..%d,%d -> %ux%u (%u)",copy.srcOffsets[0].x,copy.srcOffsets[0].y,copy.srcOffsets[1].x,copy.srcOffsets[1].y,e.width,e.height,k);
             regions=&copy;
         }
     }
