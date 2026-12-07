@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
+name: MC7 NC11 FC27 Native RT and Instance Trace ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-light-atomic]
+    branches: [p40-82-nc11-native-memory]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -232,6 +232,48 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Validate NC11 narrow integer RT port
+        run: |
+          set -euxo pipefail
+          cat > /tmp/nc11.frag <<'EOF'
+          #version 450
+          layout(location=0) out uvec4 u;
+          layout(location=1) out ivec4 s;
+          void main(){u=uvec4(0x12345642u);s=ivec4(40000);}
+          EOF
+          glslangValidator -V --target-env vulkan1.3 /tmp/nc11.frag -o /tmp/nc11-in.spv
+          python3 - <<'PY'
+          from pathlib import Path
+          h=Path("PORTING/vendor-wrapper/mc7_narrow_rt.h").read_text()
+          assert "struct mc7_nr_entry" in h
+          Path("/tmp/nc11-patch.h").write_text(h.split("struct mc7_nr_entry",1)[0])
+          PY
+          cat > /tmp/test-nc11.c <<'EOF'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <assert.h>
+          #include "nc11-patch.h"
+          int main(void){
+              FILE *f=fopen("/tmp/nc11-in.spv","rb");assert(f);
+              assert(!fseek(f,0,SEEK_END));long bytes=ftell(f);
+              assert(bytes>=20&&bytes%4==0);rewind(f);
+              uint32_t *w=malloc((size_t)bytes);assert(w);
+              assert(fread(w,1,(size_t)bytes,f)==(size_t)bytes);fclose(f);
+              size_t n=0;char err[128]={0};
+              uint32_t *p=mc7_nr_patch(w,(size_t)bytes/4,1u|(4u<<3),&n,err,sizeof(err));
+              if(!p){fprintf(stderr,"%s\n",err);return 1;}
+              assert(n>(size_t)bytes/4);
+              f=fopen("/tmp/nc11-out.spv","wb");assert(f);
+              assert(fwrite(p,4,n,f)==n);assert(!fclose(f));
+              free(p);free(w);return 0;
+          }
+          EOF
+          cc -std=gnu11 -O2 /tmp/test-nc11.c -o /tmp/test-nc11
+          /tmp/test-nc11
+          spirv-val --target-env vulkan1.3 /tmp/nc11-out.spv
+          spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
+          grep -F OpBitwiseAnd /tmp/nc11-out.txt
+          grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -305,9 +347,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 L1 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-L1",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC11 ID9",
+                      description="NC11: NC3 native alias path, validated narrow integer RT port and bounded instanced-draw trace. No host shadow backend. Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC11",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -317,14 +359,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC11.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC11
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
