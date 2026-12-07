@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC10 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1145,6 +1145,7 @@ static ahb_handle_fn ahb_handle;
 static bool nx_process,p30_mali_process,p30_mc7_process;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
+static bool nc10_reference_mode(void);
 static void init_android(void)
 {
     void *a=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
@@ -2424,6 +2425,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const
     return mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,real)));
 }
 static bool p41_fork_hooks(void){
+    if(nc10_reference_mode())return false;
     const char *e=getenv("MC7_FORK_HOOKS");
     return p30_mali_process&&(!e||strcmp(e,"0"));
 }
@@ -3078,7 +3080,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         PFN_vkVoidFunction native=gipa(inst,name);
         if(!native)return NULL;
         if(!strcmp(name,"vkGetInstanceProcAddr"))return (PFN_vkVoidFunction)bridge_gipa;
-        if(p37_enabled()){
+        if(!nc10_reference_mode()&&p37_enabled()){
             if(inst){
                 PFN_vkGetDeviceProcAddr gdpa=(PFN_vkGetDeviceProcAddr)gipa(inst,"vkGetDeviceProcAddr");
                 if(gdpa)atomic_store(&native_gdpa,gdpa);
@@ -3086,7 +3088,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
             if(!strcmp(name,"vkGetDeviceProcAddr"))return (PFN_vkVoidFunction)bridge_gdpa;
             if(!strcmp(name,"vkCreateShaderModule"))return (PFN_vkVoidFunction)p37_shader;
         }
-        if(!p37_enabled()&&p41_fork_hooks()){
+        if(!nc10_reference_mode()&&!p37_enabled()&&p41_fork_hooks()){
             if(inst){
                 PFN_vkGetDeviceProcAddr gdpa=(PFN_vkGetDeviceProcAddr)gipa(inst,"vkGetDeviceProcAddr");
                 if(gdpa)atomic_store(&native_gdpa,gdpa);
@@ -3207,7 +3209,35 @@ static double r106_psi_avg10(const char *path,const char *kind){
 /* Apply only documented controls for the reviewed fork. Preserve the
  * launcher's Basic/FlowState/M6G selection; do not force two memory
  * backends active simultaneously. The real driver reports its features. */
+/* NC10: the official v0.4 fork owns its NVN shadow/staging buffers,
+ * GPU-authority intervals, software BCn, depth copies and render targets.
+ * Keep its dispatch native. These functions cannot run inside a HAL
+ * loaded by the original host. Never enable the bridge's placed/BC path
+ * for this reference mode. Explicit switch restores prior fork policy.
+ * Before the build ID is available the known fork package remains native. */
+static bool nc10_reference_mode(void){
+    const char *opt=getenv("MC7_NC10_REFERENCE");
+    const char *build=getenv("DM_BUILD_COMMIT");
+    return p30_mali_process&&(!opt||strcmp(opt,"0"))&&
+        (!build||!*build||!strcmp(build,"89d89b63ae39")||
+         !strcmp(build,"89d89b63ae395dd6c7026756c9035d98166a74cf"));
+}
 static void p30_mali_defaults(void){
+    if(nc10_reference_mode()){
+        /* Reference correctness defaults (documented in the fork's
+         * env_switches.tsv); leave Basic/FlowState choices untouched.
+         * Avoid overriding the original app's power/affinity/cache policy. */
+        setenv("DM_VK_MALI_STAGING","1",0);
+        setenv("DM_VK_MALI_ROBUST_ACCESS","1",0);
+        setenv("DM_VK_MALI_READBACK_OPT","1",0);
+        setenv("DM_VK_MALI_HOST_CACHED","0",0);
+        setenv("DM_VK_MALI_UPLOAD_OPT","0",0);
+        setenv("DM_VK_MALI_ARCH_OPT","0",0);
+        setenv("DM_VK_MALI_TEX_SHADOW_SYNC","1",0);
+        setenv("DM_VK_TBUF_GW_ALL","1",0);
+        setenv("DM_VK_PSO_ASYNC","0",0);
+        return;
+    }
     if(atomic_load_explicit(&p30_defaults_done,memory_order_acquire))return;
     pthread_mutex_lock(&perf_mu);
     if(atomic_load_explicit(&p30_defaults_done,memory_order_relaxed))goto done;
@@ -3912,10 +3942,11 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    if(nx_compat_mode()&&mc7_fc_camera_selected()){
+    if((nx_compat_mode()||nc10_reference_mode())&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
     }
+    LOGI("NC10 Mali reference mode=%d; fork owns shadow/BCn/depth; original NXNative retains NC3 compatibility path",nc10_reference_mode());
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }
