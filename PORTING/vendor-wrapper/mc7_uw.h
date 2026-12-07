@@ -496,6 +496,73 @@ static uint32_t *mc7_uw_fc_ndc(const uint32_t *w,size_t nw,size_t *out_n,unsigne
     }
     if(v.oom){free(v.w);return NULL;}v.w[3]=scaled+1;*out_n=v.n;*count=1;return v.w;
 }
+/* P40.91: FC27 forward material screen-space two-channel lighting reads.
+ * Verified original captured modules use FragCoord.x / render width, then
+ * scale by material UBO [0][200][2] for a specific texture sample. The
+ * sampled channels are combined with other lighting terms. Unlike the
+ * light-space R8 atlas, a screen-space texture can retain native projection.
+ * Candidate: map only this sample back to native x, about the screen centre,
+ * before its existing uniform scale. Do NOT change other FragCoord users
+ * (pixel-addressed depth, tile indices, etc.). Exact hash is checked by caller.
+ * Specialization 1 is the original finite-coordinate result.
+ */
+struct mc7_uw_uv_target { uint32_t mul,div,scale; };
+static struct mc7_uw_uv_target mc7_uw_fc_uv_target(uint64_t h){
+    switch(h){
+    case 0x0e364990d6ba197eull:return (struct mc7_uw_uv_target){1705,1687,1704};
+    case 0x3601c464fe619678ull:return (struct mc7_uw_uv_target){2210,2177,2209};
+    case 0x618079a72c8cf1d2ull:return (struct mc7_uw_uv_target){2411,2337,2410};
+    case 0x6661d096b34213e0ull:return (struct mc7_uw_uv_target){1860,1774,1859};
+    case 0x84346bce3f725f6dull:return (struct mc7_uw_uv_target){5573,5393,5572};
+    case 0x95a95d7d12b39ec4ull:return (struct mc7_uw_uv_target){6555,6285,6554};
+    case 0xa714e7046e791aebull:return (struct mc7_uw_uv_target){8412,8351,8411};
+    case 0xb68b587ba5ed308cull:return (struct mc7_uw_uv_target){6736,6730,6735};
+    case 0xb9e12d75cc9d2818ull:return (struct mc7_uw_uv_target){3336,3167,3335};
+    case 0xbb56030b9c6bd318ull:return (struct mc7_uw_uv_target){4280,4262,4279};
+    case 0xd6aca6dedb23cbacull:return (struct mc7_uw_uv_target){7468,7193,7467};
+    case 0xf7af51924850207bull:return (struct mc7_uw_uv_target){5184,5124,5183};
+    default:return (struct mc7_uw_uv_target){0};
+    }
+}
+static bool mc7_uw_fc_uv_on(void){
+    const char *e=getenv("MC7_UW_SHADOW_UV");return !e||strcmp(e,"0")!=0;
+}
+static uint32_t *mc7_uw_fc_uv(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count,struct mc7_uw_uv_target target){
+    *count=0;if(!w||nw<6||w[0]!=0x07230203u||!target.mul||!target.div||!target.scale||
+        w[3]>=(1u<<22)||target.mul>=w[3]||target.div>=w[3]||target.scale>=w[3])return NULL;
+    uint32_t tf=0;size_t decl=0,fn=0,at=0,div_at=0;bool frag=false;
+    for(size_t i=5;i<nw;){
+        uint32_t op=w[i]&65535u,n=w[i]>>16;const uint32_t *a=w+i+1;
+        if(!n||n>nw-i)return NULL;
+        if(op==15&&n>=3&&a[0]==4)frag=true;
+        if(op==22&&n==3&&a[1]==32&&!tf)tf=a[0];
+        if(op==71&&n==4&&a[1]==1&&a[2]==MC7_UW_SPEC_INV)return NULL;
+        if(!decl&&((op>=19&&op<=39)||(op>=41&&op<=52)||op==59))decl=i;
+        if(op==54&&!fn)fn=i;
+        if(op==136&&n==5&&a[0]==tf&&a[1]==target.div)div_at=i;
+        if(op==133&&n==5&&a[0]==tf&&a[1]==target.mul&&a[2]==target.div&&a[3]==target.scale)at=i;
+        i+=n;
+    }
+    if(!frag||!tf||!decl||!fn||!div_at||!at||div_at>=at)return NULL;
+    uint32_t spec=w[3],half=spec+1,one=spec+2,delta=spec+3,inv_delta=spec+4,shift=spec+5,mapped=spec+6;
+    mc7_uw_vec v={0};for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
+    for(size_t i=5;i<nw;){
+        uint32_t n=w[i]>>16;const uint32_t *a=w+i+1;
+        if(i==decl){uint32_t o[3]={spec,1,MC7_UW_SPEC_INV};mc7_uw_ins(&v,71,o,3);}
+        if(i==fn){
+            uint32_t s[3]={tf,spec,0x3f800000u},h[3]={tf,half,0x3f000000u},o[3]={tf,one,0x3f800000u};
+            mc7_uw_ins(&v,50,s,3);mc7_uw_ins(&v,43,h,3);mc7_uw_ins(&v,43,o,3);
+        }
+        if(i==at){
+            uint32_t d[4]={tf,delta,target.div,half},m[4]={tf,inv_delta,spec,one};
+            uint32_t s[4]={tf,shift,delta,inv_delta},r[4]={tf,mapped,target.div,shift};
+            mc7_uw_ins(&v,131,d,4);mc7_uw_ins(&v,131,m,4);mc7_uw_ins(&v,133,s,4);mc7_uw_ins(&v,129,r,4);
+        }
+        mc7_uw_push(&v,w[i]);for(unsigned j=0;j<n-1;j++)mc7_uw_push(&v,i==at&&j==2?mapped:a[j]);
+        i+=n;
+    }
+    if(v.oom){free(v.w);return NULL;}v.w[3]=mapped+1;*out_n=v.n;*count=1;return v.w;
+}
 static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count){
     *count=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;

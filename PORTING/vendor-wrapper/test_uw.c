@@ -64,6 +64,9 @@ int main(int argc,char **argv){
         if(!mc7_uw_shadow_target(&ri,&rs)||!mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
         if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,5,true,&ri)||mc7_uw_shadow_reconstruct(1,3,true,&ri)||mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,false,&ri))return 1;
         ri.pColorAttachmentFormats=NULL;if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
+        if(mc7_uw_fc_uv_target(0x95a95d7d12b39ec4ull).mul!=6555||mc7_uw_fc_uv_target(0).mul!=0)return 1;
+        const char *uvenv=getenv("MC7_UW_SHADOW_UV");
+        if(mc7_uw_fc_uv_on()!=(!uvenv||strcmp(uvenv,"0")!=0))return 1;
         const char *maskenv=getenv("MC7_UW_SHADOW_MASK");
         if(mc7_uw_mask_on()!=(!maskenv||strcmp(maskenv,"0")!=0))return 1;
         VkFormat maskfmt=VK_FORMAT_R8_UNORM;
@@ -88,6 +91,23 @@ int main(int argc,char **argv){
         size_t n=0,on=0;int cls=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
         uint32_t *out=mc7_uw_vs(in,n,&on,&cls,true);free(in);
         if(!out||cls!=6){free(out);return 1;}
+        FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
+        bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
+    }
+    if(argc==4&&!strcmp(argv[1],"--shadow-uv")){
+        size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
+        struct mc7_uw_uv_target target={0};
+        uint32_t div=0;
+        for(size_t i=5;i<n;){uint32_t op=in[i]&65535u,k=in[i]>>16;
+            if(!k||k>n-i)break;
+            if(op==136&&k==5)div=in[i+2];
+            if(op==133&&k==5&&div&&in[i+3]==div){target=(struct mc7_uw_uv_target){in[i+2],div,in[i+4]};break;}
+            i+=k;
+        }
+        uint32_t *out=mc7_uw_fc_uv(in,n,&on,&cnt,target);
+        struct mc7_uw_uv_target bad=target;bad.scale=0;
+        size_t bn=0;unsigned bc=0;uint32_t *badout=mc7_uw_fc_uv(in,n,&bn,&bc,bad);
+        free(in);if(badout||!out||cnt!=1){free(badout);free(out);return 1;}
         FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
         bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
     }
