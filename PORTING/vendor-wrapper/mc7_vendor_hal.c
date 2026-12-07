@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2312,7 +2312,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls);
+    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls,h);
     if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}

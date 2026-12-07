@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Test of mc7_uw.h's vertex pass (written for spirv-val):
  *   argv 1 -> 2  3D with vertex attributes: the squeeze, class 1
- *   argv 3       a full-screen pass without attributes: left as it is
+ *   argv 3       a full-screen pass without attributes: 2D (class 2) when
+ *                MC7_UW_UI=1 (its vertices on the edges stay), else left alone
  *   argv 4 -> 5  3D pulling vertices from a buffer (no attributes): class 1
  *   argv 6 -> 7  2D with attributes: class 2 when MC7_UW_UI=1, left as it is when 0
  *   argv 8 -> 9  a fragment shader taking NDC x from gl_FragCoord.x into a
@@ -38,7 +39,7 @@ int main(int argc,char **argv){
     const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
     int a=run(argv[1],argv[2]),b=run(argv[3],NULL),c=run(argv[4],argv[5]),d=run(argv[6],argv[7]);
     printf("3D with attributes %d, full-screen %d, 3D pulled %d, 2D %d (2D layers %s)\n",a,b,c,d,ui?"on":"off");
-    if(a!=1||b!=0||c!=1||d!=(ui?2:0)){printf("FAIL\n");return 1;}
+    if(a!=1||b!=(ui?2:0)||c!=1||d!=(ui?2:0)){printf("FAIL\n");return 1;}
     {size_t n=0,on=0;unsigned cnt=0;uint32_t *w=load(argv[8],&n);if(!w)return 2;
      uint32_t *o=mc7_uw_fs(w,n,&on,&cnt);
      printf("fragment shader: %u values taken back by 1/k\n",cnt);

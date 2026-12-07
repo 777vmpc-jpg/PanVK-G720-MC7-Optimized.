@@ -124,6 +124,13 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - **Marcador demorando:** o gêmeo é compilado numa thread ao lado do pipeline (menos espera para o draw); nas threads "vk-prewarm" continua em sequência para não disputar CPU no carregamento.
 - Torcida piscando continua sem causa no driver (acontece também no Peanuts original).
 
+### 118.40.83
+- Retorno da .82 (12-07, vídeos): sombras dos jogadores ainda afastadas para os lados (do lado esquerdo vão para a esquerda, do direito para a direita: sombra em posição não comprimida); torcida some em vários planos (arquibancada quase vazia); o gate abriu e fechou durante a partida (10 s sem o VS da torcida).
+- Gate do FC com 45 s de espera. Viewport mínima para "formato de tela" baixou de 320×180 para 64×36 (passes em resolução reduzida).
+- 2D sem atributos também vira classe 2 no FC (`bc57a4977026ee3b` monta quads numa máscara R8 a partir de buffers; triângulos de tela cheia ficam pela regra de borda): nos dumps, 249 classe 1 e 27 classe 2, todos passam no `spirv-val`.
+- **Diagnóstico novo no `mc7_display`:** `P42 ultrawide target` (cada formato de alvo novo, se é 16:9) e `P42 ultrawide pass` (cada combinação nova de VS, FS, área, viewport e se o gêmeo foi usado); `P42 crowd in 10 s` (draws e instâncias da torcida). Com isso dá para ver se o passe da máscara de sombra (`94f589fbb4304b6e` + `5eaf3662815ee289`) usa o gêmeo e se a torcida some por falta de draws ou de instâncias.
+- Torcida: o host re-envia a textura 16384×34 da torcida só depois que a escrita da GPU termina ("a GPU write into its storage … is done, re-uploaded"); suspeita principal, ainda sem correção.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.

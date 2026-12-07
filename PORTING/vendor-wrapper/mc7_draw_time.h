@@ -16,6 +16,7 @@
  * its pipelines (made once, kept in its pipeline cache) instead of setting
  * it before 86 % of FC's draws. */
 #pragma once
+#define MC7_DRAW_TIME_H 1
 #include <time.h>
 enum { MC7_DT_PIPE=1, MC7_DT_SETS=2, MC7_DT_PUSH=4, MC7_DT_VIN=8, MC7_DT_VB=16, MC7_DT_PC=32, MC7_DT_IB=64, MC7_DT_KINDS=128 };
 static _Thread_local unsigned mc7_dt_flags;
@@ -24,6 +25,12 @@ static atomic_uint_fast64_t mc7_dt_slow,mc7_dt_max;
 /* state calls themselves: 0 vertex input, 1 pipeline bind, 2 descriptor sets, 3 vertex buffers */
 static atomic_uint_fast64_t mc7_dt_cn[4],mc7_dt_cns[4];
 static _Atomic int64_t mc7_dt_next_ms;
+/* 118.40.83: FC 27's crowd (its vertex shader e38404aa6d2bcaa9; mc7_uw.h marks
+ * the pipelines): its draws and instances every 10 s, to see whether the
+ * flicker is missing draws or missing instances. */
+static _Thread_local bool mc7_dt_crowd;
+static atomic_uint_fast64_t mc7_dt_crowd_n,mc7_dt_crowd_inst,mc7_dt_crowd_ind;
+static atomic_bool mc7_dt_crowd_seen;
 static int mc7_dt_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
@@ -54,6 +61,10 @@ static void mc7_dt_report(void){
     }
     if(L>0&&L<(int)sizeof(b)-60&&n[0])L+=snprintf(b+L,sizeof(b)-L," nothing %llu x %.1f us",(unsigned long long)n[0],ns[0]/1e3/(double)n[0]);
     LOGI("%s",b);
+    if(atomic_load_explicit(&mc7_dt_crowd_seen,memory_order_relaxed)){
+        uint64_t cn_=atomic_exchange(&mc7_dt_crowd_n,0),ci_=atomic_exchange(&mc7_dt_crowd_inst,0),cd_=atomic_exchange(&mc7_dt_crowd_ind,0);
+        LOGI("P42 crowd in 10 s: %llu draws (%llu indirect), %llu instances in the direct ones",(unsigned long long)cn_,(unsigned long long)cd_,(unsigned long long)ci_);
+    }
     static const char *cn[4]={"vkCmdSetVertexInputEXT","vkCmdBindPipeline","vkCmdBindDescriptorSets","vkCmdBindVertexBuffers"};
     L=snprintf(b,sizeof(b),"P42 state calls in 10 s:");
     for(int k=0;k<4;k++){uint64_t c=atomic_exchange(&mc7_dt_cn[k],0),s=atomic_exchange(&mc7_dt_cns[k],0);
@@ -85,14 +96,20 @@ static PFN_vkCmdSetVertexInputEXT mc7_dt_vin_next;
 static PFN_vkCmdBindVertexBuffers mc7_dt_vb_next;
 static PFN_vkCmdBindVertexBuffers2 mc7_dt_vb2_next;
 static PFN_vkCmdBindIndexBuffer mc7_dt_ib_next;
+static inline void mc7_dt_crowd_note(uint32_t inst,bool indirect){
+    if(!mc7_dt_crowd)return;
+    atomic_fetch_add_explicit(&mc7_dt_crowd_n,1,memory_order_relaxed);
+    if(indirect)atomic_fetch_add_explicit(&mc7_dt_crowd_ind,1,memory_order_relaxed);
+    else atomic_fetch_add_explicit(&mc7_dt_crowd_inst,inst,memory_order_relaxed);
+}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_draw(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
-    uint64_t t=mc7_dt_now();mc7_dt_draw_next(cb,vc,ic,fv,fi);mc7_dt_done(t);}
+    uint64_t t=mc7_dt_now();mc7_dt_draw_next(cb,vc,ic,fv,fi);mc7_dt_crowd_note(ic,false);mc7_dt_done(t);}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_drawi(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
-    uint64_t t=mc7_dt_now();mc7_dt_drawi_next(cb,xc,ic,fx,vo,fi);mc7_dt_done(t);}
+    uint64_t t=mc7_dt_now();mc7_dt_drawi_next(cb,xc,ic,fx,vo,fi);mc7_dt_crowd_note(ic,false);mc7_dt_done(t);}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_drawn(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
-    uint64_t t=mc7_dt_now();mc7_dt_drawn_next(cb,b,o,n,s);mc7_dt_done(t);}
+    uint64_t t=mc7_dt_now();mc7_dt_drawn_next(cb,b,o,n,s);mc7_dt_crowd_note(0,true);mc7_dt_done(t);}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_drawin(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
-    uint64_t t=mc7_dt_now();mc7_dt_drawin_next(cb,b,o,n,s);mc7_dt_done(t);}
+    uint64_t t=mc7_dt_now();mc7_dt_drawin_next(cb,b,o,n,s);mc7_dt_crowd_note(0,true);mc7_dt_done(t);}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_drawc(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t mx,uint32_t s){
     uint64_t t=mc7_dt_now();mc7_dt_drawc_next(cb,b,o,cbuf,co,mx,s);mc7_dt_done(t);}
 static VKAPI_ATTR void VKAPI_CALL mc7_dt_drawic(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t mx,uint32_t s){
