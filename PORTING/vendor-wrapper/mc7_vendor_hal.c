@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-SKIP7 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-SKIP7B | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,17 +3347,17 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
-    /* Test the first seven sorted keys from codeVerine/nxnative fc27
+    /* Test the last seven sorted keys from codeVerine/nxnative fc27
      * dual_want.tsv (blob 7bea0ca81a49303e5ab322a701a13cec6d85807a).
      * The reviewed host reads DM_VK_SKIP_FS at its first non-mesh draw,
      * comparing guest shader keys, NOT SPIR-V hashes (vka_draw.c).
      * This is a diagnostic, not a verified crowd-only allowlist. */
     const char *skip=getenv("MC7_FC_SKIP7");
     if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!skip||strcmp(skip,"0"))){
-        static const char keys[]="0d34c6ac020eb776,1029fc461a009a04,2f8cf470efdd0618,488191a1b35d5c20,49246b24de92903d,7fea71b3931b3a64,8c3a58176b62918e";
+        static const char keys[]="ae1e490686acc612,b5aae7280a615617,bb5a9abd45b6e603,c2f500667f0b764c,eb182b85889234f4,f6f6e6e385786cb7,fd130033fe7e7065";
         int err=setenv("DM_VK_SKIP_FS",keys,0);
-        LOGI("NC3 SKIP7 experimental host filter setenv=%d selected=%s",err,getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"unset");
-    }
+        LOGI("NC3 SKIP7B experimental host filter setenv=%d selected=%s",err,getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"unset");
+    }else LOGI("NC3 SKIP7B filter not installed: reviewed=%d revision=%s opt_out=%d",exact,build?build:"unset",skip&&!strcmp(skip,"0"));
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
