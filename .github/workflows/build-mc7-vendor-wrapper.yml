@@ -1,8 +1,8 @@
-name: MC7 NC16 Sparking ZERO Refined Native and Turbo50 ID9
+name: MC7 NC17 native quality BC and atomic comparison ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-87-nc16-sparking-refined]
+    branches: [p40-88-nc17-native-quality]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -274,7 +274,7 @@ jobs:
           spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
           grep -F OpBitwiseAnd /tmp/nc11-out.txt
           grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
-      - name: Test NC16 title-scoped native and Turbo50 profile
+      - name: Test NC17 full-resolution title-scoped atomic profiles
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -326,7 +326,9 @@ jobs:
               assert(!strcmp(getenv("MC7_DRAW_TIME"),"0"));
               assert(p46_sparking_host("663e598b3c93"));
               assert(!p46_sparking_host("unknown"));
-              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-FC27_NATIVE_CAMERA_P40.84_NC13_Sparking_ID9-fp0.bin"));
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-MC7-NC17-Sparking-ID9-atomic0-fp0.bin"));
+              assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
+              assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1280"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"32"));
               assert(!strcmp(getenv("DM_VK_GPUPROF"),"0"));
               setenv("DM_VK_PCACHE","/tmp/user-cache.bin",1);
@@ -339,19 +341,28 @@ jobs:
               assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
               assert(!getenv("DM_FPS_TARGET"));
               assert(!getenv("DM_VSYNC_HZ"));
-              assert(!p47_sparking_turbo("/drivers/FC27_NATIVE_CAMERA_P40.87_NC16_TURBO50_ID9/other"));
-              assert(!p47_sparking_turbo("/drivers/FC27_NATIVE_CAMERA_P40.87_NC16_NATIVE_ID9"));
-              setenv("DM_VK_DRIVER","/drivers/FC27_NATIVE_CAMERA_P40.87_NC16_TURBO50_ID9",1);
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_COMPAT_ID9/other"));
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_NATIVE_ID9"));
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.87_NC16_TURBO50_ID9"));
+              setenv("DM_VK_DRIVER","/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_COMPAT_ID9",1);
+              unsetenv("MC7_TBUF_ATOMIC");
+              unsetenv("DM_VK_PCACHE");
+              setenv("DM_RES_SCALE","0.5",1);
               avail=3102;
               assert(p45_db_defaults());
-              assert(!strcmp(getenv("DM_RES_SCALE"),"0.5"));
-              assert(!strcmp(getenv("DM_RES_SCALE_POT"),"0"));
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"1"));
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-MC7-NC17-Sparking-ID9-atomic1-fp0.bin"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"32"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"64"));
               setenv("MC7_GPU_HINT","0",1);
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
-              puts("NC16 native/turbo profile isolation and adaptive upload budget passed");
+              avail=1800;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              puts("NC17 full-resolution atomic A/B and adaptive upload budget passed");
               return 0;
           }
           ''')
@@ -379,7 +390,11 @@ jobs:
           assert '(r64_deep?1:0)|(db_compute?2:0)|(r64_sparking_gpu?4:0)' in c
           assert 'r64_open_cache_named("mc7-nc15-sparking-gpu-v1")' in c
           assert '&&gpu&&!strcmp(gpu,"1")' in c
-          assert 'p47_sparking_turbo(getenv("DM_VK_DRIVER"))' in c
+          assert 'p48_sparking_compat(getenv("DM_VK_DRIVER"))' in c
+          assert 'setenv("DM_RES_SCALE","0.5"' not in c
+          assert 'setenv("DM_RES_SCALE","1",1)' in c
+          assert 'uint32_t nc=mc7_coalesce_copies(copies,n);' in bc
+          assert 'if(at!=total)' in bc
           assert 'else p47_db_runtime();' in c
           assert 'p26_sample_pressure(r105_available_mib())' in c
           assert 'const bool gpu=(deep&4)&&!compute;' in opt
@@ -391,6 +406,50 @@ jobs:
           assert 'options.set_preserve_spec_constants(true)' in opt
           assert 'validator.Validate(result)' in opt
           PY
+      - name: Test NC17 expanded BC scratch packing and coalescing
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path("PORTING/vendor-wrapper/mc7_bc_upload.h").read_text()
+          block=src.split("/* NC17: for expanded BC",1)[1].split("struct bc_temp *t=NULL;",1)[0]
+          block=block[block.index("    if(!etc){"):]
+          prefix=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stddef.h>
+          typedef struct {uint64_t srcOffset,dstOffset,size;} VkBufferCopy;
+          #include "mc7_copy_coalesce.h"
+          typedef struct {uint32_t src[2],dst[2],dst_row_B,height,depth;} Push;
+          typedef struct {uint64_t bufferOffset;} ImageCopy;
+          #define VK_ERROR_FORMAT_NOT_SUPPORTED 1
+          #define bc_record_error(c,r,f) do { assert(!"unexpected packing error"); } while(0)
+          static void test(uint64_t input, bool contiguous) {
+              bool etc=false;
+              uint32_t n=2;
+              VkBufferCopy copies[2]={{0,0,input},{contiguous?input:input+64,0,input}};
+              Push pc[2]={0}; ImageCopy decoded[2]={0};
+              for(uint32_t i=0;i<n;i++) {pc[i].dst_row_B=32;pc[i].height=4;pc[i].depth=2;}
+              uint64_t padded=(input+63)&~63ull;
+              uint64_t total=2*padded+512;
+          '''
+          suffix=r'''
+              assert(pc[0].src[0]==0 && pc[1].src[0]==padded);
+              assert(pc[0].dst[0]==2*padded && pc[1].dst[0]==2*padded+256);
+              assert(decoded[0].bufferOffset==pc[0].dst[0]);
+              assert(decoded[1].bufferOffset==pc[1].dst[0]);
+              uint32_t nc=mc7_coalesce_copies(copies,n);
+              assert(nc==((contiguous && input==padded)?1u:2u));
+              if(nc==1) assert(copies[0].size==2*input);
+              assert(pc[1].src[0]==padded);
+          }
+          int main(void) { test(64,true);test(48,true);test(64,false);return 0; }
+          '''
+          Path("/tmp/test-nc17-bc.c").write_text(prefix+block+suffix)
+          PY
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/test-nc17-bc.c -o /tmp/test-nc17-bc
+          /tmp/test-nc17-bc
       - name: Validate NC15 SSA and private temporary elimination
         run: |
           set -euxo pipefail
@@ -481,7 +540,7 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
-      - name: Package NC16 Native and Turbo50 drivers
+      - name: Package NC17 Native and Compat full-resolution drivers
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -489,17 +548,17 @@ jobs:
           from pathlib import Path
           root=Path("dist")
           lib=root/"package"/"libvulkan_mc7_vendor.so"
-          for variant,quality in (("NATIVE","original render resolution"),("TURBO50","50 percent render-target dimensions for compatible targets, SGSR presentation; reduced image sharpness")):
-              name=f"FC27_NATIVE_CAMERA P40.87 NC16 {variant} ID9"
+          for variant,quality in (("NATIVE","original render resolution, native Sparking texel atomics"),("COMPAT","original render resolution, previous Sparking texel-atomic workaround")):
+              name=f"FC27_NATIVE_CAMERA P40.88 NC17 {variant} ID9"
               installed=re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_",name))[:64]
-              assert installed==f"FC27_NATIVE_CAMERA_P40.87_NC16_{variant}_ID9"
+              assert installed==f"FC27_NATIVE_CAMERA_P40.88_NC17_{variant}_ID9"
               subprocess.run(["/tmp/test-fc-native-camera","/drivers/"+installed],check=True)
               out=root/variant
               out.mkdir(exist_ok=True)
               shutil.copy2(lib,out/lib.name)
-              meta=dict(schemaVersion=1,name=name,description=f"NC16 Sparking ZERO: {quality}. NC14 guarded compute bind elision, descriptor batching, restored normal shader cache, capacity-aware replay, memory pressure feedback and adaptive staging. Native ID9, stock NXNative 0.1.11. Experimental, no verified 60 FPS. Other games retain existing behavior. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.87-NC16-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
+              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. Other games share BC improvements; title-specific behavior otherwise retained. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
               (out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
-              archive=root/f"MC7-NC16-{variant}-ID9.zip"
+              archive=root/f"MC7-NC17-{variant}-ID9.zip"
               with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
                   for item in sorted(out.iterdir()):z.write(item,item.name)
               with zipfile.ZipFile(archive) as z:
@@ -507,19 +566,19 @@ jobs:
                   assert sorted(z.namelist())==["libvulkan_mc7_vendor.so","meta.json"]
               print(archive,archive.stat().st_size)
           PY
-          sha256sum dist/MC7-NC16-*-ID9.zip
+          sha256sum dist/MC7-NC17-*-ID9.zip
           rm -rf dist/debug dist/research
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-NC16-NATIVE-ID9
+          name: MC7-NC17-NATIVE-ID9
           path: dist/NATIVE/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-NC16-TURBO50-ID9
-          path: dist/TURBO50/
+          name: MC7-NC17-COMPAT-ID9
+          path: dist/COMPAT/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
