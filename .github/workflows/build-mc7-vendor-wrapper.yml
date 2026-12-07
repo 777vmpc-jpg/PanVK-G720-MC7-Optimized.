@@ -106,7 +106,7 @@ jobs:
           done
           glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_uw_fs.frag -o /tmp/test_uw_fs_raw.spv
           spirv-opt --ssa-rewrite --eliminate-dead-code-aggressive /tmp/test_uw_fs_raw.spv -o /tmp/test_uw_fs.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_native_camera.c -o /tmp/test-fc-native-camera
           /tmp/test-fc-native-camera
           for ui in 0 1; do
