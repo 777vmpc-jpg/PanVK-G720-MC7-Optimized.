@@ -1,8 +1,8 @@
-name: MC7 NC14 Sparking ZERO CSF and Descriptor Optimization ID9
+name: MC7 NC15 Sparking ZERO GPU SSA Performance ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-85-nc14-sparking-csf]
+    branches: [p40-86-nc15-sparking-gpu]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -274,7 +274,7 @@ jobs:
           spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
           grep -F OpBitwiseAnd /tmp/nc11-out.txt
           grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
-      - name: Test NC14 title-scoped performance profile
+      - name: Test NC15 title-scoped performance profile
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -341,7 +341,7 @@ jobs:
               setenv("MC7_GPU_HINT","0",1);
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
-              puts("NC14 profile isolation and defaults passed");
+              puts("NC15 profile isolation and defaults passed");
               return 0;
           }
           ''')
@@ -366,13 +366,40 @@ jobs:
           assert 'if(fn&&repeat&&c->p13_compute_elide)' in bc
           assert 'r60_desc_shape(ci)' in desc
           assert '(db_compute&&ci->pCode[i+1]==5)' in c
-          assert '(r64_deep?1:0)|(db_compute?2:0)' in c
+          assert '(r64_deep?1:0)|(db_compute?2:0)|(r64_sparking_gpu?4:0)' in c
+          assert 'r64_open_cache_named("mc7-nc15-sparking-gpu-v1")' in c
+          assert 'const bool gpu=(deep&4)&&!compute;' in opt
+          for pass_name in ("CreateSSARewritePass", "CreateScalarReplacementPass", "CreateVectorDCEPass", "CreateCCPPass", "CreateInsertExtractElimPass"):
+              assert pass_name in opt
           assert 'words[i+1]==5&&(deep&2)' in opt
           assert 'if(!compute)opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));' in opt
           assert 'options.set_preserve_bindings(true)' in opt
           assert 'options.set_preserve_spec_constants(true)' in opt
           assert 'validator.Validate(result)' in opt
           PY
+      - name: Validate NC15 SSA and private temporary elimination
+        run: |
+          set -euxo pipefail
+          cat >/tmp/nc15.frag <<'EOF'
+          #version 450
+          layout(location=0) in vec4 v;
+          layout(location=0) out vec4 color;
+          layout(set=0,binding=0) uniform U { vec4 bias; } u;
+          void main() {
+              vec4 a[2]; a[0]=v+u.bias; a[1]=v*u.bias;
+              vec4 b=a[0]+a[1];
+              if(v.x>0.0) { b=b+a[0]; } else { b=b-a[1]; }
+              color=vec4(b.xyz,1.0);
+          }
+          EOF
+          glslangValidator -V --target-env vulkan1.3 /tmp/nc15.frag -o /tmp/nc15-in.spv
+          spirv-val --target-env vulkan1.3 /tmp/nc15-in.spv
+          spirv-opt --target-env=vulkan1.3 --scalar-replacement=32 --ssa-rewrite --eliminate-dead-code-aggressive /tmp/nc15-in.spv -o /tmp/nc15-out.spv
+          spirv-val --target-env vulkan1.3 /tmp/nc15-out.spv
+          spirv-dis /tmp/nc15-out.spv -o /tmp/nc15-out.txt
+          grep -F 'Binding 0' /tmp/nc15-out.txt
+          grep -F 'Location 0' /tmp/nc15-out.txt
+          test "$(stat -c%s /tmp/nc15-out.spv)" -lt "$(stat -c%s /tmp/nc15-in.spv)"
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -446,9 +473,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.85 NC14 Sparking ID9",
-                      description="NC14: Sparking ZERO only, guarded CSF-inspired redundant compute pipeline bind elision, fresh descriptor allocation batching, persistent NC13 per-title pipeline cache, bounded upload staging, sparse GPU profiling, validated graphics/compute SPIR-V optimization and native-resolution SGSR presentation. Preserves NC11 FC27 camera behavior and native ID9. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.85-NC14",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.86 NC15 Sparking ID9",
+                      description="NC15: Sparking ZERO only, bounded SSA/scalar/vector SPIR-V optimization of vertex and fragment shaders with input/output validation and isolated private shader cache. Retains NC14 guarded compute bind elision and descriptor batching, NC13 per-title Vulkan cache, native render resolution, SGSR presentation and thermal policy. Preserves NC11 FC27 camera behavior and native ID9. Experimental, 60 FPS goal not measured. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.86-NC15",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -458,7 +485,7 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-NC14.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.86-NC15.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -467,7 +494,7 @@ jobs:
           test "$(find dist/package -maxdepth 1 -type f | wc -l)" -eq 2
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-NC14
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.86-NC15
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
