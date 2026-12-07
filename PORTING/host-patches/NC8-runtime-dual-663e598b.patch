@@ -1,0 +1,152 @@
+diff --git a/dm/gfx/vk_android/mc7_nc8_dual.h b/dm/gfx/vk_android/mc7_nc8_dual.h
+new file mode 100644
+--- /dev/null
++++ b/dm/gfx/vk_android/mc7_nc8_dual.h
+@@ -0,0 +1,58 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * NC8: reuse the bounded two-vec4 output remap from the earlier FC sidecar.
++ * No synthesized colour, no blend-factor substitution. Pipeline gating
++ * and SPIR-V validation are the caller's responsibility.
++ */
++#pragma once
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++static inline int mc7_nc8_target(uint64_t h) {
++    return h == UINT64_C(0x447b673fb63da36f) || h == UINT64_C(0x3eb031d7ba5afc5f);
++}
++static uint32_t *mc7_nc8_dual_words(const uint32_t *w,size_t n,size_t *on){
++    *on=0;
++    if(!w)return NULL;
++    if(n<5||n>1048576||w[0]!=0x07230203u||!w[3]||w[3]>1048576)return NULL;
++    uint32_t bound=w[3],out0=0,out1=0;size_t loc1=0;
++    unsigned entries=0;uint32_t *loc=malloc((size_t)bound*4),*ptr=calloc(bound,4),
++        *vec=calloc(bound,4),*var=calloc(bound,4);
++    unsigned char *flt=calloc(bound,1);
++    uint32_t *res=NULL;
++    if(!loc||!ptr||!vec||!var||!flt)goto done;
++    for(uint32_t k=0;k<bound;k++)loc[k]=UINT32_MAX;
++    for(size_t i=5;i<n;){
++        unsigned wc=w[i]>>16,op=w[i]&65535u;
++        if(!wc||wc>n-i)goto done;
++        if(op==15){if(wc<4||w[i+1]!=4)goto done;entries++;}
++        if(op==71&&wc>=3){
++            uint32_t id=w[i+1],d=w[i+2];if(id>=bound)goto done;
++            if(d==32||d==31)goto done; /* Index, Component */
++            if(d==30){if(wc!=4||loc[id]!=UINT32_MAX)goto done;loc[id]=w[i+3];}
++        }
++        if((op==73||op==74||op==75))goto done; /* decoration groups */
++        if(op==22&&wc==3&&w[i+1]<bound&&w[i+2]==32)flt[w[i+1]]=1;
++        if(op==23&&wc==4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]==4)vec[w[i+1]]=w[i+2];
++        if(op==32&&wc==4&&w[i+1]<bound&&w[i+3]<bound&&w[i+2]==3)ptr[w[i+1]]=w[i+3];
++        if(op==59&&wc>=4&&w[i+3]==3){if(w[i+1]>=bound||w[i+2]>=bound)goto done;var[w[i+2]]=w[i+1];}
++        i+=wc;
++    }
++    if(entries!=1)goto done;
++    for(uint32_t k=1;k<bound;k++)if(var[k]&&loc[k]!=UINT32_MAX){
++        if(!ptr[var[k]]||!vec[ptr[var[k]]]||!flt[vec[ptr[var[k]]]])goto done;
++        if(loc[k]==0&&!out0)out0=k;
++        else if(loc[k]==1&&!out1)out1=k;
++        else goto done;
++    }
++    if(!out0||!out1)goto done;
++    for(size_t i=5;i<n;i+=w[i]>>16)
++        if((w[i]&65535u)==71&&(w[i]>>16)==4&&w[i+1]==out1&&w[i+2]==30){loc1=i;break;}
++    if(!loc1)goto done;
++    res=malloc((n+4)*4);if(!res)goto done;
++    memcpy(res,w,(loc1+4)*4);res[loc1+3]=0;
++    res[loc1+4]=(4u<<16)|71u;res[loc1+5]=out1;res[loc1+6]=32;res[loc1+7]=1;
++    memcpy(res+loc1+8,w+loc1+4,(n-loc1-4)*4);
++    *on=n+4;
++done:
++    free(loc);free(ptr);free(vec);free(var);free(flt);return res;
++}
+diff --git a/dm/gfx/vk_android/vka_shader.c b/dm/gfx/vk_android/vka_shader.c
+--- a/dm/gfx/vk_android/vka_shader.c
++++ b/dm/gfx/vk_android/vka_shader.c
+@@ -546,2 +546,33 @@
+-static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
+-    size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
++#include "mc7_nc8_dual.h"
++/* NC8 opt-in: build a missing dual-source variant from the shader's actual
++ * two float vec4 outputs. No guessed colour. Preserve ordinary MRT modules. */
++static int nc8_dual_ok(const dmsh_vk_entry *e) {
++    return VKA_ENV("DM_VK_MC7_DUAL", 0) && V.dual_src && e &&
++        e->stage == DMSH_VK_STAGE_FS && e->fout_mask == 3;
++}
++static uint32_t *nc8_variant_words(const vka_shlib *L, const dmsh_vk_entry *e,
++    const dmsh_vk_module *m, int variant, size_t *nb, char *err, size_t errn) {
++    uint32_t *w = lib_words(L, e, m, nb, err, errn);
++    if (w && variant == DMSH_VK_MOD_DUAL && m->variant == DMSH_VK_MOD_BASE) {
++        size_t on = 0; uint32_t *o = mc7_nc8_dual_words(w, *nb / 4, &on);
++        free(w); w = o; *nb = on * 4;
++        if (!w) snprintf(err, errn, "NC8: base module has no eligible pair of colour outputs");
++    }
++    return w;
++}
++static pthread_mutex_t nc8_dual_mu = PTHREAD_MUTEX_INITIALIZER;
++static uint64_t nc8_dual_failed[64];
++static unsigned nc8_dual_nfailed;
++static int nc8_dual_allowed(uint64_t key) {
++    int ok = 1; pthread_mutex_lock(&nc8_dual_mu);
++    if (nc8_dual_nfailed >= 64) ok = 0;
++    for (unsigned i = 0; i < nc8_dual_nfailed; ++i) if (nc8_dual_failed[i] == key) ok = 0;
++    pthread_mutex_unlock(&nc8_dual_mu); return ok;
++}
++static void nc8_dual_fail(uint64_t key) {
++    pthread_mutex_lock(&nc8_dual_mu);
++    if (nc8_dual_nfailed < 64) nc8_dual_failed[nc8_dual_nfailed++] = key;
++    pthread_mutex_unlock(&nc8_dual_mu);
++}
++static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
++    size_t nb = 0; uint32_t *w = nc8_variant_words(L, e, m, variant, &nb, err, errn);
+@@ -611,5 +642,8 @@
+-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant); // PEANUTS (PR #164)
+-    if (!m) return VK_NULL_HANDLE;
+-    const char *why = NULL; char err[256];
+-    VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
+-    if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
++    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant); // PEANUTS (PR #164)
++    int nc8 = !m && variant == DMSH_VK_MOD_DUAL && nc8_dual_ok(s->e) && nc8_dual_allowed(s->key);
++    if (nc8) m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
++    if (!m) return VK_NULL_HANDLE;
++    const char *why = NULL; char err[256];
++    VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
++    if (!mod) { if (nc8) nc8_dual_fail(s->key); static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
++    if (nc8) VLOG("NC8 runtime MOD_DUAL created: shader %016llx", (unsigned long long)s->key);
+@@ -818,3 +852,5 @@
+-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
+-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+-    if (!m) snprintf(err, sizeof err, "no module of variant %d", k.variant);
++    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
++    if (!m && k.variant == DMSH_VK_MOD_DUAL && nc8_dual_ok(s->e) && nc8_dual_allowed(s->key))
++        m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
++    size_t nb = 0; uint32_t *w = m ? nc8_variant_words(s->lib, s->e, m, k.variant, &nb, err, sizeof err) : NULL;
++    if (!m) snprintf(err, sizeof err, "no module of variant %d", k.variant);
+diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
+--- a/dm/gfx/vk_android/vka_draw.c
++++ b/dm/gfx/vk_android/vka_draw.c
+@@ -3186,4 +3186,9 @@
+-        else if ((d->color.blend_en & 1) && V.dual_src && vka_shlib_module(fs->lib, fs->e, DMSH_VK_MOD_DUAL)) {
+-            blend_st b0 = adv_blend(d->blend[0]);
+-            if (is_src1(b0.src_rgb) || is_src1(b0.dst_rgb) || is_src1(b0.src_a) || is_src1(b0.dst_a)) variant = DMSH_VK_MOD_DUAL;
+-        }
++        else if ((d->color.blend_en & 1) && V.dual_src) {
++            blend_st b0 = adv_blend(d->blend[0]);
++            if (is_src1(b0.src_rgb) || is_src1(b0.dst_rgb) || is_src1(b0.src_a) || is_src1(b0.dst_a)) {
++                if (vka_shlib_module(fs->lib, fs->e, DMSH_VK_MOD_DUAL) ||
++                    (VKA_ENV("DM_VK_MC7_DUAL", 0) && R.ncolor == 1 && amask == 1 && fm == 3 &&
++                     vka_shader_module((vka_shader *)fs, DMSH_VK_MOD_DUAL)))
++                    variant = DMSH_VK_MOD_DUAL;
++            }
++        }
+@@ -3229,1 +3234,8 @@
+-    if (src1_used) VRED_ONCE("a SRC1 blend factor with no dual-source module (MOD_DUAL; the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero");
++    if (src1_used) {
++        VRED_ONCE("a SRC1 blend factor with no dual-source module (MOD_DUAL; the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero");
++        if (VKA_ENV("DM_VK_MC7_DUAL", 0) && fs) {
++            static _Atomic unsigned nc8_logs;
++            if (atomic_fetch_add(&nc8_logs, 1) < 64)
++                VLOG("NC8 missing SRC1: host shader key %016llx mask=%x targets=%u", (unsigned long long)fs->key, fs->e->fout_mask, R.ncolor);
++        }
++    }
