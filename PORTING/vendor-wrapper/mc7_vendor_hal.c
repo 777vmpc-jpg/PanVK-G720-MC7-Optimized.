@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3893,6 +3893,10 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    if(nx_compat_mode()&&mc7_fc_camera_selected()){
+        int camera=mc7_fc_camera_prepare();
+        LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
+    }
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
 }

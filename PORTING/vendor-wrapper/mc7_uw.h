@@ -37,12 +37,15 @@
 #include <stdbool.h>
 #include <math.h>
 #include <sys/prctl.h>
+#include "mc7_fc_native_camera.h"
 
 enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 #ifndef MC7_UW_BUILD
 #define MC7_UW_BUILD 0
 #endif
 static int mc7_uw_on(void){
+    /* Dedicated native-camera edition never applies a second shader squeeze. */
+    if(mc7_fc_camera_selected()||mc7_fc_camera_plan_active())return 0;
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
