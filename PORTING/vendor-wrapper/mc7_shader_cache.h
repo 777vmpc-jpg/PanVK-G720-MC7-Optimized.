@@ -196,14 +196,13 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
     if(!ok)unlinkat(dir,tmp,0);
     return ok;
 }
-static int r64_open_cache_mode(bool deep){
+static int r64_open_cache_named(const char *cache_name){
     char path[160];uid_t uid=getuid();
     snprintf(path,sizeof(path),"/data/user/%u/dev.nxnative.android.peanuts/cache",(unsigned)(uid/100000u));
     int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(parent<0)return -1;
     struct stat st;
     if(fstat(parent,&st)||st.st_uid!=uid){close(parent);return -1;}
-    const char *cache_name=deep?"mc7-r63-spv-deep-v1":"mc7-r63-spv-v1";
     if(mkdirat(parent,cache_name,0700)&&errno!=EEXIST){close(parent);return -1;}
     int dir=openat(parent,cache_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     close(parent);
@@ -211,6 +210,9 @@ static int r64_open_cache_mode(bool deep){
     return dir;
 }
 
+static inline int r64_open_cache_mode(bool deep){
+    return r64_open_cache_named(deep?"mc7-r63-spv-deep-v1":"mc7-r63-spv-v1");
+}
 static inline int r64_open_cache(void){return r64_open_cache_mode(false);}
 
 /* P9 hybrid: Mesa's pinned src/util/xxhash.h (BSD-2-Clause) supplies
