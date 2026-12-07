@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83-NC12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84-NC13 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2202,9 +2202,16 @@ static void r64_cache_init(void){
     LOGI("R118 persistent shader cache=%s",r64_shader_dir>=0?"private":"unavailable/disabled");
 }
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
+/* NC13: gate the existing validated shader optimizer by the exact
+ * Sparking ZERO title, without enabling the unrelated compatibility gates. */
+static bool p46_db_opt(void){
+    const char *host=getenv("DM_BUILD_COMMIT"),*off=getenv("MC7_DB_PERF");
+    return nx_compat_mode()&&host&&!strcmp(host,"663e598b3c93")&&
+        p1_title("/010035F022078000")&&(!off||strcmp(off,"0"));
+}
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(p1_reviewed_host(host)||p46_db_opt())&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2553,19 +2560,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
     uint32_t *words=NULL;size_t n=0;
     size_t input_n=ci->codeSize/4;
     int opt=0;
-    /* Only single-entry graphics candidates; no filesystem lookup for compute
-     * and other stages. The optimizer repeats its own full eligibility checks. */
+    /* Single-entry graphics candidates and NC13 title-scoped compute.
+     * The optimizer repeats its own full eligibility checks. */
     bool candidate=false;
+    const bool db_compute=p46_db_opt();
     if(ci->pCode&&input_n>=256&&input_n<=R64_CACHE_MAX_WORDS&&ci->pCode[0]==0x07230203u){
         for(size_t i=5;i<input_n;){
             unsigned wc=ci->pCode[i]>>16,op=ci->pCode[i]&65535u;
             if(!wc||wc>input_n-i)break;
-            if(op==15&&wc>=4){candidate=ci->pCode[i+1]==0||ci->pCode[i+1]==4;break;}
+            if(op==15&&wc>=4){candidate=ci->pCode[i+1]==0||ci->pCode[i+1]==4||(db_compute&&ci->pCode[i+1]==5);break;}
             i+=wc;
         }
     }
-    /* Non-graphics modules must go straight to the vendor, without
-     * running the optimizer or touching its cache. */
+    /* Other stages go straight to the vendor, without cache work. */
     if(!candidate)return fn(dev,ci,a,out);
     /* P15: defer disk index setup until the first eligible graphics shader. */
     pthread_once(&r64_cache_once,r64_cache_init);
@@ -2585,7 +2592,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         if(opt==0)r103_ram_put(ci->pCode,input_n,NULL,0);
     }else{
         if(candidate)atomic_fetch_add_explicit(&r64_cache_misses,1,memory_order_relaxed);
-        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,r64_deep);
+        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,(r64_deep?1:0)|(db_compute?2:0));
         if(candidate&&opt==0){
             r103_ram_put(ci->pCode,input_n,NULL,0);
             if(r64_shader_dir>=0&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
@@ -2614,7 +2621,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
             r=fn(dev,ci,a,out);
     }
     free(words);
-    if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu mesa_index_skipped=%llu",
+    if(k<=8||!(k&511u))LOGI("R118 shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu mesa_index_skipped=%llu",
         (unsigned long long)k,(unsigned long long)atomic_load(&r63_shader_used),
         (unsigned long long)atomic_load(&r63_shader_fallback),(unsigned long long)atomic_load(&r63_shader_saved),
         ci->codeSize,tuned.codeSize,(unsigned long long)atomic_load(&r64_cache_hits),
@@ -3450,8 +3457,12 @@ static bool p45_db_defaults(void)
         {"DM_VK_GPU_FLOOR",performance?"100":"0"},
         {"DM_VK_GPU_FLOOR_ADPF",performance?"1":"0"},
         {"DM_VK_GPU_FLOOR_PERIOD","16.67"},
-        {"DM_VK_CHUNK","300"},{"DM_VK_CHUNK_PASS","0"},
-        {"DM_VK_ENC_BATCH","8192"},{"DM_VK_ENC_TAIL","32768"},{"DM_VK_ENC_SPIN","50"},
+        {"DM_VK_CHUNK","150"},{"DM_VK_CHUNK_PASS","0"},
+        {"DM_VK_ENC_BATCH","8192"},{"DM_VK_ENC_TAIL","32768"},{"DM_VK_ENC_SPIN","25"},
+        {"DM_VK_FSR","0"},{"DM_VK_PRESENT_SGSR","1"},
+        {"DM_VK_TEX_MEMO","1"},{"DM_VK_DYN_FILTER","1"},{"DM_VK_VIN_SKIP","1"},{"DM_VK_VB_FILTER","1"},
+        {"DM_VK_UPLOAD_MT","2"},{"DM_VK_UPLOAD_MT_MIN","1048576"},
+        {"DM_VK_MAPS_HIST","0"},{"MC7_DRAW_TIME","0"},
         {"DM_VK_DRV_MEMO","1"},{"DM_VK_DRV_STAMP","1"},
         {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
         {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX","2048"},
@@ -3464,10 +3475,14 @@ static bool p45_db_defaults(void)
         if(setenv(opts[i].key,opts[i].val,1))failed++;
     /* No forced display refresh or guest timing patch. No forced
      * downscale, descriptor/atomic changes, or disabling effects. */
+    /* The NC12 menu/cutscene trace moved 158.9 MiB through 576
+     * file-backed shader pools. Prefer anonymous memory when startup
+     * headroom allows; never override explicit RAM saver selection. */
+    if(available>=2560u&&!getenv("DM_MEM_FILEBACK_KINDS")&&setenv("DM_MEM_FILEBACK","0",0))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
-        LOGI("NC12 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=300 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 render_scale=host failures=%u",
-             build,available,performance,failed);
+        LOGI("NC13 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 FSR=0 SGSR=1 shader_opt=graphics+compute fileback=%s render_scale=host failures=%u",
+             build,available,performance,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",failed);
         logged=true;
     }
     pthread_mutex_unlock(&mu);
