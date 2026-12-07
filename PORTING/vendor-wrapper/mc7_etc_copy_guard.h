@@ -111,7 +111,78 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
     if(r32_image_etc(src)){r32_reject(cb,"readback",src,VK_NULL_HANDLE);return;}
     PFN_vkCmdCopyImageToBuffer fn=atomic_load(&r32_native_readback);if(fn)fn(cb,src,layout,dst,n,regions);
 }
+/* P42 (118.40.80): Unreal's runtime virtual textures (Sparking! ZERO's
+ * ground and rocks) compress their pages on the GPU into a 32-bit integer
+ * image, and the host copies that into the block-compressed texture (its
+ * "bc alias sync"). Here a BC texture is held decoded (RGBA8, RG8 or R8),
+ * so the plain image copy wrote raw block bits into it: black ground with
+ * blue noise and yellow squares. The blocks are read back into scratch and
+ * go through the same GPU decoder as a buffer upload. */
+static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts;
+static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
+    VkFormat etc=VK_FORMAT_UNDEFINED,fmt=bc_find_image_pair(dst,&etc);
+    if(!panvk_format_is_bc(fmt)||etc!=VK_FORMAT_UNDEFINED)return false;
+    if(panvk_format_is_bc(bc_find_image(src))||r32_image_etc(src)!=VK_FORMAT_UNDEFINED)return false;
+    struct bc_cmd *c=bc_find_cmd(cb);
+    if(!c||!n||!regions)return false;
+    if(c->overflow||c->simultaneous||c->error)return true;   /* raw block bits are worse than no copy */
+    PFN_vkCmdCopyImageToBuffer rb=atomic_load(&r32_native_readback);
+    if(!rb)rb=(PFN_vkCmdCopyImageToBuffer)r56_cached_proc(c->dev,"vkCmdCopyImageToBuffer");
+    struct bc_device *d=c->decoder;if(!d)c->decoder=d=bc_init(c->dev);
+    if(!rb||!d||!d->bar){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return true;}
+    pthread_mutex_lock(&r47_image_mu);struct bc_image di=r32_copy_image_info(c->dev,dst);pthread_mutex_unlock(&r47_image_mu);
+    const uint64_t blk=panvk_bc_block_size(fmt),stage=2ull<<20;
+    struct bc_temp *t=NULL;
+    VkResult r=bc_temp_alloc(c,d,stage,&t);
+    if(r){bc_record_error(c,r,fmt);return true;}
+    /* out of the scratch list while in use: the decoder picks its own */
+    for(struct bc_temp **pp=&c->temps;*pp;pp=&(*pp)->next)if(*pp==t){*pp=t->next;t->next=NULL;break;}
+    uint64_t parts=0;
+    for(uint32_t i=0;i<n&&!c->error;i++){
+        const VkImageCopy *g=&regions[i];
+        uint32_t bw=g->extent.width,bh=g->extent.height,bd=g->extent.depth,layers=g->srcSubresource.layerCount;
+        if(!bw||!bh||!bd||!layers||g->dstSubresource.layerCount!=layers||(bd>1&&layers>1)||
+           g->srcSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||g->dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+           g->dstOffset.x<0||g->dstOffset.y<0||g->dstOffset.x%4||g->dstOffset.y%4||(uint64_t)bw*blk>stage){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);break;}
+        uint32_t mip=g->dstSubresource.mipLevel;
+        uint64_t mw=di.extent.width?(di.extent.width>>mip?di.extent.width>>mip:1):(uint64_t)bw*4;
+        uint64_t mh=di.extent.height?(di.extent.height>>mip?di.extent.height>>mip:1):(uint64_t)bh*4;
+        uint64_t row=(uint64_t)bw*blk,step=stage/row;
+        for(uint32_t l=0;l<layers&&!c->error;l++)for(uint32_t z=0;z<bd&&!c->error;z++)for(uint64_t y=0;y<bh&&!c->error;y+=step){
+            uint32_t h=(uint32_t)(bh-y<step?bh-y:step);
+            if(t->used){
+                VkBufferMemoryBarrier b={.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,
+                    .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+                    .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
+                d->bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&b,0,NULL);
+            }
+            VkBufferImageCopy in={.bufferOffset=0,
+                .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,g->srcSubresource.mipLevel,g->srcSubresource.baseArrayLayer+(layers>1?l:0),1},
+                .imageOffset={g->srcOffset.x,g->srcOffset.y+(int32_t)y,g->srcOffset.z+(int32_t)z},.imageExtent={bw,h,1}};
+            rb(cb,src,sl,t->buf,1,&in);
+            t->used=true;
+            int64_t dx=g->dstOffset.x,dy=g->dstOffset.y+4*(int64_t)y;
+            uint64_t tw=(uint64_t)bw*4,th=(uint64_t)h*4;
+            if((uint64_t)dx>=mw||(uint64_t)dy>=mh)continue;
+            if(dx+tw>mw)tw=mw-dx;
+            if(dy+th>mh)th=mh-dy;
+            VkBufferImageCopy out={.bufferOffset=0,.bufferRowLength=bw*4,.bufferImageHeight=h*4,
+                .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,mip,g->dstSubresource.baseArrayLayer+(layers>1?l:0),1},
+                .imageOffset={(int32_t)dx,(int32_t)dy,g->dstOffset.z+(int32_t)z},.imageExtent={(uint32_t)tw,(uint32_t)th,1}};
+            bc_copy(cb,t->buf,dst,dl,1,&out);
+            parts++;
+        }
+    }
+    t->next=c->temps;c->temps=t;
+    uint64_t k=atomic_fetch_add_explicit(&mc7_bcimg_copies,1,memory_order_relaxed)+1;
+    uint64_t pt=atomic_fetch_add_explicit(&mc7_bcimg_parts,parts,memory_order_relaxed)+parts;
+    if(k<=4||!(k&255u))LOGI("P42 integer image into a BC texture decoded on the GPU: %llu copies, %llu parts (fmt %d, last %u regions)",
+        (unsigned long long)k,(unsigned long long)pt,fmt,n);
+    return true;
+}
 static VKAPI_ATTR void VKAPI_CALL r32_copy_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
+    if(mc7_bc_copy_from_image(cb,src,sl,dst,dl,n,regions))return;
     if(!r32_copy_compatible(src,dst)){
         if(!p40_fc_decode_blit(cb,src,sl,dst,dl,n,regions))r32_reject_copy(cb,"copy image",src,dst,sl,dl,n,regions);
         return;
@@ -150,6 +221,12 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback2(VkCommandBuffer cb,const VkCopyI
 }
 static VKAPI_ATTR void VKAPI_CALL r32_copy_image2(VkCommandBuffer cb,const VkCopyImageInfo2 *info){
     if(!info)return;
+    if(!info->pNext&&info->pRegions&&info->regionCount&&info->regionCount<=64){
+        VkImageCopy rg[64];uint32_t m=0;
+        for(;m<info->regionCount;m++){const VkImageCopy2 *q=info->pRegions+m;if(q->pNext)break;
+            rg[m]=(VkImageCopy){q->srcSubresource,q->srcOffset,q->dstSubresource,q->dstOffset,q->extent};}
+        if(m==info->regionCount&&mc7_bc_copy_from_image(cb,info->srcImage,info->srcImageLayout,info->dstImage,info->dstImageLayout,m,rg))return;
+    }
     if(!r32_copy_compatible(info->srcImage,info->dstImage)){
         VkImageCopy first={0};
         const VkImageCopy2 *p=info->regionCount?info->pRegions:NULL;

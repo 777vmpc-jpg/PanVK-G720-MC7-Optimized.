@@ -10,21 +10,21 @@
  *    attributes (FC 27 draws its player marker and some HUD pieces by
  *    pulling vertices from buffers), gets, before each return of its entry
  *    point, gl_Position.x *= k, k a specialization constant (SpecId 19779)
- *    that is 1.0 unless a pipeline sets it. A pipeline with such a vertex
- *    shader, no geometry or tessellation stage, and a colour target or a
- *    depth target with stencil (shadow maps are depth only, without stencil)
- *    gets k = (16 / 9) / screen aspect.
- *  - 2D (118.40.79, FC 27; MC7_UW_UI=0/1): a vertex shader with vertex
- *    attributes and a constant w (HUD, menus, the title screen, markers,
- *    and also full-screen passes, glyph caches) gets the same squeeze for
- *    the vertices inside the picture only: a vertex on or past a left or
- *    right edge (|x| >= 0.999 w) stays, so a full-screen quad still covers
- *    the screen. Its pipelines are made twice, as asked and with k; the one
- *    with k is bound only while the target is screen-shaped (16:9 within
- *    3 %, at least 320x180): a glyph cache or a texture atlas is drawn as
- *    asked. In 118.40.78 the 2D layers were left as drawn (a 2D shader with
- *    few operations) or squeezed (with many), so the marker over the player
- *    and the title screen's layers did not line up with the 3D view.
+ *    that is 1.0 unless a pipeline sets it; k = (16 / 9) / screen aspect.
+ *  - 2D (FC 27; MC7_UW_UI=0/1): a vertex shader with vertex attributes and
+ *    a constant w (HUD, menus, the title screen, markers, and also
+ *    full-screen passes) gets the same.
+ *  - Edges: a vertex on or past a left or right edge (x * x >= 0.998 w * w)
+ *    stays where it is, so a full-screen quad still covers the screen; a 3D
+ *    shader keeps that only for w = 1 (an orthographic layer: FC 27's intro
+ *    movie and menu backgrounds, Unreal's Slate UI), never for a projected
+ *    vertex. 118.40.79 squeezed those layers whole: bars at the sides.
+ *  - Twins (118.40.80): every such pipeline is made as asked and once more
+ *    with k; the one with k is bound only while the viewport (else the
+ *    render area) is screen-shaped: 16:9 within 3 %, at least 320x180.
+ *    Shadow maps, reflections, cube maps, glyph caches and atlases are drawn
+ *    as asked; a depth prepass on the screen is squeezed like the colour
+ *    passes that test against it.
  *  - The screen aspect is the swapchain's (MC7_UW_ASPECT=w:h sets it).
  * What the game computes from its own 16:9 camera does not follow: objects
  * past the old edges are culled by the game, and effects that rebuild
@@ -37,7 +37,7 @@
 #include <stdbool.h>
 #include <math.h>
 
-enum { MC7_UW_SPEC=19779, MC7_UW_MODS=4096, MC7_UW_PAIRS=4096 };
+enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 #ifndef MC7_UW_BUILD
 #define MC7_UW_BUILD 0
 #endif
@@ -64,7 +64,18 @@ static int mc7_uw_ui_on(void){
     return v;
 }
 static _Atomic uint32_t mc7_uw_aspect_bits;   /* float bits of the screen's long / short side */
+/* The first k is kept for the process: every twin, made before or after
+ * the swapchain, squeezes the same (passes that test depth for equality
+ * draw the same pixels). */
+static _Atomic uint32_t mc7_uw_k_bits;
+static float mc7_uw_k_calc(void);
 static float mc7_uw_k(void){
+    uint32_t b=atomic_load_explicit(&mc7_uw_k_bits,memory_order_relaxed);
+    if(!b){float k=mc7_uw_k_calc();memcpy(&b,&k,4);uint32_t z=0;
+        if(!atomic_compare_exchange_strong(&mc7_uw_k_bits,&z,b))b=z;}
+    float k;memcpy(&k,&b,4);return k;
+}
+static float mc7_uw_k_calc(void){
     float a=0.0f;
     const char *e=getenv("MC7_UW_ASPECT");int w=0,h=0;
     if(e&&sscanf(e,"%d:%d",&w,&h)==2&&w>0&&h>0)a=(float)w/(float)h;
@@ -223,13 +234,14 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     int kind=w_calc?1:inputs&&mc7_uw_ui_on()>0?2:0;
     if(!kind)goto done;
     uint32_t next=bound;
-    uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0;
+    uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0,c_one=0,c_eps=0;
     if(block_var){
         p_out_v4=next++;
         if(!t_int)new_int=t_int=next++;
         c_member=next++;
     }
-    if(kind==2){c_edge=next++;if(!t_bool)new_bool=t_bool=next++;}
+    c_edge=next++;if(!t_bool)new_bool=t_bool=next++;
+    if(kind==1){c_one=next++;c_eps=next++;}
     mc7_uw_vec v={0};
     for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
     bool in_entry=false;
@@ -243,9 +255,11 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
                 if(new_int){uint32_t o[3]={new_int,32,0};mc7_uw_ins(&v,21,o,3);}
                 { uint32_t o[3]={t_int,c_member,pos_member};mc7_uw_ins(&v,43,o,3); }
             }
-            if(kind==2){
-                if(new_bool){uint32_t o[1]={new_bool};mc7_uw_ins(&v,20,o,1);}                            /* OpTypeBool */
-                { uint32_t o[3]={t_float,c_edge,0x3f7f7cfeu};mc7_uw_ins(&v,43,o,3); }                     /* 0.998001 = 0.999^2 */
+            if(new_bool){uint32_t o[1]={new_bool};mc7_uw_ins(&v,20,o,1);}                                /* OpTypeBool */
+            { uint32_t o[3]={t_float,c_edge,0x3f7f7cfeu};mc7_uw_ins(&v,43,o,3); }                         /* 0.998001 = 0.999^2 */
+            if(kind==1){
+                { uint32_t o[3]={t_float,c_one,0x3f800000u};mc7_uw_ins(&v,43,o,3); }                      /* 1.0 */
+                { uint32_t o[3]={t_float,c_eps,0x322bcc77u};mc7_uw_ins(&v,43,o,3); }                      /* 1e-8 */
             }
         }
         if(op==54&&len>=3)in_entry=a[1]==entry_fn;
@@ -256,14 +270,25 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
             { uint32_t o[3]={t_v4,p,ptr};mc7_uw_ins(&v,61,o,3); }
             { uint32_t o[4]={t_float,x,p,0};mc7_uw_ins(&v,81,o,4); }
             { uint32_t o[4]={t_float,xs,x,k};mc7_uw_ins(&v,133,o,4); }
-            if(kind==2){   /* inside the picture (x * x < 0.998 w * w): squeezed; on or past an edge: kept */
-                uint32_t wc=next++,xx=next++,ww=next++,lim=next++,in=next++;xn=next++;
+            /* On or past a side edge (x * x >= 0.998 w * w) a vertex stays where it is, so a full-screen
+             * quad still covers the screen; a 3D shader keeps that only for w = 1 (an orthographic
+             * layer: HUD, menus, a movie), never for a projected vertex. */
+            {
+                uint32_t wc=next++,xx=next++,ww=next++,lim=next++,edge=next++;xn=next++;
                 { uint32_t o[4]={t_float,wc,p,3};mc7_uw_ins(&v,81,o,4); }
                 { uint32_t o[4]={t_float,xx,x,x};mc7_uw_ins(&v,133,o,4); }
                 { uint32_t o[4]={t_float,ww,wc,wc};mc7_uw_ins(&v,133,o,4); }
                 { uint32_t o[4]={t_float,lim,ww,c_edge};mc7_uw_ins(&v,133,o,4); }
-                { uint32_t o[4]={t_bool,in,xx,lim};mc7_uw_ins(&v,184,o,4); }                             /* OpFOrdLessThan */
-                { uint32_t o[5]={t_float,xn,in,xs,x};mc7_uw_ins(&v,169,o,5); }                           /* OpSelect */
+                { uint32_t o[4]={t_bool,edge,xx,lim};mc7_uw_ins(&v,190,o,4); }                           /* OpFOrdGreaterThanEqual */
+                uint32_t keep=edge;
+                if(kind==1){
+                    uint32_t d=next++,dd=next++,flat=next++;keep=next++;
+                    { uint32_t o[4]={t_float,d,wc,c_one};mc7_uw_ins(&v,131,o,4); }                       /* OpFSub */
+                    { uint32_t o[4]={t_float,dd,d,d};mc7_uw_ins(&v,133,o,4); }
+                    { uint32_t o[4]={t_bool,flat,dd,c_eps};mc7_uw_ins(&v,184,o,4); }                     /* OpFOrdLessThan */
+                    { uint32_t o[4]={t_bool,keep,edge,flat};mc7_uw_ins(&v,167,o,4); }                    /* OpLogicalAnd */
+                }
+                { uint32_t o[5]={t_float,xn,keep,x,xs};mc7_uw_ins(&v,169,o,5); }                          /* OpSelect */
             }
             p2=next++;
             { uint32_t o[5]={t_v4,p2,xn,p,0};mc7_uw_ins(&v,82,o,5); }
@@ -358,9 +383,6 @@ static VkPipeline mc7_uw_pair_take(VkPipeline p){
 }
 /* ---------- pipelines ---------- */
 static _Atomic(PFN_vkCreateGraphicsPipelines) mc7_uw_pipes_next;
-static bool mc7_uw_fmt_stencil(VkFormat f){
-    return f==VK_FORMAT_S8_UINT||f==VK_FORMAT_D16_UNORM_S8_UINT||f==VK_FORMAT_D24_UNORM_S8_UINT||f==VK_FORMAT_D32_SFLOAT_S8_UINT;
-}
 /* the vertex stage's specialization with k added into the caller's storage; false if it cannot be */
 static bool mc7_uw_spec(const VkGraphicsPipelineCreateInfo *ci,int vs,float k,VkPipelineShaderStageCreateInfo *st,
                         VkSpecializationInfo *sp,VkSpecializationMapEntry *me,uint8_t *data){
@@ -382,61 +404,49 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!n||n>16||mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
-    VkGraphicsPipelineCreateInfo info[16];VkPipelineShaderStageCreateInfo st[16][8];
-    VkSpecializationInfo sp[16];VkSpecializationMapEntry me[16][33];uint8_t data[16][264];
-    int8_t twin_vs[16];
-    float k=mc7_uw_k();bool any=false,twins=false;
-    static atomic_uint_fast64_t squeezed,kept,made_twins;
+    VkResult r=next(dev,cache,n,ci,a,out);
+    if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return r;
+    /* 118.40.80: every pipeline whose vertex shader carries the constant is
+     * made as asked (k = 1: shadow maps, reflections, atlases, cube maps)
+     * and once more with k, bound only while the viewport is screen-shaped.
+     * 118.40.79 squeezed 3D pipelines with a colour or stencil target
+     * wherever they drew: shadow maps with stencil were squeezed, and depth
+     * prepasses without stencil were not while their colour passes were. */
+    VkPipelineShaderStageCreateInfo st[8];VkSpecializationInfo sp;VkSpecializationMapEntry me[33];uint8_t data[264];
+    float k=mc7_uw_k();
+    static atomic_uint_fast64_t twins,failed;
     for(uint32_t i=0;i<n;i++){
-        info[i]=ci[i];twin_vs[i]=-1;
-        if(!ci[i].pStages||ci[i].stageCount>8)continue;
+        if(!out[i]||!ci[i].pStages||ci[i].stageCount>8)continue;
         int vs=-1;bool other=false;
         for(uint32_t s=0;s<ci[i].stageCount;s++){
             VkShaderStageFlagBits b=ci[i].pStages[s].stage;
             if(b==VK_SHADER_STAGE_VERTEX_BIT)vs=(int)s;
             if(b&(VK_SHADER_STAGE_GEOMETRY_BIT|VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT))other=true;
         }
-        int cls=vs<0||other?0:mc7_uw_class(ci[i].pStages[vs].module);
-        if(!cls)continue;
-        const VkPipelineRenderingCreateInfo *ri=NULL;
-        for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
-            if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
-        bool scene=ri?(ri->colorAttachmentCount>0||ri->stencilAttachmentFormat!=VK_FORMAT_UNDEFINED||mc7_uw_fmt_stencil(ri->depthAttachmentFormat)):
-                      ci[i].renderPass!=VK_NULL_HANDLE;
-        if(!scene){atomic_fetch_add_explicit(&kept,1,memory_order_relaxed);continue;}
-        if(cls==2){twin_vs[i]=(int8_t)vs;twins=true;continue;}   /* made after, as a twin */
-        if(!mc7_uw_spec(&ci[i],vs,k,st[i],&sp[i],me[i],data[i]))continue;
-        info[i].pStages=st[i];any=true;
-        uint64_t q=atomic_fetch_add_explicit(&squeezed,1,memory_order_relaxed)+1;
-        if(q==1||q==100||q==1000)LOGI("P42 ultrawide: %llu 3D pipelines squeezed (k %.4f), %llu left as drawn (no colour target, depth without stencil)",
-            (unsigned long long)q,k,(unsigned long long)atomic_load(&kept));
-    }
-    VkResult r=next(dev,cache,n,any?info:ci,a,out);
-    if(!twins||!out)return r;
-    for(uint32_t i=0;i<n;i++){
-        if(twin_vs[i]<0||!out[i])continue;
+        if(vs<0||other||!mc7_uw_class(ci[i].pStages[vs].module))continue;
+        if(!mc7_uw_spec(&ci[i],vs,k,st,&sp,me,data))continue;
         VkGraphicsPipelineCreateInfo t=ci[i];
-        if(!mc7_uw_spec(&ci[i],twin_vs[i],k,st[i],&sp[i],me[i],data[i]))continue;
-        t.pStages=st[i];
+        t.pStages=st;
         t.flags&=~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT;t.basePipelineHandle=VK_NULL_HANDLE;t.basePipelineIndex=-1;
         VkPipeline v=VK_NULL_HANDLE;
-        if(next(dev,cache,1,&t,a,&v)==VK_SUCCESS&&v){
-            if(!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
-            uint64_t q=atomic_fetch_add_explicit(&made_twins,1,memory_order_relaxed)+1;
-            if(q==1||q==10||q==100||q==1000)LOGI("P42 ultrawide: %llu 2D pipelines with a squeezed twin for screen-shaped targets (k %.4f)",(unsigned long long)q,k);
-        }
+        if(next(dev,cache,1,&t,a,&v)!=VK_SUCCESS||!v){atomic_fetch_add_explicit(&failed,1,memory_order_relaxed);continue;}
+        if(!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
+        uint64_t q=atomic_fetch_add_explicit(&twins,1,memory_order_relaxed)+1;
+        if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed",
+            (unsigned long long)q,k,(unsigned long long)atomic_load(&failed));
     }
     return r;
 }
-/* ---------- command buffers: the twin while the target is screen-shaped ---------- */
+/* ---------- command buffers: the twin while the viewport is screen-shaped ---------- */
 static _Atomic(PFN_vkCmdBindPipeline) mc7_uw_bind_next;
 static _Atomic(PFN_vkCmdBeginRendering) mc7_uw_begin_next,mc7_uw_beginkhr_next;
 static _Atomic(PFN_vkCmdEndRendering) mc7_uw_end_next,mc7_uw_endkhr_next;
 static _Atomic(PFN_vkBeginCommandBuffer) mc7_uw_cbbegin_next;
 static _Atomic(PFN_vkDestroyPipeline) mc7_uw_destroy_next;
+static _Atomic(PFN_vkCmdSetViewport) mc7_uw_vp_next;
+static _Atomic(PFN_vkCmdSetViewportWithCount) mc7_uw_vpc_next,mc7_uw_vpcext_next;
 /* per recording thread: the last few command buffers (the host records one at a time) */
-struct mc7_uw_cbs { VkCommandBuffer cb; VkPipeline bound,eff; bool screen; };
+struct mc7_uw_cbs { VkCommandBuffer cb; VkPipeline bound,eff; bool rendering,area,vp_set,vp; };
 static _Thread_local struct mc7_uw_cbs mc7_uw_tl[4];
 static _Thread_local unsigned mc7_uw_tl_rr;
 static struct mc7_uw_cbs *mc7_uw_cb(VkCommandBuffer cb,bool make){
@@ -446,16 +456,19 @@ static struct mc7_uw_cbs *mc7_uw_cb(VkCommandBuffer cb,bool make){
     *s=(struct mc7_uw_cbs){.cb=cb};
     return s;
 }
-static bool mc7_uw_screen(const VkRenderingInfo *ri){
-    if(!ri||ri->layerCount>1||ri->viewMask)return false;
-    uint32_t w=ri->renderArea.extent.width,h=ri->renderArea.extent.height;
-    if(w<320||h<180)return false;
-    float a=(float)w/(float)h;
-    return a>1.7244f&&a<1.8311f;   /* 16:9 within 3 % */
+/* 16:9 within 3 %, at least 320x180 (either orientation sign) */
+static bool mc7_uw_shape(float w,float h){
+    w=fabsf(w);h=fabsf(h);
+    if(w<320.0f||h<180.0f)return false;
+    float a=w/h;
+    return a>1.7244f&&a<1.8311f;
+}
+static bool mc7_uw_screen(const struct mc7_uw_cbs *s){
+    return s->rendering&&(s->vp_set?s->vp:s->area);
 }
 static void mc7_uw_settle(VkCommandBuffer cb,struct mc7_uw_cbs *s){
     if(!s->bound)return;
-    VkPipeline t=s->screen?mc7_uw_twin(s->bound):VK_NULL_HANDLE,want=t?t:s->bound;
+    VkPipeline t=mc7_uw_screen(s)?mc7_uw_twin(s->bound):VK_NULL_HANDLE,want=t?t:s->bound;
     if(want==s->eff)return;
     PFN_vkCmdBindPipeline b=atomic_load(&mc7_uw_bind_next);
     if(b){b(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,want);s->eff=want;}
@@ -464,13 +477,14 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_bind(VkCommandBuffer cb,VkPipelineBindP
     PFN_vkCmdBindPipeline b=atomic_load(&mc7_uw_bind_next);if(!b)return;
     if(bp!=VK_PIPELINE_BIND_POINT_GRAPHICS){b(cb,bp,p);return;}
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
-    VkPipeline t=s->screen?mc7_uw_twin(p):VK_NULL_HANDLE,want=t?t:p;
+    VkPipeline t=mc7_uw_screen(s)?mc7_uw_twin(p):VK_NULL_HANDLE,want=t?t:p;
     b(cb,bp,want);
     s->bound=p;s->eff=want;
 }
 static void mc7_uw_begin_common(VkCommandBuffer cb,const VkRenderingInfo *ri){
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
-    s->screen=mc7_uw_screen(ri);
+    s->rendering=true;   /* (the viewport is dynamic state: it carries over) */
+    s->area=ri&&ri->layerCount<=1&&!ri->viewMask&&mc7_uw_shape((float)ri->renderArea.extent.width,(float)ri->renderArea.extent.height);
     mc7_uw_settle(cb,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){
@@ -481,13 +495,36 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_beginkhr(VkCommandBuffer cb,const VkRen
     PFN_vkCmdBeginRendering f=atomic_load(&mc7_uw_beginkhr_next);if(!f)return;
     f(cb,ri);mc7_uw_begin_common(cb,ri);
 }
+static void mc7_uw_end_common(VkCommandBuffer cb){
+    struct mc7_uw_cbs *s=mc7_uw_cb(cb,false);if(s)s->rendering=false;
+}
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_end(VkCommandBuffer cb){
     PFN_vkCmdEndRendering f=atomic_load(&mc7_uw_end_next);if(!f)return;
-    f(cb);struct mc7_uw_cbs *s=mc7_uw_cb(cb,false);if(s)s->screen=false;
+    f(cb);mc7_uw_end_common(cb);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_endkhr(VkCommandBuffer cb){
     PFN_vkCmdEndRendering f=atomic_load(&mc7_uw_endkhr_next);if(!f)return;
-    f(cb);struct mc7_uw_cbs *s=mc7_uw_cb(cb,false);if(s)s->screen=false;
+    f(cb);mc7_uw_end_common(cb);
+}
+/* The viewport says what a pass draws: a 3840x1080 target split in two
+ * 1920x1080 views is two screens; a 16:9 target with a square viewport is not. */
+static void mc7_uw_viewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport *v){
+    if(first!=0||!n||!v)return;
+    struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
+    s->vp_set=true;s->vp=mc7_uw_shape(v[0].width,v[0].height);
+    mc7_uw_settle(cb,s);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_set_vp(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport *v){
+    PFN_vkCmdSetViewport f=atomic_load(&mc7_uw_vp_next);if(!f)return;
+    f(cb,first,n,v);mc7_uw_viewport(cb,first,n,v);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_set_vpc(VkCommandBuffer cb,uint32_t n,const VkViewport *v){
+    PFN_vkCmdSetViewportWithCount f=atomic_load(&mc7_uw_vpc_next);if(!f)return;
+    f(cb,n,v);mc7_uw_viewport(cb,0,n,v);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_set_vpcext(VkCommandBuffer cb,uint32_t n,const VkViewport *v){
+    PFN_vkCmdSetViewportWithCount f=atomic_load(&mc7_uw_vpcext_next);if(!f)return;
+    f(cb,n,v);mc7_uw_viewport(cb,0,n,v);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_cbbegin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
     PFN_vkBeginCommandBuffer f=atomic_load(&mc7_uw_cbbegin_next);if(!f)return VK_ERROR_INITIALIZATION_FAILED;
@@ -519,15 +556,16 @@ static PFN_vkVoidFunction mc7_uw_route(const char *name,PFN_vkVoidFunction f){
 #define UWR(n,slot,T,fn) if(!strcmp(name,n)){atomic_store(&slot,(T)f);return (PFN_vkVoidFunction)fn;}
     UWR("vkCreateGraphicsPipelines",mc7_uw_pipes_next,PFN_vkCreateGraphicsPipelines,mc7_uw_pipelines)
     UWR("vkCreateSwapchainKHR",mc7_uw_swap_next,PFN_vkCreateSwapchainKHR,mc7_uw_swapchain)
-    if(mc7_uw_ui_on()>0){
-        UWR("vkCmdBindPipeline",mc7_uw_bind_next,PFN_vkCmdBindPipeline,mc7_uw_bind)
-        UWR("vkCmdBeginRendering",mc7_uw_begin_next,PFN_vkCmdBeginRendering,mc7_uw_begin)
-        UWR("vkCmdBeginRenderingKHR",mc7_uw_beginkhr_next,PFN_vkCmdBeginRendering,mc7_uw_beginkhr)
-        UWR("vkCmdEndRendering",mc7_uw_end_next,PFN_vkCmdEndRendering,mc7_uw_end)
-        UWR("vkCmdEndRenderingKHR",mc7_uw_endkhr_next,PFN_vkCmdEndRendering,mc7_uw_endkhr)
-        UWR("vkBeginCommandBuffer",mc7_uw_cbbegin_next,PFN_vkBeginCommandBuffer,mc7_uw_cbbegin)
-        UWR("vkDestroyPipeline",mc7_uw_destroy_next,PFN_vkDestroyPipeline,mc7_uw_destroy)
-    }
+    UWR("vkCmdBindPipeline",mc7_uw_bind_next,PFN_vkCmdBindPipeline,mc7_uw_bind)
+    UWR("vkCmdBeginRendering",mc7_uw_begin_next,PFN_vkCmdBeginRendering,mc7_uw_begin)
+    UWR("vkCmdBeginRenderingKHR",mc7_uw_beginkhr_next,PFN_vkCmdBeginRendering,mc7_uw_beginkhr)
+    UWR("vkCmdEndRendering",mc7_uw_end_next,PFN_vkCmdEndRendering,mc7_uw_end)
+    UWR("vkCmdEndRenderingKHR",mc7_uw_endkhr_next,PFN_vkCmdEndRendering,mc7_uw_endkhr)
+    UWR("vkCmdSetViewport",mc7_uw_vp_next,PFN_vkCmdSetViewport,mc7_uw_set_vp)
+    UWR("vkCmdSetViewportWithCount",mc7_uw_vpc_next,PFN_vkCmdSetViewportWithCount,mc7_uw_set_vpc)
+    UWR("vkCmdSetViewportWithCountEXT",mc7_uw_vpcext_next,PFN_vkCmdSetViewportWithCount,mc7_uw_set_vpcext)
+    UWR("vkBeginCommandBuffer",mc7_uw_cbbegin_next,PFN_vkBeginCommandBuffer,mc7_uw_cbbegin)
+    UWR("vkDestroyPipeline",mc7_uw_destroy_next,PFN_vkDestroyPipeline,mc7_uw_destroy)
 #undef UWR
     return f;
 }
