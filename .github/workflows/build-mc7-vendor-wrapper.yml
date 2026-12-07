@@ -1,8 +1,8 @@
-name: MC7 NC20 NC12 Deep Sparking Performance ID9
+name: MC7 NC21 NC12 FC Memory Stability ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-91-nc20-nc12-deep]
+    branches: [p40-92-nc21-fc-memory]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -508,9 +508,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.91 NC20 NC12 Deep ID9",
-                      description="NC20: NC12 original build recipe; retains NC19 shader and texture behavior, reuses validated host pipeline cache, bounds cold prewarm, adjusts image reserve with memory headroom, reduces shader file-backed pool activity, guarded compute bind dedup and worker placement for Sparking ZERO only. Full resolution, native ID9. Runtime performance unverified. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.91-NC20",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.92 NC21 NC12 FC Memory ID9",
+                      description="NC21: preserves NC20 Sparking profile and NC12 original build recipe; FC 27 Android 17 bounded staging, earlier scratch pressure sampling and hysteresis, smaller cold prewarm and draw diagnostic opt-in. Maintains native texture and shader paths, existing lifetime protections and full resolution. Runtime performance unverified. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.92-NC21",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -520,14 +520,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.91-NC20.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.92-NC21.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.91-NC20
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.92-NC21
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
