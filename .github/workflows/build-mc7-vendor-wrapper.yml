@@ -1,4 +1,4 @@
-name: MC7 NC17 native quality BC and atomic comparison ID9
+name: MC7 NC17 ETC2 EAC all games ID9
 on:
   workflow_dispatch:
   push:
@@ -395,6 +395,16 @@ jobs:
           assert 'setenv("DM_RES_SCALE","1",1)' in c
           assert 'uint32_t nc=mc7_coalesce_copies(copies,n);' in bc
           assert 'if(at!=total)' in bc
+          guard=Path("PORTING/vendor-wrapper/mc7_etc_copy_guard.h").read_text()
+          assert 'bool etc_requested=etc_host&&(!etc_mode||strcmp(etc_mode,"0"));' in c
+          assert 'p1_is_0111(host_build)' in c
+          assert '(!etc||strcmp(etc,"0"))&&(d->etc_enabled||d->astc_enabled)' in c
+          assert 'r42_runtime_mode(dev,ci->format)' in bc
+          assert 'r32_etc_device(dev,&pd)' in bc
+          assert '(!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))' in bc
+          assert 'astc_opt&&!strcmp(astc_opt,"1")' in bc
+          assert 'si.native_format==VK_FORMAT_R32G32_UINT' in guard
+          assert 'si.native_format==VK_FORMAT_R32G32B32A32_UINT' in guard
           assert 'else p47_db_runtime();' in c
           assert 'p26_sample_pressure(r105_available_mib())' in c
           assert 'const bool gpu=(deep&4)&&!compute;' in opt
@@ -540,7 +550,7 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
-      - name: Package NC17 Native and Compat full-resolution drivers
+      - name: Package single NC17 ETC2 full-resolution driver
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -548,7 +558,7 @@ jobs:
           from pathlib import Path
           root=Path("dist")
           lib=root/"package"/"libvulkan_mc7_vendor.so"
-          for variant,quality in (("NATIVE","original render resolution, native Sparking texel atomics"),("COMPAT","original render resolution, previous Sparking texel-atomic workaround")):
+          for variant,quality in (("ETC2","original render resolution; ETC2/EAC preferred for validated compatible textures"),):
               name=f"FC27_NATIVE_CAMERA P40.88 NC17 {variant} ID9"
               installed=re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_",name))[:64]
               assert installed==f"FC27_NATIVE_CAMERA_P40.88_NC17_{variant}_ID9"
@@ -556,7 +566,7 @@ jobs:
               out=root/variant
               out.mkdir(exist_ok=True)
               shutil.copy2(lib,out/lib.name)
-              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. Other games share BC improvements; title-specific behavior otherwise retained. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
+              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. ETC2/EAC is preferred across reviewed gameplay titles, gated by native GPU probes and per-image compatibility; BC fallback retained. Transcoding may change texel values. Android 17 probe is experimental. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
               (out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
               archive=root/f"MC7-NC17-{variant}-ID9.zip"
               with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
@@ -570,15 +580,8 @@ jobs:
           rm -rf dist/debug dist/research
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-NC17-NATIVE-ID9
-          path: dist/NATIVE/
-          compression-level: 9
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MC7-NC17-COMPAT-ID9
-          path: dist/COMPAT/
+          name: MC7-NC17-ETC2-ID9
+          path: dist/ETC2/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
