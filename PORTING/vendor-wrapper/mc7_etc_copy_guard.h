@@ -121,10 +121,27 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
 static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts;
 static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
     VkFormat etc=VK_FORMAT_UNDEFINED,fmt=bc_find_image_pair(dst,&etc);
-    if(!panvk_format_is_bc(fmt)||etc!=VK_FORMAT_UNDEFINED)return false;
+    if(!panvk_format_is_bc(fmt))return false;
     if(panvk_format_is_bc(bc_find_image(src))||r32_image_etc(src)!=VK_FORMAT_UNDEFINED)return false;
     struct bc_cmd *c=bc_find_cmd(cb);
     if(!c||!n||!regions)return false;
+    /* NC17: an ETC2 destination may accept a GPU-generated guest BC
+     * block upload only from a tracked integer source of the exact block
+     * byte size. Never copy the encoded BC bits directly into ETC2. */
+    if(etc!=VK_FORMAT_UNDEFINED){
+        if(r44_is_astc(etc))return false;
+        pthread_mutex_lock(&r47_image_mu);
+        struct bc_image si=r32_copy_image_info(c->dev,src);
+        pthread_mutex_unlock(&r47_image_mu);
+        uint32_t block=panvk_bc_block_size(fmt);
+        if(!si.image||si.type!=VK_IMAGE_TYPE_2D||!(si.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
+           !((block==8&&si.native_format==VK_FORMAT_R32G32_UINT)||
+             (block==16&&si.native_format==VK_FORMAT_R32G32B32A32_UINT)))return false;
+        for(uint32_t k=0;k<n;k++){
+            VkOffset3D end;
+            if(!p40_fc_blit_end(&si,regions[k].srcSubresource,regions[k].srcOffset,regions[k].extent,&end))return false;
+        }
+    }
     if(c->overflow||c->simultaneous||c->error)return true;   /* raw block bits are worse than no copy */
     PFN_vkCmdCopyImageToBuffer rb=atomic_load(&r32_native_readback);
     if(!rb)rb=(PFN_vkCmdCopyImageToBuffer)r56_cached_proc(c->dev,"vkCmdCopyImageToBuffer");
