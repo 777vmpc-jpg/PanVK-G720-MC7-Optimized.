@@ -2005,11 +2005,14 @@ static void p24_thread_sample(uint64_t now){
  * or locks in the scratch reset path. 0=normal/unknown, 1=low, 2=critical.
  * Hysteresis prevents oscillating retention on successive summaries. */
 static atomic_uint p26_scratch_pressure;
+static atomic_bool nc18_db_pressure;
 static void p26_sample_pressure(unsigned available){
     if(!available)return;
     unsigned old=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
     unsigned next=atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)?
         mc7_p38_pressure(available,old):
+        atomic_load_explicit(&nc18_db_pressure,memory_order_relaxed)?
+        (available<768u?2u:available<1280u?(old==2u&&available<1024u?2u:1u):available>=1536u?0u:old==2u?1u:old):
         available<384u?2u:available<768u?(old==2u&&available<512u?2u:1u):available>=1024u?0u:old==2u?1u:old;
     if(next!=old){
         atomic_store_explicit(&p26_scratch_pressure,next,memory_order_relaxed);
@@ -2569,13 +2572,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
      * The optimizer repeats its own full eligibility checks. */
     bool candidate=false;
     const bool db_compute=p46_db_opt();
+    /* NC18: bypass disk/RAM cache and optimizer for Sparking modules that
+     * the pinned optimizer would reject anyway. Keep the opt-in GPU SSA
+     * experiment unchanged. No change to emitted shader code. */
+    const char *db_gpu=getenv("MC7_DB_GPU_OPT");
+    const bool db_prefilter=db_compute&&(!db_gpu||strcmp(db_gpu,"1"));
+    unsigned db_entries=0,db_locals=0,db_loads=0,db_stores=0;
     if(ci->pCode&&input_n>=256&&input_n<=R64_CACHE_MAX_WORDS&&ci->pCode[0]==0x07230203u){
         for(size_t i=5;i<input_n;){
             unsigned wc=ci->pCode[i]>>16,op=ci->pCode[i]&65535u;
-            if(!wc||wc>input_n-i)break;
-            if(op==15&&wc>=4){candidate=ci->pCode[i+1]==0||ci->pCode[i+1]==4||(db_compute&&ci->pCode[i+1]==5);break;}
+            if(!wc||wc>input_n-i){if(db_prefilter)candidate=false;break;}
+            if(op==15&&wc>=4){
+                candidate=ci->pCode[i+1]==0||ci->pCode[i+1]==4||(db_compute&&ci->pCode[i+1]==5);
+                if(!db_prefilter||!candidate)break;
+                ++db_entries;
+            }
+            if(db_prefilter){
+                if(op==59&&wc>=4&&ci->pCode[i+3]==7)++db_locals;
+                if(op==61)++db_loads;
+                if(op==62)++db_stores;
+            }
             i+=wc;
         }
+        if(db_prefilter&&(db_entries!=1||!db_locals||db_loads<8||db_stores<4||ci->pCode[3]>32768u))candidate=false;
     }
     /* Other stages go straight to the vendor, without cache work. */
     if(!candidate)return fn(dev,ci,a,out);
@@ -3455,6 +3474,10 @@ static bool p45_db_defaults(void)
     const unsigned available=r105_available_mib();
     const bool compat=p48_sparking_compat(getenv("DM_VK_DRIVER"));
     const bool ample=available>=3072u;
+    const bool constrained=!available||available<2048u;
+    const char *upload_batch=ample?"32":constrained?"8":"16";
+    const char *upload_inflight=ample?"64":constrained?"16":"32";
+    const char *prewarm=constrained?"512":available<2560u?"1024":"2048";
     /* Fixed profile replaces the generic fallback's floor=0. Do not
      * request clocks directly: ADPF requests remain governor/thermal gated. */
     const struct {const char *key,*val;} opts[]={
@@ -3472,9 +3495,9 @@ static bool p45_db_defaults(void)
         {"DM_VK_MAPS_HIST","0"},{"MC7_DRAW_TIME","0"},
         {"DM_VK_DRV_MEMO","1"},{"DM_VK_DRV_STAMP","1"},
         {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
-        {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX",available&&available<2560u?"1024":"2048"},
+        {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX",prewarm},
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
-        {"DM_VK_UPLOAD_BATCH_MB",ample?"32":"16"},{"DM_VK_UPLOAD_INFLIGHT_MB",ample?"64":"32"},
+        {"DM_VK_UPLOAD_BATCH_MB",upload_batch},{"DM_VK_UPLOAD_INFLIGHT_MB",upload_inflight},
         {"DM_VK_PRUNE_MS","2"},{"DM_VK_PREWARM_HEAVY_MS","500"},
         {"DM_VK_IMG_PSI_HOLD","5"},{"DM_VK_IMG_PSI_EASE","2"},
         {"DM_VK_MAPS_CACHE","1"},{"DM_VK_RELEASE_PART","1"},
@@ -3515,7 +3538,7 @@ static bool p45_db_defaults(void)
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
         LOGI("NC17 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d mode=%s upload=%s/%s render_scale=%s fileback=%s cache=%s gpu_profile=%s failures=%u",
-             build,available,performance,split_atomics?"compat-atomics":"native-atomics",ample?"32":"16",ample?"64":"32",
+             build,available,performance,split_atomics?"compat-atomics":"native-atomics",upload_batch,upload_inflight,
              getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host",
              getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off",failed);
         logged=true;
@@ -3533,6 +3556,7 @@ static void p47_db_runtime(void)
     const bool enabled=!opt||strcmp(opt,"0");
     atomic_store_explicit(&p22_thread_affinity,enabled,memory_order_relaxed);
     atomic_store_explicit(&p40_fc_replay_affinity,enabled,memory_order_relaxed);
+    atomic_store_explicit(&nc18_db_pressure,true,memory_order_relaxed);
     p26_sample_pressure(r105_available_mib());
     atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
     LOGI("NC17 replay/encoder capacity policy=%d; scratch pressure feedback enabled",enabled);
