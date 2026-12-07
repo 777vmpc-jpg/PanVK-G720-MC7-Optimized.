@@ -1,4 +1,4 @@
-name: MC7 NC17 ETC2 EAC all games ID9
+name: Mali-G720 MC7 NC17R1 ETC2 ID9
 on:
   workflow_dispatch:
   push:
@@ -563,16 +563,16 @@ jobs:
           root=Path("dist")
           lib=root/"package"/"libvulkan_mc7_vendor.so"
           for variant,quality in (("ETC2","original render resolution; ETC2/EAC preferred for validated compatible textures"),):
-              name=f"FC27_NATIVE_CAMERA P40.88 NC17 {variant} ID9"
+              name=f"FC27_NATIVE_CAMERA MC7 NC17R1 {variant} ID9"
               installed=re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_",name))[:64]
-              assert installed==f"FC27_NATIVE_CAMERA_P40.88_NC17_{variant}_ID9"
+              assert installed==f"FC27_NATIVE_CAMERA_MC7_NC17R1_{variant}_ID9"
               subprocess.run(["/tmp/test-fc-native-camera","/drivers/"+installed],check=True)
               out=root/variant
               out.mkdir(exist_ok=True)
               shutil.copy2(lib,out/lib.name)
-              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. ETC2/EAC is preferred across reviewed gameplay titles, gated by native GPU probes and per-image compatibility; BC fallback retained. Transcoding may change texel values. Android 17 probe is experimental. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
+              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. ETC2/EAC is preferred across reviewed gameplay titles, gated by native GPU probes and per-image compatibility; BC fallback retained. Transcoding may change texel values. Android 17 probe is experimental. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17R1-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
               (out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
-              archive=root/f"MC7-NC17-{variant}-ID9.zip"
+              archive=root/f"Mali-G720-MC7-NC17R1-{variant}-ID9.zip"
               with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
                   for item in sorted(out.iterdir()):z.write(item,item.name)
               with zipfile.ZipFile(archive) as z:
@@ -580,11 +580,11 @@ jobs:
                   assert sorted(z.namelist())==["libvulkan_mc7_vendor.so","meta.json"]
               print(archive,archive.stat().st_size)
           PY
-          sha256sum dist/MC7-NC17-*-ID9.zip
+          sha256sum dist/Mali-G720-MC7-NC17R1-*-ID9.zip
           rm -rf dist/debug dist/research
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-NC17-ETC2-ID9
+          name: Mali-G720-MC7-NC17R1-ETC2-ID9
           path: dist/ETC2/
           compression-level: 9
           if-no-files-found: error
