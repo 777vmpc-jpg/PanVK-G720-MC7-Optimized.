@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-INST4 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-STANDS12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,17 +3347,20 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
-    /* NC3 INST4: observed FC27 AUDIT14 shader statistics, 2026-12-07.
-     * Four high-instance fragment candidates; three share VS c35f44bf6dc6f1fb.
-     * Experimental visual isolation only; not confirmed crowd identities.
-     * Replace the old 14-key filter rather than accumulate it. */
-    const char *audit=getenv("MC7_FC_INST4");
+    /* NC3 STANDS12: INST4 screenshot shows stands largely empty, with
+     * residual figures and colored quads. Retain all four original keys.
+     * Add six observed pixel variants of VS c35f44bf6dc6f1fb, one of
+     * VS 7bb6b75af21f9539, and the six-vertex-per-instance candidate
+     * 07b35e9d8e2b542f (up to 3500 average instances in a stats window).
+     * Exact guest fragment keys only. Remaining identities unconfirmed;
+     * diagnostic build, not a general vertex shader or alpha filter. */
+    const char *audit=getenv("MC7_FC_STANDS12");
     if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!audit||strcmp(audit,"0"))){
-        static const char keys[]="0a9b045e5817455f,84f0deea1c256e61,34161821dec3aa31,f24615a4d8e18d76";
+        static const char keys[]="0a9b045e5817455f,84f0deea1c256e61,34161821dec3aa31,f24615a4d8e18d76,07b35e9d8e2b542f,43de7ef27fa64a93,db1231a45ebbc91a,26afcf7d3b13976a,d5912e5999bff1ff,64a2d6218d8705d9,b374b1ab39cf44ad,7e42638419f2429f";
         int f=setenv("DM_VK_DRAW_SKIP_KEY",keys,0);
         int m=setenv("DM_VK_MESH_LOG","1",0);
         int d=setenv("DM_VK_SHADER_STATS","1",0);
-        LOGI("NC3 INST4 filter setenv=%d mesh=%d stats=%d selected=%s",f,m,d,getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
+        LOGI("NC3 STANDS12 filter setenv=%d mesh=%d stats=%d selected=%s",f,m,d,getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
     }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
