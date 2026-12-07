@@ -1,8 +1,8 @@
-name: MC7 NC12 Sparking ZERO Performance ID9
+name: MC7 NC19 NC12 Restored Performance ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-83-nc12-sparking-performance]
+    branches: [p40-90-nc19-nc12-restored]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -280,7 +280,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           c=Path("PORTING/vendor-wrapper/mc7_vendor_hal.c").read_text()
-          f=c.split("static bool p45_db_defaults(void)\n{",1)[1].split("\nstatic void mc7_performance_defaults(void)\n{",1)[0]
+          f=c.split("static bool p45_db_defaults(void)\n{",1)[1].split("\nstatic void nc19_db_runtime(void)\n{",1)[0]
           assert 'if(!p45_db_defaults())' in c
           assert 'else (void)p45_db_defaults();' in c
           Path("/tmp/test-nc12.c").write_text(r'''
@@ -294,7 +294,8 @@ jobs:
           #include "mc7_p1_host.h"
           #define LOGI(...) fprintf(stderr,__VA_ARGS__)
           static bool nx_compat_mode(void){return true;}
-          static unsigned r105_available_mib(void){return 2953;}
+          static unsigned available_mib=2953;
+          static unsigned r105_available_mib(void){return available_mib;}
           '''+"\nstatic bool p45_db_defaults(void)\n{"+f+r'''
           int main(void) {
               setenv("DM_BUILD_COMMIT","663e598b3c93",1);
@@ -325,13 +326,78 @@ jobs:
               setenv("MC7_GPU_HINT","0",1);
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
-              puts("NC12 profile isolation and defaults passed");
+              assert(!strcmp(getenv("DM_VK_CHUNK"),"150"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"16"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"32"));
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"2048"));
+              available_mib=3100;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"32"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"64"));
+              available_mib=2400;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              available_mib=1800;
+              setenv("DM_RES_SCALE","0.5",1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"8"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"16"));
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              available_mib=0;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              puts("NC19 NC12-based profile isolation and memory tiers passed");
               return 0;
           }
           ''')
           PY
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -IPORTING/vendor-wrapper /tmp/test-nc12.c -o /tmp/test-nc12
           /tmp/test-nc12
+      - name: Test NC19 ported expanded BC scratch packing and coalescing
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path("PORTING/vendor-wrapper/mc7_bc_upload.h").read_text()
+          block=src.split("/* NC17: for expanded BC",1)[1].split("struct bc_temp *t=NULL;",1)[0]
+          block=block[block.index("    if(!etc){"):]
+          prefix=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stddef.h>
+          typedef struct {uint64_t srcOffset,dstOffset,size;} VkBufferCopy;
+          #include "mc7_copy_coalesce.h"
+          typedef struct {uint32_t src[2],dst[2],dst_row_B,height,depth;} Push;
+          typedef struct {uint64_t bufferOffset;} ImageCopy;
+          #define VK_ERROR_FORMAT_NOT_SUPPORTED 1
+          #define bc_record_error(c,r,f) do { assert(!"unexpected packing error"); } while(0)
+          static void test(uint64_t input, bool contiguous) {
+              bool etc=false;
+              uint32_t n=2;
+              VkBufferCopy copies[2]={{0,0,input},{contiguous?input:input+64,0,input}};
+              Push pc[2]={0}; ImageCopy decoded[2]={0};
+              for(uint32_t i=0;i<n;i++) {pc[i].dst_row_B=32;pc[i].height=4;pc[i].depth=2;}
+              uint64_t padded=(input+63)&~63ull;
+              uint64_t total=2*padded+512;
+          '''
+          suffix=r'''
+              assert(pc[0].src[0]==0 && pc[1].src[0]==padded);
+              assert(pc[0].dst[0]==2*padded && pc[1].dst[0]==2*padded+256);
+              assert(decoded[0].bufferOffset==pc[0].dst[0]);
+              assert(decoded[1].bufferOffset==pc[1].dst[0]);
+              uint32_t nc=mc7_coalesce_copies(copies,n);
+              assert(nc==((contiguous && input==padded)?1u:2u));
+              if(nc==1) assert(copies[0].size==2*input);
+              assert(pc[1].src[0]==padded);
+          }
+          int main(void) { test(64,true);test(48,true);test(64,false);return 0; }
+          '''
+          Path("/tmp/test-nc17-bc.c").write_text(prefix+block+suffix)
+          PY
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/test-nc17-bc.c -o /tmp/test-nc17-bc
+          /tmp/test-nc17-bc
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -405,9 +471,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.83 NC12 Sparking ID9",
-                      description="NC12: automatic title-scoped Sparking ZERO performance profile on stock NXNative 0.1.11, ADPF hints, encoder batching, bounded prewarm, compute synchronization and guest-aware soft textures. Keeps host render resolution and native Vulkan ID9. Preserves NC11 FC27 camera behavior and all other title paths. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.83-NC12",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.90 NC19 NC12 Base ID9",
+                      description="NC19: original NC12 source and build recipe, exact BC upload packing, completed scratch reuse, adaptive Sparking ZERO prewarm and upload budgets, original texture selection and full render resolution. Native Vulkan ID9. Preserves NC12 shader/atomic behavior and NC11 FC27 camera behavior. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.90-NC19",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -417,14 +483,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-NC12.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.90-NC19.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-NC12
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.90-NC19
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
