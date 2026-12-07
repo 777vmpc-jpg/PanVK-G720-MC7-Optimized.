@@ -1,0 +1,13 @@
+# FC27 F570 native camera projection candidate
+Status: offline verified sites, **not a verified visual fix**. Exact base driver P40.78 UW TEST; turn off its post-vertex squeeze. No driver binary or shader pack changes. Existing Peanuts 663e598b3c93 loader supports DM_ASPECT_PLAN from per-title Extra environment, checks matching build ID and all expected bytes before applying at pre-seal, then invalidates instruction cache. GameActivity allows these env keys and appends user overrides.
+## Evidence
+Original NSO build ID 464512b32a94dd3b6517a5b5d711d0d0. Local decoded text, rodata and data SHA-256 all matched NSO header: text 4ce04df2e6365ab1eec289d4d602876d01dd8a6c886a634d61040dbb80ee265d; rodata 4433550b4e2d60a4a986eca4499964793c524d9375480ec8c0e8cab8cc9453bf; data 066c1c584563f3c27be4649ce29e6962af081bba2bef6db75edbf03ae101921a.
+AArch64 camera-aspect candidate is materially stronger than former isolated ratio_f32 data candidate: 
+- 0x9969014 ldr s10,[x25,#0x70]; s14 initialized to 1.0.
+- 0x996901c–0x9969054 optionally compares s10 against float 16/9, clamps via two identical MOVZ/MOVK pairs and computes s14=cap/s10.
+- 0x9969130–0x9969170 compares prior camera field [x22,#0x11c] with s10, writes changed s10 at 0x996914c, calls 0x97d18b0 with field [x22,#0x104] and s10, saves return at [x22,#0x2b0], marks dirty bits 0..3.
+- The following code copies camera state and arrays of vectors from offsets 0x2c0..0x480 into later state, consistent with derived matrix/history data. This does not by itself prove all CO-OP/replay camera instances or effects use this path.
+## Plan
+Use 20:9 picture with original geometry and no driver squeeze; force input aspect using supported ratio_fmov plus change both cap pairs to exact float 20/9. FMOV immediate rounds to 2.25 (1.25% above 20/9); if the existing cap path executes, it sets 2.222222. Other paths may retain 2.25 or apply subsequent aspect adjustments. Not yet proven to preserve light cameras, UI or frustum culling. We do not patch any other ratio constants, shadow map shaders, shader library, saved files or the original executable on disk.
+Expected replacement bytes for 20:9 in order: 0a50201e, 881c8752, c801a872, 881c8752, c801a872. Loader log expected: main: aspect plan: 5 words for the 2.2222 picture. If absent, plan was not applied; if the game refuses to start or renders incorrectly, remove the two DM aspect lines and keep UW=0 for rollback, or restore .78 UW settings for gameplay. 
+Visual validation required: wider horizontal field without vertical crop, gameplay shadows, replay close-ups, HUD, culling, FPS. No claim complete until observed.
