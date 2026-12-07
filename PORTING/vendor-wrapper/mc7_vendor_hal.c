@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83-NC12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -466,6 +466,7 @@ static void bc_destroy_device(VkDevice dev);
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
+static bool p45_db_defaults(void);
 /* P39: read-only inventory of Vulkan 1.4 promoted extensions on the
  * actual vendor physical device. A listed extension is NOT a core 1.4
  * feature or proof of conformance. No feature-chain mutation. */
@@ -1095,8 +1096,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     pthread_mutex_unlock(&memory_lock);
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
-    if(robust)mc7_performance_defaults();
-    else p39_fc_defaults_fallback();
+    if(!p45_db_defaults()){
+        if(robust)mc7_performance_defaults();
+        else p39_fc_defaults_fallback();
+    }
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
@@ -3419,6 +3422,57 @@ static void p39_fc_defaults_fallback(void){
     }
     pthread_mutex_unlock(&perf_mu);
 }
+/* NC12: title-scoped host performance profile. Activate before the host
+ * starts its replay/ADPF workers. Do not broaden p1_reviewed_host(): that
+ * would also enable unrelated bridge hooks. Keep native feature forwarding,
+ * guest FPS locker, real image resolution, and thermal authority intact.
+ * A launcher can explicitly opt out with MC7_DB_PERF=0. */
+static bool p45_db_defaults(void)
+{
+    const char *build=getenv("DM_BUILD_COMMIT");
+    const char *off=getenv("MC7_DB_PERF");
+    if(!nx_compat_mode()||!build||strcmp(build,"663e598b3c93")||
+       !p1_title("/010035F022078000")||(off&&!strcmp(off,"0")))return false;
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    static bool logged;
+    pthread_mutex_lock(&mu);
+    const char *boost=getenv("MC7_BOOST");
+    const char *power=getenv("MC7_POWER_PROFILE");
+    const char *hint=getenv("MC7_GPU_HINT");
+    bool performance=(!boost||strcmp(boost,"0"))&&(!power||strcmp(power,"balanced"))&&(!hint||strcmp(hint,"0"));
+    const unsigned available=r105_available_mib();
+    /* Fixed profile replaces the generic fallback's floor=0. Do not
+     * request clocks directly: ADPF requests remain governor/thermal gated. */
+    const struct {const char *key,*val;} opts[]={
+        {"DM_FPS_LIMIT","60"},
+        {"DM_VK_ADPF","1"},{"DM_VK_ADPF_PIPELINE","1"},{"DM_VK_ADPF_GPU","1"},
+        {"DM_VK_ADPF_SPAN",performance?"100":"0"},
+        {"DM_VK_GPU_FLOOR",performance?"100":"0"},
+        {"DM_VK_GPU_FLOOR_ADPF",performance?"1":"0"},
+        {"DM_VK_GPU_FLOOR_PERIOD","16.67"},
+        {"DM_VK_CHUNK","300"},{"DM_VK_CHUNK_PASS","0"},
+        {"DM_VK_ENC_BATCH","8192"},{"DM_VK_ENC_TAIL","32768"},{"DM_VK_ENC_SPIN","50"},
+        {"DM_VK_DRV_MEMO","1"},{"DM_VK_DRV_STAMP","1"},
+        {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
+        {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX","2048"},
+        {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
+        {"DM_THERMAL_CAP","1"},
+        {"DM_VK_TEX_SOFT","1"},{"DM_VK_TEX_SOFT_LEVELS","1"}
+    };
+    unsigned failed=0;
+    for(size_t i=0;i<sizeof(opts)/sizeof(opts[0]);i++)
+        if(setenv(opts[i].key,opts[i].val,1))failed++;
+    /* No forced display refresh or guest timing patch. No forced
+     * downscale, descriptor/atomic changes, or disabling effects. */
+    if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
+    if(!logged||failed){
+        LOGI("NC12 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=300 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 render_scale=host failures=%u",
+             build,available,performance,failed);
+        logged=true;
+    }
+    pthread_mutex_unlock(&mu);
+    return failed==0;
+}
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -3920,6 +3974,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    else (void)p45_db_defaults();
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
         /* NC11 dedicated package: enable the ported integer-RT behavior
