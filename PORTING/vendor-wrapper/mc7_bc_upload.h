@@ -1185,9 +1185,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
         0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
     t->used=true;
-    /* pc/decoded already hold offsets for compressed mode. Merge only
-     * adjacent source AND scratch ranges, never copy across padding.
-     * Expanded decoders still consume the original copies[] below. */
+    /* Offsets are preserved in etcpc/pc. Merge only adjacent source AND
+     * scratch ranges, never copy across padding. */
     uint32_t nc=mc7_coalesce_copies(copies,n);
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
