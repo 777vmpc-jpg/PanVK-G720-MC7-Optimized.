@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92-NC21 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.93-NC22 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2039,6 +2039,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescri
 #include "mc7_fbl_emu.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
 static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
+/* NC22: distinguish anonymous/file-backed/swap footprint from the
+ * process-wide fault counter. Read only with existing FC summary cadence.
+ * Missing or inaccessible proc fields stay -1, never fabricate a value. */
+static void nc22_process_memory_sample(void){
+    FILE *f=fopen("/proc/self/status","r");
+    if(!f)return;
+    char line[256];
+    long rss=-1,anon=-1,file=-1,shmem=-1,swap=-1;
+    while(fgets(line,sizeof(line),f)){
+        if(sscanf(line,"VmRSS: %ld",&rss)==1)continue;
+        if(sscanf(line,"RssAnon: %ld",&anon)==1)continue;
+        if(sscanf(line,"RssFile: %ld",&file)==1)continue;
+        if(sscanf(line,"RssShmem: %ld",&shmem)==1)continue;
+        if(sscanf(line,"VmSwap: %ld",&swap)==1)continue;
+    }
+    fclose(f);
+    LOGI("NC22 process memory KiB rss=%ld anon=%ld file=%ld shmem=%ld swap=%ld",rss,anon,file,shmem,swap);
+}
 static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     if(!atomic_load_explicit(&p22_thread_audit,memory_order_relaxed))return;
     atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
@@ -2062,6 +2080,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     int ok=getrusage(RUSAGE_SELF,&ru)==0;
     unsigned available=r105_available_mib();
     if(!atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed))p26_sample_pressure(available);
+    else nc22_process_memory_sample();
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
       p1_title("/0100F2C0115B6000")?"TOTK":"FC",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
