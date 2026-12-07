@@ -1,0 +1,44 @@
+name: FC27 host profile validation
+on:
+  push:
+    branches: [fc27-host-root-cause]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch pinned Peanuts source
+        uses: actions/checkout@v5
+        with:
+          repository: igawa6/peanuts-native
+          ref: '663e598b3c9381410eae6ba66be1afe7dbf587ce'
+          path: peanuts-source
+          persist-credentials: false
+      - name: Apply exact profile backport
+        run: |
+          git -C peanuts-source apply --check "$GITHUB_WORKSPACE/PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch"
+          git -C peanuts-source apply "$GITHUB_WORKSPACE/PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch"
+          python3 PORTING/tools/check_fc27_profile.py peanuts-source
+      - name: Test read-only scanner
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, 'PORTING/tools')
+          import fc27_aspect_candidates as s
+          img = bytearray(32)
+          img[4:8] = s.WORD
+          img[20:24] = s.WORD
+          assert list(s.candidates(img, ((0,16),(16,16),(32,0)))) == [{"offset":"0x4","segment":"text"},{"offset":"0x14","segment":"ro"}]
+          PY
+      - name: Stage source profile only
+        run: |
+          mkdir -p fc27-source/dm/games/0100C49025D3E000
+          cp peanuts-source/dm/games/0100C49025D3E000/dual_want.tsv fc27-source/dm/games/0100C49025D3E000/
+          cp PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch PORTING/tools/fc27_aspect_candidates.py AUDIT/FC27-P40.88-root-cause.md fc27-source/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FC27-f570-source-profile-not-installable
+          path: fc27-source/
