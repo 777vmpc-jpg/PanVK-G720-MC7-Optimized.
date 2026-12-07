@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78-R1%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -657,6 +657,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
+#include "mc7_replay_depth.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -2294,6 +2295,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out);
+    if(r==VK_SUCCESS&&out)mc7_rd_note(*out,h,uw&&ci==&uwm);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
@@ -2308,7 +2310,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_rd_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -2854,9 +2856,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
 {
     PFN_vkVoidFunction f=bridge_gdpa_inner(dev,name);
     if(!f||!name||mc7_uw_on()<=0)return f;
-    if(!strcmp(name,"vkCreateGraphicsPipelines")){atomic_store(&mc7_uw_pipes_next,(PFN_vkCreateGraphicsPipelines)f);return (PFN_vkVoidFunction)mc7_uw_pipelines;}
+    if(!strcmp(name,"vkCreateGraphicsPipelines")){atomic_store(&mc7_uw_pipes_next,(PFN_vkCreateGraphicsPipelines)f);return (PFN_vkVoidFunction)(mc7_rd_on()?mc7_rd_pipelines:mc7_uw_pipelines);}
     if(!strcmp(name,"vkCreateSwapchainKHR")){atomic_store(&mc7_uw_swap_next,(PFN_vkCreateSwapchainKHR)f);return (PFN_vkVoidFunction)mc7_uw_swapchain;}
-    return f;
+    return mc7_rd_route(name,f);
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
