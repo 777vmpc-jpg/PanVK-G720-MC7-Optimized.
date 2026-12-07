@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.90-NC19 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.91-NC20 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3434,9 +3434,7 @@ static void p39_fc_defaults_fallback(void){
 static bool p45_db_defaults(void)
 {
     const char *build=getenv("DM_BUILD_COMMIT");
-    const char *off=getenv("MC7_DB_PERF");
-    if(!nx_compat_mode()||!build||strcmp(build,"663e598b3c93")||
-       !p1_title("/010035F022078000")||(off&&!strcmp(off,"0")))return false;
+    if(!nx_compat_mode()||!nc20_sparking_host(build))return false;
     static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
     static bool logged;
     pthread_mutex_lock(&mu);
@@ -3448,7 +3446,23 @@ static bool p45_db_defaults(void)
     const bool ample=available>=3072u, constrained=!available||available<2048u;
     const char *batch=ample?"32":constrained?"8":"16";
     const char *inflight=ample?"64":constrained?"16":"32";
-    const char *prewarm=constrained?"512":available<2560u?"1024":"2048";
+    /* Keep the NC19 native pipeline cache across this release. Shader
+     * transforms, atomic mode, compiler recipe and native device are unchanged.
+     * The host still validates its cache header and shader-library stamp.
+     * Do not import caches from experimental ETC2 or SSA editions. */
+    char cache_path[1024];
+    const char *temp=getenv("DM_TEMP");
+    if(temp&&temp[0]=='/'&&!getenv("DM_VK_PCACHE")){
+        int n=snprintf(cache_path,sizeof(cache_path),"%s/vk_pipelines-FC27_NATIVE_CAMERA_P40.90_NC19_NC12_Base_ID9-fp0.bin",temp);
+        if(n>0&&(size_t)n<sizeof(cache_path))setenv("DM_VK_PCACHE",cache_path,0);
+    }
+    const char *cache=getenv("DM_VK_PCACHE");
+    struct stat st={0};
+    bool warm=cache&&*cache&&!lstat(cache,&st)&&S_ISREG(st.st_mode)&&st.st_size>32&&st.st_size<=64ll*1024*1024;
+    /* Limit background compiler contention on cold launches, but preserve
+     * the learned list and demand compilation of all missing pipelines. */
+    const char *prewarm=constrained?"256":warm?"1024":"512";
+    const char *reserve=constrained?"1280":available>=2560u?"896":"1024";
     /* NC19: use the original NC12 shader and texture path. Only adjust
      * work queued ahead of demand, never guest effects or precision. */
     /* Fixed profile replaces the generic fallback's floor=0. Do not
@@ -3467,7 +3481,7 @@ static bool p45_db_defaults(void)
         {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX",prewarm},
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
         {"DM_VK_UPLOAD_BATCH_MB",batch},{"DM_VK_UPLOAD_INFLIGHT_MB",inflight},
-        {"DM_VK_IMG_RESERVE_MB",ample?"1024":"1280"},
+        {"DM_VK_IMG_RESERVE_MB",reserve},
         {"DM_VK_UPLOAD_MT","2"},{"DM_VK_UPLOAD_MT_MIN","1048576"},
         {"DM_THERMAL_CAP","1"},
         {"DM_VK_TEX_SOFT","1"},{"DM_VK_TEX_SOFT_LEVELS","1"}
@@ -3478,10 +3492,21 @@ static bool p45_db_defaults(void)
     /* No forced display refresh or guest timing patch. No forced
      * downscale, descriptor/atomic changes, or disabling effects. */
     if(setenv("DM_RES_SCALE","1",1))failed++;
+    /* Draw-level clock reads and atomics are diagnostic, not required for
+     * correctness. Preserve an explicit request for detailed timing. */
+    if(setenv("MC7_DRAW_TIME","0",0))failed++;
+    /* The trace moved 311 MiB of shader pools to disk. With adequate launch
+     * headroom prefer anonymous backing; leave explicit RAM saver intact.
+     * Reuse the existing host memory safety and pressure mechanisms. */
+    if(available>=2560u&&!getenv("DM_MEM_FILEBACK_KINDS")&&setenv("DM_MEM_FILEBACK","0",0))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
+    if(setenv("DM_VK_IMG_PSI","1",0))failed++;
+    if(setenv("DM_VK_IMG_PSI_HOLD","5",0))failed++;
+    if(setenv("DM_VK_IMG_PSI_EASE","2",0))failed++;
+    if(setenv("DM_VK_PCACHE_SAVE_S","30",0))failed++;
     if(!logged||failed){
-        LOGI("NC19 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=%s upload=%s/%s render_scale=1 failures=%u",
-             build,available,performance,prewarm,batch,inflight,failed);
+        LOGI("NC20 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=%s upload=%s/%s reserve=%s cache_present=%d render_scale=1 failures=%u",
+             build,available,performance,prewarm,batch,inflight,reserve,warm,failed);
         logged=true;
     }
     pthread_mutex_unlock(&mu);
@@ -3489,8 +3514,14 @@ static bool p45_db_defaults(void)
 }
 static void nc19_db_runtime(void)
 {
+    const char *opt=getenv("MC7_THREAD_POLICY");
+    const bool enabled=!opt||strcmp(opt,"0");
+    atomic_store_explicit(&p22_thread_affinity,enabled,memory_order_relaxed);
+    atomic_store_explicit(&p40_fc_replay_affinity,enabled,memory_order_relaxed);
     atomic_store_explicit(&nc19_db_pressure,true,memory_order_relaxed);
     p26_sample_pressure(r105_available_mib());
+    atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+    LOGI("NC20 Sparking worker capacity policy=%d, pressure feedback enabled",enabled);
 }
 static void mc7_performance_defaults(void)
 {
