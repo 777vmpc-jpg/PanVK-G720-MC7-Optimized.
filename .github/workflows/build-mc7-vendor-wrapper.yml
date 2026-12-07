@@ -73,6 +73,49 @@ jobs:
             spirv-dis "bc-upstream/src/compat/bc/mc7_${name}.spv" -o "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
             ! grep -q PhysicalStorageBuffer "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
           done
+      - name: Test the fragment-output NaN guard (P40)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_guard.frag -o /tmp/ng-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_guard.c -o /tmp/test-nan-guard
+          /tmp/test-nan-guard /tmp/ng-in.spv /tmp/ng-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/ng-out.spv
+          spirv-dis /tmp/ng-out.spv | grep -c OpIsNan
+      - name: Test the NaN bit tests (P40)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_bits.frag -o /tmp/nb-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_bits.c -o /tmp/test-nan-bits
+          mkdir -p /tmp/nb-out
+          /tmp/test-nan-bits /tmp/nb-out /tmp/nb-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/nb-out/nb-in.spv
+          ! spirv-dis /tmp/nb-out/nb-in.spv | grep -q 'OpIsNan\|OpIsInf'
+      - name: Test texel buffer atomics past element 65535 (P41)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_tbuf_atom.comp -o /tmp/ta-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_tbuf_atom.c -o /tmp/test-tbuf-atom
+          /tmp/test-tbuf-atom /tmp/ta-in.spv /tmp/ta-out.spv 15
+          spirv-val --target-env vulkan1.1 /tmp/ta-out.spv
+          spirv-dis /tmp/ta-out.spv | grep -c OpImageRead
+      - name: Test the ultrawide vertex squeeze (P42)
+        run: |
+          set -euxo pipefail
+          for s in test_uw test_uw_full test_uw_pull test_uw_2d; do
+            glslangValidator -V --target-env vulkan1.1 -S vert PORTING/vendor-wrapper/$s.vert -o /tmp/$s.spv
+          done
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_uw_fs.frag -o /tmp/test_uw_fs_raw.spv
+          spirv-opt --ssa-rewrite --eliminate-dead-code-aggressive /tmp/test_uw_fs_raw.spv -o /tmp/test_uw_fs.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
+          for ui in 0 1; do
+            MC7_UW=1 MC7_UW_UI=$ui DM_TEMP=/t/0100C49025D3E000 /tmp/test-uw /tmp/test_uw.spv /tmp/uw-out.spv /tmp/test_uw_full.spv \
+              /tmp/test_uw_pull.spv /tmp/uw-pull-out.spv /tmp/test_uw_2d.spv /tmp/uw-2d-out.spv /tmp/test_uw_fs.spv /tmp/uw-fs-out.spv
+          done
+          for o in uw-out uw-pull-out uw-2d-out uw-fs-out; do spirv-val --target-env vulkan1.1 /tmp/$o.spv; done
+          spirv-dis /tmp/uw-fs-out.spv | grep -q 'SpecId 19780'
+          spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
+          spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
+          spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
       - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
         run: |
           set -euxo pipefail
@@ -254,20 +297,20 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.28",
+                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and ultrawide for FC 27 and DRAGON BALL Sparking! ZERO (use Stretch to screen; MC7_UW=0 turns it off). ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.84",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.28.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.28
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

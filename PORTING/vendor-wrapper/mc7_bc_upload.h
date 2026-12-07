@@ -50,7 +50,13 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     bool r58_push_tracking; struct r58_journal r58_journal;
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
-    PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset; };
+    PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
+    VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
+    /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
+    bool fbl_in,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
+    VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
+static void p40_push_pools_reset(struct bc_cmd *c);
+static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped
  * to the live decoder device. Extent and mip checks still run per image. */
 struct bc_etc_caps {
@@ -222,6 +228,7 @@ static VkFormat r32_image_etc(VkImage img){
 }
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
+    p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -266,7 +273,7 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
     bc_free_temps(c->dev,bc_detach_temps(c,retain));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
-static void bc_free_tracking(struct bc_cmd *c){r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
+static void bc_free_tracking(struct bc_cmd *c){p40_push_pools_free(c);r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
 /* Allocate compute restoration history only when a command buffer uses it. */
 static bool bc_grow_pushes(struct bc_cmd *c){
     if(c->np<c->pcap)return true;
@@ -415,6 +422,21 @@ static bool bc_usage_ok(VkImageType type,VkImageTiling tiling,VkImageUsageFlags 
 static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFormatProperties *out){
     PFN_vkGetPhysicalDeviceFormatProperties fn=atomic_load(&bc_native_format);if(!fn)return;
     fn(pd,f,out);
+    /* 118.40.50: the vendor driver lists no linear filtering for 16-bit
+     * normalized formats (Hogwarts: "sampler ID ...: VkFormat 77 does not
+     * support its filter; nearest sampling for this view"), which PanVK
+     * filters; Valhall's texture unit filters them. MC7_R16_FILTER=0 off. */
+    if(nx_compat_mode()&&(f==VK_FORMAT_R16_UNORM||f==VK_FORMAT_R16G16_UNORM||f==VK_FORMAT_R16G16B16A16_UNORM||
+       f==VK_FORMAT_R16_SNORM||f==VK_FORMAT_R16G16_SNORM||f==VK_FORMAT_R16G16B16A16_SNORM)&&
+       (out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)&&
+       !(out->optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)){
+        const char *e=getenv("MC7_R16_FILTER");
+        if(!e||strcmp(e,"0")){
+            out->optimalTilingFeatures|=VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            static atomic_uint logged;
+            if(atomic_fetch_add(&logged,1)<6)LOGI("P40 linear filtering reported for VkFormat %d (16-bit normalized; MC7_R16_FILTER=0 off)",(int)f);
+        }
+    }
     if(!nx_compat_mode()||!panvk_format_is_bc(f)||out->optimalTilingFeatures)return;
     VkFormatProperties p={0};fn(pd,mc7_bc_format(f),&p);
     VkFormatFeatureFlags need=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -504,11 +526,122 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
     pthread_mutex_unlock(&r47_image_mu);
 }
+static VkImage mc7_flat3d[256];
+static bool mc7_is_flat3d(VkImage img){
+    bool f=false;pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
+    pthread_mutex_unlock(&r47_image_mu);return f;
+}
+/* 118.40.67: Hogwarts' light grid cells (64 px) go wrong exactly when the
+ * fog scattering shaders write their 3D volumes (no writes: right; zero
+ * writes: wrong). Test of writes landing past the image's memory: 3D storage
+ * images report 4x their vendor size (below the host's 4 MiB dedicated
+ * limit), so the host leaves room after each. Opt-in since 118.40.68
+ * (MC7_3D_PAD=1): the blocks stayed. */
+struct mc7_pad3d { VkImage img; uint32_t w,h,d,fmt,usage,flags,natural; };
+static struct mc7_pad3d mc7_pad3d_tab[256];
+static int mc7_pad3d_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    const char *e=getenv("MC7_3D_PAD");
+    v=e&&strcmp(e,"0")!=0;   /* 118.40.68: opt-in; the padding did not remove the blocks */
+    atomic_store(&on,v);
+    LOGI("P41 3D storage images padded 4x in memory: %s (MC7_3D_PAD=0/1)",v?"on":"off");
+    return v;
+}
+static void mc7_pad3d_note(VkImage img,const VkImageCreateInfo *ci){
+    if(!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_STORAGE_BIT)||!mc7_pad3d_on())return;
+    uint32_t bpp=ci->format==VK_FORMAT_R16G16B16A16_SFLOAT?8:ci->format==VK_FORMAT_R32G32B32A32_SFLOAT?16:4;
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(!mc7_pad3d_tab[k].img){mc7_pad3d_tab[k]=(struct mc7_pad3d){img,ci->extent.width,ci->extent.height,ci->extent.depth,
+        (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};break;}
+    pthread_mutex_unlock(&r47_image_mu);
+}
+static void mc7_pad3d_forget(VkImage img){
+    if(!img)return;
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img)mc7_pad3d_tab[k].img=VK_NULL_HANDLE;
+    pthread_mutex_unlock(&r47_image_mu);
+}
+static void mc7_pad3d_req(VkImage img,VkMemoryRequirements *r){
+    if(!r||!img)return;
+    struct mc7_pad3d p={0};
+    pthread_mutex_lock(&r47_image_mu);
+    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){p=mc7_pad3d_tab[k];break;}
+    pthread_mutex_unlock(&r47_image_mu);
+    if(!p.img)return;
+    VkDeviceSize v=r->size,n=v*4;
+    if(n>=(4ull<<20))n=v*2<(4ull<<20)?(4ull<<20)-65536:v;
+    if(n<v)n=v;
+    r->size=n;
+    static atomic_uint cnt;if(atomic_fetch_add(&cnt,1)<24)
+        LOGI("P41 3D storage image %ux%ux%u VkFormat %u usage 0x%x flags 0x%x: vendor size %llu align %llu (texels x bpp %u), reported %llu",
+            p.w,p.h,p.d,p.fmt,p.usage,p.flags,(unsigned long long)v,(unsigned long long)r->alignment,p.natural,(unsigned long long)n);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_img_req(VkDevice dev,VkImage img,VkMemoryRequirements *r){
+    BC_FN(PFN_vkGetImageMemoryRequirements,fn,"vkGetImageMemoryRequirements",dev);if(!fn)return;
+    fn(dev,img,r);mc7_pad3d_req(img,r);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_img_req2(VkDevice dev,const VkImageMemoryRequirementsInfo2 *i,VkMemoryRequirements2 *r){
+    BC_FN(PFN_vkGetImageMemoryRequirements2,fn,"vkGetImageMemoryRequirements2",dev);
+    if(!fn){BC_FN(PFN_vkGetImageMemoryRequirements2,k,"vkGetImageMemoryRequirements2KHR",dev);fn=k;}
+    if(!fn)return;
+    fn(dev,i,r);if(i&&r)mc7_pad3d_req(i->image,&r->memoryRequirements);
+}
+static void mc7_tw_created(VkDevice dev,const VkBufferViewCreateInfo *ci,VkBufferView view);
+/* 118.40.68: diagnostic: texel buffer view formats and sizes (Hogwarts'
+ * light grid: 30720 and 983040 bytes), the first 48 distinct pairs. */
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferViewCreateInfo *ci,const VkAllocationCallbacks *a,VkBufferView *out){
+    BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=fn(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
+    if(r==VK_SUCCESS){mc7_lg_view(ci);mc7_ld_view(ci);}
+    if(ci&&nx_compat_mode()){
+        /* 118.40.73: each format once (the first 48 (format, range) pairs
+         * were all vertex data) */
+        static int seen[64];static int ns;static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+        int fmt=(int)ci->format;uint64_t rg=ci->range;bool fresh=false;
+        pthread_mutex_lock(&mu);
+        if(ns<64){int i=0;while(i<ns&&seen[i]!=fmt)i++;
+            if(i==ns){seen[ns++]=fmt;fresh=true;}}
+        pthread_mutex_unlock(&mu);
+        if(fresh)LOGI("P41 texel buffer view VkFormat %d range %llu offset %llu result %d",fmt,(unsigned long long)rg,(unsigned long long)ci->offset,r);
+    }
+    return r;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!nx_compat_mode()||!panvk_format_is_bc(ci->format)){
+        /* 118.40.64: MC7_3D_FLAT=1 makes 3D images without the 2D-array
+         * compatible flag (Hogwarts' fog volumes are written and sampled
+         * as 3D; a layout split between the two would draw blocks). */
+        VkImageCreateInfo flat;
+        if(nx_compat_mode()&&ci&&ci->imageType==VK_IMAGE_TYPE_3D&&(ci->flags&VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT)){
+            static int on=-1;if(on<0){const char *e=getenv("MC7_3D_FLAT");on=e&&!strcmp(e,"1");}
+            if(on){flat=*ci;flat.flags&=~(VkImageCreateFlags)VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;ci=&flat;
+                static atomic_uint nf;if(atomic_fetch_add(&nf,1)<8)LOGI("P41 3D image %ux%ux%u VkFormat %d made without the 2D-array flag (MC7_3D_FLAT=1)",
+                    ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
+        }
         VkResult r=fn(dev,ci,a,out);
+        if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
+        if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
+            for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
+            pthread_mutex_unlock(&r47_image_mu);}
+        /* 118.40.63: diagnostic: 3D images and 32-bit float images with
+         * sampled use, with whether the vendor driver filters the format
+         * linearly (Hogwarts' volumetric fog draws 64-pixel blocks). */
+        if(r==VK_SUCCESS&&nx_compat_mode()&&ci&&(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&
+           (ci->imageType==VK_IMAGE_TYPE_3D||ci->format==VK_FORMAT_R32G32B32A32_SFLOAT||ci->format==VK_FORMAT_R32G32_SFLOAT||ci->format==VK_FORMAT_R32_SFLOAT)){
+            static atomic_uint n3d;unsigned k=atomic_fetch_add(&n3d,1);
+            if(k<40){VkPhysicalDevice pd=VK_NULL_HANDLE;VkFormatProperties fp={0};
+                PFN_vkGetPhysicalDeviceFormatProperties q=atomic_load(&bc_native_format);
+                (void)r32_etc_device(dev,&pd);if(q&&pd)q(pd,ci->format,&fp);
+                LOGI("P41 image %s VkFormat %d %ux%ux%u levels %u layers %u usage 0x%x flags 0x%x: vendor linear filter %s, storage %s",
+                    ci->imageType==VK_IMAGE_TYPE_3D?"3D":"2D",(int)ci->format,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers,
+                    ci->usage,ci->flags,pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)?"yes":"NO"):"?",
+                    pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)?"yes":"no"):"?");}
+        }
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
         if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
@@ -628,6 +761,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+    mc7_pad3d_forget(img);mc7_fs_forget(img);
+    if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
     if(*p){struct bc_image *i=*p;*p=i->next;
@@ -639,6 +774,11 @@ static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,cons
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
     BC_FN(PFN_vkCreateImageView,fn,"vkCreateImageView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkFormat etc=VK_FORMAT_UNDEFINED;
+    /* MC7_3D_FLAT: a 2D / 2D-array view of a 3D image made without the
+     * 2D-array flag is not valid: refused, the host reads it as unbound. */
+    if(ci&&(ci->viewType==VK_IMAGE_VIEW_TYPE_2D||ci->viewType==VK_IMAGE_VIEW_TYPE_2D_ARRAY)&&mc7_is_flat3d(ci->image)){
+        static atomic_uint nr;if(atomic_fetch_add(&nr,1)<8)LOGI("P41 2D view of a flat 3D image refused (MC7_3D_FLAT=1)");
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
     if(etc&&r42_etc_mode(base)!=r42_etc_mode(ci->format))return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -728,7 +868,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_begin(VkCommandBuffer cb,const VkComman
     p22_thread_policy();
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkBeginCommandBuffer fn=c->native_begin;if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;}return r;
+    VkResult r=fn(cb,bi);if(!r){bc_reset_temps(c,true);c->simultaneous=(bi->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;mc7_tp_begin(c->dev,cb,bi);mc7_lg_tick(c->dev);mc7_d75_props(c->dev);mc7_fs_begin(c->dev,cb,bi);mc7_sd_init(c->dev);}return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return VK_ERROR_INITIALIZATION_FAILED;
@@ -776,11 +916,14 @@ static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint
             return;
         }
     }
-    if(fn)fn(cb,point,p);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&mc7_dt_on()>0){   /* P42 (mc7_draw_time.h) */
+        uint64_t t=mc7_dt_now();if(fn)fn(cb,point,p);mc7_dt_call(1,t);mc7_dt_flags|=MC7_DT_PIPE;
+    }else if(fn)fn(cb,point,p);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&atomic_load_explicit(&r55_graphics_dedup,memory_order_relaxed)){struct bc_cmd *c=bc_find_cmd(cb);if(c&&c->pool_dedup&&!c->pool_keep_pipeline)mc7_pool_bind_clear(&c->graphics_pool);}
 }
 static VKAPI_ATTR void VKAPI_CALL bc_push(VkCommandBuffer cb,VkPipelineLayout l,VkShaderStageFlags st,uint32_t off,uint32_t size,const void *data){
     PFN_vkCmdPushConstants fn=atomic_load(&bc_native_push);if(fn)fn(cb,l,st,off,size,data);
+    mc7_dt_flags|=MC7_DT_PC;
     if(!(st&VK_SHADER_STAGE_COMPUTE_BIT))return;
     struct bc_cmd *c=bc_find_cmd(cb);if(!c)return;
     if(size>256||!data){c->overflow=true;return;}
@@ -806,7 +949,9 @@ static VKAPI_ATTR void VKAPI_CALL bc_sets(VkCommandBuffer cb,VkPipelineBindPoint
             if(mc7_pool_bind_repeat(&c->graphics_pool,l,first,n,sets,ndyn)){c->pool_skipped++;return;}
         }
     }
-    if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&mc7_dt_on()>0){   /* P42 (mc7_draw_time.h) */
+        uint64_t t=mc7_dt_now();if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);mc7_dt_call(2,t);mc7_dt_flags|=MC7_DT_SETS;
+    }else if(fn)fn(cb,point,l,first,n,sets,ndyn,offsets);
     if(point!=VK_PIPELINE_BIND_POINT_COMPUTE)return;
     struct bc_cmd *c=bc_find_cmd(cb);if(!c||!n)return;
     if(c->r58_push_tracking){if(!r58_journal_bind(&c->r58_journal,l,first,n,sets,ndyn,offsets))c->overflow=true;return;}

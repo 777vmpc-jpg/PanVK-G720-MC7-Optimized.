@@ -1,0 +1,64 @@
+#version 450
+layout(local_size_x = 16) in;
+layout(set = 0, binding = 0) uniform samplerBuffer fF;
+layout(set = 0, binding = 1) uniform usamplerBuffer uF;
+layout(set = 0, binding = 2) uniform samplerBuffer fU;
+layout(set = 0, binding = 3) uniform usamplerBuffer uU;
+layout(set = 0, binding = 4) uniform samplerBuffer f4;
+layout(set = 0, binding = 5, std430) buffer S { uint w[]; } s;
+layout(set = 0, binding = 6, r32f) uniform writeonly imageBuffer sF;
+layout(set = 0, binding = 7) uniform writeonly imageBuffer sU;
+layout(set = 0, binding = 8, r32ui) uniform writeonly uimageBuffer sUU;
+layout(set = 0, binding = 9) uniform writeonly uimageBuffer sUF;
+layout(set = 0, binding = 10) uniform usamplerBuffer bigU;
+layout(set = 0, binding = 11, r32ui) uniform uimageBuffer bigS;
+shared float shf[16];
+void main()
+{
+    uint i = gl_LocalInvocationID.x;
+    uint o = 256u;
+    s.w[o + 0u * 16u + i] = floatBitsToUint(texelFetch(fF, int(i)).x);
+    s.w[o + 1u * 16u + i] = texelFetch(uF, int(i)).x;
+    s.w[o + 2u * 16u + i] = floatBitsToUint(texelFetch(fU, int(i)).x);
+    s.w[o + 3u * 16u + i] = texelFetch(uU, int(i)).x;
+    s.w[o + 4u * 16u + i] = floatBitsToUint(texelFetch(f4, int(i >> 2))[i & 3u]);
+    float v = uintBitsToFloat(s.w[i]);
+    s.w[o + 5u * 16u + i] = floatBitsToUint(v);
+    imageStore(sF, int(i), vec4(v));
+    imageStore(sU, int(i), vec4(v));
+    imageStore(sUU, int(i), uvec4(s.w[i]));
+    imageStore(sUF, int(i), uvec4(s.w[i]));
+    float x = uintBitsToFloat(s.w[i]);
+    s.w[o + 7u * 16u + i] = isnan(x) ? 1u : 0u;
+    s.w[o + 8u * 16u + i] = isinf(x) ? 1u : 0u;
+    float y = uintBitsToFloat(s.w[32u + i]);
+    s.w[o + 9u * 16u + i] = uint(int(y));
+    s.w[o + 10u * 16u + i] = uint(y);
+    /* 118.40.75: arithmetic on denormals, zeros and NaNs (inputs w[64..79], constants w[96..102]) */
+    float a = uintBitsToFloat(s.w[64u + i]);
+    float one = uintBitsToFloat(s.w[96u]), zero = uintBitsToFloat(s.w[97u]);
+    float pinf = uintBitsToFloat(s.w[98u]), ninf = uintBitsToFloat(s.w[99u]);
+    s.w[o + 11u * 16u + i] = floatBitsToUint(a * one);
+    s.w[o + 12u * 16u + i] = floatBitsToUint(a + zero);
+    s.w[o + 13u * 16u + i] = floatBitsToUint(fma(a, one, zero));
+    s.w[o + 14u * 16u + i] = floatBitsToUint(-a);
+    s.w[o + 15u * 16u + i] = floatBitsToUint(abs(a));
+    s.w[o + 16u * 16u + i] = floatBitsToUint(min(a, pinf));
+    s.w[o + 17u * 16u + i] = floatBitsToUint(max(a, ninf));
+    s.w[o + 18u * 16u + i] = floatBitsToUint(s.w[100u] != 0u ? a : zero);
+    float ph;
+    if (s.w[101u + (i & 1u)] != 0u) ph = a; else ph = zero * a;
+    s.w[o + 19u * 16u + i] = floatBitsToUint(ph);
+    shf[i] = a;
+    /* a texel buffer past 65536 elements (the light grid's data: 245760) */
+    s.w[o + 21u * 16u + i] = texelFetch(bigU, int(s.w[112u + i])).x;
+    if (i == 0u) s.w[o + 22u * 16u] = uint(textureSize(bigU));
+    if (i == 1u) s.w[o + 22u * 16u + 1u] = uint(imageSize(bigS));
+    imageStore(bigS, int(s.w[128u + i]), uvec4(0xC0DE0000u | i));
+    imageAtomicOr(bigS, int(s.w[144u + i]), 1u << i);
+    barrier();
+    s.w[o + 20u * 16u + i] = floatBitsToUint(shf[i ^ 1u]);
+    memoryBarrierBuffer();
+    barrier();
+    if (i == 0u) s.w[o + 6u * 16u] = 0xC0FFEE41u;
+}

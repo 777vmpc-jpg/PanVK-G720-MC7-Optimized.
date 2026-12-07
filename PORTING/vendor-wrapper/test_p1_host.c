@@ -39,6 +39,12 @@ int main(void){
     assert(!p40_push_requested("663e598b3c93",NULL));
     assert(!p40_fc_etc_host("663e598b3c93"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.mc7"));
+    assert(p30_mc7_package("dev.nxnative.peanutmali.mc7"));
+    assert(p30_mali_reviewed("89d89b63ae39"));
+    assert(p30_mali_reviewed("89d89b63ae395dd6c7026756c9035d98166a74cf"));
+    assert(p30_mali_reviewed("a42f0a17fb1a"));
+    assert(!p30_mali_reviewed("663e598b3c93"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt:game"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab:renderer"));
@@ -51,5 +57,11 @@ int main(void){
     assert(!p30_mali_reviewed("723fe0b3e8f9-other"));
     assert(!p1_reviewed_host("723fe0b3e8f9"));
     puts("P30 host revision, package boundary and profile separation tests passed");
+    p1_mc7_host=true;
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(p40_fc_etc_host(NULL)&&p40_fc_etc_host("89abcdef0123")&&p1_new_host(NULL)&&p1_reviewed_host("89abcdef0123"));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(p40_hogwarts_host("89abcdef0123")&&!p40_fc_etc_host("89abcdef0123"));
+    p1_mc7_host=false;
     return 0;
 }

@@ -1,0 +1,145 @@
+# Passagem de contexto para uma nova sessão do Claude
+
+Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que continua aqui.
+
+## Regras de conversa
+- Responder sempre em **português**, curto e direto.
+- Sempre que houver build novo, mandar o link do run do GitHub Actions.
+- O usuário **não quer APK**: preferir sempre correções só no driver (ID9).
+- Nunca fazer commit da keystore (`*.jks`, senhas). Nunca colocar dados de jogo, chaves ou dados pessoais no repositório ou em pedidos externos.
+- Commits sem linhas de coautoria de IA.
+- Não reconstruir patches privados de terceiros (faux123).
+- Testar **uma opção por vez**, sempre do mesmo ponto do jogo, e pedir: vídeo + `.7z` do log do Peanuts + `mc7_display_...txt`.
+- Conferir na **primeira linha** do `mc7_display_...txt` a versão do driver. O usuário várias vezes testou com a versão antiga (118.40.56) sem perceber.
+
+## Aparelho e jogos
+- POCO X7 Pro, MediaTek MT6899, GPU **Mali-G720 MC7**, Android 17 (HyperOS 4), SDK 37.
+- Emulador: **Peanuts Native** 0.1.11 (`dev.nxnative.android.peanuts`), replay NVN → Vulkan.
+- Jogos: FC 27 `0100C49025D3E000`, Hogwarts Legacy `0100F7E00C70E000`, TOTK `0100F2C0115B6000`, DRAGON BALL Sparking! ZERO `010035F022078000`.
+- Drivers no Peanuts: **ID9 = "MC7 Mali Vendor HAL Bridge"** (nosso wrapper sobre o `/vendor/lib64/hw/vulkan.mali.so` da Arm); ID20 = PanVK.
+
+## Repositório e build
+- Repo: `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (o nome termina com ponto; para clonar: `https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized..git`).
+- Branch de trabalho: **`p40-push-emulation`**.
+- Código do driver: `PORTING/vendor-wrapper/` (principal: `mc7_vendor_hal.c`; módulos `mc7_*.h`).
+- Workflow: `.github/workflows/build-mc7-vendor-wrapper.yml`. O build é disparado manualmente:
+  `gh workflow run build-mc7-vendor-wrapper.yml --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --ref p40-push-emulation`
+  Ver status: `gh run list --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --limit 3`
+- A cada build, subir a versão em **três lugares**: string do cabeçalho em `mc7_vendor_hal.c` (`"... 118.40.NN | native ID9 bridge"`) e `packageVersion` + nomes do zip/artefato no workflow. Um `sed -i 's/118\.40\.NN/118.40.MM/g'` nos dois arquivos resolve.
+- O build usa `-Wall -Wextra -Werror`: variável não usada quebra o build.
+- Link de cada build: `https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./actions/runs/<id>`.
+
+## Versões recentes do driver ID9
+| Versão | Run | O que mudou |
+|---|---|---|
+| 118.40.54 | 47589871203 | `MC7_DENORM=1` (DenormPreserve em todo shader) |
+| 118.40.55 | 47591912085 | `MC7_DEFER_DESTROY=1` (adia destruição de imagens/views pequenas) |
+| 118.40.56 | 47593453961 | `MC7_TBUF_REFRESH=1` (piorou; deixar desligado) |
+| 118.40.57 | 47597085393 | `MC7_DRAW_LIST` grava janela limitada após `MC7_DRAW_DELAY` s (ainda deu tela preta no Hogwarts) |
+| 118.40.58 | 47597813227 | `MC7_PIPE_LIST=1`: lista pipelines na criação, sem ganchos de draw → `Download/MC7/pipelines_list.txt` |
+| 118.40.59 | 47598859316 | `MC7_SHADER_DUMP=2`: exporta só shaders compute |
+| 118.40.60 | 47625684888 | `MC7_SG32=1/2/3`: informa subgrupo de 32 lanes ao Peanuts (1 = fragment, 2 = fragment+compute, 3 = compute) e liga `DM_VK_QUAD_SHFL=1` |
+| 118.40.62 | — | Emulação de feedback loop ligada por padrão no Hogwarts (`MC7_FBL_EMU=0` desliga) |
+| 118.40.64 | — | `MC7_3D_FLAT=1` (deu tela preta; não usar) |
+| **118.40.65** | **47651941417** | **Os 16 shaders compute de névoa volumétrica do Hogwarts viram no-op por padrão** (`MC7_HOGWARTS_FOG=1` mantém a névoa) |
+
+## Arquivos de diagnóstico no celular
+- `Download/MC7/` (só existe com alguma opção de dump/lista ligada): `dump/<hash>.spv`, `patches/<hash>.spv` (substitui módulo pelo hash FNV-1a64 do SPIR-V), `pipelines.txt`, `pipelines_list.txt`, `draws.txt`.
+- Log do driver: `Download/MC7-Logs/mc7_display_*.txt` (limite de 8 MB).
+- Log do Peanuts: `.7z` com `<titleid>-<data>.log` (o usuário exporta pelo app).
+
+## FC 27: torcida piscando (não resolvido)
+- Os torcedores e as pessoas fora do campo piscam no início da partida, na animação do juiz e quando o jogador não está com a bola. Acontece no ID9, no PanVK e no Peanuts 0.1.11 original.
+- VS da torcida: `e38404aa6d2bcaa9` (instanciado, ~257 instâncias por draw). `MC7_HIDE_VS=e38404aa6d2bcaa9` faz a torcida sumir, mas as placas coloridas continuam. FS da arquibancada: `25847b9f4e6e7779`.
+- A torcida lê dados por instância via "buffer textures" (imagens de 16384 texels por linha, copiadas pelo `vka_tbuf.c` do Peanuts).
+- Descartado: dual-source, DenormPreserve, patch de escala de render, draws pulados por pipeline assíncrono, re-cópia das buffer textures (`MC7_TBUF_REFRESH` piorou).
+- `MC7_DEFER_DESTROY=1` melhorou um pouco.
+- Melhor configuração até agora: ID9 + 30 fps + escala 2x + `MC7_DEFER_DESTROY=1`.
+- Referência: o MaliPeanutGPT (`Elphari97/peanuts-native-mali`) lista "flicker de luz/exposição no FC27" como problema conhecido.
+
+## Hogwarts Legacy: sombras e luz erradas (investigação atual)
+- Com `MC7_DENORM` + `MC7_DEFER_DESTROY` + `MC7_HOGWARTS_SYNC` ligados, apareceu um bloco preto com borda azul no céu, no penhasco depois da caverna. **Com o ambiente limpo, o bloco some.** Para o Hogwarts, deixar o Ambiente extra vazio.
+- No ambiente limpo, o personagem **não projeta sombra** no pátio, e a parede de pedra mostra **retângulos de luz com borda reta**.
+- `draws.txt` (driver .56) mostra ~2.700 draws só de profundidade por quadro (D24S8 = VkFormat 129 e D32F = 126). Os passes de sombra existem e são desenhados.
+- `MC7_DRAW_LIST` dá **tela preta** no Hogwarts, mesmo na versão .57. Usar `MC7_PIPE_LIST` no lugar.
+- **Pista principal:** o log do Peanuts mostra a biblioteca de shaders do Hogwarts montada para **subgrupos de 64 lanes**. A Mali tem subgrupo fixo de **16**, e o Peanuts não consegue fixar o tamanho. Então ele reescreve **todo shader com operações de subgrupo como subgrupos de 1 invocação** (`vka_shader.c` `sg_plan` / `single_lane`, `vka_spvpatch.c` `vka_spv_subgroup_single`).
+  - O aviso no log é limitado a 8 linhas, então são mais shaders do que aparece.
+  - Os shaders compute `fe9df5f7d8a06ff7` e `86aef1f38321c21d` leem texel buffers de 30720 e 983040 bytes, com cara de lista de luzes por bloco. Uma reescrita de 1 lane quebrada explicaria os retângulos de luz e as sombras.
+  - Os 1.770 VS/FS exportados não têm nenhuma capability de subgrupo, o que é coerente com a reescrita.
+- **Teste pendente (driver 118.40.60):** `MC7_SG32=1`, depois `2`, depois `3`, um por vez, no pátio e na parede de pedra. Pedir vídeo + `mc7_display` com a linha `P41 subgroups reported as 32 lanes`. Pode dar defeito pior ou tela preta.
+- Outros testes já disponíveis: `MC7_PIPE_LIST=1` e `MC7_SHADER_DUMP=2`, para ver os pipelines de sombra e os shaders compute de luz.
+
+### Resultado (118.40.61–65)
+- `MC7_SG32` 1/2/3, sincronização, feedback loop, shaders de ruído, injeção do light grid (`e46d9341679b3e90`, `b2ba5ef1fa6143d6`), sombra do sol, histórico e filtragem dos volumes: **nenhum é a causa**.
+- **Causa:** os 16 shaders compute de *light scattering* da névoa volumétrica (4x4x4, dois volumes RGBA16F de 28x16x64). Com eles vazios, os blocos quadrados somem e as sombras ficam certas. Perde-se a névoa e os raios de luz, e algumas áreas ficam mais escuras.
+- Hashes: `0a4b689403f966eb 127b85027a354d8a 2da9733debad4268 41bd450effb03f20 430db5dd5445cb22 4420891a7999bde9 73b042a22999865c 8ebb93e5db3554e0 9420b5783138298d 9f699474a96265fb bf481d75c0bc62df ceba3eb55d0767cd d50d368b6aa7c466 e7723325a335802c f4892419743fdcaf f5180b57a4af3260`.
+- Desde a 118.40.65, o driver troca esses módulos por um compute vazio (`mc7_shader_io.h`, `mc7_hl_fog_nop`). Não precisa mais da pasta `Download/MC7/patches`.
+- Hipótese ainda não testada para recuperar a névoa: as escritas `image3D` caem na imagem errada por causa da emulação de push descriptors (`MC7_PUSH_EMU=0`).
+
+### Resultado (118.40.66–75)
+- A causa dos blocos das paredes não era a névoa: era a **Mali convertendo** texel buffers inteiros lidos como float (teste de GPU da .69: leitura float de view R32UI dá 1 → 1.0). O faux123 corrigiu o mesmo no PanVK 1.1.8.
+- Correção na .70/.73: **gêmeo float** para views R32/RG32/RGBA32 UINT/SINT (`mc7_tbuf_twin.h`) e leituras só de bits retipadas para uint (`mc7_tbuf_bits.h`). As paredes da caverna ficaram certas. Ligado por padrão no Hogwarts.
+- O teste de GPU também mostrou: escrita float sem formato em view R32UI e escrita uint sem formato em view R32F **convertem** na Mali. `isnan`, `isinf`, float→int e float→uint batem com o Switch. `MC7_SBUF_BITS=1` piora (pontilhado): fica desligado.
+- Ainda errados na .73: blocos de 64 px no **piso do banco**, mancha azul/preta no **céu** (borda em degraus também na grade de 64 px) e blocos de ~45 px da **névoa** (volume 28x16x64).
+- Diferenças de log PanVK × Mali que sobram: null descriptors (sim × não), alinhamento de storage (4 × 64), GPL. O Peanuts não põe barreira entre dispatches seguidos ("Dispatch order") e estreita as barreiras do jogo (`vka_gbar.c`).
+- **118.40.75 (um teste só):** dispatches entre barreiras completas (`mc7_serial.h`, `MC7_SERIAL_DISPATCH=0` desliga); snapshots da grade de luz e dos registros de luz a cada 20 s (`lgrid_*`), leitura dos volumes 3D da névoa com contagem de NaN/inf (`fog_*`, `MC7_FOG_SCAN=0` desliga), teste de GPU com contas em denormais e buffer de 1 MiB, e propriedades de float controls do driver (`mc7_diag75.h`).
+
+### Causa dos blocos do banco, do céu e da névoa (118.40.75 → .76)
+- O teste de GPU da .75 mostrou que **o OR atômico num texel buffer falha a partir do elemento 65.536** na Mali (0/16). Leituras e escritas normais nesses índices funcionam (16/16). As barreiras completas (`MC7_SERIAL_DISPATCH`) não mudaram nada.
+- As grades de luz lidas do jogo confirmam: todo bloco com slots abaixo de 65.536 tem as luzes certas, e **todo bloco acima tem só zeros** (listas A e B). A grade tem 7680 blocos × 32 slots = 245.760 elementos, montada com `imageAtomicOr` em `e46d9341679b3e90` / `b2ba5ef1fa6143d6`. Esses blocos acendem com a luz 0 no lugar das suas, o que dá os quadrados de 64 px, a mancha do céu (blocos distantes) e a névoa errada.
+- **Correção (118.40.76, `mc7_tbuf_atom.h`):** todo atômico sobre `OpImageTexelPointer` de imagem Buffer vira `if (índice < 65536) atômico; else ler / operar / escrever`. É exato quando uma thread é dona da palavra, como na grade de luz. Fica ligado no modo Peanuts; `MC7_TBUF_ATOMIC=0` desliga. Validado no lavapipe com todas as operações atômicas, e no CI (`test_tbuf_atom`).
+- `MC7_SERIAL_DISPATCH` e `MC7_FOG_SCAN` passaram a ser opcionais. A grade de luz continua sendo lida a cada 20 s, para confirmar a correção.
+
+### Otimização e ultrawide (118.40.78)
+- **FC 27, gargalo principal:** nos logs do host (12-05), cada `vkCmdDraw` leva ~2 ms no driver da Arm (425 draws = 827 ms por quadro; encoder bloqueado ~3,6 vezes por draw). No PanVK são 0,01–0,2 ms; no Hogwarts, 5,6 µs. O FC troca o vertex input dinâmico antes de 86 % dos draws (Hogwarts 23 %).
+- 118.40.78: o FC roda **sem vertex input dinâmico** por padrão (o host põe o layout nos pipelines; `MC7_DYN_VIN=1` volta). Cada draw é cronometrado e classificado pela mudança de estado anterior; uma linha `P42 draws in 10 s` a cada 10 s (`mc7_draw_time.h`, `MC7_DRAW_TIME=0` desliga).
+- Passes de SPIR-V com checagem rápida: o de atômicos ficou ~9x mais rápido em módulos sem `OpImageTexelPointer`; o de bits ~22 %.
+- **Ultrawide (teste):** pacote separado "UW TEST" (`-DMC7_UW_BUILD=1`, `mc7_uw.h`). Vertex shaders com atributos e transformação ganham `gl_Position.x *= k` (spec constant 19779). Pipelines com alvo de cor ou depth com stencil recebem k = (16/9)/aspecto da tela. Usar com "Esticar" no Peanuts. Limites: culling do jogo nas bordas, efeitos que reconstroem posição pela profundidade ficam errados nas laterais.
+
+### Um build só, ultrawide no FC e no DB, DB abrindo (118.40.79)
+- **Um pacote só** (o usuário não quer dois): o ultrawide liga sozinho no FC 27 e no Sparking! ZERO (`MC7_UW=0/1` vale para qualquer jogo). O nome do driver continua "... ID9", então o cache de pipelines do Peanuts (`vk_pipelines-<pasta do driver>-fp0.bin`) é o mesmo dos builds normais.
+- **Ponteiro sobre o jogador e tela inicial do FC:** na .78 só eram comprimidos shaders com atributos e ≥ 12 operações. O FC desenha o ponteiro e partes do HUD puxando vértices de buffers, sem atributos (`b07f0d1514c720c7`, `dcb70c3ce8cdc256`, com matriz 4×4), e a interface 2D ficava metade comprimida (`11c659b9888874ac`, muitas operações) e metade não (`2957707031ad6c4a`, pixel → NDC). Agora a classe sai do `gl_Position.w`: **w calculado = 3D** (comprimido sempre, com ou sem atributos); **w constante + atributos = 2D** (só no FC, `MC7_UW_UI=0/1`). O 2D ganha a regra de borda (vértice com |x| ≥ 0,999 w fica onde está, para quads de tela cheia continuarem cheios) e um pipeline gêmeo com k, usado só enquanto o alvo tem formato de tela (16:9 ± 3 %, ≥ 320×180); atlas de glifos e texturas ficam como pedidos. Nos dumps do FC: 249 módulos 3D, 18 2D; os 267 passam no `spirv-val`. Teste no lavapipe: no alvo 320×180 o quad interno vai de 192..256 px para 186..236 e a faixa de tela cheia continua 0..319; no alvo 256×256 nada muda.
+- **DB Sparking! ZERO:** 203 de 205 colocações de pool falhavam ("VMA validation failed: source=1 target=0"; no host "placed map -5 … the GPU does not see it"). O host põe os pools de código de shader num arquivo por padrão em celular com menos de 9 GiB (`DM_MEM_FILEBACK_KINDS` vazio = "shader"), e a validação só aceitava destino compartilhado com "texture" escrito. Agora aceita peça compartilhada e não executável sempre que `DM_MEM_FILEBACK` não é 0 (`mc7_fb_shared_target`).
+- **Quedas de FPS no FC (12-06, 118.40.78):** no menu 57–60 fps; na partida (≈1300 draws) 2–25 fps. Causas nos logs: GPU 20–30 ms por quadro (p50), CPU caindo de 3,2 para 1,6 GHz, memória livre 400–600 MB com ~6.400 faltas de página maiores por segundo, cache de imagens do host cheio (1,2 GB, 583 MB criados e 414 MB descartados entre duas linhas) e a thread de replay esperando núcleo (184 ms num quadro). Nossos draws custam ~1 µs. Próximo passo possível: texturas BC1/BC3/BC7 decodificadas ocupam 4–8× (RGBA8); transcodificar para ETC2/ASTC reduziria a memória.
+
+### Texturas do DB, tela cheia de verdade, sombras (118.40.80)
+- **Chão e pedras do DB (preto com ruído azul e quadrados amarelos):** o Unreal comprime as páginas da Runtime Virtual Texture na GPU numa imagem inteira (R32G32B32A32_UINT 1122×1122) e o host copia para a textura BC3 4488×4488 ("bc alias sync", `vkCmdCopyImage`). Aqui a BC fica decodificada (RGBA8), então a cópia gravava bits crus. Agora `mc7_bc_copy_from_image` lê os blocos para um buffer temporário (em faixas de até 2 MiB) e passa pelo mesmo decodificador de GPU dos uploads.
+- **Barras nas laterais (intro EA, menus do FC, Slate do Unreal):** camadas ortográficas desenhadas com shader 3D (w calculado = 1) eram comprimidas inteiras. A regra de borda vale também para 3D quando w = 1.
+- **Gêmeos para tudo:** cada pipeline com o shader marcado é criado como pedido (k = 1) e de novo com k; o gêmeo só é usado com viewport 16:9 (±3 %, ≥ 320×180; sem viewport, a área de render). Sombras, reflexos, cube maps e atlas ficam normais; prepass de profundidade da tela é comprimido junto com os passes de cor (na .79 o filtro "cor ou stencil" deixava prepass sem stencil fora e comprimia shadow maps com stencil). k fica fixo no primeiro valor.
+- Lavapipe: 2D e 3D ortográfico mantêm a faixa de tela cheia e comprimem o quad interno só em viewport 16:9 (inclusive 320×180 dentro de alvo 640×180); 3D em perspectiva comprime tudo em 16:9; nada muda em 256×256 nem em viewport 180×180.
+- Continua: efeitos que reconstroem posição pela profundidade nas laterais; torcida piscando (anterior ao ultrawide). `MC7_UW=0` no Ambiente extra desliga o ultrawide do jogo.
+
+### 118.40.81
+- Retorno da .80 (12-07): jogadores pretos e replays normais; DB com chão certo. Faltavam: menus do FC ainda com barras e sombras no chão deslocadas para fora do centro.
+- **Sombras:** pipelines com profundidade D16 (mapas de sombra; FC e Unreal desenham a cena com 24/32 bits) nunca ganham gêmeo comprimido, mesmo com viewport 16:9.
+- **Menus do FC:** shaders 3D sem atributos (UI que puxa vértices de buffers: `b07f0d1514c720c7`, `dcb70c3ce8cdc256`) mantêm a regra de borda para qualquer w; na .80 só valia para w = 1 e a composição dos menus continuava comprimida.
+- **Torcida piscando:** `MC7_DEFER_DESTROY` ligado por padrão no FC (0 desliga).
+- Se as sombras do chão continuarem deslocadas, a causa é a reconstrução de posição pela profundidade (sombra em espaço de tela), limite do método.
+- DB: os travamentos nos menus são do host (CPU da thread de replay em "new images … with their first content", 1,5–3,8 s), não de pipelines; nada nosso aparece nesses quadros.
+
+### 118.40.82
+- Retorno da .81 (12-07): menus e intro do FC ainda com bordas; sombras dos jogadores longe deles; torcida piscando; marcador demorando a aparecer; DB demorando a abrir.
+- **Sombras e luz do FC:** a máscara de sombra (`5eaf3662815ee289`, caixas com o VS `94f589fbb4304b6e`, alvo R8) e os passes de luz (`e8168b95c6eede16`, `021a26dd10ffbdda`, `dddcd506038cd9b3`, `462952de692c031e`, `375b0fbc0cc41841`, `79b0bdc5e702ddac`, `aa817bc1a325d1ca`) fazem `ndc_x = fma(gl_FragCoord.x / escala, 2, -1)` e multiplicam numa matriz (volta ao mundo ou direto no shadow map). Na imagem comprimida esse pixel mostra a cena em ndc/k, daí a sombra afastada para os lados. `mc7_uw_fs`: esses valores (vindos só de FragCoord.x, sem textura nem input, usados só em aritmética) são multiplicados por uma spec constant (SpecId 19780, 1/k no gêmeo). Pipelines com esses FS ganham gêmeo mesmo com VS normal. Nos dumps do FC: exatamente esses 8 FS; lavapipe confirma o 1/k só em viewport 16:9.
+- **Bordas nos menus/intro do FC:** essas cenas acabam na borda 16:9 (sala, logo); comprimidas sobra vazio nas laterais. No FC os gêmeos só são usados durante partida: o VS da torcida (`e38404aa6d2bcaa9`) desenhado nos últimos 10 s (`MC7_UW_GATE=0` usa sempre). Fora da partida a imagem fica só esticada.
+- **Marcador demorando:** o gêmeo é compilado numa thread ao lado do pipeline (menos espera para o draw); nas threads "vk-prewarm" continua em sequência para não disputar CPU no carregamento.
+- Torcida piscando continua sem causa no driver (acontece também no Peanuts original).
+
+### 118.40.83
+- Retorno da .82 (12-07, vídeos): sombras dos jogadores ainda afastadas para os lados (do lado esquerdo vão para a esquerda, do direito para a direita: sombra em posição não comprimida); torcida some em vários planos (arquibancada quase vazia); o gate abriu e fechou durante a partida (10 s sem o VS da torcida).
+- Gate do FC com 45 s de espera. Viewport mínima para "formato de tela" baixou de 320×180 para 64×36 (passes em resolução reduzida).
+- 2D sem atributos também vira classe 2 no FC (`bc57a4977026ee3b` monta quads numa máscara R8 a partir de buffers; triângulos de tela cheia ficam pela regra de borda): nos dumps, 249 classe 1 e 27 classe 2, todos passam no `spirv-val`.
+- **Diagnóstico novo no `mc7_display`:** `P42 ultrawide target` (cada formato de alvo novo, se é 16:9) e `P42 ultrawide pass` (cada combinação nova de VS, FS, área, viewport e se o gêmeo foi usado); `P42 crowd in 10 s` (draws e instâncias da torcida). Com isso dá para ver se o passe da máscara de sombra (`94f589fbb4304b6e` + `5eaf3662815ee289`) usa o gêmeo e se a torcida some por falta de draws ou de instâncias.
+- Torcida: o host re-envia a textura 16384×34 da torcida só depois que a escrita da GPU termina ("a GPU write into its storage … is done, re-uploaded"); suspeita principal, ainda sem correção.
+
+### 118.40.84
+- **Torcida (causa provável achada):** o log do host tem "a SRC1 blend factor with no dual-source module ... the second source reads as zero". O pacote de shaders do usuário não tem o módulo dual-source de alguns FS da torcida (o perfil `dm/games/0100C49025D3E000/dual_want.tsv` lista 8; nos dumps 5 já vêm com `Index 1`). Sem ele o host troca ONE_MINUS_SRC1_COLOR por ONE: a cobertura some e as pessoas desaparecem da arquibancada (aditivo escuro sobre as cadeiras). Agora (`mc7_dual_*` em `mc7_uw.h`, `MC7_FC_DUAL2=0` desliga): pipeline com 1 alvo de cor, cor ONE+ONE e alfa ONE+ONE_MINUS_SRC_ALPHA (ADD), e FS com saídas só nas locations 0 e 1 → o FS ganha a saída 1 como segunda fonte da location 0 (Index 1) e a cor volta a ONE+ONE_MINUS_SRC1_COLOR. Lavapipe: pixel 255,153,89 (dual) em vez de 255,179,115 (aditivo).
+- A aproximação antiga (`MC7_FC_DUAL`) nunca agia neste host: ele já zera os fatores SRC1 antes de criar o pipeline.
+
+## Código do Peanuts (para consulta)
+- Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
+- Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
+
+## Pendências gerais
+1. Hogwarts: **resolvido na 118.40.76** (confirmado pelo usuário). Na 118.40.77 os diagnósticos ficaram opcionais: `MC7_LGRID_DUMP=1`, `MC7_TEXEL_PROBE=1`, `MC7_FOG_SCAN=1`, `MC7_SERIAL_DISPATCH=1`.
+2. FC 27: torcida piscando. Quedas de FPS na partida (memória/temperatura; ver 118.40.79).
+3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.
