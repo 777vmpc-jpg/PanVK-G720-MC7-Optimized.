@@ -824,7 +824,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
         (old_host||(replay_host&&!push_tracking));
     bool keep_pipeline=dedup&&old_host&&(!keep||strcmp(keep,"0"));
     const char *csf=getenv("MC7_CSF_COMPUTE_ELIDE");
-    bool compute_elide=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking&&p1_new_host(host)&&p1_title("/0100F2C0115B6000")&&(!csf||!strcmp(csf,"1"));
+    /* NC20: exact reviewed Sparking title; keep all existing state, error,
+     * shader-object, secondary-execution and decoder restore guards. */
+    bool compute_elide=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking&&((p1_new_host(host)&&p1_title("/0100F2C0115B6000"))||nc20_sparking_host(host))&&(!csf||!strcmp(csf,"1"));
     for(uint32_t i=0;i<ai->commandBufferCount;i++){
         struct bc_cmd *c=calloc(1,sizeof(*c));if(!c){while(list){c=list;list=c->next;free(c);}return VK_ERROR_OUT_OF_HOST_MEMORY;}
         c->dev=dev;c->pool=ai->commandPool;c->native_begin=begin;c->native_reset=reset;c->r58_push_tracking=push_tracking;c->r59_native_push=native_push;c->next=list;list=c;
