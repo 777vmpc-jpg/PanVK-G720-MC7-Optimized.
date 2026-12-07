@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.86-NC15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.87-NC16 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -467,6 +467,7 @@ static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
 static bool p45_db_defaults(void);
+static void p47_db_runtime(void);
 /* P39: read-only inventory of Vulkan 1.4 promoted extensions on the
  * actual vendor physical device. A listed extension is NOT a core 1.4
  * feature or proof of conformance. No feature-chain mutation. */
@@ -1099,7 +1100,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(!p45_db_defaults()){
         if(robust)mc7_performance_defaults();
         else p39_fc_defaults_fallback();
-    }
+    }else p47_db_runtime();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
@@ -2050,7 +2051,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     unsigned available=r105_available_mib();
     p26_sample_pressure(available);
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
-      p1_title("/0100F2C0115B6000")?"TOTK":"FC",
+      p46_sparking_host(getenv("DM_BUILD_COMMIT"))?"SPARKING":p1_title("/0100F2C0115B6000")?"TOTK":"FC",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_cmd_us,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_cmd_errors,memory_order_relaxed),
@@ -2195,7 +2196,9 @@ static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
     r64_deep=p3_shader_deep_requested();
     const char *gpu=getenv("MC7_DB_GPU_OPT");
-    r64_sparking_gpu=nx_compat_mode()&&p46_sparking_host(getenv("DM_BUILD_COMMIT"))&&(!gpu||strcmp(gpu,"0"));
+    /* NC15 did not improve the measured GPU-bound scenes. Restore NC14
+     * shader cache by default; the SSA experiment remains explicit only. */
+    r64_sparking_gpu=nx_compat_mode()&&p46_sparking_host(getenv("DM_BUILD_COMMIT"))&&gpu&&!strcmp(gpu,"1");
     if(!opt||strcmp(opt,"0"))
         r64_shader_dir=r64_sparking_gpu?r64_open_cache_named("mc7-nc15-sparking-gpu-v1"):
             r64_deep?r64_open_cache_mode(true):r64_open_cache();
@@ -3450,6 +3453,8 @@ static bool p45_db_defaults(void)
     const char *hint=getenv("MC7_GPU_HINT");
     bool performance=(!boost||strcmp(boost,"0"))&&(!power||strcmp(power,"balanced"))&&(!hint||strcmp(hint,"0"));
     const unsigned available=r105_available_mib();
+    const bool turbo=p47_sparking_turbo(getenv("DM_VK_DRIVER"));
+    const bool ample=available>=3072u;
     /* Fixed profile replaces the generic fallback's floor=0. Do not
      * request clocks directly: ADPF requests remain governor/thermal gated. */
     const struct {const char *key,*val;} opts[]={
@@ -3469,7 +3474,9 @@ static bool p45_db_defaults(void)
         {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
         {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX","2048"},
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
-        {"DM_VK_UPLOAD_BATCH_MB","16"},{"DM_VK_UPLOAD_INFLIGHT_MB","32"},
+        {"DM_VK_UPLOAD_BATCH_MB",ample?"32":"16"},{"DM_VK_UPLOAD_INFLIGHT_MB",ample?"64":"32"},
+        {"DM_VK_PRUNE_MS","2"},{"DM_VK_PREWARM_HEAVY_MS","500"},
+        {"DM_VK_IMG_PSI_HOLD","5"},{"DM_VK_IMG_PSI_EASE","2"},
         {"DM_VK_MAPS_CACHE","1"},{"DM_VK_RELEASE_PART","1"},
         {"DM_VK_REPLAY_NICE","-8"},
         {"DM_VK_IMG_PSI","1"},{"DM_VK_IMG_DIAG","20"},
@@ -3480,8 +3487,14 @@ static bool p45_db_defaults(void)
     unsigned failed=0;
     for(size_t i=0;i<sizeof(opts)/sizeof(opts[0]);i++)
         if(setenv(opts[i].key,opts[i].val,1))failed++;
-    /* No forced display refresh or guest timing patch. No forced
-     * downscale, descriptor/atomic changes, or disabling effects. */
+    /* Native edition preserves the host scale. Turbo is a separate ZIP,
+     * explicitly selected by its imported driver name; use host-aware
+     * render-target scaling, never resize VkImage behind the host.
+     * The host keeps ineligible targets and square shadow maps at 1x. */
+    if(turbo){
+        if(setenv("DM_RES_SCALE","0.5",1))failed++;
+        if(setenv("DM_RES_SCALE_POT","0",1))failed++;
+    }
     /* The NC12 menu/cutscene trace moved 158.9 MiB through 576
      * file-backed shader pools. Prefer anonymous memory when startup
      * headroom allows; never override explicit RAM saver selection. */
@@ -3497,18 +3510,34 @@ static bool p45_db_defaults(void)
         int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-FC27_NATIVE_CAMERA_P40.84_NC13_Sparking_ID9-fp0.bin",tmp);
         if(n>0&&(size_t)n<sizeof(cache)&&setenv("DM_VK_PCACHE",cache,0))failed++;
     }
-    /* One sparse GPU timing frame in 600, without splitting render
-     * passes. Identify actual shader/pass bottlenecks for the next
-     * optimization; exclude those frames from benchmark comparisons. */
-    if(setenv("DM_VK_GPUPROF","600",0))failed++;
+    /* NC15 already identified the expensive graphics passes. Do not
+     * perturb normal gameplay with timestamp profiling every 600 frames.
+     * A deliberate host diagnostic override remains possible. */
+    if(setenv("DM_VK_GPUPROF","0",0))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
-        LOGI("NC15 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 SGSR=1 shader_opt=graphics+compute descriptor_batch=guarded compute_bind_elide=guarded fileback=%s cache=%s gpu_profile=%s render_scale=host failures=%u",
-             build,available,performance,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off",failed);
+        LOGI("NC16 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d mode=%s upload=%s/%s render_scale=%s fileback=%s cache=%s gpu_profile=%s failures=%u",
+             build,available,performance,turbo?"turbo50":"native",ample?"32":"16",ample?"64":"32",
+             getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host",
+             getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off",failed);
         logged=true;
     }
     pthread_mutex_unlock(&mu);
     return failed==0;
+}
+/* NC16: activate the existing five-second memory pressure feedback and
+ * capacity-aware worker placement on the actual game device. Never expand
+ * the app's cpuset or change thermal policy. Respect explicit affinity.
+ * Only completed scratch resets can release/retain decoder allocations. */
+static void p47_db_runtime(void)
+{
+    const char *opt=getenv("MC7_THREAD_POLICY");
+    const bool enabled=!opt||strcmp(opt,"0");
+    atomic_store_explicit(&p22_thread_affinity,enabled,memory_order_relaxed);
+    atomic_store_explicit(&p40_fc_replay_affinity,enabled,memory_order_relaxed);
+    p26_sample_pressure(r105_available_mib());
+    atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+    LOGI("NC16 replay/encoder capacity policy=%d; scratch pressure feedback enabled",enabled);
 }
 static void mc7_performance_defaults(void)
 {
