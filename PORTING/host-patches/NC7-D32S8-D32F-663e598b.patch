@@ -1,0 +1,68 @@
+diff --git a/dm/gfx/vk_android/vka_exec.c b/dm/gfx/vk_android/vka_exec.c
+--- a/dm/gfx/vk_android/vka_exec.c
++++ b/dm/gfx/vk_android/vka_exec.c
+@@ -1406,6 +1406,64 @@
+         if (sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1 && (fd || (tsf.srgb != tdf.srgb && tdf.srgb))) bdf = tdf.srgb ? tdf.view : tdf.vk;
+         VkFormatProperties dp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, bdf, &dp);   // PEANUTS: bdf (upstream: d->f.vk)
+         int path = t2t_path(0, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // PEANUTS: tsf / tdf (above), the textures' formats where upstream asks the images'
++        /* NC7: copy the D32 depth plane out of D32S8 into D32F. The
++         * packed depth/stencil image cannot be copied directly to D32F.
++         * Keep stencil untouched; use scratch retired with the submission.
++         * This is an opt-in host change, not a Vulkan capability override. */
++        if (path == T2T_NONE && VKA_ENV("DM_VK_MC7_DEPTH_COPY", 0) &&
++            !fs && !fd && s->f.vk == VK_FORMAT_D32_SFLOAT_S8_UINT &&
++            d->f.vk == VK_FORMAT_D32_SFLOAT && sa == VK_IMAGE_ASPECT_DEPTH_BIT &&
++            !s3 && !d3 && s->img != d->img && s->samples == 1 && d->samples == 1 &&
++            c->sr.width > 0 && c->sr.height > 0 && c->dr.width > 0 && c->dr.height > 0 &&
++            c->sr.xoffset >= 0 && c->sr.yoffset >= 0 &&
++            c->dr.xoffset >= 0 && c->dr.yoffset >= 0 &&
++            !(c->flags & NVN_COPY_FLAGS_MIRROR_Z_BIT)) {
++            uint32_t sw, sh, dw, dh;
++            level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
++            if ((uint64_t)c->sr.xoffset + c->sr.width <= sw &&
++                (uint64_t)c->sr.yoffset + c->sr.height <= sh &&
++                (uint64_t)c->dr.xoffset + c->dr.width <= dw &&
++                (uint64_t)c->dr.yoffset + c->dr.height <= dh) {
++                int exact = c->sr.width == c->dr.width && c->sr.height == c->dr.height &&
++                    !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT));
++                uint64_t pixels = (uint64_t)c->sr.width * (uint64_t)c->sr.height;
++                /* Bound the allocation; fall back to the existing depth draw
++                 * for larger/scaled copies or unavailable transfer usage. */
++                if (exact && (s->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
++                    (d->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
++                    nz > 0 && pixels <= (64ull << 20) / 4 / (uint64_t)nz) {
++                    vka_span sp;
++                    VkDeviceSize bytes = pixels * 4 * (uint64_t)nz;
++                    if (vka_scratch(bytes, 16, &sp)) {
++                        VkBufferImageCopy src = { .bufferOffset = sp.off,
++                            .imageSubresource = ss,
++                            .imageOffset = {c->sr.xoffset, c->sr.yoffset, 0},
++                            .imageExtent = {(uint32_t)c->sr.width, (uint32_t)c->sr.height, 1} };
++                        VkBufferImageCopy dst = { .bufferOffset = sp.off,
++                            .imageSubresource = ds,
++                            .imageOffset = {c->dr.xoffset, c->dr.yoffset, 0},
++                            .imageExtent = {(uint32_t)c->dr.width, (uint32_t)c->dr.height, 1} };
++                        vka_barrier(g_cb);
++                        vk.vkCmdCopyImageToBuffer(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, sp.buf, 1, &src);
++                        VkBufferMemoryBarrier mb = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++                            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++                            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                            .buffer = sp.buf, .offset = sp.off, .size = bytes};
++                        vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1, &mb, 0, NULL);
++                        vk.vkCmdCopyBufferToImage(g_cb, sp.buf, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &dst);
++                        vka_img_written(d); g_stat_ops++; vka_barrier(g_cb);
++                        static _Atomic int nc7_noted;
++                        if (!atomic_exchange(&nc7_noted, 1))
++                            VLOG("NC7 D32S8 -> D32F: depth plane copied through scratch");
++                        return;
++                    }
++                }
++                path = T2T_DEPTH_DRAW; /* Existing bounded sampled-depth fallback. */
++            }
++        }
+         if (path == T2T_NONE) {
+             VRED_ONCE("texture copy %#x → %#x needs a draw (integer, compressed, multisampled, stencil, or into a format that is no blit destination, VkFormat %d)", c->src->d.format, c->dst->d.format, bdf); return; }   // PEANUTS: bdf
+         int x0 = c->sr.xoffset, x1 = x0 + c->sr.width, y0 = c->sr.yoffset, y1 = y0 + c->sr.height, t;
