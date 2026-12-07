@@ -229,15 +229,14 @@ static VkFormat r32_image_etc(VkImage img){
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
     p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
-    /* A completed/reset command buffer may keep one scratch allocation.
-     * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
-     * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
+    /* NC17: reuse a completed large upload scratch under low occupancy.
+     * Keep existing 64 MiB aggregate retention cutoff and hard live cap.
      * Never retain on explicit RELEASE_RESOURCES, destruction or free. */
     uint64_t live=atomic_load_explicit(&bc_bytes,memory_order_relaxed);
     /* P21: retain a larger upload scratch only when aggregate occupancy
      * is low; no increase to the 64 MiB retention cutoff or live cap.
      * Retention never occurs before successful native reset/begin. */
-    uint64_t limit=live<(24ull<<20)?(4ull<<20):live<(32ull<<20)?(2ull<<20):(1ull<<20);
+    uint64_t limit=live<(24ull<<20)?BC_MAX_BYTES:live<(32ull<<20)?(4ull<<20):(1ull<<20);
     unsigned pressure=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
     /* Keep small hot allocations at low headroom, avoiding a recreate
      * storm. Under critical pressure release only at safe reset points.
@@ -1145,6 +1144,25 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             memcpy(etcpc[i],p,sizeof(p));
         }
     }
+    /* NC17: for expanded BC, pack the compressed ranges first, then the
+     * disjoint decoded outputs. Alignment and total allocation stay
+     * unchanged. Adjacent mip/face input ranges can now merge without
+     * changing a single decoded texel or overwriting guest data. */
+    if(!etc){
+        uint64_t at=0;
+        for(uint32_t i=0;i<n;i++){
+            copies[i].dstOffset=at;
+            pc[i].src[0]=(uint32_t)at;pc[i].src[1]=1;
+            at+=(copies[i].size+63)&~63ull;
+        }
+        for(uint32_t i=0;i<n;i++){
+            decoded[i].bufferOffset=at;
+            pc[i].dst[0]=(uint32_t)at;pc[i].dst[1]=1;
+            uint64_t bytes=(uint64_t)pc[i].dst_row_B*(uint32_t)pc[i].height*(uint32_t)pc[i].depth;
+            at+=(bytes+63)&~63ull;
+        }
+        if(at!=total){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
+    }
     struct bc_temp *t=NULL;VkResult r=bc_temp_alloc(c,d,total,&t);
     if(r){bc_record_error(c,r,fmt);return;}
     /* Guest placed-memory buffers can alias another producer's buffer.
@@ -1166,10 +1184,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
         0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
     t->used=true;
-    /* pc/decoded already hold offsets for compressed mode. Merge only
-     * adjacent source AND scratch ranges, never copy across padding.
-     * Expanded decoders still consume the original copies[] below. */
-    uint32_t nc=etc?mc7_coalesce_copies(copies,n):n;
+    /* Offsets are preserved in etcpc/pc. Merge only adjacent source AND
+     * scratch ranges, never copy across padding. */
+    uint32_t nc=mc7_coalesce_copies(copies,n);
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
@@ -1185,8 +1202,6 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
             continue;
         }
-        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
-        pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc[i]),&pc[i]);
         uint32_t x=(uint32_t)pc[i].width;
         if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
