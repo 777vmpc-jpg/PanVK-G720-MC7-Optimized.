@@ -42,6 +42,7 @@ int main(int argc,char **argv){
         bool dual=d?strcmp(d,"0")!=0:p1_title("/0100C49025D3E000");
         if((mc7_uw_on()>0)!=expected||(mc7_dual_on()>0)!=dual)return 1;
         if(!expected&&mc7_uw_ui_on()>0)return 1;
+        if(mc7_uw_fc_ndc_id(0x5eaf3662815ee289ull)!=974||mc7_uw_fc_ndc_id(0)!=0)return 1;
         if(expected&&!getenv("MC7_UW_UI")&&mc7_uw_ui_on()>0)return 1;
         if(!mc7_uw_native_overlay(4,true,false,false,true)||mc7_uw_native_overlay(4,true,true,true,true)||mc7_uw_native_overlay(1,true,false,false,true))return 1;
         VkPipelineRenderingCreateInfo ri={.depthAttachmentFormat=VK_FORMAT_D32_SFLOAT};
@@ -56,6 +57,14 @@ int main(int argc,char **argv){
         PFN_vkVoidFunction p=mc7_uw_route("vkCreateGraphicsPipelines",f);
         if(p!=((expected||dual)?(PFN_vkVoidFunction)mc7_uw_pipelines:f))return 1;
         printf("PASS projection/crowd policy\n");return 0;
+    }
+    if(argc==4&&!strcmp(argv[1],"--fragment-known")){
+        size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
+        uint32_t id=0;for(size_t i=5;i<n;){uint32_t op=in[i]&65535u,k=in[i]>>16;if(!k||k>n-i)break;if(op==12&&k==8&&in[i+4]==50){id=in[i+2];break;}i+=k;}
+        uint32_t *out=mc7_uw_fc_ndc(in,n,&on,&cnt,id,2);free(in);
+        if(!out||cnt!=1){free(out);return 1;}
+        FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
+        bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
     }
     if(argc==4&&!strcmp(argv[1],"--fragment")){
         size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;

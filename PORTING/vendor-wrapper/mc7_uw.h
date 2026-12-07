@@ -437,6 +437,50 @@ static bool mc7_uw_fs_nores(uint32_t op){
     default: return false;
     }
 }
+static uint32_t mc7_uw_fc_ndc_id(uint64_t h){
+    switch(h){
+    case 0x5eaf3662815ee289ull:return 974;
+    case 0xe8168b95c6eede16ull:return 1105;
+    case 0x021a26dd10ffbddaull:return 906;
+    case 0xdddcd506038cd9b3ull:return 904;
+    case 0x462952de692c031eull:return 777;
+    default:return 0;
+    }
+}
+/* Captured FC27 lighting modules: direct scalar FMA consumers only. Verify
+ * exact module bytes, float constants and use count before specializing. */
+static uint32_t *mc7_uw_fc_ndc(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count,uint32_t id,unsigned expected){
+    *count=0;if(!w||nw<6||w[0]!=0x07230203u||!id||id>=w[3]||w[3]>=(1u<<22))return NULL;
+    uint32_t glsl=0,tf=0,c2=0,cm1=0;size_t decl=0,fn=0,def=0;unsigned uses=0;bool frag=false;
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&65535u,n=w[i]>>16;const uint32_t *a=w+i+1;
+        if(!n||n>nw-i)return NULL;
+        if(op==11&&n>=6&&!memcmp(a+1,"GLSL.std.450",12))glsl=a[0];
+        if(op==15&&n>=3&&a[0]==4)frag=true;
+        if(op==22&&n==3&&a[1]==32)tf=a[0];
+        if(op==71&&n==4&&a[1]==1&&a[2]==MC7_UW_SPEC_INV)return NULL;
+        if(!decl&&((op>=19&&op<=39)||(op>=41&&op<=52)||op==59))decl=i;
+        if(op==54&&!fn)fn=i;
+        if(op==12&&n==8&&a[0]==tf&&a[1]==id&&a[2]==glsl&&a[3]==50){def=i;c2=a[5];cm1=a[6];}
+        i+=n;
+    }
+    if(!frag||!glsl||!tf||!decl||!fn||!def||!c2||!cm1)return NULL;
+    bool two=false,minus=false;
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&65535u,n=w[i]>>16;const uint32_t *a=w+i+1;
+        if(op==43&&n==4&&a[0]==tf){if(a[1]==c2&&a[2]==0x40000000u)two=true;if(a[1]==cm1&&a[2]==0xbf800000u)minus=true;}
+        if(i>def&&op==12&&n==8&&a[0]==tf&&a[2]==glsl&&a[3]==50){for(unsigned q=4;q<7;q++)if(a[q]==id)uses++;}
+        i+=n;
+    }
+    if(!two||!minus||uses!=expected)return NULL;
+    uint32_t spec=w[3],scaled=spec+1;mc7_uw_vec v={0};
+    for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&65535u,n=w[i]>>16;const uint32_t *a=w+i+1;
+        if(i==decl){uint32_t x[3]={spec,1,MC7_UW_SPEC_INV};mc7_uw_ins(&v,71,x,3);}
+        if(i==fn){uint32_t x[3]={tf,spec,0x3f800000u};mc7_uw_ins(&v,50,x,3);}
+        mc7_uw_push(&v,w[i]);for(unsigned q=0;q<n-1;q++)mc7_uw_push(&v,i>def&&op==12&&n==8&&a[0]==tf&&a[2]==glsl&&a[3]==50&&q>=4&&a[q]==id?scaled:a[q]);
+        if(i==def){uint32_t x[4]={tf,scaled,id,spec};mc7_uw_ins(&v,133,x,4);}i+=n;
+    }
+    if(v.oom){free(v.w);return NULL;}v.w[3]=scaled+1;*out_n=v.n;*count=1;return v.w;
+}
 static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count){
     *count=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
@@ -829,7 +873,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
             if(q<=32)LOGI("P42 FC27 native pulled overlay candidate: vs %016llx fs %016llx",(unsigned long long)vh,(unsigned long long)fh);
             vsq=false;
         }
-        if(!vsq&&!fsq)continue;
+        if(!vsq&&!fsq){
+            if(fc_title&&vh&&fh&&blended){static atomic_uint flat;unsigned q=atomic_fetch_add(&flat,1)+1;
+                if(q<=128)LOGI("P42 FC27 native blended pipeline: vs %016llx fs %016llx class %d depth test %d write %d",(unsigned long long)vh,(unsigned long long)fh,vc,ds?ds->depthTestEnable:0,ds?ds->depthWriteEnable:0);}
+            continue;
+        }
         /* 118.40.81: a 16-bit depth target is a shadow map (FC 27 and Unreal
          * draw their scenes with 24/32-bit depth): never squeezed, even when
          * its viewport is 16:9 (118.40.80: FC 27's ground shadows moved). */
