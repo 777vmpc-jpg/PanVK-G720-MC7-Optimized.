@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.91-NC20 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92-NC21 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2046,13 +2046,22 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     if(result<0)atomic_fetch_add_explicit(&p23_cmd_errors,1,memory_order_relaxed);
     uint64_t now=r101_now_us();
     p24_thread_sample(now);
+    /* NC21: sample pressure once per second on the FC path, independent
+     * of the five-second diagnostic report. No per-draw procfs reads. */
+    if(atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)&&now){
+        static atomic_uint_fast64_t last_pressure;
+        uint64_t prior=atomic_load_explicit(&last_pressure,memory_order_relaxed);
+        if(now>=prior&&now-prior>=1000000u&&
+           atomic_compare_exchange_strong_explicit(&last_pressure,&prior,now,memory_order_relaxed,memory_order_relaxed))
+            p26_sample_pressure(r105_available_mib());
+    }
     uint64_t last=atomic_load_explicit(&p23_last_summary,memory_order_relaxed);
     if(!now||now<last||now-last<5000000u||
        !atomic_compare_exchange_strong_explicit(&p23_last_summary,&last,now,memory_order_relaxed,memory_order_relaxed))return;
     struct rusage ru={0};
     int ok=getrusage(RUSAGE_SELF,&ru)==0;
     unsigned available=r105_available_mib();
-    p26_sample_pressure(available);
+    if(!atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed))p26_sample_pressure(available);
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
       p1_title("/0100F2C0115B6000")?"TOTK":"FC",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
@@ -3376,6 +3385,21 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
         atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
+        if(sdk>=37){
+            /* Preserve the native image lifetime rules and explicit overrides.
+             * Only adjust bounded staging and existing host pressure controls. */
+            setenv("MC7_DRAW_TIME","0",0);
+            setenv("DM_VK_IMG_PSI","1",0);
+            setenv("DM_VK_IMG_PSI_HOLD","8",0);
+            setenv("DM_VK_IMG_PSI_EASE","2",0);
+            setenv("DM_VK_IMG_PSI_SHRINK","25",0);
+            setenv("DM_VK_PRUNE_MS","2",0);
+            setenv("DM_VK_PREWARM_MEM_MB","3072",0);
+            setenv("DM_VK_PREWARM_HEAVY_MS","500",0);
+            setenv("DM_VK_UPLOAD_MT","2",0);
+            setenv("DM_VK_UPLOAD_MT_MIN","2097152",0);
+            LOGI("NC21 FC memory policy: bounded staging, earlier scratch reclaim, draw audit opt-in; live GPU images protected");
+        }
         /* The FC trace moved a saturated replay thread onto the slower
          * cluster. Keep it mobile across the allowed high-capacity cores. */
         atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
