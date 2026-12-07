@@ -27,9 +27,11 @@ static PFN_vkQueueSubmit mc7_df_sub_n;
 static VkResult (VKAPI_PTR *mc7_df_sub2_n)(VkQueue,uint32_t,const void *,VkFence);
 struct mc7_df_mapinfo { VkStructureType sType; const void *pNext; VkFlags flags; VkDeviceMemory memory; };
 static int mc7_df_on(void){
-    if(mc7_df_state<0){const char *e=getenv("MC7_DEFER_DESTROY");mc7_df_state=e&&strcmp(e,"0")!=0;
+    /* 118.40.81: on by default for FC 27 (its crowd and the people around
+     * the pitch flicker; this helped in the 118.40.55 test) */
+    if(mc7_df_state<0){const char *e=getenv("MC7_DEFER_DESTROY");mc7_df_state=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
         e=getenv("MC7_DEFER_SUBMITS");if(e&&atoi(e)>0)mc7_df_hold=atoi(e);
-        if(mc7_df_state)LOGI("P41 deferred destroy of small image resources: on, held %d submits (MC7_DEFER_DESTROY=1)",mc7_df_hold);}
+        if(mc7_df_state)LOGI("P41 deferred destroy of small image resources: on, held %d submits (MC7_DEFER_DESTROY=0/1)",mc7_df_hold);}
     return mc7_df_state;
 }
 static unsigned mc7_df_key(VkDeviceMemory m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>11))&2047u);}

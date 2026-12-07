@@ -232,6 +232,11 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     if(!entry_fn||!first_fn||!first_decl||!t_float||!t_v4||spec_used||odd||!stores)goto done;
     if((!pos_var&&!block_var)||(pos_var&&(!var_ptr[pos_var]||ptr_sc[var_ptr[pos_var]]!=3||ptr_pointee[var_ptr[pos_var]]!=t_v4)))goto done;
     int kind=w_calc?1:inputs&&mc7_uw_ui_on()>0?2:0;
+    /* 118.40.81: a projected shader without vertex attributes pulls its
+     * vertices from buffers: FC 27's UI (menus, the scene composited into
+     * them, the player marker). Its edges stay for any w: 118.40.80 kept
+     * them only for w = 1 and the menus kept bars at the sides. */
+    bool edge_any=kind==2||(kind==1&&!inputs);
     if(!kind)goto done;
     uint32_t next=bound;
     uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0,c_one=0,c_eps=0;
@@ -241,7 +246,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
         c_member=next++;
     }
     c_edge=next++;if(!t_bool)new_bool=t_bool=next++;
-    if(kind==1){c_one=next++;c_eps=next++;}
+    if(!edge_any){c_one=next++;c_eps=next++;}
     mc7_uw_vec v={0};
     for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
     bool in_entry=false;
@@ -257,7 +262,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
             }
             if(new_bool){uint32_t o[1]={new_bool};mc7_uw_ins(&v,20,o,1);}                                /* OpTypeBool */
             { uint32_t o[3]={t_float,c_edge,0x3f7f7cfeu};mc7_uw_ins(&v,43,o,3); }                         /* 0.998001 = 0.999^2 */
-            if(kind==1){
+            if(!edge_any){
                 { uint32_t o[3]={t_float,c_one,0x3f800000u};mc7_uw_ins(&v,43,o,3); }                      /* 1.0 */
                 { uint32_t o[3]={t_float,c_eps,0x322bcc77u};mc7_uw_ins(&v,43,o,3); }                      /* 1e-8 */
             }
@@ -281,7 +286,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
                 { uint32_t o[4]={t_float,lim,ww,c_edge};mc7_uw_ins(&v,133,o,4); }
                 { uint32_t o[4]={t_bool,edge,xx,lim};mc7_uw_ins(&v,190,o,4); }                           /* OpFOrdGreaterThanEqual */
                 uint32_t keep=edge;
-                if(kind==1){
+                if(!edge_any){
                     uint32_t d=next++,dd=next++,flat=next++;keep=next++;
                     { uint32_t o[4]={t_float,d,wc,c_one};mc7_uw_ins(&v,131,o,4); }                       /* OpFSub */
                     { uint32_t o[4]={t_float,dd,d,d};mc7_uw_ins(&v,133,o,4); }
@@ -414,7 +419,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
      * prepasses without stencil were not while their colour passes were. */
     VkPipelineShaderStageCreateInfo st[8];VkSpecializationInfo sp;VkSpecializationMapEntry me[33];uint8_t data[264];
     float k=mc7_uw_k();
-    static atomic_uint_fast64_t twins,failed;
+    static atomic_uint_fast64_t twins,failed,shadow;
     for(uint32_t i=0;i<n;i++){
         if(!out[i]||!ci[i].pStages||ci[i].stageCount>8)continue;
         int vs=-1;bool other=false;
@@ -424,6 +429,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
             if(b&(VK_SHADER_STAGE_GEOMETRY_BIT|VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT))other=true;
         }
         if(vs<0||other||!mc7_uw_class(ci[i].pStages[vs].module))continue;
+        /* 118.40.81: a 16-bit depth target is a shadow map (FC 27 and Unreal
+         * draw their scenes with 24/32-bit depth): never squeezed, even when
+         * its viewport is 16:9 (118.40.80: FC 27's ground shadows moved). */
+        const VkPipelineRenderingCreateInfo *ri=NULL;
+        for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
+            if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
+        if(ri&&(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
+            atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);continue;}
         if(!mc7_uw_spec(&ci[i],vs,k,st,&sp,me,data))continue;
         VkGraphicsPipelineCreateInfo t=ci[i];
         t.pStages=st;
@@ -432,8 +445,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         if(next(dev,cache,1,&t,a,&v)!=VK_SUCCESS||!v){atomic_fetch_add_explicit(&failed,1,memory_order_relaxed);continue;}
         if(!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
         uint64_t q=atomic_fetch_add_explicit(&twins,1,memory_order_relaxed)+1;
-        if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed",
-            (unsigned long long)q,k,(unsigned long long)atomic_load(&failed));
+        if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed, %llu shadow-map pipelines left as drawn",
+            (unsigned long long)q,k,(unsigned long long)atomic_load(&failed),(unsigned long long)atomic_load(&shadow));
     }
     return r;
 }

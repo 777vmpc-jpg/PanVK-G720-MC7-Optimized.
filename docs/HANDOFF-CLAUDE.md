@@ -109,6 +109,14 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Lavapipe: 2D e 3D ortográfico mantêm a faixa de tela cheia e comprimem o quad interno só em viewport 16:9 (inclusive 320×180 dentro de alvo 640×180); 3D em perspectiva comprime tudo em 16:9; nada muda em 256×256 nem em viewport 180×180.
 - Continua: efeitos que reconstroem posição pela profundidade nas laterais; torcida piscando (anterior ao ultrawide). `MC7_UW=0` no Ambiente extra desliga o ultrawide do jogo.
 
+### 118.40.81
+- Retorno da .80 (12-07): jogadores pretos e replays normais; DB com chão certo. Faltavam: menus do FC ainda com barras e sombras no chão deslocadas para fora do centro.
+- **Sombras:** pipelines com profundidade D16 (mapas de sombra; FC e Unreal desenham a cena com 24/32 bits) nunca ganham gêmeo comprimido, mesmo com viewport 16:9.
+- **Menus do FC:** shaders 3D sem atributos (UI que puxa vértices de buffers: `b07f0d1514c720c7`, `dcb70c3ce8cdc256`) mantêm a regra de borda para qualquer w; na .80 só valia para w = 1 e a composição dos menus continuava comprimida.
+- **Torcida piscando:** `MC7_DEFER_DESTROY` ligado por padrão no FC (0 desliga).
+- Se as sombras do chão continuarem deslocadas, a causa é a reconstrução de posição pela profundidade (sombra em espaço de tela), limite do método.
+- DB: os travamentos nos menus são do host (CPU da thread de replay em "new images … with their first content", 1,5–3,8 s), não de pipelines; nada nosso aparece nesses quadros.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
