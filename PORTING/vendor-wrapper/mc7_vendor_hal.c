@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC8 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2567,6 +2567,56 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
             }
         }
     }
+    /* NC9: explicit approximation, not a reconstructed MOD_DUAL.
+     * Force only the two audited FC fragment modules and the precise
+     * observed blend state. Leave all other pipelines unchanged. */
+    const char *force=getenv("MC7_NC9_SRC1");
+    const bool scoped=uses_dual&&p1_title("/0100C49025D3E000")&&(!force||strcmp(force,"0"));
+    if(scoped&&n<=256){
+        VkGraphicsPipelineCreateInfo *c=NULL;
+        VkPipelineColorBlendStateCreateInfo *bs=NULL;
+        VkPipelineColorBlendAttachmentState *at=NULL;
+        unsigned made=0;
+        for(uint32_t i=0;i<n;i++){
+            const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
+            if(!b||!b->pAttachments||b->attachmentCount!=1||!ci[i].pStages)continue;
+            const VkPipelineColorBlendAttachmentState *t=b->pAttachments;
+            if(!t->blendEnable||t->srcColorBlendFactor!=VK_BLEND_FACTOR_ONE||
+               t->dstColorBlendFactor!=VK_BLEND_FACTOR_SRC1_COLOR||
+               t->srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||
+               t->dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||
+               t->colorBlendOp!=VK_BLEND_OP_ADD||t->alphaBlendOp!=VK_BLEND_OP_ADD)continue;
+            uint64_t h=0;
+            for(uint32_t j=0;j<ci[i].stageCount;j++)
+                if(ci[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+                    h=mc7_mod_hash(ci[i].pStages[j].module);
+            if(!mc7_nc8_target(h))continue;
+            /* Do not pretend a static replacement works for a dynamic
+             * blend equation; the application owns that state. */
+            bool dynamic=false;
+            const VkPipelineDynamicStateCreateInfo *ds=ci[i].pDynamicState;
+            for(uint32_t j=0;ds&&ds->pDynamicStates&&j<ds->dynamicStateCount;j++)
+                if(ds->pDynamicStates[j]==VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)dynamic=true;
+            if(dynamic)continue;
+            if(!c){
+                c=malloc(n*sizeof(*c));bs=malloc(n*sizeof(*bs));at=malloc(n*sizeof(*at));
+                if(!c||!bs||!at){free(c);free(bs);free(at);return next(dev,cache,n,ci,a,out);}
+                memcpy(c,ci,n*sizeof(*c));
+            }
+            bs[i]=*b;at[i]=*t;
+            at[i].dstColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            bs[i].pAttachments=&at[i];c[i].pColorBlendState=&bs[i];made++;
+            static atomic_uint hits;
+            unsigned k=atomic_fetch_add(&hits,1)+1;
+            if(k<=32)LOGI("NC9 SRC1 forced approximation fs=%016llx: dstColor SRC1_COLOR -> SRC_ALPHA, hit=%u",(unsigned long long)h,k);
+        }
+        if(c){
+            VkResult r=next(dev,cache,n,c,a,out);
+            free(c);free(bs);free(at);
+            LOGI("NC9 SRC1 forced pipelines=%u result=%d",made,r);
+            return r;
+        }
+    }
     if(!p40_dual_approx_on()||!uses_dual)return uses_dual?mc7_nc8_dual_submit(next,dev,cache,n,ci,a,out):next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
@@ -3425,7 +3475,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         /* Also prepare the setting at the reviewed-host boundary in case
          * camera readiness could not run early. Retain user overrides. */
         setenv("MC7_SHADER_OPT","0",0);
-        LOGI("NC8 FC graphics optimizer=%s; depth plane requires separate host patch",getenv("MC7_SHADER_OPT"));
+        LOGI("NC9 FC graphics optimizer=%s; depth plane requires separate host patch",getenv("MC7_SHADER_OPT"));
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
@@ -3988,7 +4038,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
          * Other shader compatibility transforms remain unchanged. */
         if(camera==1||camera==2){
             setenv("MC7_SHADER_OPT","0",0);
-            LOGI("NC8 FC native graphics shader optimizer=%s (0 bypasses R63 optimizer; explicit override respected)",getenv("MC7_SHADER_OPT"));
+            LOGI("NC9 FC native graphics shader optimizer=%s (0 bypasses R63 optimizer; explicit override respected)",getenv("MC7_SHADER_OPT"));
         }
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
     }
