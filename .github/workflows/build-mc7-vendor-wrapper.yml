@@ -1,8 +1,8 @@
-name: MC7 NC21 NC12 FC Memory Stability ID9
+name: MC7 NC22 NC12 FC Resource Lifetime ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-92-nc21-fc-memory]
+    branches: [p40-93-nc22-fc-resource-lifetime]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -208,6 +208,36 @@ jobs:
           /tmp/test-csf-state
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
           /tmp/test-p1-host
+      - name: Test NC22 resource lifetime and compact scratch sizing
+        run: |
+          set -euxo pipefail
+          cat >/tmp/test-nc22.c <<'EOF'
+          #include <assert.h>
+          #include "mc7_nc22_resource.h"
+          int main(void) {
+              const uint64_t cap=8ull*1024*1024;
+              for(uint64_t size=1;size<=cap;size+=4093){
+                  uint64_t a=nc22_scratch_capacity(size,cap,true);
+                  uint64_t b=nc22_scratch_capacity(size,cap,false);
+                  assert(a>=size && a<=b && b<=cap && a%4096==0);
+              }
+              assert(nc22_scratch_capacity(65537,cap,true)==98304);
+              assert(nc22_scratch_capacity(65537,cap,false)==131072);
+              assert(nc22_scratch_capacity(cap,cap,true)==cap);
+              assert(nc22_scratch_capacity(cap+1,cap,true)==0);
+              assert(nc22_push_keep(0,2,true)==0);
+              assert(nc22_push_keep(8,2,true)==1);
+              assert(nc22_push_keep(8,1,true)==2);
+              assert(nc22_push_keep(8,0,true)==8);
+              assert(nc22_push_keep(8,0,false)==0);
+              assert(nc22_pool_candidate(11,11,255));
+              assert(!nc22_pool_candidate(11,11,256));
+              assert(!nc22_pool_candidate(11,12,0));
+              return 0;
+          }
+          EOF
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/test-nc22.c -o /tmp/test-nc22
+          /tmp/test-nc22
       - name: Test P38 frame and memory budget policy
         run: |
           set -euxo pipefail
@@ -508,9 +538,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.92 NC21 NC12 FC Memory ID9",
-                      description="NC21: preserves NC20 Sparking profile and NC12 original build recipe; FC 27 Android 17 bounded staging, earlier scratch pressure sampling and hysteresis, smaller cold prewarm and draw diagnostic opt-in. Maintains native texture and shader paths, existing lifetime protections and full resolution. Runtime performance unverified. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.92-NC21",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.93 NC22 NC12 FC Resource ID9",
+                      description="NC22: NC12 original compile recipe; FC exact-layout descriptor pool reuse, completed pool release, compact BC scratch size classes under pressure and resident/swap diagnostics. Preserves NC20 Sparking profile, native shader and texture selection and full resolution. Runtime performance unverified. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.93-NC22",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -520,14 +550,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.92-NC21.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.93-NC22.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.92-NC21
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.93-NC22
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
