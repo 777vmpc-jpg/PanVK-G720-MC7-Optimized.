@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [mali/mc7-r118-p40-auto-texel]
+    branches: [p40-78-native-camera-recovery]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -287,57 +287,22 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40.78 NC2 ID9",
                       description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.78",
+                      author="MC7 experimental port", packageVersion="118.40.78-NC2",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-NC2.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-NC2
           path: dist/package/
-          compression-level: 9
-          if-no-files-found: error
-          retention-days: 14
-      - name: Compile and package the ultrawide test copy (UW TEST)
-        run: |
-          set -euxo pipefail
-          tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          mkdir -p dist/package-uw
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -DMC7_UW_BUILD=1 -O3 -march=armv8-a -flto=thin -fPIC \
-            -Wall -Wextra -Werror -fvisibility=hidden \
-            -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
-            -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal-uw.o
-          "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
-            -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
-            /tmp/mc7-hal-uw.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o \
-            spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
-            -ldl -llog -o dist/package-uw/libvulkan_mc7_vendor.so
-          "$tool/llvm-strip" --strip-unneeded dist/package-uw/libvulkan_mc7_vendor.so
-          "$tool/llvm-readelf" --dyn-syms --wide dist/package-uw/libvulkan_mc7_vendor.so | grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$'
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9 UW TEST",
-                      description="Ultrawide TEST copy of the MC7 bridge: the 3D view is squeezed so Peanuts' Stretch to screen fills the screen without distorting it (MC7_UW=0 turns it off). Expect culling at the edges and effects off toward the sides. Use the normal ID9 driver to play.",
-                      author="MC7 experimental port", packageVersion="118.40.78-uw",
-                      vendor="MC7 vendor bridge", driverVersion="vendor-native",
-                      minApi=31, libraryName="libvulkan_mc7_vendor.so")
-          Path("dist/package-uw/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
-          PY
-          (cd dist/package-uw && zip -9 ../MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-UW-TEST.zip libvulkan_mc7_vendor.so meta.json)
-          unzip -tq dist/MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-UW-TEST.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-UW-TEST
-          path: dist/package-uw/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14

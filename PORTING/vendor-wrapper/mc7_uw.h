@@ -31,6 +31,10 @@ enum { MC7_UW_SPEC=19779, MC7_UW_MODS=4096 };
 #define MC7_UW_BUILD 0
 #endif
 static int mc7_uw_on(void){
+    /* Never double-project when the exact user-confirmed native plan is supplied.
+     * No early environment injection: loader owns camera setup. */
+    const char *plan=getenv("DM_ASPECT_PLAN");
+    if(plan&&!strcmp(plan,"464512b32a94dd3b6517a5b5d711d0d0,ratio_fmov,m0x9969014,2a7340bd;464512b32a94dd3b6517a5b5d711d0d0,ratio_movz,m0x9969028,28c79152;464512b32a94dd3b6517a5b5d711d0d0,ratio_movk,m0x996902c,68fca772;464512b32a94dd3b6517a5b5d711d0d0,ratio_movz,m0x9969044,28c79152;464512b32a94dd3b6517a5b5d711d0d0,ratio_movk,m0x9969048,68fca772"))return 0;
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
