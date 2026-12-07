@@ -9,9 +9,7 @@ on:
 permissions:
   contents: read
 # Single full-resolution build with restored NC16 texture policy.
-concurrency:
-  group: nc18-native-${{ github.ref }}
-  cancel-in-progress: true
+# Allow independent runs to execute concurrently, subject to GitHub runner capacity.
 jobs:
   build:
     runs-on: ubuntu-24.04
