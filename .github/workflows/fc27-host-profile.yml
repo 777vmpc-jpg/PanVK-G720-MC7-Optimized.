@@ -33,11 +33,18 @@ jobs:
           img[20:24] = s.WORD
           assert list(s.candidates(img, ((0,16),(16,16),(32,0)))) == [{"offset":"0x4","segment":"text"},{"offset":"0x14","segment":"ro"}]
           PY
+      - name: Install SPIR-V validation tools
+        run: sudo apt-get update && sudo apt-get install -y spirv-tools glslang-tools
+      - name: Validate library repair using synthetic two-output shader
+        run: python3 PORTING/tools/test_fc27_repair.py
       - name: Stage source profile only
         run: |
           mkdir -p fc27-source/dm/games/0100C49025D3E000
           cp peanuts-source/dm/games/0100C49025D3E000/dual_want.tsv fc27-source/dm/games/0100C49025D3E000/
-          cp PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch PORTING/tools/fc27_aspect_candidates.py AUDIT/FC27-P40.88-root-cause.md fc27-source/
+          cp PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch AUDIT/FC27-P40.88-root-cause.md fc27-source/
+          mkdir -p fc27-source/PORTING/{tools,patches}
+          cp PORTING/tools/{fc27_aspect_candidates.py,fc27_repair_library.py,check_fc27_profile.py,verify_fc27_dual.py,build_fc27_library.sh,FC27-README.md} fc27-source/PORTING/tools/
+          cp PORTING/patches/peanuts-0111-fc27-upstream-dual-list.patch fc27-source/PORTING/patches/
       - uses: actions/upload-artifact@v4
         with:
           name: FC27-f570-source-profile-not-installable
