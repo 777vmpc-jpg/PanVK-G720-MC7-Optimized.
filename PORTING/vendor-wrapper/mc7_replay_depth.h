@@ -86,7 +86,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_rd_pipelines(VkDevice d,VkPipelineCach
         VkPipeline t=VK_NULL_HANDLE;VkResult tr=next(d,cache,1,&copy,a,&t);
         if(tr!=VK_SUCCESS||!t){if(t)destroy(d,t,a);LOGI("P43 replay depth twin failed %016llx result=%d",(unsigned long long)h,tr);continue;}
         pthread_mutex_lock(&mc7_rd_mu);struct mc7_rd_pair *q=&mc7_rd_pairs[mc7_rd_index(out[i])];bool ok=!q->p;
-        if(ok)*q=(struct mc7_rd_pair){out[i],t,h};pthread_mutex_unlock(&mc7_rd_mu);
+        if(ok){*q=(struct mc7_rd_pair){out[i],t,h};}
+        pthread_mutex_unlock(&mc7_rd_mu);
         if(!ok)destroy(d,t,a);else LOGI("P43 replay depth twin ready %016llx k=%.4f",(unsigned long long)h,k);
     }
     return r;
