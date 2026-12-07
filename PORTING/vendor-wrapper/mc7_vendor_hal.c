@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.89 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.90 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2291,7 +2291,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
      * specialization constant the pipeline sets (mc7_uw.h) */
     uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;int uw_cls=0;
     if(mc7_uw_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
-        size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un,&uw_cls);
+        bool mask=p1_title("/0100C49025D3E000")&&mc7_uw_mask_on()&&mc7_uw_mask_vertex(h)&&mc7_spv_hash(ci->pCode,ci->codeSize)==h;
+        size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un,&uw_cls,mask);
+        if(uw&&uw_cls==6)LOGI("P42 FC27 R8 shadow-mask candidate module %016llx specialized",(unsigned long long)h);
         /* 118.40.82: fragment shaders that rebuild a position from the pixel */
         if(!uw){unsigned nc=0;
             uint32_t target=p1_title("/0100C49025D3E000")?mc7_uw_fc_ndc_id(h):0;

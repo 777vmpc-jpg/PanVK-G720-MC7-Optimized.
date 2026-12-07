@@ -178,7 +178,17 @@ static bool mc7_uw_keep_any_edge(int kind,bool inputs,bool fc_title){
      * Orthographic w=1 layers still retain the fullscreen edge guard. */
     return kind==2||(kind==1&&!inputs&&!fc_title);
 }
-static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
+/* P40.90: the captured FC27 R8 comparison-mask vertex programs emit
+ * orthographic positions (w=1), not HUD. Opt in only by exact module hash;
+ * the pipeline policy below also requires their captured fragment and format.
+ * Class 6 is intentionally excluded from general 2D/UI squeezing. */
+static bool mc7_uw_mask_vertex(uint64_t h){
+    return h==0x0f6080bc4731ec13ull||h==0xd03a44e8d1de4592ull;
+}
+static bool mc7_uw_mask_on(void){
+    const char *e=getenv("MC7_UW_SHADOW_MASK");return !e||strcmp(e,"0")!=0;
+}
+static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls,bool mask){
     *cls=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
     uint32_t bound=w[3];if(!bound||bound>(1u<<22))return NULL;
@@ -247,12 +257,12 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     /* 118.40.83: 2D without vertex attributes too (FC 27 builds quads in its
      * R8 masks from buffers, bc57a4977026ee3b): full-screen triangles keep
      * their place by the edge rule */
-    int kind=w_calc?1:mc7_uw_ui_on()>0?2:0;
+    int kind=(mask||w_calc)?1:mc7_uw_ui_on()>0?2:0;
     /* 118.40.81: a projected shader without vertex attributes pulls its
      * vertices from buffers: FC 27's UI (menus, the scene composited into
      * them, the player marker). Its edges stay for any w: 118.40.80 kept
      * them only for w = 1 and the menus kept bars at the sides. */
-    bool edge_any=mc7_uw_keep_any_edge(kind,inputs,p1_title("/0100C49025D3E000"));
+    bool edge_any=!mask&&mc7_uw_keep_any_edge(kind,inputs,p1_title("/0100C49025D3E000"));
     if(!kind)goto done;
     uint32_t next=bound;
     uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0,c_one=0,c_eps=0;
@@ -319,7 +329,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
         i+=len;
     }
     if(v.oom){free(v.w);goto done;}
-    v.w[3]=next;out=v.w;*out_n=v.n;*cls=kind==1&&!inputs?4:kind;
+    v.w[3]=next;out=v.w;*out_n=v.n;*cls=mask?6:kind==1&&!inputs?4:kind;
 done:
     free(loc);free(sc);free(cst);free(pc);free(vsz);free(ptr_pointee);free(ptr_sc);free(var_ptr);free(def);free(cval);free(ty);
     return out;
@@ -871,6 +881,11 @@ static bool mc7_uw_shadow_target(const VkPipelineRenderingCreateInfo *ri,const V
 static bool mc7_uw_shadow_reconstruct(uint64_t fh,int fc,bool fc_title,const VkPipelineRenderingCreateInfo *ri){
     return fc_title&&fc==3&&mc7_uw_fc_ndc_id(fh)!=0&&ri&&ri->colorAttachmentCount>0&&ri->pColorAttachmentFormats;
 }
+static bool mc7_uw_mask_pair(uint64_t vh,uint64_t fh,int vc,bool fc_title,const VkPipelineRenderingCreateInfo *ri){
+    return fc_title&&vc==6&&mc7_uw_mask_vertex(vh)&&fh==0x9d6361aacc5ba0ccull&&ri&&
+        ri->colorAttachmentCount==1&&ri->pColorAttachmentFormats&&ri->pColorAttachmentFormats[0]==VK_FORMAT_R8_UNORM&&
+        ri->depthAttachmentFormat==VK_FORMAT_UNDEFINED&&ri->stencilAttachmentFormat==VK_FORMAT_UNDEFINED&&ri->viewMask==0;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
@@ -906,7 +921,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         int vc=mc7_uw_class_hash(ci[i].pStages[vs].module,&vh),fc=fs>=0?mc7_uw_class_hash(ci[i].pStages[fs].module,&fh):0;
         gate[i]=mc7_uw_gate_is_module(ci[i].pStages[vs].module);
         bool fc_title=p1_title("/0100C49025D3E000");
-        bool vsq=vc==1||vc==2||vc==4,fsq=fc==3;
+        const VkPipelineRenderingCreateInfo *ri=NULL;
+        for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
+            if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
+        bool mask=mc7_uw_mask_pair(vh,fh,vc,fc_title,ri);
+        bool vsq=vc==1||vc==2||vc==4||mask,fsq=fc==3;
+        if(mask){static atomic_uint mcount;unsigned z=atomic_fetch_add(&mcount,1)+1;
+            if(z<=32)LOGI("P42 FC27 R8 shadow-mask candidate vs %016llx fs %016llx: orthographic squeeze twin requested",(unsigned long long)vh,(unsigned long long)fh);}
         const VkPipelineDepthStencilStateCreateInfo *ds=ci[i].pDepthStencilState;
         const VkPipelineColorBlendStateCreateInfo *cb=ci[i].pColorBlendState;
         bool blended=cb&&cb->attachmentCount==1&&cb->pAttachments&&cb->pAttachments[0].blendEnable;
@@ -932,9 +953,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         /* 118.40.81: a 16-bit depth target is a shadow map (FC 27 and Unreal
          * draw their scenes with 24/32-bit depth): never squeezed, even when
          * its viewport is 16:9 (118.40.80: FC 27's ground shadows moved). */
-        const VkPipelineRenderingCreateInfo *ri=NULL;
-        for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
-            if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
+
         if(mc7_uw_shadow_target(ri,fc_title?ci[i].pRasterizationState:NULL)){
             atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);
             if(!mc7_uw_shadow_reconstruct(fh,fc,fc_title,ri)){

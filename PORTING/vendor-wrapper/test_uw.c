@@ -29,7 +29,7 @@ static uint32_t *load(const char *p,size_t *n){
 /* the class the pass gives (0 = left as it is); the module written to out if any */
 static int run(const char *in,const char *out){
     size_t n=0,on=0;uint32_t *w=load(in,&n);if(!w){printf("cannot read %s\n",in);exit(2);}
-    int cls=0;uint32_t *o=mc7_uw_vs(w,n,&on,&cls);
+    int cls=0;uint32_t *o=mc7_uw_vs(w,n,&on,&cls,false);
     if(o&&out){FILE *f=fopen(out,"wb");if(!f||fwrite(o,4,on,f)!=on)exit(2);fclose(f);}
     free(o);free(w);
     return o?cls:0;
@@ -64,6 +64,15 @@ int main(int argc,char **argv){
         if(!mc7_uw_shadow_target(&ri,&rs)||!mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
         if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,5,true,&ri)||mc7_uw_shadow_reconstruct(1,3,true,&ri)||mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,false,&ri))return 1;
         ri.pColorAttachmentFormats=NULL;if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
+        VkFormat maskfmt=VK_FORMAT_R8_UNORM;
+        ri.depthAttachmentFormat=VK_FORMAT_UNDEFINED;ri.pColorAttachmentFormats=&maskfmt;
+        if(!mc7_uw_mask_pair(0x0f6080bc4731ec13ull,0x9d6361aacc5ba0ccull,6,true,&ri)||
+           !mc7_uw_mask_pair(0xd03a44e8d1de4592ull,0x9d6361aacc5ba0ccull,6,true,&ri)||
+           mc7_uw_mask_pair(0x0f6080bc4731ec13ull,0x9d6361aacc5ba0ccull,5,true,&ri)||
+           mc7_uw_mask_pair(0xd03a44e8d1de4592ull,1,6,true,&ri)||
+           mc7_uw_mask_pair(0xd03a44e8d1de4592ull,0x9d6361aacc5ba0ccull,6,false,&ri))return 1;
+        ri.depthAttachmentFormat=VK_FORMAT_D16_UNORM;
+        if(mc7_uw_mask_pair(0xd03a44e8d1de4592ull,0x9d6361aacc5ba0ccull,6,true,&ri))return 1;
         struct mc7_uw_cbs state={.rendering=true,.gate=true,.vp_set=true,.vp=true,.area=false};
         if(p1_title("/0100C49025D3E000")&&mc7_uw_screen(&state))return 1;
         state.area=true;if(!mc7_uw_screen(&state))return 1;
@@ -72,6 +81,13 @@ int main(int argc,char **argv){
         PFN_vkVoidFunction p=mc7_uw_route("vkCreateGraphicsPipelines",f);
         if(p!=((expected||dual)?(PFN_vkVoidFunction)mc7_uw_pipelines:f))return 1;
         printf("PASS projection/crowd policy\n");return 0;
+    }
+    if(argc==4&&!strcmp(argv[1],"--mask-vertex")){
+        size_t n=0,on=0;int cls=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
+        uint32_t *out=mc7_uw_vs(in,n,&on,&cls,true);free(in);
+        if(!out||cls!=6){free(out);return 1;}
+        FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
+        bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
     }
     if(argc==4&&!strcmp(argv[1],"--fragment-known")){
         size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
