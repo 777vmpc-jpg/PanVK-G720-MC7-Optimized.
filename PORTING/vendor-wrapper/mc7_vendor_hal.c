@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.85-NC14 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.86-NC15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2183,7 +2183,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
 
 static pthread_once_t r64_cache_once=PTHREAD_ONCE_INIT;
 static int r64_shader_dir=-1;
-static bool r64_deep;
+static bool r64_deep,r64_sparking_gpu;
 static bool p3_shader_deep_requested(void){
     const char *v=getenv("MC7_SHADER_DEEP");
     /* P8 cold deep-cache run regressed. Default to the proven normal
@@ -2194,8 +2194,12 @@ static atomic_uint_fast64_t r64_cache_hits,r64_cache_writes,r64_cache_misses;
 static void r64_cache_init(void){
     const char *opt=getenv("MC7_SHADER_CACHE");
     r64_deep=p3_shader_deep_requested();
-    if(!opt||strcmp(opt,"0"))r64_shader_dir=r64_deep?r64_open_cache_mode(true):r64_open_cache();
-    LOGI("P3 shader deep mode=%d",r64_deep);
+    const char *gpu=getenv("MC7_DB_GPU_OPT");
+    r64_sparking_gpu=nx_compat_mode()&&p46_sparking_host(getenv("DM_BUILD_COMMIT"))&&(!gpu||strcmp(gpu,"0"));
+    if(!opt||strcmp(opt,"0"))
+        r64_shader_dir=r64_sparking_gpu?r64_open_cache_named("mc7-nc15-sparking-gpu-v1"):
+            r64_deep?r64_open_cache_mode(true):r64_open_cache();
+    LOGI("P3 shader deep mode=%d NC15 GPU SSA=%d",r64_deep,r64_sparking_gpu);
     const char *index_opt=getenv("MC7_MESA_CACHE_INDEX");
     bool indexed=(!index_opt||strcmp(index_opt,"0"))&&p12_index_init(r64_shader_dir);
     LOGI("P12 Mesa-style persistent cache slot index=%d",indexed);
@@ -2590,7 +2594,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         if(opt==0)r103_ram_put(ci->pCode,input_n,NULL,0);
     }else{
         if(candidate)atomic_fetch_add_explicit(&r64_cache_misses,1,memory_order_relaxed);
-        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,(r64_deep?1:0)|(db_compute?2:0));
+        opt=mc7_r63_optimize(ci->pCode,input_n,&words,&n,(r64_deep?1:0)|(db_compute?2:0)|(r64_sparking_gpu?4:0));
         if(candidate&&opt==0){
             r103_ram_put(ci->pCode,input_n,NULL,0);
             if(r64_shader_dir>=0&&r64_cache_put(r64_shader_dir,ci->pCode,input_n,NULL,0))
@@ -3467,6 +3471,7 @@ static bool p45_db_defaults(void)
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
         {"DM_VK_UPLOAD_BATCH_MB","16"},{"DM_VK_UPLOAD_INFLIGHT_MB","32"},
         {"DM_VK_MAPS_CACHE","1"},{"DM_VK_RELEASE_PART","1"},
+        {"DM_VK_REPLAY_NICE","-8"},
         {"DM_VK_IMG_PSI","1"},{"DM_VK_IMG_DIAG","20"},
         {"DM_VK_PCACHE_SAVE_S","60"},{"DM_VK_PCACHE_SAVE_BIG_S","180"},
         {"DM_THERMAL_CAP","1"},
@@ -3498,7 +3503,7 @@ static bool p45_db_defaults(void)
     if(setenv("DM_VK_GPUPROF","600",0))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
-        LOGI("NC14 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 SGSR=1 shader_opt=graphics+compute descriptor_batch=guarded compute_bind_elide=guarded fileback=%s cache=%s gpu_profile=%s render_scale=host failures=%u",
+        LOGI("NC15 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 SGSR=1 shader_opt=graphics+compute descriptor_batch=guarded compute_bind_elide=guarded fileback=%s cache=%s gpu_profile=%s render_scale=host failures=%u",
              build,available,performance,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off",failed);
         logged=true;
     }
