@@ -8,7 +8,9 @@
  * A frame ends at vkQueuePresentKHR. Lists are comma separated hex. */
 #include <pthread.h>
 #include <stdatomic.h>
-static int mc7_dd_on=-1,mc7_dd_hooks,mc7_dd_plist,mc7_dd_every,mc7_dd_lo=-1,mc7_dd_hi=-1;
+static int mc7_dd_on=-1,mc7_dd_hooks,mc7_dd_plist,mc7_dd_every,mc7_dd_lo=-1,mc7_dd_hi=-1,mc7_nc11_trace;
+static _Thread_local struct { VkCommandBuffer cb; VkPipeline p; } mc7_nc11_cb[128];
+static unsigned mc7_nc11_cbkey(VkCommandBuffer cb){uintptr_t k=(uintptr_t)cb;return (unsigned)((k^(k>>9)^(k>>17))&127u);}
 static const char *mc7_dd_fs,*mc7_dd_vs;
 static atomic_ullong mc7_dd_frame,mc7_dd_idx;
 static atomic_int mc7_dd_listed;
@@ -29,7 +31,8 @@ static int mc7_dd_init(void){
     mc7_dd_fs=getenv("MC7_HIDE_FS");mc7_dd_vs=getenv("MC7_HIDE_VS");
     e=getenv("MC7_HIDE_IDX");
     if(e){int a=-1,b=-1;int k=sscanf(e,"%d-%d",&a,&b);if(k>=1){mc7_dd_lo=a;mc7_dd_hi=k>=2&&b>=a?b:a;}}
-    mc7_dd_hooks=(mc7_dd_every>0||(mc7_dd_fs&&*mc7_dd_fs)||(mc7_dd_vs&&*mc7_dd_vs)||mc7_dd_lo>=0)?1:0;
+    e=getenv("MC7_NC11_TRACE");mc7_nc11_trace=e&&!strcmp(e,"1");
+    mc7_dd_hooks=(mc7_nc11_trace||mc7_dd_every>0||(mc7_dd_fs&&*mc7_dd_fs)||(mc7_dd_vs&&*mc7_dd_vs)||mc7_dd_lo>=0)?1:0;
     {const char *pl=getenv("MC7_PIPE_LIST");mc7_dd_plist=(pl&&atoi(pl)>0)?1:0;}
     mc7_dd_on=(mc7_dd_hooks||mc7_dd_plist)?1:0;
     if(mc7_dd_on)LOGI("P41 draw diagnostic: list every %d frames, hide fs [%s] vs [%s] draws %d-%d",mc7_dd_every,
@@ -112,21 +115,50 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
     }
     return hide;
 }
+/* Trace only: never change counts, descriptors or draws. Match the
+ * recording command buffer, not a previously bound pipeline on another CB.
+ * Direct-map collisions and moves between recording threads are unknown,
+ * not attributed to an unrelated shader. */
+static void mc7_nc11_inst(VkCommandBuffer cb,const char *kind,uint32_t count,uint32_t inst,uint32_t first){
+    if(!mc7_nc11_trace||inst<512)return;
+    unsigned k=mc7_nc11_cbkey(cb);
+    struct mc7_dd_pipe p=mc7_dd_find(mc7_nc11_cb[k].cb==cb?mc7_nc11_cb[k].p:VK_NULL_HANDLE);
+    static struct {uint64_t vs,fs;unsigned calls;} samples[128];
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    static unsigned total;
+    bool log=false;unsigned calls=0;
+    pthread_mutex_lock(&mu);
+    unsigned slot=(unsigned)((p.v^(p.v>>32)^p.f)&127u);
+    if(samples[slot].vs!=p.v||samples[slot].fs!=p.f){
+        samples[slot].vs=p.v;samples[slot].fs=p.f;samples[slot].calls=0;
+    }
+    calls=++samples[slot].calls;
+    if(total<256&&(calls<=4||!(calls&255u))){total++;log=true;}
+    pthread_mutex_unlock(&mu);
+    if(log)LOGI("NC11 instance trace %s vs=%016llx fs=%016llx count=%u instances=%u first=%u fmt=%d depth=%d dual=%d sample=%u frame_hint=%llu",
+        kind,(unsigned long long)p.v,(unsigned long long)p.f,count,inst,first,p.fmt,p.depth,p.dual,calls,
+        (unsigned long long)atomic_load(&mc7_dd_frame));
+}
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_bind(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipeline p){
-    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS)mc7_dd_cur=p;
+    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS){
+        mc7_dd_cur=p;
+        if(mc7_nc11_trace){unsigned k=mc7_nc11_cbkey(cb);mc7_nc11_cb[k].cb=cb;mc7_nc11_cb[k].p=p;}
+    }
     mc7_dd_bind_n(cb,bp,p);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_draw_f(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
-    if(mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
+    mc7_nc11_inst(cb,"arrays",vc,ic,fi);
+    if((mc7_dd_every>0||mc7_dd_fs||mc7_dd_vs||mc7_dd_lo>=0)&&mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawi_f(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
-    if(mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
+    mc7_nc11_inst(cb,"indexed",xc,ic,fi);
+    if((mc7_dd_every>0||mc7_dd_fs||mc7_dd_vs||mc7_dd_lo>=0)&&mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawn_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
+    if((mc7_dd_every>0||mc7_dd_fs||mc7_dd_vs||mc7_dd_lo>=0)&&mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
+    if((mc7_dd_every>0||mc7_dd_fs||mc7_dd_vs||mc7_dd_lo>=0)&&mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);
