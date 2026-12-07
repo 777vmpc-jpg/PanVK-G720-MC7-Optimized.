@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -664,6 +664,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
+extern int mc7_nc11_validate(const uint32_t *,size_t);
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -2444,7 +2445,7 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
  * for the one vkCreateGraphicsPipelines call. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    if(!mc7_nr_on()||!n||n>256||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
@@ -2462,9 +2463,16 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
             size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
             if(!w)break;
+            if(!mc7_nc11_validate(w,bytes/4)){free(w);break;}
             size_t on=0;char err[96]="";uint32_t *o=mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err));
             free(w);
             if(!o)break;
+            if(!mc7_nc11_validate(o,on)){
+                free(o);
+                static atomic_uint rejected;
+                if(atomic_fetch_add(&rejected,1)<16)LOGI("NC11 narrow RT rewrite rejected by SPIR-V validation; original kept (mask=%x)",mask);
+                break;
+            }
             if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
                 memcpy(c,ci,n*sizeof(*c));}
@@ -3914,6 +3922,17 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(p30_mali_process)p30_mali_defaults();
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
+        /* NC11 dedicated package: enable the ported integer-RT behavior
+         * before the shader and draw diagnostic helpers latch their flags.
+         * This does not emulate the fork's NVN memory backend. */
+        if(camera==1||camera==2){
+            const char *nc11=getenv("MC7_NC11_NATIVE");
+            if(!nc11||strcmp(nc11,"0")){
+                setenv("MC7_NARROW_RT","1",0);
+                setenv("MC7_NC11_TRACE","1",0);
+                LOGI("NC11 native RT=%s instanced trace=%s; placed alias path unchanged; no host shadow backend",getenv("MC7_NARROW_RT"),getenv("MC7_NC11_TRACE"));
+            }
+        }
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
     }
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
