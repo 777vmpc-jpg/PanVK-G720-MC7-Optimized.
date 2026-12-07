@@ -24,6 +24,15 @@ static inline bool p46_sparking_host(const char *build){
     return build&&!strcmp(build,"663e598b3c93")&&
         p1_title("/010035F022078000")&&(!off||strcmp(off,"0"));
 }
+/* The imported driver directory is named by DriverZip.safe(meta.name).
+ * Match the entire basename, not a substring in a parent directory.
+ * Only the separate Turbo package can opt into reduced render targets. */
+static inline bool p47_sparking_turbo(const char *path){
+    if(!path||!*path)return false;
+    const char *base=strrchr(path,'/');
+    base=base?base+1:path;
+    return !strcmp(base,"FC27_NATIVE_CAMERA_P40.87_NC16_TURBO50_ID9");
+}
 static inline bool p1_new_host(const char *build){
     return (build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_is_0111(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
