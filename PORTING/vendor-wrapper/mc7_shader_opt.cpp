@@ -26,7 +26,8 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         if(op==62)++stores;
         i+=wc;
     }
-    if(entries!=1||!local_vars||loads<8||stores<4)return 0;
+    const bool gpu=(deep&4)&&!compute;
+    if(entries!=1||(!gpu&&(!local_vars||loads<8||stores<4)))return 0;
     try {
         spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_3);
         if(!validator.Validate(words,n))return -1;
@@ -35,7 +36,23 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         opt.RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass());
         opt.RegisterPass(spvtools::CreateLocalSingleStoreElimPass());
         opt.RegisterPass(spvtools::CreateDeadBranchElimPass());
-        if((deep&1)&&!compute){
+        /* NC15: reduce private temporary traffic and redundant scalar/vector
+         * calculations in large vertex/fragment modules. No precision,
+         * derivative, execution-mode, depth, discard or interface rewriting.
+         * Only enabled for the inspected Sparking ZERO title. */
+        if(gpu){
+            opt.RegisterPass(spvtools::CreateScalarReplacementPass(32));
+            opt.RegisterPass(spvtools::CreateSSARewritePass());
+            opt.RegisterPass(spvtools::CreateInsertExtractElimPass());
+            opt.RegisterPass(spvtools::CreateDeadInsertElimPass());
+            opt.RegisterPass(spvtools::CreateCCPPass());
+            opt.RegisterPass(spvtools::CreateLocalRedundancyEliminationPass());
+            opt.RegisterPass(spvtools::CreateSimplificationPass());
+            opt.RegisterPass(spvtools::CreateRedundancyEliminationPass());
+            opt.RegisterPass(spvtools::CreateDeadBranchElimPass());
+            opt.RegisterPass(spvtools::CreateVectorDCEPass());
+            opt.RegisterPass(spvtools::CreateCFGCleanupPass());
+        }else if((deep&1)&&!compute){
             /* Explicit opt-in: preserve bindings, specialization constants
              * and exact arithmetic decorations. No fast math or FP16. */
             opt.RegisterPass(spvtools::CreateLocalRedundancyEliminationPass());
