@@ -35,6 +35,19 @@ static int run(const char *in,const char *out){
     return o?cls:0;
 }
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--policy")){
+        const char *e=getenv("MC7_UW");
+        bool expected=e?strcmp(e,"0")!=0:p1_title("/010035F022078000");
+        const char *d=getenv("MC7_FC_DUAL2");
+        bool dual=d?strcmp(d,"0")!=0:p1_title("/0100C49025D3E000");
+        if((mc7_uw_on()>0)!=expected||(mc7_dual_on()>0)!=dual)return 1;
+        if(!expected&&mc7_uw_ui_on()>0)return 1;
+        /* Pipeline route remains enabled for the independent crowd repair. */
+        PFN_vkVoidFunction f=(PFN_vkVoidFunction)vendor_device_proc;
+        PFN_vkVoidFunction p=mc7_uw_route("vkCreateGraphicsPipelines",f);
+        if(p!=((expected||dual)?(PFN_vkVoidFunction)mc7_uw_pipelines:f))return 1;
+        printf("PASS projection/crowd policy\n");return 0;
+    }
     if(argc<10)return 2;
     const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
     int a=run(argv[1],argv[2]),b=run(argv[3],NULL),c=run(argv[4],argv[5]),d=run(argv[6],argv[7]);

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * P42 ultrawide (118.40.78: a test copy; 118.40.79: in the one build, on by
- * default for EA SPORTS FC 27 and DRAGON BALL Sparking! ZERO, MC7_UW=0/1 for
+ * default for DRAGON BALL Sparking! ZERO; 118.40.85 defaults FC 27 to native
+ * projection to keep player markers and depth-reconstructed shadows aligned.
+ * MC7_UW=0/1 for
  * any title). The game draws its 16:9 view; here the 3D view is squeezed
  * across so a wider field fits in the same picture, and the host's "Stretch
  * to screen" widens it back: the full screen, the right shapes.
@@ -52,9 +54,10 @@ static int mc7_uw_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_UW");
     if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    v=e?strcmp(e,"0")!=0:(MC7_UW_BUILD||p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
+    /* FC 27: prefer the coherent native projection even in experimental builds. */
+    v=e?strcmp(e,"0")!=0:(!p1_title("/0100C49025D3E000")&&(MC7_UW_BUILD||p1_title("/010035F022078000")));
     atomic_store(&on,v);
-    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=0/1; on by default for FC 27 and Sparking! ZERO)",v?"on":"off");
+    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=0/1; native projection by default for FC 27; on for Sparking! ZERO)",v?"on":"off");
     return v;
 }
 /* the 2D layers too (see above): FC 27 by default */
@@ -653,7 +656,7 @@ static pthread_mutex_t mc7_dual_mu=PTHREAD_MUTEX_INITIALIZER;
 static int mc7_dual_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
-    if(mc7_uw_on()<0||!nx_compat_mode())return 0;
+    if(!nx_compat_mode())return 0; /* independent of projection policy */
     const char *e=getenv("MC7_FC_DUAL2");
     if(!e&&!getenv("DM_TEMP"))return 0;
     v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
@@ -752,12 +755,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
+    if(!ci||!n||n>16||!out)return next(dev,cache,n,ci,a,out);
     /* 118.40.84: the crowd's second blend source first (above) */
     VkGraphicsPipelineCreateInfo dci[16];VkPipelineShaderStageCreateInfo dst_[16][8];VkPipelineColorBlendStateCreateInfo dcb[16];VkPipelineColorBlendAttachmentState datt[16];
     bool dany=false;
     if(mc7_dual_on()>0)for(uint32_t i=0;i<n;i++){dci[i]=ci[i];if(mc7_dual_fix(dev,&ci[i],&dci[i],dst_[i],&dcb[i],&datt[i]))dany=true;}
     if(dany)ci=dci;
+    /* Keep the crowd blend repair without constructing projection twins. */
+    if(mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
     /* 118.40.80: every pipeline whose vertex shader carries the constant is
      * made as asked (k = 1: shadow maps, reflections, atlases, cube maps)
      * and once more with k, bound only while the viewport is screen-shaped.
@@ -971,9 +976,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_swapchain(VkDevice dev,const VkSwap
 }
 /* The device functions above, in front of what the bridge returns. */
 static PFN_vkVoidFunction mc7_uw_route(const char *name,PFN_vkVoidFunction f){
-    if(!f||!name||mc7_uw_on()<=0)return f;
+    if(!f||!name)return f;
+    bool uw=mc7_uw_on()>0;
 #define UWR(n,slot,T,fn) if(!strcmp(name,n)){atomic_store(&slot,(T)f);return (PFN_vkVoidFunction)fn;}
-    UWR("vkCreateGraphicsPipelines",mc7_uw_pipes_next,PFN_vkCreateGraphicsPipelines,mc7_uw_pipelines)
+    if(uw||mc7_dual_on()>0){
+        UWR("vkCreateGraphicsPipelines",mc7_uw_pipes_next,PFN_vkCreateGraphicsPipelines,mc7_uw_pipelines)
+    }
+    if(!uw)return f;
     UWR("vkCreateSwapchainKHR",mc7_uw_swap_next,PFN_vkCreateSwapchainKHR,mc7_uw_swapchain)
     UWR("vkCmdBindPipeline",mc7_uw_bind_next,PFN_vkCmdBindPipeline,mc7_uw_bind)
     UWR("vkCmdBeginRendering",mc7_uw_begin_next,PFN_vkCmdBeginRendering,mc7_uw_begin)
