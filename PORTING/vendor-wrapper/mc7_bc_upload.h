@@ -10,6 +10,7 @@
 #include "mc7_copy_coalesce.h"
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
+#include "mc7_nc22_resource.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
     switch(f){
@@ -52,6 +53,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
+    VkDescriptorSetLayout nc22_pool_layout[64]; uint16_t nc22_pool_used[64];
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
     bool fbl_in,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
     VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
@@ -228,7 +230,9 @@ static VkFormat r32_image_etc(VkImage img){
 }
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
-    p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
+    /* Native reset/begin succeeded, or the host is freeing the command buffer. */
+    if(!retain&&atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed))p40_push_pools_free(c);
+    else p40_push_pools_reset(c);
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 24 MiB occupancy permit up to BC_MAX_BYTES; under 32 MiB up to 4 MiB;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -1035,9 +1039,10 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
         if(best&&best->capacity==size)break; /* P22: exact minimum */
     }
     if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
-    uint64_t capacity=4096;
-    while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
-    if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    const bool compact=atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)&&
+        atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed)>0;
+    uint64_t capacity=nc22_scratch_capacity(size,BC_MAX_BYTES,compact);
+    if(!capacity)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
     BC_FN(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements",dev);
