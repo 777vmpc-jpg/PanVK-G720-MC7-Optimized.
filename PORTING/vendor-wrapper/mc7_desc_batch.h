@@ -29,7 +29,7 @@ static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
     /* Exact conventional pool shape is still checked at creation.
      * No reuse of sets already returned to the application. */
-    return nx_compat_mode()&&p1_reviewed_host(host)&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(p1_reviewed_host(host)||p46_sparking_host(host))&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
     if(!ci||ci->pNext||ci->flags||ci->maxSets!=1024||ci->poolSizeCount!=8||!ci->pPoolSizes)return false;
