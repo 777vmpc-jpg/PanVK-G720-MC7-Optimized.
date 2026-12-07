@@ -496,12 +496,12 @@ static uint32_t *mc7_uw_fc_ndc(const uint32_t *w,size_t nw,size_t *out_n,unsigne
     }
     if(v.oom){free(v.w);return NULL;}v.w[3]=scaled+1;*out_n=v.n;*count=1;return v.w;
 }
-/* P40.91: FC27 forward material screen-space two-channel lighting reads.
+/* P40.92: FC27 forward material screen-space two-channel lighting reads.
  * Verified original captured modules use FragCoord.x / render width, then
  * scale by material UBO [0][200][2] for a specific texture sample. The
  * sampled channels are combined with other lighting terms. Unlike the
  * light-space R8 atlas, a screen-space texture can retain native projection.
- * Candidate: map only this sample back to native x, about the screen centre,
+ * Candidate: use the camera's forward horizontal factor k for this sample, about the screen centre,
  * before its existing uniform scale. Do NOT change other FragCoord users
  * (pixel-addressed depth, tile indices, etc.). Exact hash is checked by caller.
  * Specialization 1 is the original finite-coordinate result.
@@ -523,6 +523,10 @@ static struct mc7_uw_uv_target mc7_uw_fc_uv_target(uint64_t h){
     case 0xf7af51924850207bull:return (struct mc7_uw_uv_target){5184,5124,5183};
     default:return (struct mc7_uw_uv_target){0};
     }
+}
+enum { MC7_UW_CLASS_CAMERA_UV=7 };
+static float mc7_uw_fragment_factor(int cls,float k){
+    return cls==MC7_UW_CLASS_CAMERA_UV?k:1.0f/k;
 }
 static bool mc7_uw_fc_uv_on(void){
     const char *e=getenv("MC7_UW_SHADOW_UV");return !e||strcmp(e,"0")!=0;
@@ -992,7 +996,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
             if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
         bool mask=mc7_uw_mask_pair(vh,fh,vc,fc_title,ri);
-        bool vsq=vc==1||vc==2||vc==4||mask,fsq=fc==3;
+        bool vsq=vc==1||vc==2||vc==4||mask;
+        bool camera_uv=fc_title&&fc==MC7_UW_CLASS_CAMERA_UV&&mc7_uw_fc_uv_target(fh).mul!=0;
+        bool fsq=fc==3||camera_uv;
         if(mask){static atomic_uint mcount;unsigned z=atomic_fetch_add(&mcount,1)+1;
             if(z<=32)LOGI("P42 FC27 R8 shadow-mask candidate vs %016llx fs %016llx: orthographic squeeze twin requested",(unsigned long long)vh,(unsigned long long)fh);}
         const VkPipelineDepthStencilStateCreateInfo *ds=ci[i].pDepthStencilState;
@@ -1012,6 +1018,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
             if(q<=32)LOGI("P42 FC27 native pulled overlay candidate: vs %016llx fs %016llx",(unsigned long long)vh,(unsigned long long)fh);
             vsq=false;
         }
+        /* P40.92: only remap the material's screen sample when its own
+         * scene vertex projection is squeezed too; never on native overlays. */
+        if(camera_uv&&(!vsq||!ri||!ri->colorAttachmentCount||!ri->pColorAttachmentFormats)){fsq=false;camera_uv=false;}
         if(!vsq&&!fsq){
             if(fc_title&&vh&&fh&&blended){static atomic_uint flat;unsigned q=atomic_fetch_add(&flat,1)+1;
                 if(q<=128)LOGI("P42 FC27 native blended pipeline: vs %016llx fs %016llx class %d depth test %d write %d",(unsigned long long)vh,(unsigned long long)fh,vc,ds?ds->depthTestEnable:0,ds?ds->depthWriteEnable:0);}
@@ -1037,7 +1046,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         memcpy(j->st,ci[i].pStages,ci[i].stageCount*sizeof(VkPipelineShaderStageCreateInfo));
         bool ok=true;
         if(vsq){ok=mc7_uw_spec(&ci[i].pStages[vs],MC7_UW_SPEC,k,&j->sp[0],j->me[0],j->data[0]);j->st[vs].pSpecializationInfo=&j->sp[0];}
-        if(ok&&fsq){ok=mc7_uw_spec(&ci[i].pStages[fs],MC7_UW_SPEC_INV,1.0f/k,&j->sp[1],j->me[1],j->data[1]);j->st[fs].pSpecializationInfo=&j->sp[1];}
+        if(ok&&fsq){float factor=mc7_uw_fragment_factor(fc,k);ok=mc7_uw_spec(&ci[i].pStages[fs],MC7_UW_SPEC_INV,factor,&j->sp[1],j->me[1],j->data[1]);j->st[fs].pSpecializationInfo=&j->sp[1];
+            if(ok&&camera_uv){static atomic_uint uvlog;unsigned q=atomic_fetch_add(&uvlog,1)+1;if(q<=64)LOGI("P42 FC27 camera-linked lighting UV vs %016llx fs %016llx vertex k %.4f sample k %.4f",(unsigned long long)vh,(unsigned long long)fh,k,factor);}}
         if(!ok){free(j);continue;}
         j->ci=ci[i];j->ci.pStages=j->st;
         j->ci.flags&=~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT;j->ci.basePipelineHandle=VK_NULL_HANDLE;j->ci.basePipelineIndex=-1;

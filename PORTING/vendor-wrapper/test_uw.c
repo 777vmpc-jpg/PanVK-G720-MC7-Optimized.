@@ -65,6 +65,12 @@ int main(int argc,char **argv){
         if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,5,true,&ri)||mc7_uw_shadow_reconstruct(1,3,true,&ri)||mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,false,&ri))return 1;
         ri.pColorAttachmentFormats=NULL;if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
         if(mc7_uw_fc_uv_target(0x95a95d7d12b39ec4ull).mul!=6555||mc7_uw_fc_uv_target(0).mul!=0)return 1;
+        /* UV samples and inverse-NDC reconstruction have different semantics. */
+        if(fabsf(mc7_uw_fragment_factor(MC7_UW_CLASS_CAMERA_UV,0.8f)-0.8f)>1e-6f||
+           fabsf(mc7_uw_fragment_factor(3,0.8f)-1.25f)>1e-6f||
+           fabsf(mc7_uw_fragment_factor(MC7_UW_CLASS_CAMERA_UV,1.0f)-1.0f)>1e-6f)return 1;
+        float u=0.75f,factor=mc7_uw_fragment_factor(MC7_UW_CLASS_CAMERA_UV,0.8f);
+        if(fabsf(u+(u-0.5f)*(factor-1.0f)-0.70f)>1e-6f)return 1;
         const char *uvenv=getenv("MC7_UW_SHADOW_UV");
         if(mc7_uw_fc_uv_on()!=(!uvenv||strcmp(uvenv,"0")!=0))return 1;
         const char *maskenv=getenv("MC7_UW_SHADOW_MASK");

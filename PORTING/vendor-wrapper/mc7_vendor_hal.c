@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.91 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2305,12 +2305,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
                 struct mc7_uw_uv_target uv=mc7_uw_fc_uv_target(h);
                 if(uv.mul&&mc7_spv_hash(ci->pCode,ci->codeSize)==h){
                     uw=mc7_uw_fc_uv(ci->pCode,ci->codeSize/4,&un,&nc,uv);
-                    if(uw)LOGI("P42 FC27 screen-space lighting UV candidate %016llx mul %u div %u",(unsigned long long)h,uv.mul,uv.div);
+                    if(uw){uw_cls=MC7_UW_CLASS_CAMERA_UV;LOGI("P42 FC27 camera-linked lighting UV candidate %016llx mul %u div %u",(unsigned long long)h,uv.mul,uv.div);}
                     else LOGI("P42 FC27 screen-space lighting UV rejected %016llx",(unsigned long long)h);
                 }
             }
             if(!uw)uw=mc7_uw_fs(ci->pCode,ci->codeSize/4,&un,&nc);
-            if(uw){uw_cls=3;static atomic_uint fsn;unsigned q=atomic_fetch_add(&fsn,1)+1;
+            if(uw&&uw_cls!=MC7_UW_CLASS_CAMERA_UV){uw_cls=3;static atomic_uint fsn;unsigned q=atomic_fetch_add(&fsn,1)+1;
                 if(q<=16||!(q&63u))LOGI("P42 ultrawide: %u fragment shaders take the pixel's x back by 1/k on squeezed passes (last %016llx, %u values)",q,(unsigned long long)h,nc);}}
         if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
     }
