@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83-NC12 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.90-NC19 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -467,6 +467,7 @@ static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
 static bool p45_db_defaults(void);
+static void nc19_db_runtime(void);
 /* P39: read-only inventory of Vulkan 1.4 promoted extensions on the
  * actual vendor physical device. A listed extension is NOT a core 1.4
  * feature or proof of conformance. No feature-chain mutation. */
@@ -1099,7 +1100,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(!p45_db_defaults()){
         if(robust)mc7_performance_defaults();
         else p39_fc_defaults_fallback();
-    }
+    }else nc19_db_runtime();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
@@ -2004,11 +2005,14 @@ static void p24_thread_sample(uint64_t now){
  * or locks in the scratch reset path. 0=normal/unknown, 1=low, 2=critical.
  * Hysteresis prevents oscillating retention on successive summaries. */
 static atomic_uint p26_scratch_pressure;
+static atomic_bool nc19_db_pressure;
 static void p26_sample_pressure(unsigned available){
     if(!available)return;
     unsigned old=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
     unsigned next=atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)?
         mc7_p38_pressure(available,old):
+        atomic_load_explicit(&nc19_db_pressure,memory_order_relaxed)?
+        (available<768u?2u:available<1280u?(old==2u&&available<1024u?2u:1u):available>=1536u?0u:old==2u?1u:old):
         available<384u?2u:available<768u?(old==2u&&available<512u?2u:1u):available>=1024u?0u:old==2u?1u:old;
     if(next!=old){
         atomic_store_explicit(&p26_scratch_pressure,next,memory_order_relaxed);
@@ -3441,6 +3445,12 @@ static bool p45_db_defaults(void)
     const char *hint=getenv("MC7_GPU_HINT");
     bool performance=(!boost||strcmp(boost,"0"))&&(!power||strcmp(power,"balanced"))&&(!hint||strcmp(hint,"0"));
     const unsigned available=r105_available_mib();
+    const bool ample=available>=3072u, constrained=!available||available<2048u;
+    const char *batch=ample?"32":constrained?"8":"16";
+    const char *inflight=ample?"64":constrained?"16":"32";
+    const char *prewarm=constrained?"512":available<2560u?"1024":"2048";
+    /* NC19: use the original NC12 shader and texture path. Only adjust
+     * work queued ahead of demand, never guest effects or precision. */
     /* Fixed profile replaces the generic fallback's floor=0. Do not
      * request clocks directly: ADPF requests remain governor/thermal gated. */
     const struct {const char *key,*val;} opts[]={
@@ -3450,12 +3460,15 @@ static bool p45_db_defaults(void)
         {"DM_VK_GPU_FLOOR",performance?"100":"0"},
         {"DM_VK_GPU_FLOOR_ADPF",performance?"1":"0"},
         {"DM_VK_GPU_FLOOR_PERIOD","16.67"},
-        {"DM_VK_CHUNK","300"},{"DM_VK_CHUNK_PASS","0"},
-        {"DM_VK_ENC_BATCH","8192"},{"DM_VK_ENC_TAIL","32768"},{"DM_VK_ENC_SPIN","50"},
+        {"DM_VK_CHUNK","150"},{"DM_VK_CHUNK_PASS","0"},
+        {"DM_VK_ENC_BATCH","8192"},{"DM_VK_ENC_TAIL","32768"},{"DM_VK_ENC_SPIN","25"},
         {"DM_VK_DRV_MEMO","1"},{"DM_VK_DRV_STAMP","1"},
         {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
-        {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX","2048"},
+        {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX",prewarm},
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
+        {"DM_VK_UPLOAD_BATCH_MB",batch},{"DM_VK_UPLOAD_INFLIGHT_MB",inflight},
+        {"DM_VK_IMG_RESERVE_MB",ample?"1024":"1280"},
+        {"DM_VK_UPLOAD_MT","2"},{"DM_VK_UPLOAD_MT_MIN","1048576"},
         {"DM_THERMAL_CAP","1"},
         {"DM_VK_TEX_SOFT","1"},{"DM_VK_TEX_SOFT_LEVELS","1"}
     };
@@ -3464,14 +3477,20 @@ static bool p45_db_defaults(void)
         if(setenv(opts[i].key,opts[i].val,1))failed++;
     /* No forced display refresh or guest timing patch. No forced
      * downscale, descriptor/atomic changes, or disabling effects. */
+    if(setenv("DM_RES_SCALE","1",1))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
-        LOGI("NC12 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=300 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 render_scale=host failures=%u",
-             build,available,performance,failed);
+        LOGI("NC19 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=%s upload=%s/%s render_scale=1 failures=%u",
+             build,available,performance,prewarm,batch,inflight,failed);
         logged=true;
     }
     pthread_mutex_unlock(&mu);
     return failed==0;
+}
+static void nc19_db_runtime(void)
+{
+    atomic_store_explicit(&nc19_db_pressure,true,memory_order_relaxed);
+    p26_sample_pressure(r105_available_mib());
 }
 static void mc7_performance_defaults(void)
 {
