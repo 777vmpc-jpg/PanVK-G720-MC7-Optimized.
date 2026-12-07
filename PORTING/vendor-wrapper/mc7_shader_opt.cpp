@@ -96,3 +96,10 @@ extern "C" int mc7_p37_retype(const uint32_t *words,size_t n,uint64_t um,uint64_
         *out=p;*out_n=nn;return 1;
     }catch(const std::bad_alloc&){return 0;}
 }
+
+/* NC8: validate candidate modules with the pinned Vulkan 1.3 validator. */
+extern "C" int mc7_nc8_validate(const uint32_t *words,size_t n){
+    if(!words||n<5||n>1048576)return 0;
+    try { spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);return val.Validate(words,n)?1:0; }
+    catch(const std::bad_alloc&){return 0;}
+}
