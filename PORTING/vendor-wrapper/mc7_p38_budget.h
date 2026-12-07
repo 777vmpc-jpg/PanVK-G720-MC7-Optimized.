@@ -11,9 +11,17 @@ static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail,bool andro
      * 376 MiB during the match. Limit cache growth and upload occupancy
      * before the working set expands. The host still sizes the cache live. */
     if(android17){
+        /* NC21: NC20 FC collapsed below 512 MiB despite a 512 MiB
+         * cache floor; GPU-written images cannot be discarded. Reduce
+         * temporary upload concurrency and cold compilation before entry.
+         * Do not lower the cache floor or discard live images. */
+        if(!avail||avail<2048u)
+            return (struct mc7_p38_budget){"1536","8","16","256"};
+        if(avail<3072u)
+            return (struct mc7_p38_budget){"1536","8","24","1024"};
         if(avail<3584u)
-            return (struct mc7_p38_budget){"1280","16","32",avail<1536u?"1024":"2048"};
-        return (struct mc7_p38_budget){"1152","24","48","3072"};
+            return (struct mc7_p38_budget){"1408","16","32","1024"};
+        return (struct mc7_p38_budget){"1280","24","48","2048"};
     }
     if(!avail || avail<1536u)
         return (struct mc7_p38_budget){"1024","16","32","1024"};
@@ -25,9 +33,11 @@ static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail,bool andro
 }
 static inline unsigned mc7_p38_pressure(unsigned avail,unsigned old){
     if(!avail)return old;
-    if(avail<512u)return 2;
-    if(avail<768u)return old==2u&&avail<640u?2u:1u;
-    if(avail<1024u)return 1;
-    if(avail<1280u)return old==2u?1u:old;
+    /* Release completed scratch before system reclaim becomes severe.
+     * Hysteresis avoids allocating and immediately releasing each frame. */
+    if(avail<896u)return 2;
+    if(avail<1280u)return old==2u&&avail<1152u?2u:1u;
+    if(avail<1536u)return 1;
+    if(avail<1792u)return old==2u?1u:old;
     return 0;
 }
