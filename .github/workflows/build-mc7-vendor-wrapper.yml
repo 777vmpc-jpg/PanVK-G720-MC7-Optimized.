@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
+name: MC7 NC4 FC27 Crowd Candidate ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-light-atomic]
+    branches: [p40-82-nc4-crowd]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -305,9 +305,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 L1 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-L1",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC4 ID9",
+                      description="NC4 candidate: FC27 indirect-count fallback, pass state refresh, texture feedback readiness and native atomics; Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC4",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -317,14 +317,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC4.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC4
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
