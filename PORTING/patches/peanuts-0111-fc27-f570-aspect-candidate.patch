@@ -1,0 +1,7 @@
+diff --git a/dm/games/0100C49025D3E000/game.tsv b/dm/games/0100C49025D3E000/game.tsv
+--- a/dm/games/0100C49025D3E000/game.tsv
++++ b/dm/games/0100C49025D3E000/game.tsv
+@@ -53,2 +53,3 @@
+ aspect_plan_untested	1
+ aspect_plan	570dc9f1750fa7ea9df20b95b482d039	ratio_f32	m0xbf36794	398ee33f
++aspect_plan	464512b32a94dd3b6517a5b5d711d0d0	ratio_f32	m0xbf4be34	398ee33f
