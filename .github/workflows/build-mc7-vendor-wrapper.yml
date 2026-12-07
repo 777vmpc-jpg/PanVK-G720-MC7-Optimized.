@@ -1,8 +1,8 @@
-name: MC7 NC19 NC12 Restored Performance ID9
+name: MC7 NC20 NC12 Deep Sparking Performance ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-90-nc19-nc12-restored]
+    branches: [p40-91-nc20-nc12-deep]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -274,7 +274,7 @@ jobs:
           spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
           grep -F OpBitwiseAnd /tmp/nc11-out.txt
           grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
-      - name: Test NC12 title-scoped performance profile
+      - name: Test NC20 title isolation, cold and warm cache and memory tiers
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -283,6 +283,12 @@ jobs:
           f=c.split("static bool p45_db_defaults(void)\n{",1)[1].split("\nstatic void nc19_db_runtime(void)\n{",1)[0]
           assert 'if(!p45_db_defaults())' in c
           assert 'else (void)p45_db_defaults();' in c
+          bc=Path("PORTING/vendor-wrapper/mc7_bc_upload.h").read_text()
+          assert '||nc20_sparking_host(host)' in bc
+          assert 'ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking' in bc
+          assert 'c->p13_compute_known&&!c->overflow&&c->error==VK_SUCCESS' in bc
+          assert 'if(fn&&repeat&&c->p13_compute_elide)' in bc
+          assert 'c->p13_compute_known=false;' in bc
           Path("/tmp/test-nc12.c").write_text(r'''
           #define _GNU_SOURCE
           #include <assert.h>
@@ -291,6 +297,8 @@ jobs:
           #include <stdlib.h>
           #include <string.h>
           #include <pthread.h>
+          #include <sys/stat.h>
+          #include <unistd.h>
           #include "mc7_p1_host.h"
           #define LOGI(...) fprintf(stderr,__VA_ARGS__)
           static bool nx_compat_mode(void){return true;}
@@ -329,25 +337,54 @@ jobs:
               assert(!strcmp(getenv("DM_VK_CHUNK"),"150"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"16"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"32"));
-              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"2048"));
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"896"));
+              assert(!strcmp(getenv("MC7_DRAW_TIME"),"0"));
+              assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-FC27_NATIVE_CAMERA_P40.90_NC19_NC12_Base_ID9-fp0.bin"));
+              assert(nc20_sparking_host("663e598b3c93"));
+              assert(!nc20_sparking_host("unknown"));
+              char warm_path[]="/tmp/nc20-cache-XXXXXX";
+              int fd=mkstemp(warm_path);
+              assert(fd>=0);
+              assert(ftruncate(fd,64)==0);
+              close(fd);
+              setenv("DM_VK_PCACHE",warm_path,1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PCACHE"),warm_path));
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              unlink(warm_path);
+              unsetenv("DM_VK_PCACHE");
               available_mib=3100;
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"32"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"64"));
               available_mib=2400;
               assert(p45_db_defaults());
-              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1024"));
               available_mib=1800;
               setenv("DM_RES_SCALE","0.5",1);
               assert(p45_db_defaults());
-              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"256"));
+              assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1280"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"8"));
               assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"16"));
               assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
               available_mib=0;
               assert(p45_db_defaults());
-              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
-              puts("NC19 NC12-based profile isolation and memory tiers passed");
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"256"));
+              available_mib=3000;
+              setenv("DM_MEM_FILEBACK","1",1);
+              setenv("DM_MEM_FILEBACK_KINDS","shader",1);
+              setenv("MC7_DRAW_TIME","1",1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_MEM_FILEBACK"),"1"));
+              assert(!strcmp(getenv("MC7_DRAW_TIME"),"1"));
+              setenv("MC7_DB_PERF","0",1);
+              assert(!nc20_sparking_host("663e598b3c93"));
+              assert(!p45_db_defaults());
+              puts("NC20 NC12-based cold/warm cache, memory and title guards passed");
               return 0;
           }
           ''')
@@ -471,9 +508,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.90 NC19 NC12 Base ID9",
-                      description="NC19: original NC12 source and build recipe, exact BC upload packing, completed scratch reuse, adaptive Sparking ZERO prewarm and upload budgets, original texture selection and full render resolution. Native Vulkan ID9. Preserves NC12 shader/atomic behavior and NC11 FC27 camera behavior. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.90-NC19",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.91 NC20 NC12 Deep ID9",
+                      description="NC20: NC12 original build recipe; retains NC19 shader and texture behavior, reuses validated host pipeline cache, bounds cold prewarm, adjusts image reserve with memory headroom, reduces shader file-backed pool activity, guarded compute bind dedup and worker placement for Sparking ZERO only. Full resolution, native ID9. Runtime performance unverified. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.91-NC20",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -483,14 +520,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.90-NC19.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.91-NC20.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.90-NC19
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.91-NC20
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
