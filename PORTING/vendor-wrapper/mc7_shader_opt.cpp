@@ -12,11 +12,13 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
     *out=nullptr;*out_n=0;
     if(!words||n<256||n>16384||words[0]!=0x07230203u||words[3]>32768)return 0;
     unsigned entries=0,local_vars=0,loads=0,stores=0;
+    bool compute=false;
     for(size_t i=5;i<n;){
         unsigned wc=words[i]>>16,op=words[i]&65535u;
         if(!wc||wc>n-i)return 0;
-        if(op==15){ // OpEntryPoint: Vertex 0, Fragment 4
-            if(wc<4||(words[i+1]!=0&&words[i+1]!=4))return 0;
+        if(op==15){ // OpEntryPoint: Vertex 0, Fragment 4, GLCompute 5 (NC13 opt-in)
+            if(wc<4||(words[i+1]!=0&&words[i+1]!=4&&!(words[i+1]==5&&(deep&2))))return 0;
+            compute=words[i+1]==5;
             ++entries;
         }
         if(op==59&&wc>=4&&words[i+3]==7)++local_vars; // Function storage
@@ -33,7 +35,7 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
         opt.RegisterPass(spvtools::CreateLocalSingleBlockLoadStoreElimPass());
         opt.RegisterPass(spvtools::CreateLocalSingleStoreElimPass());
         opt.RegisterPass(spvtools::CreateDeadBranchElimPass());
-        if(deep){
+        if((deep&1)&&!compute){
             /* Explicit opt-in: preserve bindings, specialization constants
              * and exact arithmetic decorations. No fast math or FP16. */
             opt.RegisterPass(spvtools::CreateLocalRedundancyEliminationPass());
@@ -41,7 +43,10 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
             opt.RegisterPass(spvtools::CreateRedundancyEliminationPass());
             opt.RegisterPass(spvtools::CreateCFGCleanupPass());
         }
-        opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));
+        /* Compute uses only the local-memory passes and dead-branch pass.
+         * Do not run aggressive global DCE or deep redundancy elimination
+         * on dispatches: keep storage, barriers and shader interfaces intact. */
+        if(!compute)opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));
         spvtools::OptimizerOptions options;
         options.set_preserve_bindings(true);
         options.set_preserve_spec_constants(true);
