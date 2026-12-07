@@ -1,0 +1,590 @@
+name: NC17R1 ETC2 ID9 - Fresh Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [p40-88-nc17-native-quality]
+    paths:
+      - .github/workflows/build-nc17r1-etc2-id9.yml
+permissions:
+  contents: read
+# Retry NC17 without changing the driver source or build settings.
+concurrency:
+  group: nc17r1-fresh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Install pinned Android NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Build pinned Khronos SPIRV-Tools optimizer for Android ARM64
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v2025.4 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          test "$(git -C spirv-tools rev-parse HEAD)" = 7f2d9ee926f98fc77a3ed1e1e0f113b8c9c49458
+          git init spirv-tools/external/spirv-headers
+          git -C spirv-tools/external/spirv-headers remote add origin https://github.com/KhronosGroup/SPIRV-Headers.git
+          git -C spirv-tools/external/spirv-headers fetch --depth=1 origin 01e0577914a75a2569c846778c2f93aa8e6feddd
+          git -C spirv-tools/external/spirv-headers checkout --detach FETCH_HEAD
+          test "$(git -C spirv-tools/external/spirv-headers rev-parse HEAD)" = 01e0577914a75a2569c846778c2f93aa8e6feddd
+          cmake -S spirv-tools -B spirv-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF \
+            -DSPIRV_TOOLS_BUILD_STATIC=ON -DBUILD_SHARED_LIBS=OFF
+          cmake --build spirv-android --target SPIRV-Tools-opt SPIRV-Tools-static --parallel 4
+          test -s spirv-android/source/opt/libSPIRV-Tools-opt.a
+          test -s spirv-android/source/libSPIRV-Tools.a
+      - name: Fetch pinned Android HAL headers
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
+          test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
+          git -C headers sparse-checkout set include
+          git -C headers show HEAD:src/util/xxhash.h > headers/include/xxhash.h
+          test "$(git hash-object headers/include/xxhash.h)" = 78fc2e8dbf6db809650fbb59762c5566a71677ca
+          test -f headers/include/vk_video/vulkan_video_codec_av1std.h
+          test -f headers/include/android_stub/hardware/hwvulkan.h
+          grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
+      - name: Fetch pinned BC shader sources and SPIR-V
+        run: |
+          set -euxo pipefail
+          git init bc-upstream
+          git -C bc-upstream remote add origin https://github.com/zolotvok/blobferry.git
+          git -C bc-upstream fetch --depth=1 origin 6fd54caffceef71d4c2824c828db860e73268418
+          git -C bc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C bc-upstream rev-parse HEAD)" = 6fd54caffceef71d4c2824c828db860e73268418
+          test -f bc-upstream/src/compat/bc/panvk_bc.h
+      - name: Compile and validate descriptor-backed BC shaders
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools
+          python3 PORTING/vendor-wrapper/build_bc_ssbo.py bc-upstream/src/compat/bc bc-upstream/src/compat/bc
+          for name in s3tc rgtc bc6 bc7; do
+            test -s "bc-upstream/src/compat/bc/mc7_${name}.spv"
+            spirv-val --target-env vulkan1.1 "bc-upstream/src/compat/bc/mc7_${name}.spv"
+            spirv-dis "bc-upstream/src/compat/bc/mc7_${name}.spv" -o "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
+            ! grep -q PhysicalStorageBuffer "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
+          done
+      - name: Test the fragment-output NaN guard (P40)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_guard.frag -o /tmp/ng-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_guard.c -o /tmp/test-nan-guard
+          /tmp/test-nan-guard /tmp/ng-in.spv /tmp/ng-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/ng-out.spv
+          spirv-dis /tmp/ng-out.spv | grep -c OpIsNan
+      - name: Test the NaN bit tests (P40)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_bits.frag -o /tmp/nb-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_bits.c -o /tmp/test-nan-bits
+          mkdir -p /tmp/nb-out
+          /tmp/test-nan-bits /tmp/nb-out /tmp/nb-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/nb-out/nb-in.spv
+          ! spirv-dis /tmp/nb-out/nb-in.spv | grep -q 'OpIsNan\|OpIsInf'
+      - name: Test texel buffer atomics past element 65535 (P41)
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_tbuf_atom.comp -o /tmp/ta-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_tbuf_atom.c -o /tmp/test-tbuf-atom
+          /tmp/test-tbuf-atom /tmp/ta-in.spv /tmp/ta-out.spv 15
+          spirv-val --target-env vulkan1.1 /tmp/ta-out.spv
+          spirv-dis /tmp/ta-out.spv | grep -c OpImageRead
+          spirv-as --target-env vulkan1.1 PORTING/vendor-wrapper/test_tbuf_access.spvasm -o /tmp/ta-access.spv
+          spirv-val --target-env vulkan1.1 /tmp/ta-access.spv
+          /tmp/test-tbuf-atom /tmp/ta-access.spv /tmp/ta-access-out.spv 2
+          spirv-val --target-env vulkan1.1 /tmp/ta-access-out.spv
+          spirv-dis /tmp/ta-access-out.spv -o /tmp/ta-access-out.txt
+          grep -F NonWritable /tmp/ta-access-out.txt
+          grep -F NonReadable /tmp/ta-access-out.txt
+      - name: Test the ultrawide vertex squeeze (P42)
+        run: |
+          set -euxo pipefail
+          for s in test_uw test_uw_full test_uw_pull test_uw_2d; do
+            glslangValidator -V --target-env vulkan1.1 -S vert PORTING/vendor-wrapper/$s.vert -o /tmp/$s.spv
+          done
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_uw_fs.frag -o /tmp/test_uw_fs_raw.spv
+          spirv-opt --ssa-rewrite --eliminate-dead-code-aggressive /tmp/test_uw_fs_raw.spv -o /tmp/test_uw_fs.spv
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_native_camera.c -o /tmp/test-fc-native-camera
+          /tmp/test-fc-native-camera
+          for ui in 0 1; do
+            MC7_UW=1 MC7_UW_UI=$ui DM_TEMP=/t/0100C49025D3E000 /tmp/test-uw /tmp/test_uw.spv /tmp/uw-out.spv /tmp/test_uw_full.spv \
+              /tmp/test_uw_pull.spv /tmp/uw-pull-out.spv /tmp/test_uw_2d.spv /tmp/uw-2d-out.spv /tmp/test_uw_fs.spv /tmp/uw-fs-out.spv
+          done
+          for o in uw-out uw-pull-out uw-2d-out uw-fs-out; do spirv-val --target-env vulkan1.1 /tmp/$o.spv; done
+          spirv-dis /tmp/uw-fs-out.spv | grep -q 'SpecId 19780'
+          spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
+          spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
+          spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
+      - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
+        run: |
+          set -euxo pipefail
+          mkdir -p dist/research
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp -o dist/research/mc7_bc_etc2_linear.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_bc_etc2_linear.spv
+          spirv-dis dist/research/mc7_bc_etc2_linear.spv -o dist/research/mc7_bc_etc2_linear.spvasm
+          ! grep -q PhysicalStorageBuffer dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 0' dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
+          python3 PORTING/vendor-wrapper/build_etc_probe.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp dist/research/mc7_bc_etc2_linear.spv bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          test -s bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
+          test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
+          spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
+      - name: Build pinned PR118 BC1 reference and GPU ASTC shader
+        run: |
+          set -euxo pipefail
+          git init astc-upstream
+          git -C astc-upstream remote add origin https://github.com/mamcjr/TOTKDroid.git
+          git -C astc-upstream fetch --depth=1 origin 235d8096d9f2e64338707322a15406bacc23bd5f
+          git -C astc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C astc-upstream rev-parse HEAD)" = 235d8096d9f2e64338707322a15406bacc23bd5f
+          cc -O2 -pthread -Iastc-upstream/runtime/nvn astc-upstream/tests/test_bc1_astc_fast.c astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/test-pr112
+          /tmp/test-pr112
+          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/pr112.so
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
+          for mode in 3 4 6; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode PORTING/vendor-wrapper/mc7_bcn_astc.comp -o dist/research/mc7_astc$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
+          done
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
+      - name: Test MC7 M6G memory and CPU pressure budget
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
+          /tmp/test-p33-budget
+      - name: Test contiguous copy coalescing
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
+          /tmp/test-copy-coalesce
+      - name: Test conservative graphics pool bind tracking
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_pool_bind.c -o /tmp/test-pool-bind
+          /tmp/test-pool-bind
+      - name: Test ordered compute descriptor journal
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_push_journal.c -o /tmp/test-push-journal
+          /tmp/test-push-journal
+      - name: Test fresh descriptor allocation batching
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_desc_batch.c -o /tmp/test-desc-batch
+          /tmp/test-desc-batch
+      - name: Test private persistent shader cache
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_shader_cache.c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/test-shader-cache
+          /tmp/test-shader-cache
+      - name: Test image metadata memo and lifetime invalidation
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
+          /tmp/test-image-memo
+      - name: Test bounded fresh VMA prefix parser
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
+          /tmp/test-maps-prefix
+      - name: Test bounded shared heap estimator
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_heap_budget.c -o /tmp/test-heap-budget
+          /tmp/test-heap-budget
+      - name: Test native extension selection
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_native_extensions.c -o /tmp/test-native-extensions
+          /tmp/test-native-extensions
+      - name: Test command memo collisions and epochs
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
+          /tmp/test-cmd-memo
+      - name: Test CSF-inspired compute state predicate
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
+          /tmp/test-csf-state
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
+          /tmp/test-p1-host
+      - name: Test P38 frame and memory budget policy
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_p38_budget.c -o /tmp/test-p38
+          /tmp/test-p38
+
+      - name: Validate P37 texel bitcast regression
+        run: |
+          set -euxo pipefail
+          cc -std=gnu11 -O2 PORTING/vendor-wrapper/test_p37_texel.c PORTING/vendor-wrapper/vka_spvpatch.c -o /tmp/test-p37
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p37_texel.comp -o /tmp/p37-float.spv
+          spirv-val --target-env vulkan1.1 /tmp/p37-float.spv
+          /tmp/test-p37 /tmp/p37-float.spv /tmp/p37-bits.spv
+          spirv-val --target-env vulkan1.1 /tmp/p37-bits.spv
+          spirv-dis /tmp/p37-bits.spv -o /tmp/p37-bits.txt
+          grep -E 'OpTypeImage %uint Buffer' /tmp/p37-bits.txt
+          grep -E 'OpTypeImage %int Buffer' /tmp/p37-bits.txt
+          grep -F OpBitcast /tmp/p37-bits.txt
+      - name: Test P40 candidate and integer format classification
+        run: |
+          set -euxo pipefail
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
+          cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
+          /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Validate NC11 narrow integer RT port
+        run: |
+          set -euxo pipefail
+          cat > /tmp/nc11.frag <<'EOF'
+          #version 450
+          layout(location=0) out uvec4 u;
+          layout(location=1) out ivec4 s;
+          void main(){u=uvec4(0x12345642u);s=ivec4(40000);}
+          EOF
+          glslangValidator -V --target-env vulkan1.3 /tmp/nc11.frag -o /tmp/nc11-in.spv
+          python3 - <<'PY'
+          from pathlib import Path
+          h=Path("PORTING/vendor-wrapper/mc7_narrow_rt.h").read_text()
+          assert "struct mc7_nr_entry" in h
+          Path("/tmp/nc11-patch.h").write_text(h.split("struct mc7_nr_entry",1)[0])
+          PY
+          cat > /tmp/test-nc11.c <<'EOF'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <assert.h>
+          #include "nc11-patch.h"
+          int main(void){
+              FILE *f=fopen("/tmp/nc11-in.spv","rb");assert(f);
+              assert(!fseek(f,0,SEEK_END));long bytes=ftell(f);
+              assert(bytes>=20&&bytes%4==0);rewind(f);
+              uint32_t *w=malloc((size_t)bytes);assert(w);
+              assert(fread(w,1,(size_t)bytes,f)==(size_t)bytes);fclose(f);
+              size_t n=0;char err[128]={0};
+              uint32_t *p=mc7_nr_patch(w,(size_t)bytes/4,1u|(4u<<3),&n,err,sizeof(err));
+              if(!p){fprintf(stderr,"%s\n",err);return 1;}
+              assert(n>(size_t)bytes/4);
+              f=fopen("/tmp/nc11-out.spv","wb");assert(f);
+              assert(fwrite(p,4,n,f)==n);assert(!fclose(f));
+              free(p);free(w);return 0;
+          }
+          EOF
+          cc -std=gnu11 -O2 /tmp/test-nc11.c -o /tmp/test-nc11
+          /tmp/test-nc11
+          spirv-val --target-env vulkan1.3 /tmp/nc11-out.spv
+          spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
+          grep -F OpBitwiseAnd /tmp/nc11-out.txt
+          grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
+      - name: Test NC17 full-resolution title-scoped atomic profiles
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          c=Path("PORTING/vendor-wrapper/mc7_vendor_hal.c").read_text()
+          f=c.split("static bool p45_db_defaults(void)\n{",1)[1].split("\n/* NC16: activate the existing five-second",1)[0]
+          assert 'if(!p45_db_defaults())' in c
+          assert 'else (void)p45_db_defaults();' in c
+          Path("/tmp/test-nc12.c").write_text(r'''
+          #define _GNU_SOURCE
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <pthread.h>
+          #include "mc7_p1_host.h"
+          #define LOGI(...) fprintf(stderr,__VA_ARGS__)
+          static bool nx_compat_mode(void){return true;}
+          static unsigned avail=2953;
+          static unsigned r105_available_mib(void){return avail;}
+          '''+"\nstatic bool p45_db_defaults(void)\n{"+f+r'''
+          int main(void) {
+              setenv("DM_BUILD_COMMIT","663e598b3c93",1);
+              setenv("DM_TEMP","/temp/0100C49025D3E000",1);
+              assert(!p45_db_defaults());
+              assert(!getenv("DM_VK_GPU_FLOOR"));
+              setenv("DM_TEMP","/temp/010035F022078000-extra",1);
+              assert(!p45_db_defaults());
+              setenv("DM_TEMP","/temp/010035F022078000",1);
+              setenv("MC7_DB_PERF","0",1);
+              assert(!p45_db_defaults());
+              unsetenv("MC7_DB_PERF");
+              setenv("DM_BUILD_COMMIT","unknown",1);
+              assert(!p45_db_defaults());
+              setenv("DM_BUILD_COMMIT","663e598b3c93",1);
+              setenv("DM_VK_GPU_FLOOR","0",1);
+              setenv("DM_RES_SCALE","1",1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"100"));
+              assert(!strcmp(getenv("DM_VK_GPU_FLOOR_ADPF"),"1"));
+              assert(!strcmp(getenv("DM_FPS_LIMIT"),"60"));
+              assert(!strcmp(getenv("DM_VK_ENC_BATCH"),"8192"));
+              assert(!strcmp(getenv("DM_VK_CS_ASYNC"),"0"));
+              assert(!strcmp(getenv("DM_VK_CHUNK"),"150"));
+              assert(!strcmp(getenv("DM_VK_FSR"),"0"));
+              assert(!strcmp(getenv("DM_VK_PRESENT_SGSR"),"1"));
+              assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));
+              assert(!strcmp(getenv("MC7_DRAW_TIME"),"0"));
+              assert(p46_sparking_host("663e598b3c93"));
+              assert(!p46_sparking_host("unknown"));
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-MC7-NC17-Sparking-ID9-atomic0-fp0.bin"));
+              assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
+              assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1280"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"32"));
+              assert(!strcmp(getenv("DM_VK_GPUPROF"),"0"));
+              setenv("DM_VK_PCACHE","/tmp/user-cache.bin",1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/tmp/user-cache.bin"));
+              setenv("MC7_DB_PERF","0",1);
+              assert(!p46_sparking_host("663e598b3c93"));
+              unsetenv("MC7_DB_PERF");
+              assert(!strcmp(getenv("DM_THERMAL_CAP"),"1"));
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              assert(!getenv("DM_FPS_TARGET"));
+              assert(!getenv("DM_VSYNC_HZ"));
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_COMPAT_ID9/other"));
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_NATIVE_ID9"));
+              assert(!p48_sparking_compat("/drivers/FC27_NATIVE_CAMERA_P40.87_NC16_TURBO50_ID9"));
+              setenv("DM_VK_DRIVER","/drivers/FC27_NATIVE_CAMERA_P40.88_NC17_COMPAT_ID9",1);
+              unsetenv("MC7_TBUF_ATOMIC");
+              unsetenv("DM_VK_PCACHE");
+              setenv("DM_RES_SCALE","0.5",1);
+              avail=3102;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"1"));
+              assert(!strcmp(getenv("DM_VK_PCACHE"),"/temp/010035F022078000/vk_pipelines-MC7-NC17-Sparking-ID9-atomic1-fp0.bin"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"32"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"64"));
+              setenv("MC7_GPU_HINT","0",1);
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
+              avail=1800;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+              puts("NC17 full-resolution atomic A/B and adaptive upload budget passed");
+              return 0;
+          }
+          ''')
+          PY
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -IPORTING/vendor-wrapper /tmp/test-nc12.c -o /tmp/test-nc12
+          /tmp/test-nc12
+      - name: Check NC13 optimizer isolation and release packaging
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          c=Path("PORTING/vendor-wrapper/mc7_vendor_hal.c").read_text()
+          opt=Path("PORTING/vendor-wrapper/mc7_shader_opt.cpp").read_text()
+          h=Path("PORTING/vendor-wrapper/mc7_p1_host.h").read_text()
+          bc=Path("PORTING/vendor-wrapper/mc7_bc_upload.h").read_text()
+          desc=Path("PORTING/vendor-wrapper/mc7_desc_batch.h").read_text()
+          assert 'p1_title("/010035F022078000")' in h.split("static inline bool p46_sparking_host",1)[1].split("static inline bool p1_new_host",1)[0]
+          assert 'p46_sparking_host(getenv("DM_BUILD_COMMIT"))' in c
+          assert '||p46_sparking_host(host)' in bc
+          assert '||p46_sparking_host(host)' in desc
+          assert 'c->p13_compute_known&&!c->overflow&&c->error==VK_SUCCESS' in bc
+          assert 'if(fn&&repeat&&c->p13_compute_elide)' in bc
+          assert 'r60_desc_shape(ci)' in desc
+          assert '(db_compute&&ci->pCode[i+1]==5)' in c
+          assert '(r64_deep?1:0)|(db_compute?2:0)|(r64_sparking_gpu?4:0)' in c
+          assert 'r64_open_cache_named("mc7-nc15-sparking-gpu-v1")' in c
+          assert '&&gpu&&!strcmp(gpu,"1")' in c
+          assert 'p48_sparking_compat(getenv("DM_VK_DRIVER"))' in c
+          assert 'setenv("DM_RES_SCALE","0.5"' not in c
+          assert 'setenv("DM_RES_SCALE","1",1)' in c
+          assert 'uint32_t nc=mc7_coalesce_copies(copies,n);' in bc
+          assert 'if(at!=total)' in bc
+          guard=Path("PORTING/vendor-wrapper/mc7_etc_copy_guard.h").read_text()
+          assert 'bool etc_requested=etc_host&&(!etc_mode||strcmp(etc_mode,"0"));' in c
+          assert 'p1_is_0111(host_build)' in c
+          assert '(!etc||strcmp(etc,"0"))&&(d->etc_enabled||d->astc_enabled)' in c
+          assert 'r42_runtime_mode(dev,ci->format)' in bc
+          assert 'r32_etc_device(dev,&pd)' in bc
+          assert '(!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))' in bc
+          assert 'astc_opt&&!strcmp(astc_opt,"1")' in bc
+          assert 'si.native_format==VK_FORMAT_R32G32_UINT' in guard
+          assert 'si.native_format==VK_FORMAT_R32G32B32A32_UINT' in guard
+          assert 'else p47_db_runtime();' in c
+          assert 'p26_sample_pressure(r105_available_mib())' in c
+          assert 'const bool gpu=(deep&4)&&!compute;' in opt
+          for pass_name in ("CreateSSARewritePass", "CreateScalarReplacementPass", "CreateVectorDCEPass", "CreateCCPPass", "CreateInsertExtractElimPass"):
+              assert pass_name in opt
+          assert 'words[i+1]==5&&(deep&2)' in opt
+          assert 'if(!compute)opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));' in opt
+          assert 'options.set_preserve_bindings(true)' in opt
+          assert 'options.set_preserve_spec_constants(true)' in opt
+          assert 'validator.Validate(result)' in opt
+          PY
+      - name: Test NC17 expanded BC scratch packing and coalescing
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path("PORTING/vendor-wrapper/mc7_bc_upload.h").read_text()
+          block=src.split("/* NC17: for expanded BC",1)[1].split("struct bc_temp *t=NULL;",1)[0]
+          block=block[block.index("    if(!etc){"):]
+          prefix=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stddef.h>
+          typedef struct {uint64_t srcOffset,dstOffset,size;} VkBufferCopy;
+          #include "mc7_copy_coalesce.h"
+          typedef struct {uint32_t src[2],dst[2],dst_row_B,height,depth;} Push;
+          typedef struct {uint64_t bufferOffset;} ImageCopy;
+          #define VK_ERROR_FORMAT_NOT_SUPPORTED 1
+          #define bc_record_error(c,r,f) do { assert(!"unexpected packing error"); } while(0)
+          static void test(uint64_t input, bool contiguous) {
+              bool etc=false;
+              uint32_t n=2;
+              VkBufferCopy copies[2]={{0,0,input},{contiguous?input:input+64,0,input}};
+              Push pc[2]={0}; ImageCopy decoded[2]={0};
+              for(uint32_t i=0;i<n;i++) {pc[i].dst_row_B=32;pc[i].height=4;pc[i].depth=2;}
+              uint64_t padded=(input+63)&~63ull;
+              uint64_t total=2*padded+512;
+          '''
+          suffix=r'''
+              assert(pc[0].src[0]==0 && pc[1].src[0]==padded);
+              assert(pc[0].dst[0]==2*padded && pc[1].dst[0]==2*padded+256);
+              assert(decoded[0].bufferOffset==pc[0].dst[0]);
+              assert(decoded[1].bufferOffset==pc[1].dst[0]);
+              uint32_t nc=mc7_coalesce_copies(copies,n);
+              assert(nc==((contiguous && input==padded)?1u:2u));
+              if(nc==1) assert(copies[0].size==2*input);
+              assert(pc[1].src[0]==padded);
+          }
+          int main(void) { test(64,true);test(48,true);test(64,false);return 0; }
+          '''
+          Path("/tmp/test-nc17-bc.c").write_text(prefix+block+suffix)
+          PY
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/test-nc17-bc.c -o /tmp/test-nc17-bc
+          /tmp/test-nc17-bc
+      - name: Validate NC15 SSA and private temporary elimination
+        run: |
+          set -euxo pipefail
+          cat >/tmp/nc15.frag <<'EOF'
+          #version 450
+          layout(location=0) in vec4 v;
+          layout(location=0) out vec4 color;
+          layout(set=0,binding=0) uniform U { vec4 bias; } u;
+          void main() {
+              vec4 a[2]; a[0]=v+u.bias; a[1]=v*u.bias;
+              vec4 b=a[0]+a[1];
+              if(v.x>0.0) { b=b+a[0]; } else { b=b-a[1]; }
+              color=vec4(b.xyz,1.0);
+          }
+          EOF
+          glslangValidator -V --target-env vulkan1.3 /tmp/nc15.frag -o /tmp/nc15-in.spv
+          spirv-val --target-env vulkan1.3 /tmp/nc15-in.spv
+          spirv-opt --target-env=vulkan1.3 --scalar-replacement=32 --ssa-rewrite --eliminate-dead-code-aggressive /tmp/nc15-in.spv -o /tmp/nc15-out.spv
+          spirv-val --target-env vulkan1.3 /tmp/nc15-out.spv
+          spirv-dis /tmp/nc15-out.spv -o /tmp/nc15-out.txt
+          grep -F 'Binding 0' /tmp/nc15-out.txt
+          grep -F 'Location 0' /tmp/nc15-out.txt
+          test "$(stat -c%s /tmp/nc15-out.spv)" -lt "$(stat -c%s /tmp/nc15-in.spv)"
+      - name: Compile native ARM64 HAL bridge
+        run: |
+          set -euxo pipefail
+          tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p dist/package
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -ffunction-sections -fdata-sections -fPIC \
+            -Wall -Wextra -Werror -fvisibility=hidden \
+            -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
+            -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O3 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
+            -Wall -Wextra -Werror -Iheaders/include \
+            -c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/mc7-mesa-hash.o
+          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O3 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
+            -Wall -Wextra -Werror -Ispirv-tools/include -Ispirv-tools/external/spirv-headers/include \
+            -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
+            -c PORTING/vendor-wrapper/vka_spvpatch.c -o /tmp/mc7-spvpatch.o
+          "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
+            -Wl,--no-undefined -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
+            /tmp/mc7-hal.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o \
+            spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
+            -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
+          mkdir -p dist/debug
+          so=dist/package/libvulkan_mc7_vendor.so
+          cp "$so" dist/debug/libvulkan_mc7_vendor.unstripped.so
+          "$tool/llvm-strip" --strip-unneeded "$so"
+          python3 - <<'PY'
+          import hashlib, struct
+          from pathlib import Path
+          def inspect(path):
+              data = Path(path).read_bytes()
+              assert data[:6] == b'\x7fELF\x02\x01'
+              e = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
+              assert e[2] == 183 and e[1] == 3
+              phoff, shoff, phsize, phnum, shsize, shnum, stridx = e[5], e[6], e[9], e[10], e[11], e[12], e[13]
+              sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff+i*shsize) for i in range(shnum)]
+              st = sections[stridx]
+              names = data[st[4]:st[4]+st[5]]
+              alloc = {}
+              for sh in sections:
+                  name = names[sh[0]:].split(b'\0', 1)[0].decode()
+                  if sh[2] & 2:
+                      body = b'' if sh[1] == 8 else data[sh[4]:sh[4]+sh[5]]
+                      alloc[name] = (sh[1], sh[2], sh[3], sh[5], hashlib.sha256(body).hexdigest())
+              segments = []
+              for i in range(phnum):
+                  p = struct.unpack_from("<IIQQQQQQ", data, phoff+i*phsize)
+                  if p[0] == 1:
+                      segments.append((p[1], p[3], p[5], p[6], p[7]))
+              return len(data), alloc, segments
+          before, ba, bp = inspect("dist/debug/libvulkan_mc7_vendor.unstripped.so")
+          after, aa, ap = inspect("dist/package/libvulkan_mc7_vendor.so")
+          assert ba == aa, "Allocated section content or metadata changed"
+          assert bp == ap, "Load segment layout changed"
+          assert after < before, "Release stripping did not shrink ELF"
+          print(f"ELF before={before:,} after={after:,} reduction={100*(1-after/before):.2f}%")
+          print("All allocated sections and load segment layouts unchanged")
+          PY
+          "$tool/llvm-readelf" -h dist/package/libvulkan_mc7_vendor.so | tee dist/elf-header.txt
+          "$tool/llvm-readelf" -d dist/package/libvulkan_mc7_vendor.so | tee dist/elf-dynamic.txt
+          "$tool/llvm-readelf" --dyn-syms --wide dist/package/libvulkan_mc7_vendor.so | tee dist/elf-symbols.txt
+          grep -Eq 'Machine: +AArch64' dist/elf-header.txt
+          grep -Eq 'Class: +ELF64' dist/elf-header.txt
+          grep -Eq 'Type: +DYN' dist/elf-header.txt
+          grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
+          grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
+          ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
+      - name: Package single NC17 ETC2 full-resolution driver
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import json, re, shutil, subprocess, zipfile
+          from pathlib import Path
+          root=Path("dist")
+          lib=root/"package"/"libvulkan_mc7_vendor.so"
+          for variant,quality in (("ETC2","original render resolution; ETC2/EAC preferred for validated compatible textures"),):
+              name=f"FC27_NATIVE_CAMERA MC7 NC17R1 {variant} ID9"
+              installed=re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_",name))[:64]
+              assert installed==f"FC27_NATIVE_CAMERA_MC7_NC17R1_{variant}_ID9"
+              subprocess.run(["/tmp/test-fc-native-camera","/drivers/"+installed],check=True)
+              out=root/variant
+              out.mkdir(exist_ok=True)
+              shutil.copy2(lib,out/lib.name)
+              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. ETC2/EAC is preferred across reviewed gameplay titles, gated by native GPU probes and per-image compatibility; BC fallback retained. Transcoding may change texel values. Android 17 probe is experimental. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17R1-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
+              (out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
+              archive=root/f"Mali-G720-MC7-NC17R1-{variant}-ID9.zip"
+              with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+                  for item in sorted(out.iterdir()):z.write(item,item.name)
+              with zipfile.ZipFile(archive) as z:
+                  assert z.testzip() is None
+                  assert sorted(z.namelist())==["libvulkan_mc7_vendor.so","meta.json"]
+              print(archive,archive.stat().st_size)
+          PY
+          sha256sum dist/Mali-G720-MC7-NC17R1-*-ID9.zip
+          rm -rf dist/debug dist/research
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mali-G720-MC7-NC17R1-ETC2-ID9
+          path: dist/ETC2/
+          compression-level: 9
+          if-no-files-found: error
+          retention-days: 14
