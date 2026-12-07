@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-fc27-native-camera]
+    branches: [p40-82-nc3-light-atomic]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -98,6 +98,13 @@ jobs:
           /tmp/test-tbuf-atom /tmp/ta-in.spv /tmp/ta-out.spv 15
           spirv-val --target-env vulkan1.1 /tmp/ta-out.spv
           spirv-dis /tmp/ta-out.spv | grep -c OpImageRead
+          spirv-as --target-env vulkan1.1 PORTING/vendor-wrapper/test_tbuf_access.spvasm -o /tmp/ta-access.spv
+          spirv-val --target-env vulkan1.1 /tmp/ta-access.spv
+          /tmp/test-tbuf-atom /tmp/ta-access.spv /tmp/ta-access-out.spv 2
+          spirv-val --target-env vulkan1.1 /tmp/ta-access-out.spv
+          spirv-dis /tmp/ta-access-out.spv -o /tmp/ta-access-out.txt
+          grep -F NonWritable /tmp/ta-access-out.txt
+          grep -F NonReadable /tmp/ta-access-out.txt
       - name: Test the ultrawide vertex squeeze (P42)
         run: |
           set -euxo pipefail
@@ -298,9 +305,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 ID9",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 L1 ID9",
                       description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC3-L1",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -310,14 +317,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

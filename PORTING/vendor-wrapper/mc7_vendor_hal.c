@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2279,13 +2279,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* P41 (118.40.76): storage texel buffer atomics past element 65535 split
      * into a load, the operation and a store there (mc7_tbuf_atom.h). */
     uint32_t *ta=NULL;const VkShaderModuleCreateInfo *pre_ta=ci;VkShaderModuleCreateInfo tam;
-    if(mc7_ta_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+    const bool ta_skip=mc7_ta_excluded(getenv("MC7_TBUF_ATOMIC_NATIVE"),h);
+    if(ta_skip)LOGI("P44 atomic native bypass: %016llx",(unsigned long long)h);
+    if(!ta_skip&&mc7_ta_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t an=0;int ac=0;
         ta=mc7_ta_apply(ci->pCode,ci->codeSize/4,&an,&ac);
         if(ta){tam=*ci;tam.pCode=ta;tam.codeSize=an*4;ci=&tam;
             static atomic_uint tak;static atomic_uint tas;
             unsigned k=atomic_fetch_add(&tak,1)+1,ss=atomic_fetch_add(&tas,(unsigned)ac)+(unsigned)ac;
-            if(k<=16||!(k&63u))LOGI("P41 texel buffer atomics split: %u modules, %u atomics (last %016llx)",k,ss,(unsigned long long)h);}
+            if(k<=64||!(k&63u))LOGI("P41 texel buffer atomics split: %u modules, %u atomics (last %016llx)",k,ss,(unsigned long long)h);}
     }
     /* P42 (118.40.78): ultrawide test, vertex shaders squeezed by a
      * specialization constant the pipeline sets (mc7_uw.h) */
@@ -2324,7 +2326,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
-    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
@@ -2483,7 +2485,24 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    if(!p40_dual_approx_on()||!p40_dual_any(n,ci))return next(dev,cache,n,ci,a,out);
+    const bool uses_dual=ci&&p40_dual_any(n,ci);
+    if(uses_dual&&p1_title("/0100C49025D3E000")){
+        static atomic_uint budget;
+        for(uint32_t i=0;i<n;i++){
+            if(!p40_dual_any(1,ci+i))continue;
+            if(atomic_fetch_add(&budget,1)>=64)break;
+            uint64_t fs=0;
+            for(uint32_t j=0;ci[i].pStages&&j<ci[i].stageCount;j++)
+                if(ci[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci[i].pStages[j].module);
+            const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
+            for(uint32_t j=0;b&&b->pAttachments&&j<b->attachmentCount;j++){
+                const VkPipelineColorBlendAttachmentState *x=b->pAttachments+j;
+                if(x->blendEnable&&(p40_dual_f(x->srcColorBlendFactor)||p40_dual_f(x->dstColorBlendFactor)||p40_dual_f(x->srcAlphaBlendFactor)||p40_dual_f(x->dstAlphaBlendFactor)))
+                    LOGI("P44 FC SRC1 audit fs=%016llx attachment=%u color=%d,%d alpha=%d,%d approx=%d",(unsigned long long)fs,j,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,p40_dual_approx_on());
+            }
+        }
+    }
+    if(!p40_dual_approx_on()||!uses_dual)return next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
     VkPipelineColorBlendAttachmentState *at=malloc((size_t)n*8*sizeof(*at));

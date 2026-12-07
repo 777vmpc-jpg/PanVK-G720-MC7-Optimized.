@@ -1,0 +1,30 @@
+OpCapability Shader
+OpCapability ImageBuffer
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %src DescriptorSet 0
+OpDecorate %src Binding 0
+OpDecorate %src NonWritable
+OpDecorate %dst DescriptorSet 0
+OpDecorate %dst Binding 1
+OpDecorate %dst NonReadable
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%u = OpTypeInt 32 0
+%image = OpTypeImage %u Buffer 0 0 0 2 R32ui
+%pu = OpTypePointer UniformConstant %image
+%pt = OpTypePointer Image %u
+%zero = OpConstant %u 0
+%scope = OpConstant %u 1
+%coord = OpConstant %u 70000
+%src = OpVariable %pu UniformConstant
+%dst = OpVariable %pu UniformConstant
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%p = OpImageTexelPointer %pt %src %coord %zero
+%q = OpImageTexelPointer %pt %dst %coord %zero
+%r = OpAtomicLoad %u %p %scope %zero
+OpAtomicStore %q %scope %zero %r
+OpReturn
+OpFunctionEnd

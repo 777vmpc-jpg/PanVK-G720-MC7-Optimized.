@@ -38,6 +38,30 @@ static int mc7_ta_on(void){
     LOGI("P41 texel buffer atomics past element 65535 done as load / op / store: %s (MC7_TBUF_ATOMIC=0/1)",v?"on":"off");
     return v;
 }
+/* Optional exact original module hash bypass, no approximate matching.
+ * Keep the existing workaround by default; use this only to isolate
+ * a suspected module whose operations require true atomicity. */
+static inline bool mc7_ta_excluded(const char *list,uint64_t hash){
+    if(!list||!hash)return false;
+    while(*list){
+        const char *end=list;
+        while(*end&&*end!=',')++end;
+        if(end-list==16){
+            uint64_t v=0;bool valid=true;
+            for(const char *p=list;p<end;p++){
+                unsigned x;
+                if(*p>='0'&&*p<='9')x=(unsigned)(*p-'0');
+                else if(*p>='a'&&*p<='f')x=(unsigned)(*p-'a'+10);
+                else if(*p>='A'&&*p<='F')x=(unsigned)(*p-'A'+10);
+                else{valid=false;break;}
+                v=(v<<4)|x;
+            }
+            if(valid&&v==hash)return true;
+        }
+        list=*end?end+1:end;
+    }
+    return false;
+}
 typedef struct { uint32_t *w; size_t n,cap; bool oom; } mc7_ta_vec;
 static void mc7_ta_push(mc7_ta_vec *v,uint32_t x){
     if(v->oom)return;
@@ -148,11 +172,12 @@ static uint32_t *mc7_ta_apply(const uint32_t *w,size_t nw,size_t *out_n,int *cou
     for(size_t i=0;i<5;i++)mc7_ta_push(&v,w[i]);
     for(size_t i=5;i<first_fn;){
         uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
-        bool drop=false;
-        if(op==71&&len>=3&&a[1]==24&&a[0]<bound){   /* NonReadable on an image an atomic is split for */
-            for(uint32_t id=0;id<bound&&!drop;id++)if(tp_img[id]&&basevar[tp_img[id]]==a[0])drop=true;
-        }
-        if(!drop)for(uint32_t k=0;k<len;k++)mc7_ta_push(&v,w[i+k]);
+        /* Preserve access qualifiers. NonWritable=24, NonReadable=25.
+         * AtomicLoad emits only a read; AtomicStore emits only a write;
+         * read/modify/write requires both in the original valid module.
+         * Removing either qualifier is unnecessary and can broaden access. */
+        (void)op;(void)a;
+        for(uint32_t k=0;k<len;k++)mc7_ta_push(&v,w[i+k]);
         i+=len;
     }
     if(new_bool){uint32_t o[1]={new_bool};mc7_ta_ins(&v,20,o,1);}
