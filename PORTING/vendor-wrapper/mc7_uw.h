@@ -864,6 +864,13 @@ static bool mc7_uw_shadow_target(const VkPipelineRenderingCreateInfo *ri,const V
     if(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)return true;
     return ri->colorAttachmentCount==0&&ri->depthAttachmentFormat!=VK_FORMAT_UNDEFINED&&rs&&rs->depthBiasEnable;
 }
+/* P40.89: a known screen-space reconstruction FS is not a shadow caster.
+ * For a colour-producing pass, retain the original VS on D16 and apply
+ * inverse NDC only when the existing screen-area/viewport policy selects it.
+ * Unknown shaders and true depth-only shadow maps retain the old policy. */
+static bool mc7_uw_shadow_reconstruct(uint64_t fh,int fc,bool fc_title,const VkPipelineRenderingCreateInfo *ri){
+    return fc_title&&fc==3&&mc7_uw_fc_ndc_id(fh)!=0&&ri&&ri->colorAttachmentCount>0&&ri->pColorAttachmentFormats;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
@@ -911,7 +918,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
             VkDynamicState x=dy->pDynamicStates[d];
             if(x==VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE||x==VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE)dynamic_depth=true;
         }
-        if(!dynamic_depth&&!fsq&&mc7_uw_native_overlay(vc,fc_title,ds&&ds->depthWriteEnable,ds&&ds->depthTestEnable,blended)){
+        bool known_reconstruct=fc_title&&fsq&&mc7_uw_fc_ndc_id(fh)!=0;
+        if(!dynamic_depth&&(!fsq||known_reconstruct)&&mc7_uw_native_overlay(vc,fc_title,ds&&ds->depthWriteEnable,ds&&ds->depthTestEnable,blended)){
             static atomic_uint overlays;unsigned q=atomic_fetch_add(&overlays,1)+1;
             if(q<=32)LOGI("P42 FC27 native pulled overlay candidate: vs %016llx fs %016llx",(unsigned long long)vh,(unsigned long long)fh);
             vsq=false;
@@ -928,7 +936,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
             if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
         if(mc7_uw_shadow_target(ri,fc_title?ci[i].pRasterizationState:NULL)){
-            atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);continue;}
+            atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);
+            if(!mc7_uw_shadow_reconstruct(fh,fc,fc_title,ri)){
+                if(known_reconstruct)LOGI("P42 shadow reconstruct %016llx: depth-only/unknown target kept native",(unsigned long long)fh);
+                continue;
+            }
+            vsq=false;
+        }
+        if(known_reconstruct){static atomic_uint recon;unsigned q=atomic_fetch_add(&recon,1)+1;
+            if(q<=64)LOGI("P42 shadow reconstruct %016llx: vs %016llx class %d vertex squeeze %d inverse NDC %d colours %u depth %d",
+                (unsigned long long)fh,(unsigned long long)vh,vc,vsq,fsq,ri?ri->colorAttachmentCount:0,ri?(int)ri->depthAttachmentFormat:0);
+        }
         struct mc7_uw_job *j=calloc(1,sizeof(*j));if(!j)continue;
         memcpy(j->st,ci[i].pStages,ci[i].stageCount*sizeof(VkPipelineShaderStageCreateInfo));
         bool ok=true;
@@ -951,10 +969,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         else if(out[i])mc7_uw_job_run(j);
         VkPipeline v=j->out;bool good=j->r==VK_SUCCESS&&v;uint64_t jv=j->vsh,jf=j->fsh;
         free(j);
-        if(!good){if(v){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);}
+        if(!good){if(mc7_uw_fc_ndc_id(jf))LOGI("P42 shadow reconstruct twin failed fs %016llx",(unsigned long long)jf);if(v){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);}
             atomic_fetch_add_explicit(&failed,1,memory_order_relaxed);continue;}
         if(!out[i]||!mc7_uw_pair_put(out[i],v,jv,jf)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
         if(gate[i])mc7_uw_gate_pipe(v);
+        if(mc7_uw_fc_ndc_id(jf)){static atomic_uint ok_recon;unsigned z=atomic_fetch_add(&ok_recon,1)+1;
+            if(z<=64)LOGI("P42 shadow reconstruct twin ready fs %016llx",(unsigned long long)jf);}
         uint64_t q=atomic_fetch_add_explicit(&twins,1,memory_order_relaxed)+1;
         if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed, %llu shadow-map pipelines left as drawn",
             (unsigned long long)q,k,(unsigned long long)atomic_load(&failed),(unsigned long long)atomic_load(&shadow));

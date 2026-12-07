@@ -58,6 +58,12 @@ int main(int argc,char **argv){
         VkPipelineRasterizationStateCreateInfo rs={.depthBiasEnable=VK_TRUE};
         if(!mc7_uw_shadow_target(&ri,&rs))return 1;
         rs.depthBiasEnable=VK_FALSE;if(mc7_uw_shadow_target(&ri,&rs))return 1;
+        ri.depthAttachmentFormat=VK_FORMAT_D16_UNORM;
+        if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
+        ri.colorAttachmentCount=1;ri.pColorAttachmentFormats=&fmt;
+        if(!mc7_uw_shadow_target(&ri,&rs)||!mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
+        if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,5,true,&ri)||mc7_uw_shadow_reconstruct(1,3,true,&ri)||mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,false,&ri))return 1;
+        ri.pColorAttachmentFormats=NULL;if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
         struct mc7_uw_cbs state={.rendering=true,.gate=true,.vp_set=true,.vp=true,.area=false};
         if(p1_title("/0100C49025D3E000")&&mc7_uw_screen(&state))return 1;
         state.area=true;if(!mc7_uw_screen(&state))return 1;
