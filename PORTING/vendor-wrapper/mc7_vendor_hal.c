@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-ESTADIO | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -663,6 +663,7 @@ static bool p40_nan_guard_on(void){
 }
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
+#include "mc7_nc3_stands.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
@@ -2439,12 +2440,63 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
+/* NC3 stadium experiment: suppress rasterization only for two exact FC27
+ * SRC1 signatures repeatedly seen in the user's log. Static discard keeps
+ * the pipeline layout, vertex/compute work and command ordering intact.
+ * Do not alter a pipeline with dynamic rasterizer discard, GPL or unknown
+ * stages. The unmodified NC3-L1 remains available for rollback. */
+static VkResult nc3_stands_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    const char *off=getenv("MC7_FC_EMPTY_STANDS");
+    if(!ci||!n||n>1024||!nx_compat_mode()||!p40_fc_etc_host(getenv("DM_BUILD_COMMIT"))||(off&&!strcmp(off,"0")))
+        return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *copy=NULL;
+    VkPipelineRasterizationStateCreateInfo *rs=NULL;
+    unsigned changed=0;
+    for(uint32_t i=0;i<n;i++){
+        const VkGraphicsPipelineCreateInfo *p=ci+i;
+        const VkPipelineColorBlendStateCreateInfo *b=p->pColorBlendState;
+        if(!p->pRasterizationState||p->pRasterizationState->rasterizerDiscardEnable||
+           !b||b->attachmentCount!=1||!b->pAttachments||!p->pStages||p->stageCount!=2||
+           (p->flags&(VK_PIPELINE_CREATE_LIBRARY_BIT_KHR|VK_PIPELINE_CREATE_DERIVATIVE_BIT|VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT)))continue;
+        bool vert=false;uint64_t fs=0;
+        for(uint32_t k=0;k<p->stageCount;k++){
+            if(p->pStages[k].stage==VK_SHADER_STAGE_VERTEX_BIT)vert=true;
+            if(p->pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(p->pStages[k].module);
+        }
+        const VkPipelineColorBlendAttachmentState *x=b->pAttachments;
+        if(!vert||!nc3_stands_signature(fs,b->attachmentCount,x->blendEnable,x->srcColorBlendFactor,x->dstColorBlendFactor,
+            x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,x->colorBlendOp,x->alphaBlendOp))continue;
+        bool dynamic=false;
+        const VkPipelineDynamicStateCreateInfo *d=p->pDynamicState;
+        for(uint32_t k=0;d&&d->pDynamicStates&&k<d->dynamicStateCount;k++){
+            VkDynamicState state=d->pDynamicStates[k];
+            if(state==VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE||
+               state==VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT||state==VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)dynamic=true;
+        }
+        if(dynamic){static atomic_uint skipped;if(atomic_fetch_add(&skipped,1)<8)LOGI("NC3 ESTADIO candidate fs=%016llx retained: dynamic state",(unsigned long long)fs);continue;}
+        if(!copy){
+            copy=malloc((size_t)n*sizeof(*copy));rs=malloc((size_t)n*sizeof(*rs));
+            if(!copy||!rs){free(copy);free(rs);return p40_dual_create2(next,dev,cache,n,ci,a,out);}
+            memcpy(copy,ci,(size_t)n*sizeof(*copy));
+        }
+        rs[i]=*p->pRasterizationState;
+        rs[i].rasterizerDiscardEnable=VK_TRUE;
+        copy[i].pRasterizationState=&rs[i];
+        changed++;
+        static atomic_uint matched;
+        if(atomic_fetch_add(&matched,1)<16)LOGI("NC3 ESTADIO experimental crowd candidate fs=%016llx rasterizer discard=1",(unsigned long long)fs);
+    }
+    VkResult r=p40_dual_create2(next,dev,cache,n,copy?copy:ci,a,out);
+    if(changed){static atomic_uint reports;if(atomic_fetch_add(&reports,1)<8)LOGI("NC3 ESTADIO candidate pipelines=%u result=%d",changed,r);}
+    free(rs);free(copy);return r;
+}
 /* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
  * with an 8/16-bit integer colour target are replaced by a rewritten copy
  * for the one vkCreateGraphicsPipelines call. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    if(!mc7_nr_on()||!n||!ci)return nc3_stands_create(next,dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
@@ -2477,7 +2529,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             free(o);break;
         }
     }
-    VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
+    VkResult r=nc3_stands_create(next,dev,cache,n,c?c:ci,a,out);
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
