@@ -362,9 +362,18 @@ jobs:
               setenv("MC7_GPU_HINT","0",1);
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
-              avail=1800;
+              avail=2400;
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"1024"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"16"));
+              avail=1800;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"8"));
+              assert(!strcmp(getenv("DM_VK_UPLOAD_INFLIGHT_MB"),"16"));
+              avail=0;
+              assert(p45_db_defaults());
+              assert(!strcmp(getenv("DM_VK_PREWARM_MAX"),"512"));
               assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
               puts("NC17 full-resolution atomic A/B and adaptive upload budget passed");
               return 0;
@@ -411,6 +420,10 @@ jobs:
           assert 'NC17: an ETC2 destination' not in guard
           assert 'else p47_db_runtime();' in c
           assert 'p26_sample_pressure(r105_available_mib())' in c
+          assert 'atomic_store_explicit(&nc18_db_pressure,true,memory_order_relaxed)' in c
+          assert 'db_entries!=1||!db_locals||db_loads<8||db_stores<4' in c
+          assert 'const bool db_prefilter=db_compute&&(!db_gpu||strcmp(db_gpu,"1"));' in c
+          assert 'available<768u?2u:available<1280u?' in c
           assert 'const bool gpu=(deep&4)&&!compute;' in opt
           for pass_name in ("CreateSSARewritePass", "CreateScalarReplacementPass", "CreateVectorDCEPass", "CreateCCPPass", "CreateInsertExtractElimPass"):
               assert pass_name in opt
