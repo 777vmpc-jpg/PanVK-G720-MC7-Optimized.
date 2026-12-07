@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC7 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC8 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -663,7 +663,9 @@ static bool p40_nan_guard_on(void){
 }
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
+#include "mc7_nc8_dual.h"
 #include "mc7_narrow_rt.h"
+extern int mc7_nc8_validate(const uint32_t *,size_t);
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -2322,7 +2324,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize,
+        p1_title("/0100C49025D3E000")&&mc7_nc8_target(h));
     free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
@@ -2483,6 +2486,68 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
     return r;
 }
+/* NC8: recover the actual second output, only for known FC shaders, a
+ * single colour target and an existing SRC1 blend. Never invent an output
+ * or change an MRT pipeline. The host already enables native dualSrcBlend
+ * when it uses SRC1. No pipeline retry (a batched call can partly succeed). */
+static VkResult mc7_nc8_dual_submit(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    const char *e=getenv("MC7_NC8_DUAL");
+    if(!ci||!n||n>256||!p1_title("/0100C49025D3E000")||(e&&!strcmp(e,"0")))
+        return next(dev,cache,n,ci,a,out);
+    PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
+    PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
+    if(!mk||!rm)return next(dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *c=NULL;
+    VkPipelineShaderStageCreateInfo *st=NULL;
+    VkShaderModule *tmp=NULL;
+    unsigned made=0;
+    for(uint32_t i=0;i<n;i++){
+        const VkGraphicsPipelineCreateInfo *p=&ci[i];
+        const VkPipelineColorBlendStateCreateInfo *b=p->pColorBlendState;
+        if(p->renderPass||p->stageCount>6||!p->pStages||!b||b->attachmentCount!=1||!b->pAttachments||
+           !p40_dual_any(1,p))continue;
+        bool single=false;
+        for(const VkBaseInStructure *q=(const VkBaseInStructure *)p->pNext;q;q=q->pNext)
+            if(q->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+                const VkPipelineRenderingCreateInfo *ri=(const VkPipelineRenderingCreateInfo *)q;
+                single=ri->colorAttachmentCount==1&&ri->pColorAttachmentFormats&&ri->pColorAttachmentFormats[0]!=VK_FORMAT_UNDEFINED;
+            }
+        if(!single)continue;
+        for(uint32_t j=0;j<p->stageCount;j++){
+            if(p->pStages[j].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+            uint64_t h=mc7_mod_hash(p->pStages[j].module);
+            if(!mc7_nc8_target(h))break;
+            size_t bytes=0,nn=0;
+            uint32_t *w=mc7_nr_words(p->pStages[j].module,&bytes);
+            uint32_t *v=w&&mc7_nc8_validate(w,bytes/4)?mc7_nc8_dual_words(w,bytes/4,&nn):NULL;
+            free(w);
+            if(!v||!mc7_nc8_validate(v,nn)){
+                free(v);
+                LOGI("NC8 SRC1 fs=%016llx: no eligible validated secondary output; kept native",(unsigned long long)h);
+                break;
+            }
+            if(!c){
+                c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
+                if(!c||!st||!tmp){free(c);free(st);free(tmp);free(v);return next(dev,cache,n,ci,a,out);}
+                memcpy(c,ci,n*sizeof(*c));
+            }
+            VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,nn*4,v};
+            VkShaderModule m=VK_NULL_HANDLE;
+            VkResult r=mk(dev,&mi,NULL,&m);free(v);
+            if(r==VK_SUCCESS&&m){
+                memcpy(st+(size_t)i*6,p->pStages,p->stageCount*sizeof(*st));
+                st[(size_t)i*6+j].module=m;c[i].pStages=st+(size_t)i*6;tmp[i]=m;made++;
+                LOGI("NC8 SRC1 fs=%016llx: validated Location 0 Index 1 restored",(unsigned long long)h);
+            }else LOGI("NC8 SRC1 fs=%016llx: module creation result=%d; original retained",(unsigned long long)h,r);
+            break;
+        }
+    }
+    VkResult r=next(dev,cache,n,c?c:ci,a,out);
+    if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+    if(made)LOGI("NC8 SRC1: %u candidate pipelines submitted, native result=%d",made,r);
+    return r;
+}
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const bool uses_dual=ci&&p40_dual_any(n,ci);
@@ -2502,7 +2567,7 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
             }
         }
     }
-    if(!p40_dual_approx_on()||!uses_dual)return next(dev,cache,n,ci,a,out);
+    if(!p40_dual_approx_on()||!uses_dual)return uses_dual?mc7_nc8_dual_submit(next,dev,cache,n,ci,a,out):next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
     VkPipelineColorBlendAttachmentState *at=malloc((size_t)n*8*sizeof(*at));
@@ -3360,7 +3425,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         /* Also prepare the setting at the reviewed-host boundary in case
          * camera readiness could not run early. Retain user overrides. */
         setenv("MC7_SHADER_OPT","0",0);
-        LOGI("NC7 FC graphics optimizer=%s; depth plane requires separate host patch",getenv("MC7_SHADER_OPT"));
+        LOGI("NC8 FC graphics optimizer=%s; depth plane requires separate host patch",getenv("MC7_SHADER_OPT"));
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
@@ -3923,7 +3988,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
          * Other shader compatibility transforms remain unchanged. */
         if(camera==1||camera==2){
             setenv("MC7_SHADER_OPT","0",0);
-            LOGI("NC7 FC native graphics shader optimizer=%s (0 bypasses R63 optimizer; explicit override respected)",getenv("MC7_SHADER_OPT"));
+            LOGI("NC8 FC native graphics shader optimizer=%s (0 bypasses R63 optimizer; explicit override respected)",getenv("MC7_SHADER_OPT"));
         }
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
     }
