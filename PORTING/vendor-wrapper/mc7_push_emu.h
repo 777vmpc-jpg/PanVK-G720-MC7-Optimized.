@@ -131,6 +131,24 @@ static VkDescriptorSetLayout p40_pl_set(VkPipelineLayout pl,uint32_t set){
 static void p40_push_pools_reset(struct bc_cmd *c){
     if(!c||!c->p40_npools)return;
     PFN_vkResetDescriptorPool rs=(PFN_vkResetDescriptorPool)r56_cached_proc(c->dev,"vkResetDescriptorPool");
+    if(atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed)){
+        PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
+        unsigned keep=nc22_push_keep(c->p40_npools,atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed),true);
+        if(rs&&dp){
+            uint32_t n=0;
+            /* Preserve the newest warm pools, only after successful native
+             * command reset. Failed pool resets are never reused. */
+            for(uint32_t i=0;i<c->p40_npools;i++){
+                if(i<c->p40_npools-keep||rs(c->dev,c->p40_pools[i],0)!=VK_SUCCESS){
+                    dp(c->dev,c->p40_pools[i],NULL);continue;
+                }
+                c->p40_pools[n]=c->p40_pools[i];
+                c->nc22_pool_layout[n]=c->nc22_pool_layout[i];
+                c->nc22_pool_used[n++]=0;
+            }
+            c->p40_npools=n;c->p40_cur=0;return;
+        }
+    }
     for(uint32_t i=0;i<c->p40_npools;i++)if(rs)rs(c->dev,c->p40_pools[i],0);
     c->p40_cur=0;   /* pools are retried newest first in p40_push_alloc */
 }
@@ -161,7 +179,22 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     /* Pools of a command buffer fill in order: only the newest can have
      * room, so a full one is never tried again (two at most for a layout
      * of other descriptor types). */
-    for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
+    const bool fc=atomic_load_explicit(&p38_fc_pressure,memory_order_relaxed);
+    if(fc){
+        /* A successful reset made every retained pool empty, including
+         * pools older than the last two. Reuse exact-layout pools and
+         * remember exhausted pools until the next reset. */
+        for(uint32_t i=c->p40_npools;i>0;i--){
+            unsigned k=i-1;
+            if(!nc22_pool_candidate((uint64_t)(uintptr_t)c->nc22_pool_layout[k],(uint64_t)(uintptr_t)l,c->nc22_pool_used[k]))continue;
+            ai.descriptorPool=c->p40_pools[k];
+            VkDescriptorSet s=VK_NULL_HANDLE;
+            VkResult r=al(c->dev,&ai,&s);
+            if(r==VK_SUCCESS){c->nc22_pool_used[k]++;return s;}
+            if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL)return VK_NULL_HANDLE;
+            c->nc22_pool_used[k]=256;
+        }
+    }else for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
         ai.descriptorPool=c->p40_pools[i-1];
         VkDescriptorSet s=VK_NULL_HANDLE;
         if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
@@ -169,12 +202,16 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     if(c->p40_npools>=64)return VK_NULL_HANDLE;
     VkDescriptorPool p=p40_push_pool_for(c->dev,l);
     if(!p)return VK_NULL_HANDLE;
-    c->p40_pools[c->p40_npools++]=p;
+    unsigned k=c->p40_npools++;
+    c->p40_pools[k]=p;
+    c->nc22_pool_layout[k]=l;c->nc22_pool_used[k]=0;
     ai.descriptorPool=p;
     VkDescriptorSet s=VK_NULL_HANDLE;
     VkResult r=al(c->dev,&ai,&s);
     static atomic_uint logged;
     if(r!=VK_SUCCESS&&atomic_fetch_add(&logged,1)<6)LOGE("P40 push emulation: allocate from a layout-sized pool result=%d",r);
+    if(r==VK_SUCCESS)c->nc22_pool_used[k]=1;
+    else if(fc)c->nc22_pool_used[k]=256;
     return r==VK_SUCCESS?s:VK_NULL_HANDLE;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_push_set(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipelineLayout pl,
