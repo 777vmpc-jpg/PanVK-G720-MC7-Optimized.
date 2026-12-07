@@ -46,6 +46,6 @@ int main(int argc,char **argv){
      if(!o||cnt!=1){printf("FAIL\n");return 1;}
      FILE *f=fopen(argv[9],"wb");if(!f||fwrite(o,4,on,f)!=on)return 2;fclose(f);free(o);free(w);}
     printf("PASS\n");
-    (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;
+    (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;(void)mc7_dual_note;(void)mc7_dual_forget;
     return 0;
 }
