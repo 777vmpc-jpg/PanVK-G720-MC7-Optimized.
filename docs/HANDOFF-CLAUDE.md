@@ -15,7 +15,7 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 ## Aparelho e jogos
 - POCO X7 Pro, MediaTek MT6899, GPU **Mali-G720 MC7**, Android 17 (HyperOS 4), SDK 37.
 - Emulador: **Peanuts Native** 0.1.11 (`dev.nxnative.android.peanuts`), replay NVN → Vulkan.
-- Jogos: FC 27 `0100C49025D3E000`, Hogwarts Legacy `0100F7E00C70E000`, TOTK `0100F2C0115B6000`.
+- Jogos: FC 27 `0100C49025D3E000`, Hogwarts Legacy `0100F7E00C70E000`, TOTK `0100F2C0115B6000`, DRAGON BALL Sparking! ZERO `010035F022078000`.
 - Drivers no Peanuts: **ID9 = "MC7 Mali Vendor HAL Bridge"** (nosso wrapper sobre o `/vendor/lib64/hw/vulkan.mali.so` da Arm); ID20 = PanVK.
 
 ## Repositório e build
@@ -96,11 +96,17 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Passes de SPIR-V com checagem rápida: o de atômicos ficou ~9x mais rápido em módulos sem `OpImageTexelPointer`; o de bits ~22 %.
 - **Ultrawide (teste):** pacote separado "UW TEST" (`-DMC7_UW_BUILD=1`, `mc7_uw.h`). Vertex shaders com atributos e transformação ganham `gl_Position.x *= k` (spec constant 19779). Pipelines com alvo de cor ou depth com stencil recebem k = (16/9)/aspecto da tela. Usar com "Esticar" no Peanuts. Limites: culling do jogo nas bordas, efeitos que reconstroem posição pela profundidade ficam errados nas laterais.
 
+### Um build só, ultrawide no FC e no DB, DB abrindo (118.40.79)
+- **Um pacote só** (o usuário não quer dois): o ultrawide liga sozinho no FC 27 e no Sparking! ZERO (`MC7_UW=0/1` vale para qualquer jogo). O nome do driver continua "... ID9", então o cache de pipelines do Peanuts (`vk_pipelines-<pasta do driver>-fp0.bin`) é o mesmo dos builds normais.
+- **Ponteiro sobre o jogador e tela inicial do FC:** na .78 só eram comprimidos shaders com atributos e ≥ 12 operações. O FC desenha o ponteiro e partes do HUD puxando vértices de buffers, sem atributos (`b07f0d1514c720c7`, `dcb70c3ce8cdc256`, com matriz 4×4), e a interface 2D ficava metade comprimida (`11c659b9888874ac`, muitas operações) e metade não (`2957707031ad6c4a`, pixel → NDC). Agora a classe sai do `gl_Position.w`: **w calculado = 3D** (comprimido sempre, com ou sem atributos); **w constante + atributos = 2D** (só no FC, `MC7_UW_UI=0/1`). O 2D ganha a regra de borda (vértice com |x| ≥ 0,999 w fica onde está, para quads de tela cheia continuarem cheios) e um pipeline gêmeo com k, usado só enquanto o alvo tem formato de tela (16:9 ± 3 %, ≥ 320×180); atlas de glifos e texturas ficam como pedidos. Nos dumps do FC: 249 módulos 3D, 18 2D; os 267 passam no `spirv-val`. Teste no lavapipe: no alvo 320×180 o quad interno vai de 192..256 px para 186..236 e a faixa de tela cheia continua 0..319; no alvo 256×256 nada muda.
+- **DB Sparking! ZERO:** 203 de 205 colocações de pool falhavam ("VMA validation failed: source=1 target=0"; no host "placed map -5 … the GPU does not see it"). O host põe os pools de código de shader num arquivo por padrão em celular com menos de 9 GiB (`DM_MEM_FILEBACK_KINDS` vazio = "shader"), e a validação só aceitava destino compartilhado com "texture" escrito. Agora aceita peça compartilhada e não executável sempre que `DM_MEM_FILEBACK` não é 0 (`mc7_fb_shared_target`).
+- **Quedas de FPS no FC (12-06, 118.40.78):** no menu 57–60 fps; na partida (≈1300 draws) 2–25 fps. Causas nos logs: GPU 20–30 ms por quadro (p50), CPU caindo de 3,2 para 1,6 GHz, memória livre 400–600 MB com ~6.400 faltas de página maiores por segundo, cache de imagens do host cheio (1,2 GB, 583 MB criados e 414 MB descartados entre duas linhas) e a thread de replay esperando núcleo (184 ms num quadro). Nossos draws custam ~1 µs. Próximo passo possível: texturas BC1/BC3/BC7 decodificadas ocupam 4–8× (RGBA8); transcodificar para ETC2/ASTC reduziria a memória.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
 
 ## Pendências gerais
 1. Hogwarts: **resolvido na 118.40.76** (confirmado pelo usuário). Na 118.40.77 os diagnósticos ficaram opcionais: `MC7_LGRID_DUMP=1`, `MC7_TEXEL_PROBE=1`, `MC7_FOG_SCAN=1`, `MC7_SERIAL_DISPATCH=1`.
-2. FC 27: torcida piscando.
+2. FC 27: torcida piscando. Quedas de FPS na partida (memória/temperatura; ver 118.40.79).
 3. Mais tarde: FPS, passo a passo do ID20, telas que faltam traduzir para pt-BR.

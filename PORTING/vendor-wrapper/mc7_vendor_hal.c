@@ -71,9 +71,6 @@ static int mc7_open_log_at(const char *dir,const char *app,const char *date)
 }
 /* Called with log_lock held. Retry if early loading precedes available
  * storage; do not request privileges or change Android storage policy. */
-#ifndef MC7_UW_BUILD   /* P42: 1 in the ultrawide test copy (mc7_uw.h) */
-#define MC7_UW_BUILD 0
-#endif
 static void open_public_log(void)
 {
     time_t now=time(NULL);
@@ -100,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.79 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -283,6 +280,24 @@ static void mc7_vma_report(const char *stage,int err,uint64_t flags){
         LOGI("R118 VMA query fallback stage=%s errno=%d flags=0x%llx",stage,err,(unsigned long long)flags);
 }
 static atomic_uint_fast64_t mc7_fast_hits,mc7_fast_fallbacks;
+/* P42 (118.40.79): the host file-backs its shader-code pools by default on
+ * a phone under 9 GiB of RAM (DM_MEM_FILEBACK_KINDS unset means "shader"),
+ * so a pool it places can sit on a shared, non-executable piece of its
+ * unlinked file. 118.40.78 accepted those only with the texture kind named:
+ * Dragon Ball Sparking! ZERO's 203 shader-pool placements failed ("VMA
+ * validation failed: source=1 target=0", host "placed map -5 ... the GPU
+ * does not see it"). VK_EXT_map_memory_placed replaces what is there; the
+ * host punches the piece out of its file afterwards. Off only with
+ * DM_MEM_FILEBACK=0 (no file pieces then). */
+static bool mc7_fb_shared_target(void){
+    static atomic_int v=-1;int c=atomic_load_explicit(&v,memory_order_relaxed);
+    if(c>=0)return c;
+    const char *fb=getenv("DM_MEM_FILEBACK");
+    c=!(fb&&*fb&&atoi(fb)<=0);
+    atomic_store(&v,c);
+    LOGI("P42 placed maps over the host's file-backed pool pieces (shared, not executable): %s (DM_MEM_FILEBACK=0 turns them off)",c?"accepted":"refused");
+    return c;
+}
 static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias)
 {
     if(atomic_load(&mc7_vma_unavailable))return false;
@@ -298,8 +313,9 @@ static bool mc7_fast_vma(uintptr_t src, uintptr_t dst, size_t len, bool fd_alias
                 atomic_store(&mc7_vma_unavailable,true);
             ok=false;break;
         }
+        bool piece=(q.vma_flags&8u)&&mc7_fb_shared_target();
         if(q.vma_start>pos||q.vma_end<=pos||(q.vma_flags&4u)||
-           (fd_alias?(q.vma_flags&8u):(q.vma_flags&3u))){mc7_vma_report("target permissions",0,q.vma_flags);ok=false;break;}
+           (!piece&&(fd_alias?(q.vma_flags&8u):(q.vma_flags&3u)))){mc7_vma_report("target permissions",0,q.vma_flags);ok=false;break;}
         pos=(uintptr_t)q.vma_end;
     }
     if(ok&&!fd_alias){
@@ -365,13 +381,12 @@ static bool r49_maps_validate(uintptr_t src,uintptr_t dst,size_t len,bool alias,
     char chunk[4096],line[96];size_t used=0;
     bool read_failed=false;
     uint64_t bytes=0,calls=0;
-    /* P40: with the host's texture RAM saver, a placement target can be a
+    /* P40: with the host's file-backed pools, a placement target can be a
      * shared, non-executable piece of the pool's file (118.40.25 TOTK log:
      * "VMA validation failed: source=1 target=0", then a 252 MiB pool the
-     * GPU did not see). Accept those only while that saver is on. */
-    const char *kinds=getenv("DM_MEM_FILEBACK_KINDS");
-    const char *fb=getenv("DM_MEM_FILEBACK");
-    bool shared_target=kinds&&strstr(kinds,"texture")&&!(fb&&!strcmp(fb,"0"));
+     * GPU did not see). P42: shader-code pools too, the host's default
+     * (mc7_fb_shared_target). */
+    bool shared_target=mc7_fb_shared_target();
     struct mc7_maps_scan scan={.src=src,.src_end=src+len,.covered=dst,.dst_end=dst+len,
         .alias=alias,.source_ok=*source_ok,.target_ok=*target_ok,.shared_target=shared_target};
     bool stop=false;
@@ -2274,9 +2289,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     /* P42 (118.40.78): ultrawide test, vertex shaders squeezed by a
      * specialization constant the pipeline sets (mc7_uw.h) */
-    uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;
+    uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;int uw_cls=0;
     if(mc7_uw_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
-        size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un);
+        size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un,&uw_cls);
         if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
     }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
@@ -2293,7 +2308,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out);
+    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
@@ -2848,15 +2863,12 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     return real;
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
-/* P42 (118.40.78): the ultrawide test sits in front of whatever the bridge
- * returns for pipeline and swapchain creation (mc7_uw.h). */
+/* P42 (118.40.78): the ultrawide squeeze sits in front of whatever the
+ * bridge returns for pipeline and swapchain creation; 118.40.79: also for
+ * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    PFN_vkVoidFunction f=bridge_gdpa_inner(dev,name);
-    if(!f||!name||mc7_uw_on()<=0)return f;
-    if(!strcmp(name,"vkCreateGraphicsPipelines")){atomic_store(&mc7_uw_pipes_next,(PFN_vkCreateGraphicsPipelines)f);return (PFN_vkVoidFunction)mc7_uw_pipelines;}
-    if(!strcmp(name,"vkCreateSwapchainKHR")){atomic_store(&mc7_uw_swap_next,(PFN_vkCreateSwapchainKHR)f);return (PFN_vkVoidFunction)mc7_uw_swapchain;}
-    return f;
+    return mc7_uw_route(name,bridge_gdpa_inner(dev,name));
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
