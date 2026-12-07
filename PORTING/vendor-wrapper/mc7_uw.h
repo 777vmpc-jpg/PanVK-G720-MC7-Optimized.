@@ -173,6 +173,11 @@ static int mc7_uw_vec_kind(const mc7_uw_ctx *c,uint32_t v,unsigned comp){
 }
 /* *cls 1 = projected with vertex inputs, 2 = flat, 4 = projected pulled vertices.
  * Class 4 is still valid 3D; classify possible overlays at pipeline creation. */
+static bool mc7_uw_keep_any_edge(int kind,bool inputs,bool fc_title){
+    /* Do not bend FC27 perspective primitives at the old 16:9 boundary.
+     * Orthographic w=1 layers still retain the fullscreen edge guard. */
+    return kind==2||(kind==1&&!inputs&&!fc_title);
+}
 static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     *cls=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
@@ -247,7 +252,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
      * vertices from buffers: FC 27's UI (menus, the scene composited into
      * them, the player marker). Its edges stay for any w: 118.40.80 kept
      * them only for w = 1 and the menus kept bars at the sides. */
-    bool edge_any=kind==2||(kind==1&&!inputs);
+    bool edge_any=mc7_uw_keep_any_edge(kind,inputs,p1_title("/0100C49025D3E000"));
     if(!kind)goto done;
     uint32_t next=bound;
     uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0,c_one=0,c_eps=0;
@@ -780,17 +785,55 @@ static uint32_t *mc7_dual_patch(const uint32_t *w,size_t nw,size_t *on){
         i+=len;}
     *on=k;return r;
 }
+/* 118.40.88: the eight captured single-output crowd fragment shaders all
+ * have OpKill and write alpha=1. The missing second source cannot be
+ * recreated from output 1 (there is none). For exactly these VS/FS pairs
+ * and the host's additive fallback, test opaque surviving-fragment coverage.
+ * Do not alter genuine dual-source pipelines, other materials or MRTs. */
+static bool mc7_fc_crowd_pair(uint64_t v,uint64_t f){
+    if(v!=0xe38404aa6d2bcaa9ull)return false;
+    switch(f){
+    case 0x0e09992859d1573cull:case 0x0e40da1078179216ull:
+    case 0x34857ba1e58b77c8ull:case 0x37075d2a14a772dbull:
+    case 0x4088d2f8edf9f467ull:case 0x90daf300beea7ec5ull:
+    case 0xc1c7809c10ec4096ull:case 0xc4cd9a8fe13ecb06ull:return true;
+    default:return false;
+    }
+}
+static bool mc7_fc_crowd_blend(const VkPipelineColorBlendAttachmentState *x){
+    return x&&x->blendEnable&&x->srcColorBlendFactor==VK_BLEND_FACTOR_ONE&&x->dstColorBlendFactor==VK_BLEND_FACTOR_ONE&&x->colorBlendOp==VK_BLEND_OP_ADD&&
+        x->srcAlphaBlendFactor==VK_BLEND_FACTOR_ONE&&x->dstAlphaBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA&&x->alphaBlendOp==VK_BLEND_OP_ADD;
+}
+static bool mc7_fc_crowd_format(const VkPipelineRenderingCreateInfo *ri){
+    return ri&&ri->colorAttachmentCount==1&&ri->pColorAttachmentFormats&&ri->pColorAttachmentFormats[0]==VK_FORMAT_B10G11R11_UFLOAT_PACK32&&ri->depthAttachmentFormat==VK_FORMAT_D32_SFLOAT;
+}
 /* the pipeline's pixel stage turned dual-source if it is the zeroed crowd blend; true when ci was copied into *t */
 static bool mc7_dual_fix(VkDevice dev,const VkGraphicsPipelineCreateInfo *ci,VkGraphicsPipelineCreateInfo *t,
                          VkPipelineShaderStageCreateInfo *st,VkPipelineColorBlendStateCreateInfo *cb,VkPipelineColorBlendAttachmentState *att){
-    if(!atomic_load_explicit((atomic_uint *)&mc7_dual_n,memory_order_relaxed)||!ci->pStages||ci->stageCount>8)return false;
+    if(!ci->pStages||ci->stageCount>8)return false;
     const VkPipelineColorBlendStateCreateInfo *b=ci->pColorBlendState;
     if(!b||b->attachmentCount!=1||!b->pAttachments)return false;
     const VkPipelineColorBlendAttachmentState *x=&b->pAttachments[0];
-    if(!x->blendEnable||x->srcColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->colorBlendOp!=VK_BLEND_OP_ADD||
-       x->srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||x->alphaBlendOp!=VK_BLEND_OP_ADD)return false;
-    int fs=-1;for(uint32_t s=0;s<ci->stageCount;s++)if(ci->pStages[s].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=(int)s;
+    int fs=-1,vs=-1;for(uint32_t s=0;s<ci->stageCount;s++){
+        if(ci->pStages[s].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=(int)s;
+        if(ci->pStages[s].stage==VK_SHADER_STAGE_VERTEX_BIT)vs=(int)s;
+    }
     if(fs<0)return false;
+    uint64_t vh=0,fh=0;
+    if(vs>=0)mc7_uw_class_hash(ci->pStages[vs].module,&vh);
+    mc7_uw_class_hash(ci->pStages[fs].module,&fh);
+    if(p1_title("/0100C49025D3E000")&&mc7_fc_crowd_pair(vh,fh)){
+        const char *opt=getenv("MC7_FC_CROWD_COVERAGE");
+        const VkPipelineRenderingCreateInfo *ri=NULL;
+        for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci->pNext;p;p=p->pNext)if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
+        bool dynamic=false;const VkPipelineDynamicStateCreateInfo *dy=ci->pDynamicState;
+        if(dy&&dy->pDynamicStates)for(uint32_t q=0;q<dy->dynamicStateCount;q++)if(dy->pDynamicStates[q]==VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT||dy->pDynamicStates[q]==VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)dynamic=true;
+        bool repair=(!opt||strcmp(opt,"0"))&&!dynamic&&mc7_fc_crowd_format(ri)&&mc7_fc_crowd_blend(x);
+        static atomic_uint seen;unsigned n=atomic_fetch_add(&seen,1)+1;
+        if(n<=64)LOGI("P42 FC27 crowd single-output %016llx: blend %d/%d alpha %d/%d dynamic %d coverage %s",(unsigned long long)fh,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,dynamic,repair?"opaque surviving fragments":"unchanged");
+        if(repair){*t=*ci;*cb=*b;*att=*x;att->dstColorBlendFactor=VK_BLEND_FACTOR_ZERO;cb->pAttachments=att;t->pColorBlendState=cb;return true;}
+    }
+    if(!mc7_fc_crowd_blend(x)||!atomic_load_explicit((atomic_uint *)&mc7_dual_n,memory_order_relaxed))return false;
     VkShaderModule m=ci->pStages[fs].module,d=VK_NULL_HANDLE;
     pthread_mutex_lock(&mc7_dual_mu);
     int at=-1;for(unsigned i=0;i<mc7_dual_n;i++)if(mc7_dual_mods[i].m==m){at=(int)i;d=mc7_dual_mods[i].dual;break;}

@@ -42,6 +42,15 @@ int main(int argc,char **argv){
         bool dual=d?strcmp(d,"0")!=0:p1_title("/0100C49025D3E000");
         if((mc7_uw_on()>0)!=expected||(mc7_dual_on()>0)!=dual)return 1;
         if(!expected&&mc7_uw_ui_on()>0)return 1;
+        if(!mc7_fc_crowd_pair(0xe38404aa6d2bcaa9ull,0x0e09992859d1573cull)||mc7_fc_crowd_pair(1,0x0e09992859d1573cull)||mc7_fc_crowd_pair(0xe38404aa6d2bcaa9ull,0))return 1;
+        VkPipelineColorBlendAttachmentState ca={.blendEnable=VK_TRUE,.srcColorBlendFactor=VK_BLEND_FACTOR_ONE,.dstColorBlendFactor=VK_BLEND_FACTOR_ONE,.colorBlendOp=VK_BLEND_OP_ADD,.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE,.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,.alphaBlendOp=VK_BLEND_OP_ADD};
+        if(!mc7_fc_crowd_blend(&ca))return 1;
+        ca.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;if(mc7_fc_crowd_blend(&ca))return 1;
+        VkFormat fmt=VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+        VkPipelineRenderingCreateInfo cr={.colorAttachmentCount=1,.pColorAttachmentFormats=&fmt,.depthAttachmentFormat=VK_FORMAT_D32_SFLOAT};
+        if(!mc7_fc_crowd_format(&cr))return 1;
+        cr.depthAttachmentFormat=VK_FORMAT_D16_UNORM;if(mc7_fc_crowd_format(&cr))return 1;
+        if(mc7_uw_keep_any_edge(1,false,true)||!mc7_uw_keep_any_edge(2,false,true)||!mc7_uw_keep_any_edge(1,false,false))return 1;
         if(mc7_uw_fc_ndc_id(0x5eaf3662815ee289ull)!=974||mc7_uw_fc_ndc_id(0)!=0)return 1;
         if(expected&&!getenv("MC7_UW_UI")&&mc7_uw_ui_on()>0)return 1;
         if(!mc7_uw_native_overlay(4,true,false,false,true)||mc7_uw_native_overlay(4,true,true,true,true)||mc7_uw_native_overlay(1,true,false,false,true))return 1;
