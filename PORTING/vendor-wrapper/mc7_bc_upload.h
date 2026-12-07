@@ -641,11 +641,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                     ci->usage,ci->flags,pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)?"yes":"NO"):"?",
                     pd?((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)?"yes":"no"):"?");}
         }
-        /* NC17: track native images for the reviewed FC copy bridge and
-         * integer block uploads into ETC2/EAC on other enabled titles. */
-        if(r==VK_SUCCESS&&(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev||
-                           (atomic_load_explicit(&r32_etc_passed_device,memory_order_acquire)==dev&&
-                            (ci->format==VK_FORMAT_R32G32_UINT||ci->format==VK_FORMAT_R32G32B32A32_UINT)))){
+        /* Native images can also participate in mixed copies. Track these
+         * for the FC trace only, without exposing them as emulated BC. */
+        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
             struct bc_image *i=malloc(sizeof(*i));
             if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
         }
@@ -664,13 +662,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
      * Failed modes use the existing non-ETC decoder path. */
     if(!r42_runtime_mode(dev,ci->format)||(xc!=1&&extended&&!strcmp(extended,"0")))
         etc=VK_FORMAT_UNDEFINED;
-    /* NC17: prefer ETC2/EAC for eligible sampled-only 2D textures in every
-     * title. Only the existing reviewed FC copy route can accept images
-     * with TRANSFER_SRC by default; raw BC readback cannot return ETC bits.
-     * Explicit mode=2 retains the older experimental transfer-src behavior. */
+    /* Limit the experimental path to large, single-layer, 2D compressed
+     * sampled images. Transfer-source usage is allowed for the matched
+     * host, but incompatible raw readback/copies are explicitly rejected. */
     const char *mode=getenv("MC7_ETC_BC1");
-    bool allow_src=(atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)==dev&&(!mode||strcmp(mode,"1")))||
-                   (mode&&!strcmp(mode,"2"));
+    bool allow_src=!mode||strcmp(mode,"1")!=0;
     if(!etc||!decoder||!decoder->pipe[4]||!r32_etc_device(dev,&pd)||
        ci->imageType!=VK_IMAGE_TYPE_2D||ci->arrayLayers!=1||ci->extent.depth!=1||
        ci->extent.width<256||ci->extent.height<256||
@@ -687,10 +683,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                 if(!r32_etc_format(list->pViewFormats[j])||r42_etc_mode(list->pViewFormats[j])!=xc)etc=VK_FORMAT_UNDEFINED;
         }
     }
-    /* NC17 uses ETC2/EAC by default. ASTC remains a deliberate research
-     * override only, never selected merely because the GPU supports it. */
-    const char *astc_opt=getenv("MC7_ASTC");
-    if(etc&&astc_opt&&!strcmp(astc_opt,"1")&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
+    /* PR112: prefer tested GPU BC1->ASTC only for the already eligible
+     * images, with format-list compatibility and native caps checked below.
+     * BC3/4/5 retain the R43 ETC2/EAC implementation. */
+    if(etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
        decoder->pipe[r45_astc_pipe(ci->format)]&&r44_astc_format(ci->format)){
         bool compatible=true;
         if(ci->pNext){
