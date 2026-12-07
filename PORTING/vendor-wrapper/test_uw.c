@@ -64,6 +64,8 @@ int main(int argc,char **argv){
         if(!mc7_uw_shadow_target(&ri,&rs)||!mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
         if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,5,true,&ri)||mc7_uw_shadow_reconstruct(1,3,true,&ri)||mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,false,&ri))return 1;
         ri.pColorAttachmentFormats=NULL;if(mc7_uw_shadow_reconstruct(0x5eaf3662815ee289ull,3,true,&ri))return 1;
+        const char *maskenv=getenv("MC7_UW_SHADOW_MASK");
+        if(mc7_uw_mask_on()!=(!maskenv||strcmp(maskenv,"0")!=0))return 1;
         VkFormat maskfmt=VK_FORMAT_R8_UNORM;
         ri.depthAttachmentFormat=VK_FORMAT_UNDEFINED;ri.pColorAttachmentFormats=&maskfmt;
         if(!mc7_uw_mask_pair(0x0f6080bc4731ec13ull,0x9d6361aacc5ba0ccull,6,true,&ri)||
