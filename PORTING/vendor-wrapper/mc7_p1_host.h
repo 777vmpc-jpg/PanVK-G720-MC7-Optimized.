@@ -17,6 +17,11 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* NC20: only the exact stock host and title from the NC19 trace. */
+static inline bool nc20_sparking_host(const char *build){
+    const char *off=getenv("MC7_DB_PERF");
+    return build&&!strcmp(build,"663e598b3c93")&&p1_title("/010035F022078000")&&(!off||strcmp(off,"0"));
+}
 static inline bool p1_new_host(const char *build){
     return (build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_is_0111(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
