@@ -1,8 +1,8 @@
-name: MC7 NC3-L1 SKIP7 FC27 ID9
+name: MC7 NC3-L1 SKIP7B FC27 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-l1-skip7]
+    branches: [p40-82-nc3-l1-skip7b]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -247,7 +247,7 @@ jobs:
           assert 'setenv("DM_VK_SKIP_FS",keys,0)' in f
           keys=re.search(r'static const char keys\[\]="([0-9a-f,]+)"',f).group(1).split(",")
           assert len(keys)==len(set(keys))==7 and all(len(k)==16 for k in keys)
-          assert keys==["0d34c6ac020eb776","1029fc461a009a04","2f8cf470efdd0618","488191a1b35d5c20","49246b24de92903d","7fea71b3931b3a64","8c3a58176b62918e"]
+          assert keys==["ae1e490686acc612","b5aae7280a615617","bb5a9abd45b6e603","c2f500667f0b764c","eb182b85889234f4","f6f6e6e385786cb7","fd130033fe7e7065"]
           PY
       - name: Compile native ARM64 HAL bridge
         run: |
@@ -322,9 +322,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 SKIP7 ID9",
-                      description="Original NC3-L1, diagnostic FC27 host skip of first seven upstream dual-source shader keys on reviewed host 663e598b3c93 only. Other shaders unchanged, no rasterizer discard patch, original resolution and camera. Visual scope and FPS need device verification.",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-SKIP7",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 SKIP7B ID9",
+                      description="Original NC3-L1, diagnostic FC27 host skip of last seven upstream dual-source shader keys on reviewed host 663e598b3c93 only. Other shaders unchanged, no rasterizer discard patch, original resolution and camera. Visual scope and FPS need device verification.",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC3-SKIP7B",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -334,14 +334,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-SKIP7.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-SKIP7B.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-SKIP7
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-SKIP7B
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
