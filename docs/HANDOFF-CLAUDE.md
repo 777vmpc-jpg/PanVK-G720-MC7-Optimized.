@@ -117,6 +117,13 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Se as sombras do chão continuarem deslocadas, a causa é a reconstrução de posição pela profundidade (sombra em espaço de tela), limite do método.
 - DB: os travamentos nos menus são do host (CPU da thread de replay em "new images … with their first content", 1,5–3,8 s), não de pipelines; nada nosso aparece nesses quadros.
 
+### 118.40.82
+- Retorno da .81 (12-07): menus e intro do FC ainda com bordas; sombras dos jogadores longe deles; torcida piscando; marcador demorando a aparecer; DB demorando a abrir.
+- **Sombras e luz do FC:** a máscara de sombra (`5eaf3662815ee289`, caixas com o VS `94f589fbb4304b6e`, alvo R8) e os passes de luz (`e8168b95c6eede16`, `021a26dd10ffbdda`, `dddcd506038cd9b3`, `462952de692c031e`, `375b0fbc0cc41841`, `79b0bdc5e702ddac`, `aa817bc1a325d1ca`) fazem `ndc_x = fma(gl_FragCoord.x / escala, 2, -1)` e multiplicam numa matriz (volta ao mundo ou direto no shadow map). Na imagem comprimida esse pixel mostra a cena em ndc/k, daí a sombra afastada para os lados. `mc7_uw_fs`: esses valores (vindos só de FragCoord.x, sem textura nem input, usados só em aritmética) são multiplicados por uma spec constant (SpecId 19780, 1/k no gêmeo). Pipelines com esses FS ganham gêmeo mesmo com VS normal. Nos dumps do FC: exatamente esses 8 FS; lavapipe confirma o 1/k só em viewport 16:9.
+- **Bordas nos menus/intro do FC:** essas cenas acabam na borda 16:9 (sala, logo); comprimidas sobra vazio nas laterais. No FC os gêmeos só são usados durante partida: o VS da torcida (`e38404aa6d2bcaa9`) desenhado nos últimos 10 s (`MC7_UW_GATE=0` usa sempre). Fora da partida a imagem fica só esticada.
+- **Marcador demorando:** o gêmeo é compilado numa thread ao lado do pipeline (menos espera para o draw); nas threads "vk-prewarm" continua em sequência para não disputar CPU no carregamento.
+- Torcida piscando continua sem causa no driver (acontece também no Peanuts original).
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.

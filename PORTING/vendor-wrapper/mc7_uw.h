@@ -36,6 +36,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <math.h>
+#include <sys/prctl.h>
 
 enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 #ifndef MC7_UW_BUILD
@@ -388,47 +389,262 @@ static VkPipeline mc7_uw_pair_take(VkPipeline p){
 }
 /* ---------- pipelines ---------- */
 static _Atomic(PFN_vkCreateGraphicsPipelines) mc7_uw_pipes_next;
-/* the vertex stage's specialization with k added into the caller's storage; false if it cannot be */
-static bool mc7_uw_spec(const VkGraphicsPipelineCreateInfo *ci,int vs,float k,VkPipelineShaderStageCreateInfo *st,
+/* ---------- fragment shaders that rebuild a position from the pixel ----------
+ * 118.40.82: FC 27's shadow mask (5eaf3662815ee289), its light passes
+ * (e8168b95c6eede16, 021a26dd10ffbdda, dddcd506038cd9b3, ...) take the
+ * pixel's NDC x as fma(gl_FragCoord.x / size, 2, -1) and multiply it into
+ * a matrix (back to the world, or straight into the shadow map). In a
+ * squeezed picture that pixel shows the scene at NDC x / k: the shadows
+ * stood away from the players toward the sides. Each such value (made from
+ * gl_FragCoord.x, not from a texture or an input, used only in arithmetic)
+ * is multiplied by a specialization constant (SpecId 19780, 1.0 unless the
+ * twin sets 1 / k). Texture reads at the pixel keep the pixel. */
+enum { MC7_UW_SPEC_INV=19780 };
+static bool mc7_uw_fs_idpos(uint32_t op,unsigned p,unsigned len){
+    switch(op){
+    case 129: case 131: case 133: case 136: case 142: case 148: return p==2||p==3;
+    case 127: return p==2;
+    case 12: return p>=4;
+    case 80: return p>=2;
+    case 169: return p==3||p==4;
+    case 245: return p>=2&&!(p&1u);
+    default: return op>=180&&op<=191&&(p==2||p==3);
+    }
+    (void)len;
+}
+static bool mc7_uw_fs_nores(uint32_t op){
+    switch(op){
+    case 62: case 63: case 99: case 228: case 224: case 225: case 246: case 247: case 248: case 249: case 250:
+    case 251: case 252: case 253: case 254: case 255: case 56: case 8: case 317: case 4416: case 5380: return true;
+    default: return false;
+    }
+}
+static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count){
+    *count=0;
+    if(!w||nw<6||w[0]!=0x07230203u)return NULL;
+    uint32_t bound=w[3];if(!bound||bound>(1u<<22))return NULL;
+    bool frag=false,fc=false;
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&0xffffu,len=w[i]>>16;if(!len||i+len>nw)return NULL;
+        if(op==15&&len>=3&&w[i+1]==4)frag=true;
+        if(op==71&&len>=4&&w[i+2]==11&&w[i+3]==15)fc=true;
+        if(op==54)break;
+        i+=len;}
+    if(!frag||!fc)return NULL;
+    enum { TX=1, TS=2 };
+    uint8_t *t=calloc(bound,1),*vt=calloc(bound,1),*fcv=calloc(bound,1),*fcp=calloc(bound,1),*fvec=calloc(bound,1),*cst=calloc(bound,1),*cand=calloc(bound,1);
+    uint32_t *base=calloc(bound,4),*cval=calloc(bound,4),*cty=calloc(bound,4),*sc=calloc(bound,4),*repl=calloc(bound,4);
+    uint32_t *fn_first=calloc(bound,4),*fn_np=calloc(bound,4),*plist=calloc(bound,4);uint32_t nplist=0;
+    uint32_t *out=NULL;
+    if(!t||!vt||!fcv||!fcp||!fvec||!cst||!cand||!base||!cval||!cty||!sc||!repl||!fn_first||!fn_np||!plist)goto done;
+    uint32_t glsl=0,t_float=0;size_t first_fn=0,first_decl=0;bool spec_used=false;
+    /* declarations, FragCoord pointers, function parameters */
+    {uint32_t cur_fn=0;
+    for(size_t i=5;i<nw;){
+        uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        switch(op){
+        case 11: if(len>=6&&!glsl&&!memcmp(a+1,"GLSL.std.450",12))glsl=a[0];break;
+        case 22: if(len>=3&&a[1]==32&&!t_float)t_float=a[0];break;
+        case 71: if(len>=4&&a[0]<bound&&a[1]==11&&a[2]==15)fcv[a[0]]=1;
+                 if(len>=4&&a[1]==1&&a[2]==MC7_UW_SPEC_INV)spec_used=true;
+                 break;
+        case 43: if(len>=4&&a[1]<bound){cst[a[1]]=1;cval[a[1]]=a[2];cty[a[1]]=a[0];}break;
+        case 59: if(len>=4&&a[1]<bound)sc[a[1]]=a[2]+1;break;
+        case 65: case 66: if(len>=4&&a[1]<bound&&a[2]<bound){
+                     uint32_t b=base[a[2]]?base[a[2]]:a[2];base[a[1]]=b;
+                     if(fcv[b]&&len==5&&a[3]<bound)fcp[a[1]]=cst[a[3]]&&cval[a[3]]==0?1:2;}
+                 break;
+        case 54: if(!first_fn)first_fn=i;cur_fn=len>=3&&a[1]<bound?a[1]:0;if(cur_fn)fn_first[cur_fn]=nplist;break;
+        case 55: if(len>=3&&a[1]<bound&&cur_fn&&nplist<bound){plist[nplist++]=a[1];fn_np[cur_fn]++;}break;
+        default:break;
+        }
+        if(!first_fn&&!first_decl&&((op>=19&&op<=39)||(op>=41&&op<=52)||op==59))first_decl=i;
+        i+=len;
+    }}
+    if(!glsl||!t_float||!first_fn||!first_decl||spec_used)goto done;
+    /* taint to a fixed point: TX from gl_FragCoord.x, TS from texture reads and other inputs */
+    for(int it=0;it<16;it++){
+        bool ch=false;
+        for(size_t i=first_fn;i<nw;){
+            uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+            if(op==62&&len>=3&&a[0]<bound&&a[1]<bound){uint32_t b=base[a[0]]?base[a[0]]:a[0];
+                if(b<bound&&(vt[b]|t[a[1]])!=vt[b]){vt[b]|=t[a[1]];ch=true;}}
+            else if(op==57&&len>=4){   /* a call: its arguments into the callee's parameters */
+                uint32_t f=a[2];uint8_t u=0;
+                for(unsigned j=3;j<len-1;j++)if(a[j]<bound){uint8_t x=t[a[j]]|vt[a[j]];u|=x;
+                    if(f<bound&&j-3<fn_np[f]){uint32_t q=plist[fn_first[f]+j-3];
+                        if(q<bound&&(t[q]|x)!=t[q]){t[q]|=x;vt[q]|=x;ch=true;}}}
+                if(a[1]<bound&&(t[a[1]]|u)!=t[a[1]]){t[a[1]]|=u;ch=true;}
+            }
+            else if(!mc7_uw_fs_nores(op)&&op!=54&&op!=55&&op!=59&&op!=248&&len>=3&&a[1]<bound){
+                uint32_t r=a[1];uint8_t x=0;
+                if(op==61){uint32_t ptr=a[2],b=ptr<bound&&base[ptr]?base[ptr]:ptr;
+                    if(b<bound&&fcv[b]){if(ptr==b){fvec[r]=1;x=TX;}else if(fcp[ptr]==1)x=TX;}
+                    else if(b<bound){x=vt[b];if(sc[b]==2)x|=TS;}}
+                else if(op==81&&len>=4&&a[2]<bound){if(fvec[a[2]])x=len>=5&&a[3]==0?TX:0;else x=t[a[2]];}
+                else if(op>=87&&op<=98)x=TS;
+                else for(unsigned j=2;j<len-1;j++)if(a[j]<bound)x|=t[a[j]];
+                if((t[r]|x)!=t[r]){t[r]|=x;ch=true;}
+            }
+            i+=len;
+        }
+        if(!ch)break;
+    }
+    /* candidates: fma(x, 2.0, -1.0) with x from gl_FragCoord.x alone */
+    unsigned nc=0;
+    for(size_t i=first_fn;i<nw;){
+        uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        if(op==12&&len==8&&a[2]==glsl&&a[3]==50&&a[1]<bound&&a[4]<bound&&a[5]<bound&&a[6]<bound&&
+           (t[a[4]]&TX)&&!(t[a[4]]&TS)&&cst[a[5]]&&cval[a[5]]==0x40000000u&&cty[a[5]]==t_float&&
+           cst[a[6]]&&cval[a[6]]==0xbf800000u&&cty[a[6]]==t_float){cand[a[1]]=1;nc++;}
+        i+=len;
+    }
+    if(!nc)goto done;
+    /* every use in arithmetic, else the value is left alone */
+    for(size_t i=first_fn;i<nw;){
+        uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        for(unsigned j=0;j+1<len;j++){
+            uint32_t id=a[j];
+            if(id>=bound||!cand[id])continue;
+            if(j==1&&!mc7_uw_fs_nores(op))continue;   /* its own result */
+            if(!mc7_uw_fs_idpos(op,j,len)){cand[id]=0;nc--;}
+        }
+        i+=len;
+    }
+    if(!nc)goto done;
+    uint32_t next=bound,kinv=next++;
+    for(uint32_t id=0;id<bound;id++)if(cand[id])repl[id]=next++;
+    mc7_uw_vec v={0};
+    for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
+    for(size_t i=5;i<nw;){
+        uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        if(i==first_decl){uint32_t o[3]={kinv,1,MC7_UW_SPEC_INV};mc7_uw_ins(&v,71,o,3);}
+        if(i==first_fn){uint32_t o[3]={t_float,kinv,0x3f800000u};mc7_uw_ins(&v,50,o,3);}
+        mc7_uw_push(&v,w[i]);
+        for(unsigned j=0;j+1<len;j++){
+            uint32_t id=a[j];
+            if(i>=first_fn&&id<bound&&cand[id]&&!(j==1&&!mc7_uw_fs_nores(op))&&mc7_uw_fs_idpos(op,j,len))id=repl[id];
+            mc7_uw_push(&v,id);
+        }
+        if(i>=first_fn&&op==12&&len>=3&&a[1]<bound&&cand[a[1]]){uint32_t o[4]={t_float,repl[a[1]],a[1],kinv};mc7_uw_ins(&v,133,o,4);}
+        i+=len;
+    }
+    if(v.oom){free(v.w);goto done;}
+    v.w[3]=next;out=v.w;*out_n=v.n;*count=nc;
+done:
+    free(t);free(vt);free(fcv);free(fcp);free(fvec);free(cst);free(cand);
+    free(base);free(cval);free(cty);free(sc);free(repl);free(fn_first);free(fn_np);free(plist);
+    return out;
+}
+/* ---------- FC 27: the squeeze only in matches ----------
+ * 118.40.82: its intro, title screen and menus draw scenes that end at the
+ * 16:9 edges (a room, a logo): squeezed, they left bars at the sides. The
+ * twins are bound only while a match is on screen (the crowd's vertex shader
+ * e38404aa6d2bcaa9 drawn in the last 10 s; MC7_UW_GATE=0 binds them always). */
+static VkShaderModule mc7_uw_gate_mods[8];
+static _Atomic(VkPipeline) mc7_uw_gate_pipes[64];
+static atomic_uint mc7_uw_gate_n;
+static _Atomic int64_t mc7_uw_gate_ns;
+static pthread_mutex_t mc7_uw_gate_mu=PTHREAD_MUTEX_INITIALIZER;
+static int mc7_uw_gate_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    if(mc7_uw_on()<=0)return 0;
+    const char *e=getenv("MC7_UW_GATE");
+    v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
+    atomic_store(&on,v);
+    LOGI("P42 ultrawide only in matches (twins bound while the crowd is drawn): %s (MC7_UW_GATE=0/1)",v?"on":"off");
+    return v;
+}
+static void mc7_uw_gate_module(VkShaderModule m,uint64_t h){
+    if(!m||h!=0xe38404aa6d2bcaa9ull)return;
+    pthread_mutex_lock(&mc7_uw_gate_mu);
+    for(unsigned i=0;i<8;i++)if(!mc7_uw_gate_mods[i]){mc7_uw_gate_mods[i]=m;break;}
+    pthread_mutex_unlock(&mc7_uw_gate_mu);
+}
+static bool mc7_uw_gate_is_module(VkShaderModule m){
+    bool r=false;pthread_mutex_lock(&mc7_uw_gate_mu);
+    for(unsigned i=0;i<8;i++)if(m&&mc7_uw_gate_mods[i]==m){r=true;break;}
+    pthread_mutex_unlock(&mc7_uw_gate_mu);return r;
+}
+static void mc7_uw_gate_pipe(VkPipeline p){
+    unsigned k=atomic_fetch_add(&mc7_uw_gate_n,1);
+    if(k<64)atomic_store(&mc7_uw_gate_pipes[k],p);
+}
+static int64_t mc7_uw_now(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC_COARSE,&ts);return (int64_t)ts.tv_sec*1000000000+ts.tv_nsec;}
+static void mc7_uw_gate_seen(VkPipeline p){
+    unsigned n=atomic_load_explicit(&mc7_uw_gate_n,memory_order_relaxed);if(n>64)n=64;
+    for(unsigned i=0;i<n;i++)if(atomic_load_explicit(&mc7_uw_gate_pipes[i],memory_order_relaxed)==p){
+        int64_t now=mc7_uw_now(),old=atomic_exchange(&mc7_uw_gate_ns,now);
+        if(now-old>10000000000ll)LOGI("P42 ultrawide: a match is on screen, twins bound");
+        break;}
+}
+static bool mc7_uw_gate_open(void){
+    if(mc7_uw_gate_on()<=0)return true;
+    int64_t last=atomic_load_explicit(&mc7_uw_gate_ns,memory_order_relaxed);
+    return last&&mc7_uw_now()-last<10000000000ll;
+}
+/* the stage's specialization with one constant added into the caller's storage; false if it cannot be */
+static bool mc7_uw_spec(const VkPipelineShaderStageCreateInfo *stage,uint32_t id,float k,
                         VkSpecializationInfo *sp,VkSpecializationMapEntry *me,uint8_t *data){
-    const VkSpecializationInfo *old=ci->pStages[vs].pSpecializationInfo;
+    const VkSpecializationInfo *old=stage->pSpecializationInfo;
     uint32_t ne=old?old->mapEntryCount:0;size_t ds=old?old->dataSize:0;
     if(ne>32||ds>256||(ne&&!old->pMapEntries)||(ds&&!old->pData))return false;
-    for(uint32_t e=0;e<ne;e++)if(old->pMapEntries[e].constantID==MC7_UW_SPEC)return false;
+    for(uint32_t e=0;e<ne;e++)if(old->pMapEntries[e].constantID==id)return false;
     if(ne)memcpy(me,old->pMapEntries,ne*sizeof(VkSpecializationMapEntry));
     if(ds)memcpy(data,old->pData,ds);
     size_t off=(ds+3)&~(size_t)3;
     memcpy(data+off,&k,4);
-    me[ne]=(VkSpecializationMapEntry){.constantID=MC7_UW_SPEC,.offset=(uint32_t)off,.size=4};
+    me[ne]=(VkSpecializationMapEntry){.constantID=id,.offset=(uint32_t)off,.size=4};
     *sp=(VkSpecializationInfo){.mapEntryCount=ne+1,.pMapEntries=me,.dataSize=off+4,.pData=data};
-    memcpy(st,ci->pStages,ci->stageCount*sizeof(VkPipelineShaderStageCreateInfo));
-    st[vs].pSpecializationInfo=sp;
     return true;
+}
+/* one twin: its create info and storage, made on a thread of its own when the caller waits for it */
+struct mc7_uw_job {
+    PFN_vkCreateGraphicsPipelines next; VkDevice dev; VkPipelineCache cache; const VkAllocationCallbacks *a;
+    VkGraphicsPipelineCreateInfo ci; VkPipelineShaderStageCreateInfo st[8];
+    VkSpecializationInfo sp[2]; VkSpecializationMapEntry me[2][33]; uint8_t data[2][264];
+    VkPipeline out; VkResult r; pthread_t th; bool threaded,want;
+};
+static void *mc7_uw_job_run(void *p){
+    struct mc7_uw_job *j=p;
+    j->r=j->next(j->dev,j->cache,1,&j->ci,j->a,&j->out);
+    return NULL;
+}
+/* The host's background builders ahead of time ("vk-prewarm") make the twin
+ * after the pipeline; a thread that waits for its pipeline gets both at once. */
+static bool mc7_uw_waiting_thread(void){
+    static _Thread_local int w=-1;
+    if(w<0){char nm[32]={0};w=prctl(PR_GET_NAME,(unsigned long)nm,0,0,0)!=0||strncmp(nm,"vk-prewarm",10)!=0;}
+    return w;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=next(dev,cache,n,ci,a,out);
-    if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return r;
+    if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
     /* 118.40.80: every pipeline whose vertex shader carries the constant is
      * made as asked (k = 1: shadow maps, reflections, atlases, cube maps)
      * and once more with k, bound only while the viewport is screen-shaped.
-     * 118.40.79 squeezed 3D pipelines with a colour or stencil target
-     * wherever they drew: shadow maps with stencil were squeezed, and depth
-     * prepasses without stencil were not while their colour passes were. */
-    VkPipelineShaderStageCreateInfo st[8];VkSpecializationInfo sp;VkSpecializationMapEntry me[33];uint8_t data[264];
+     * 118.40.82: also pipelines whose fragment shader rebuilds a position from
+     * the pixel (1 / k there), and the twin is made beside the pipeline. */
     float k=mc7_uw_k();
     static atomic_uint_fast64_t twins,failed,shadow;
+    struct mc7_uw_job *jobs[16]={0};
+    bool gate[16]={0};
     for(uint32_t i=0;i<n;i++){
-        if(!out[i]||!ci[i].pStages||ci[i].stageCount>8)continue;
-        int vs=-1;bool other=false;
+        if(!ci[i].pStages||ci[i].stageCount>8)continue;
+        int vs=-1,fs=-1;bool other=false;
         for(uint32_t s=0;s<ci[i].stageCount;s++){
             VkShaderStageFlagBits b=ci[i].pStages[s].stage;
             if(b==VK_SHADER_STAGE_VERTEX_BIT)vs=(int)s;
+            if(b==VK_SHADER_STAGE_FRAGMENT_BIT)fs=(int)s;
             if(b&(VK_SHADER_STAGE_GEOMETRY_BIT|VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT))other=true;
         }
-        if(vs<0||other||!mc7_uw_class(ci[i].pStages[vs].module))continue;
+        if(vs<0||other)continue;
+        int vc=mc7_uw_class(ci[i].pStages[vs].module),fc=fs>=0?mc7_uw_class(ci[i].pStages[fs].module):0;
+        gate[i]=mc7_uw_gate_is_module(ci[i].pStages[vs].module);
+        bool vsq=vc==1||vc==2,fsq=fc==3;
+        if(!vsq&&!fsq)continue;
         /* 118.40.81: a 16-bit depth target is a shadow map (FC 27 and Unreal
          * draw their scenes with 24/32-bit depth): never squeezed, even when
          * its viewport is 16:9 (118.40.80: FC 27's ground shadows moved). */
@@ -437,13 +653,32 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
             if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
         if(ri&&(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
             atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);continue;}
-        if(!mc7_uw_spec(&ci[i],vs,k,st,&sp,me,data))continue;
-        VkGraphicsPipelineCreateInfo t=ci[i];
-        t.pStages=st;
-        t.flags&=~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT;t.basePipelineHandle=VK_NULL_HANDLE;t.basePipelineIndex=-1;
-        VkPipeline v=VK_NULL_HANDLE;
-        if(next(dev,cache,1,&t,a,&v)!=VK_SUCCESS||!v){atomic_fetch_add_explicit(&failed,1,memory_order_relaxed);continue;}
-        if(!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
+        struct mc7_uw_job *j=calloc(1,sizeof(*j));if(!j)continue;
+        memcpy(j->st,ci[i].pStages,ci[i].stageCount*sizeof(VkPipelineShaderStageCreateInfo));
+        bool ok=true;
+        if(vsq){ok=mc7_uw_spec(&ci[i].pStages[vs],MC7_UW_SPEC,k,&j->sp[0],j->me[0],j->data[0]);j->st[vs].pSpecializationInfo=&j->sp[0];}
+        if(ok&&fsq){ok=mc7_uw_spec(&ci[i].pStages[fs],MC7_UW_SPEC_INV,1.0f/k,&j->sp[1],j->me[1],j->data[1]);j->st[fs].pSpecializationInfo=&j->sp[1];}
+        if(!ok){free(j);continue;}
+        j->ci=ci[i];j->ci.pStages=j->st;
+        j->ci.flags&=~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT;j->ci.basePipelineHandle=VK_NULL_HANDLE;j->ci.basePipelineIndex=-1;
+        j->next=next;j->dev=dev;j->cache=cache;j->a=a;j->r=VK_ERROR_UNKNOWN;
+        jobs[i]=j;
+    }
+    bool wait=mc7_uw_waiting_thread();
+    if(wait)for(uint32_t i=0;i<n;i++)if(jobs[i])jobs[i]->threaded=pthread_create(&jobs[i]->th,NULL,mc7_uw_job_run,jobs[i])==0;
+    VkResult r=next(dev,cache,n,ci,a,out);
+    for(uint32_t i=0;i<n;i++){
+        struct mc7_uw_job *j=jobs[i];
+        if(gate[i]&&out[i])mc7_uw_gate_pipe(out[i]);
+        if(!j)continue;
+        if(j->threaded)pthread_join(j->th,NULL);
+        else if(out[i])mc7_uw_job_run(j);
+        VkPipeline v=j->out;bool good=j->r==VK_SUCCESS&&v;
+        free(j);
+        if(!good){if(v){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);}
+            atomic_fetch_add_explicit(&failed,1,memory_order_relaxed);continue;}
+        if(!out[i]||!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
+        if(gate[i])mc7_uw_gate_pipe(v);
         uint64_t q=atomic_fetch_add_explicit(&twins,1,memory_order_relaxed)+1;
         if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed, %llu shadow-map pipelines left as drawn",
             (unsigned long long)q,k,(unsigned long long)atomic_load(&failed),(unsigned long long)atomic_load(&shadow));
@@ -459,7 +694,7 @@ static _Atomic(PFN_vkDestroyPipeline) mc7_uw_destroy_next;
 static _Atomic(PFN_vkCmdSetViewport) mc7_uw_vp_next;
 static _Atomic(PFN_vkCmdSetViewportWithCount) mc7_uw_vpc_next,mc7_uw_vpcext_next;
 /* per recording thread: the last few command buffers (the host records one at a time) */
-struct mc7_uw_cbs { VkCommandBuffer cb; VkPipeline bound,eff; bool rendering,area,vp_set,vp; };
+struct mc7_uw_cbs { VkCommandBuffer cb; VkPipeline bound,eff; bool rendering,area,vp_set,vp,gate; };
 static _Thread_local struct mc7_uw_cbs mc7_uw_tl[4];
 static _Thread_local unsigned mc7_uw_tl_rr;
 static struct mc7_uw_cbs *mc7_uw_cb(VkCommandBuffer cb,bool make){
@@ -477,7 +712,7 @@ static bool mc7_uw_shape(float w,float h){
     return a>1.7244f&&a<1.8311f;
 }
 static bool mc7_uw_screen(const struct mc7_uw_cbs *s){
-    return s->rendering&&(s->vp_set?s->vp:s->area);
+    return s->rendering&&s->gate&&(s->vp_set?s->vp:s->area);
 }
 static void mc7_uw_settle(VkCommandBuffer cb,struct mc7_uw_cbs *s){
     if(!s->bound)return;
@@ -490,6 +725,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_bind(VkCommandBuffer cb,VkPipelineBindP
     PFN_vkCmdBindPipeline b=atomic_load(&mc7_uw_bind_next);if(!b)return;
     if(bp!=VK_PIPELINE_BIND_POINT_GRAPHICS){b(cb,bp,p);return;}
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
+    if(atomic_load_explicit(&mc7_uw_gate_n,memory_order_relaxed))mc7_uw_gate_seen(p);
     VkPipeline t=mc7_uw_screen(s)?mc7_uw_twin(p):VK_NULL_HANDLE,want=t?t:p;
     b(cb,bp,want);
     s->bound=p;s->eff=want;
@@ -497,6 +733,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_bind(VkCommandBuffer cb,VkPipelineBindP
 static void mc7_uw_begin_common(VkCommandBuffer cb,const VkRenderingInfo *ri){
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
     s->rendering=true;   /* (the viewport is dynamic state: it carries over) */
+    s->gate=mc7_uw_gate_open();
     s->area=ri&&ri->layerCount<=1&&!ri->viewMask&&mc7_uw_shape((float)ri->renderArea.extent.width,(float)ri->renderArea.extent.height);
     mc7_uw_settle(cb,s);
 }
