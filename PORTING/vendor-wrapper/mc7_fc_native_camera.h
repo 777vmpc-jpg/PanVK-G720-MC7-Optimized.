@@ -13,8 +13,23 @@ static const char mc7_fc_camera_plan[]="464512b32a94dd3b6517a5b5d711d0d0,ratio_f
 static inline bool mc7_fc_camera_selected(void){
     const char *p=getenv("DM_VK_DRIVER");
     if(!p)return false;
-    const char *s=strrchr(p,'/');
-    return strstr(s?s+1:p,MC7_FC_CAMERA_MARKER)!=NULL;
+    /* DriverZip.safe caps the installed folder at 64 characters.
+     * The new short package puts its marker first. Also accept the old
+     * NC1 name as truncated by that exact importer, not arbitrary prefixes.
+     * Compare the directory component for a direct .so path too. */
+    const char *end=p+strlen(p);
+    while(end>p&&end[-1]=='/')--end;
+    const char *s=end;
+    while(s>p&&s[-1]!='/')--s;
+    if((size_t)(end-s)>=3&&!memcmp(end-3,".so",3)){
+        if(s==p)return false;
+        end=s-1;s=end;
+        while(s>p&&s[-1]!='/')--s;
+    }
+    static const char legacy[]="MC7_Mali_Vendor_HAL_Bridge_R118_P40.82_NC1_ID9_FC27_NATIVE_CAMER";
+    const size_t n=(size_t)(end-s),m=sizeof(MC7_FC_CAMERA_MARKER)-1;
+    return (n>=m&&!memcmp(s,MC7_FC_CAMERA_MARKER,m)&&(n==m||s[m]=='_'||s[m]=='-'))
+        || (n==sizeof(legacy)-1&&!memcmp(s,legacy,n));
 }
 static inline bool mc7_fc_camera_enabled(void){
     const char *e=getenv("MC7_FC_NATIVE_CAMERA");
@@ -36,6 +51,7 @@ static inline int mc7_fc_camera_prepare(void){
     if(old&&*old){
         if(!mc7_fc_camera_plan_active())return 2;
         if(!aspect||!*aspect){if(setenv("DM_VK_PICTURE_ASPECT","20:9",1))return -3;}
+        if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
         return 2;
     }
     if(aspect&&*aspect&&strcmp(aspect,"20:9"))return -2;
@@ -47,7 +63,8 @@ static inline int mc7_fc_camera_prepare(void){
         if(!had_aspect){if(had_empty)(void)setenv("DM_VK_PICTURE_ASPECT","",1);else (void)unsetenv("DM_VK_PICTURE_ASPECT");}
         return -3;
     }
-    /* Do not override explicit display preferences; Fit is recommended. */
-    if(!getenv("DM_VK_STRETCH"))(void)setenv("DM_VK_STRETCH","0",0);
+    /* Same four settings as the confirmed manual profile; retain explicit
+     * launcher preferences, and the dedicated package always bypasses UW. */
+    if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
     return 1;
 }
