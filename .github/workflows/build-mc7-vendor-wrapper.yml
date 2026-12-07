@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
+name: MC7 NC10 Mali Reference Integration ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-light-atomic]
+    branches: [p40-82-nc10-mali-reference]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -305,9 +305,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 L1 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-L1",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC10 ID9",
+                      description="Android 16 and 17 Vulkan bridge: NC3 path on stock Peanuts Native 0.1.11; official MaliPeanutGPT v0.4 retains its native host backend and checked FC27 camera plan. Separate host source artifact, not part of driver ZIP. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC10",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -317,15 +317,68 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC10.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC10
           path: dist/package/
+          compression-level: 9
+          if-no-files-found: error
+          retention-days: 14
+
+  reference-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Export pinned MaliPeanutGPT host source with FC27 camera profile
+        run: |
+          set -euxo pipefail
+          git init reference
+          git -C reference remote add origin https://github.com/Elphari97/peanuts-native-mali.git
+          git -C reference fetch --depth=1 origin 89d89b63ae395dd6c7026756c9035d98166a74cf
+          git -C reference checkout --detach FETCH_HEAD
+          test "$(git -C reference rev-parse HEAD)" = 89d89b63ae395dd6c7026756c9035d98166a74cf
+          test -s reference/LICENSE
+          grep -q 'vka_mali_auth_mark_gpu(' reference/dm/gfx/vk_android/vka_mem.c
+          grep -q 'vka_tex_gw_sync_cpu_to_gpu(' reference/dm/gfx/vk_android/vka_tex.c
+          grep -q 't2t_depth_plane_copy(' reference/dm/gfx/vk_android/vka_exec.c
+          grep -q 'vka_mali_staging\|mali_staging' reference/dm/gfx/vk_android/vka_dev.c
+          grep -q 'ratio_movk' reference/dm/host/aspect_plan.h
+          mkdir -p dist/reference-source
+          git -C reference archive HEAD | tar -x -C dist/reference-source
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("dist/reference-source/dm/games/0100C49025D3E000/game.tsv")
+          s = p.read_text()
+          build = "464512b32a94dd3b6517a5b5d711d0d0"
+          assert build in s
+          rows = [
+              ("ratio_fmov","m0x9969014","2a7340bd"),
+              ("ratio_movz","m0x9969028","28c79152"),
+              ("ratio_movk","m0x996902c","68fca772"),
+              ("ratio_movz","m0x9969044","28c79152"),
+              ("ratio_movk","m0x9969048","68fca772"),
+          ]
+          header = Path("PORTING/vendor-wrapper/mc7_fc_native_camera.h").read_text()
+          for kind, off, word in rows:
+              assert f"{build},{kind},{off},{word}" in header
+              assert not any(line.startswith(f"aspect_plan\t{build}\t") and off in line for line in s.splitlines())
+          s = s.rstrip() + "\n\n# MC7 NC10: F570 exact-word camera candidate, tested on NC3 original host only.\n"
+          s += "".join(f"aspect_plan\t{build}\t{kind}\t{off}\t{word}\n" for kind, off, word in rows)
+          p.write_text(s)
+          PY
+          cp PORTING/vendor-wrapper/NC10-MALI-REFERENCE.md dist/reference-source/MC7-NC10-INTEGRATION.md
+          printf '%s\n' '89d89b63ae395dd6c7026756c9035d98166a74cf' > dist/reference-source/MC7-REFERENCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-NC10-MaliPeanutGPT-host-source-89d89b6
+          path: dist/reference-source/
+          include-hidden-files: true
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
