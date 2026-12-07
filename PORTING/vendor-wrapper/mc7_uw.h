@@ -529,7 +529,7 @@ static float mc7_uw_fragment_factor(int cls,float k){
     return cls==MC7_UW_CLASS_CAMERA_UV?k:1.0f/k;
 }
 static bool mc7_uw_fc_uv_on(void){
-    const char *e=getenv("MC7_UW_SHADOW_UV");return !e||strcmp(e,"0")!=0;
+    const char *e=getenv("MC7_UW_SHADOW_UV");return e&&strcmp(e,"1")==0;
 }
 static uint32_t *mc7_uw_fc_uv(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count,struct mc7_uw_uv_target target){
     *count=0;if(!w||nw<6||w[0]!=0x07230203u||!target.mul||!target.div||!target.scale||

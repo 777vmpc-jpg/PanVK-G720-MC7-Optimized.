@@ -20,6 +20,7 @@ static bool nx_compat_mode(void){return true;}
 static PFN_vkVoidFunction vendor_device_proc(VkDevice d,const char *n){(void)d;(void)n;return NULL;}
 #include "mc7_p1_host.h"
 #include "mc7_uw.h"
+#include "mc7_shadow_trace.h"
 static uint32_t *load(const char *p,size_t *n){
     FILE *f=fopen(p,"rb");if(!f)return NULL;
     fseek(f,0,SEEK_END);long b=ftell(f);fseek(f,0,SEEK_SET);
@@ -72,7 +73,9 @@ int main(int argc,char **argv){
         float u=0.75f,factor=mc7_uw_fragment_factor(MC7_UW_CLASS_CAMERA_UV,0.8f);
         if(fabsf(u+(u-0.5f)*(factor-1.0f)-0.70f)>1e-6f)return 1;
         const char *uvenv=getenv("MC7_UW_SHADOW_UV");
-        if(mc7_uw_fc_uv_on()!=(!uvenv||strcmp(uvenv,"0")!=0))return 1;
+        if(mc7_uw_fc_uv_on()!=(uvenv&&strcmp(uvenv,"1")==0))return 1;
+        if(mc7_st_binding(0x95a95d7d12b39ec4ull)!=265||mc7_st_binding(1)!=0)return 1;
+        (void)mc7_st_route;
         const char *maskenv=getenv("MC7_UW_SHADOW_MASK");
         if(mc7_uw_mask_on()!=(!maskenv||strcmp(maskenv,"0")!=0))return 1;
         VkFormat maskfmt=VK_FORMAT_R8_UNORM;
