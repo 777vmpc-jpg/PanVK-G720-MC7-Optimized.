@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84-NC13 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.85-NC14 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2205,9 +2205,7 @@ extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t
 /* NC13: gate the existing validated shader optimizer by the exact
  * Sparking ZERO title, without enabling the unrelated compatibility gates. */
 static bool p46_db_opt(void){
-    const char *host=getenv("DM_BUILD_COMMIT"),*off=getenv("MC7_DB_PERF");
-    return nx_compat_mode()&&host&&!strcmp(host,"663e598b3c93")&&
-        p1_title("/010035F022078000")&&(!off||strcmp(off,"0"));
+    return nx_compat_mode()&&p46_sparking_host(getenv("DM_BUILD_COMMIT"));
 }
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
@@ -3467,6 +3465,10 @@ static bool p45_db_defaults(void)
         {"DM_VK_PSO_ASYNC","2"},{"DM_VK_CS_ASYNC","0"},
         {"DM_VK_PREWARM","1"},{"DM_VK_PREWARM_MAX","2048"},
         {"DM_VK_PSO_SLOTS","1"},{"DM_VK_PREWARM_OVERLAP","0"},
+        {"DM_VK_UPLOAD_BATCH_MB","16"},{"DM_VK_UPLOAD_INFLIGHT_MB","32"},
+        {"DM_VK_MAPS_CACHE","1"},{"DM_VK_RELEASE_PART","1"},
+        {"DM_VK_IMG_PSI","1"},{"DM_VK_IMG_DIAG","20"},
+        {"DM_VK_PCACHE_SAVE_S","60"},{"DM_VK_PCACHE_SAVE_BIG_S","180"},
         {"DM_THERMAL_CAP","1"},
         {"DM_VK_TEX_SOFT","1"},{"DM_VK_TEX_SOFT_LEVELS","1"}
     };
@@ -3479,10 +3481,25 @@ static bool p45_db_defaults(void)
      * file-backed shader pools. Prefer anonymous memory when startup
      * headroom allows; never override explicit RAM saver selection. */
     if(available>=2560u&&!getenv("DM_MEM_FILEBACK_KINDS")&&setenv("DM_MEM_FILEBACK","0",0))failed++;
+    /* NC14 retains the NC13 shader optimizer and Vulkan device identity.
+     * Select the existing per-title cache namespace so changing the ZIP's
+     * display name alone does not cold-start 794 pipelines again.
+     * The host still validates native cache UUID and its shader stamp.
+     * Explicit custom cache paths always win. */
+    const char *tmp=getenv("DM_TEMP");
+    char cache[1024];
+    if(tmp&&tmp[0]=='/'&&!getenv("DM_VK_PCACHE")){
+        int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-FC27_NATIVE_CAMERA_P40.84_NC13_Sparking_ID9-fp0.bin",tmp);
+        if(n>0&&(size_t)n<sizeof(cache)&&setenv("DM_VK_PCACHE",cache,0))failed++;
+    }
+    /* One sparse GPU timing frame in 600, without splitting render
+     * passes. Identify actual shader/pass bottlenecks for the next
+     * optimization; exclude those frames from benchmark comparisons. */
+    if(setenv("DM_VK_GPUPROF","600",0))failed++;
     if(setenv("DM_VK_PACE_LOG","5000",0))failed++;
     if(!logged||failed){
-        LOGI("NC13 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 FSR=0 SGSR=1 shader_opt=graphics+compute fileback=%s render_scale=host failures=%u",
-             build,available,performance,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",failed);
+        LOGI("NC14 Sparking profile title=010035F022078000 host=%s avail=%u hint=%d chunk=150 encoder=8192/32768 prewarm=1/2048 async=2 compute_async=0 soft=1 SGSR=1 shader_opt=graphics+compute descriptor_batch=guarded compute_bind_elide=guarded fileback=%s cache=%s gpu_profile=%s render_scale=host failures=%u",
+             build,available,performance,getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off",failed);
         logged=true;
     }
     pthread_mutex_unlock(&mu);
