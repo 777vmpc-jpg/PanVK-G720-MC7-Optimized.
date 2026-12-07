@@ -794,7 +794,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
+    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&astc_switch&&!strcmp(astc_switch,"1")&&r47_astc_mask()!=0;
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
         names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
@@ -825,14 +825,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
-    /* Keep the older FC host's default after R107 mixed-copy rejections.
-     * The 0.1.11 FC trial still requires the native feature and GPU probes. */
-    bool fc_title=p1_title("/0100C49025D3E000");
+    /* NC17 universal title policy, on reviewed NXNative host revisions.
+     * Readiness devices must not consume the gameplay GPU probe. No
+     * capability, compression feature, or probe success is fabricated. */
+    const char *game_temp=getenv("DM_TEMP");
     bool fc_etc=p40_fc_etc_host(host_build);
-    bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
-        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"));
-    bool etc_requested=etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);
-    if(fc_title&&!fc_etc&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
+    bool etc_host=nx_compat_mode()&&game_temp&&*game_temp&&host_build&&*host_build&&
+        (p1_is_0111(host_build)||!strcmp(host_build,"21d8242068b9")||
+         !strcmp(host_build,"e446caefbb24")||!strcmp(host_build,"ee7947e016f6"));
+    bool etc_requested=etc_host&&(!etc_mode||strcmp(etc_mode,"0"));
+    LOGI("NC17 universal ETC2/EAC requested=%d reviewed_game=%d",etc_requested,etc_host);
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
     const void *original_chain=ci.pNext;
     if(nx_compat_mode()&&query&&h&&h->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
@@ -1069,15 +1071,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     LOGI("R118 PR118 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
-    if(robust)LOGI("R118 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
+    if(robust)LOGI("NC17 ETC2/EAC native feature enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     bool single_queue=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(single_queue)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
-    /* Android 17 can require loader-owned dispatch data for handles used by
-     * the GPU diagnostic. Keep the validated BC decoder as the default there. */
+    /* NC17 ETC2 experiment: run the existing native GPU reference probe
+     * only after the host queue has been returned, at its initialization
+     * timeline semaphore. Android 17 loader compatibility remains untested.
+     * MC7_ETC_PROBE=0 is a recovery opt-out, not a bypass of validation. */
     const char *etc=getenv("MC7_ETC_PROBE");
     int sdk=android_get_device_api_level();
     d->probe_etc_pending=robust&&single_queue&&etc_host&&
-        (sdk>=37?(etc&&!strcmp(etc,"1")):(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)));
+        (!etc||strcmp(etc,"0"))&&(d->etc_enabled||d->astc_enabled);
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
