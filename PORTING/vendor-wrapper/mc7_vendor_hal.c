@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC4 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3357,6 +3357,25 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     setenv("DM_VK_PACE_LOG","5000",0);
     setenv("DM_THERMAL_CAP","1",0);
     if(exact){
+        /* NC4: reviewed FC-only diagnostic compatibility profile. The host owns
+         * indirect arguments and texture-pool lifetime. Prefer its supported
+         * fallback paths; never invent a native Vulkan feature or shader output.
+         * MC7_NC4_CROWD=0 restores NC3-L1 defaults. Explicit env wins. */
+        const char *nc4=getenv("MC7_NC4_CROWD");
+        if(!nc4||strcmp(nc4,"0")){
+            setenv("DM_VK_MDI_GPU","0",0);
+            setenv("DM_VK_DYN_FILTER","2",0);
+            setenv("DM_VK_POOL_FB","1",0);
+            setenv("DM_VK_POOL_EAGER","1",0);
+            /* The two logged atomic rewrites were not needed to reproduce
+             * the crowd bug. Do not silently replace atomic RMW by non-atomic
+             * operations in this candidate. Explicit 1 restores workaround. */
+            setenv("MC7_TBUF_ATOMIC","0",0);
+            setenv("MC7_SERIAL_DISPATCH","0",0);
+            setenv("PN_LOCK_SPIN","50",0);
+            LOGI("NC4 FC profile: mdi_gpu=%s dyn_filter=%s pool_fb=%s pool_eager=%s atomics_split=%s serial_dispatch=%s lock_spin=%s (candidate; native camera retained)",
+                getenv("DM_VK_MDI_GPU"),getenv("DM_VK_DYN_FILTER"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_POOL_EAGER"),getenv("MC7_TBUF_ATOMIC"),getenv("MC7_SERIAL_DISPATCH"),getenv("PN_LOCK_SPIN"));
+        }
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
@@ -3914,6 +3933,11 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(p30_mali_process)p30_mali_defaults();
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
+        /* Dedicated FC package: lock spin is cached by the host on first
+         * use, so prepare it during readiness as well as CreateDevice. */
+        const char *nc4=getenv("MC7_NC4_CROWD");
+        if((camera==1||camera==2)&&(!nc4||strcmp(nc4,"0")))
+            setenv("PN_LOCK_SPIN","50",0);
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
     }
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
