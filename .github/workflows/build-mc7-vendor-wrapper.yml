@@ -1,8 +1,8 @@
-name: MC7 NC7 FC27 Native Shader Candidate ID9
+name: MC7 NC8 FC27 Targeted SRC1 Candidate ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc7-depth-shader]
+    branches: [p40-82-nc8-targeted]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -232,6 +232,35 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Validate NC8 dual-source transform
+        run: |
+          set -euxo pipefail
+          cat > /tmp/nc8.frag <<'EOF'
+          #version 450
+          layout(location=0) out vec4 c0;
+          layout(location=1) out vec4 c1;
+          void main(){ c0=vec4(0.25); c1=vec4(0.75); }
+          EOF
+          glslangValidator -V --target-env vulkan1.3 /tmp/nc8.frag -o /tmp/nc8-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nc8_dual.c -o /tmp/test-nc8
+          /tmp/test-nc8 /tmp/nc8-in.spv /tmp/nc8-out.spv
+          spirv-val --target-env vulkan1.3 /tmp/nc8-out.spv
+          spirv-dis /tmp/nc8-out.spv -o /tmp/nc8-out.txt
+          grep -E 'OpDecorate .* Index 1' /tmp/nc8-out.txt
+      - name: Check host patches against pinned NXNative revision (source only)
+        run: |
+          set -euxo pipefail
+          root="$PWD"
+          git init nc8-host
+          git -C nc8-host remote add origin https://github.com/igawa6/peanuts-native.git
+          git -C nc8-host fetch --depth=1 origin 663e598b3c9381410eae6ba66be1afe7dbf587ce
+          git -C nc8-host checkout --detach FETCH_HEAD
+          test "$(git -C nc8-host rev-parse HEAD)" = 663e598b3c9381410eae6ba66be1afe7dbf587ce
+          for patch in NC7-D32S8-D32F-663e598b NC8-crowd-trace-663e598b NC8-runtime-dual-663e598b; do
+            git -C nc8-host apply --check --unidiff-zero "$root/PORTING/host-patches/$patch.patch"
+            git -C nc8-host apply --unidiff-zero "$root/PORTING/host-patches/$patch.patch"
+          done
+          git -C nc8-host diff --check
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -305,9 +334,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC7 ID9",
-                      description="NC7 native graphics shader candidate; separate source-only host depth-plane patch is not part of the ZIP. Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC7",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC8 ID9",
+                      description="NC8 targeted SRC1 candidate; separate host depth, runtime dual and crowd trace patches are source-only and not in the ZIP. Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC8",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -317,14 +346,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC7.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC8.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC7
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC8
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
