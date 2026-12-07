@@ -19,7 +19,16 @@ static uint32_t *load(const char *p,size_t *n){
     fclose(f);*n=(size_t)b/4;return w;
 }
 int main(int argc,char **argv){
-    if(!mc7_rd_hash(0x46f8f2037ad8e5baull)||mc7_rd_hash(1))return 1;
+    if(!mc7_rd_hash(0x46f8f2037ad8e5baull)||mc7_rd_hash(1)||mc7_rd_hash(0x69a613b3b9c2f37dull))return 1;
+    if(mc7_uw_fc_ndc_id(0x5eaf3662815ee289ull)!=974||mc7_uw_fc_ndc_id(0))return 1;
+    if(argc==4&&!strcmp(argv[1],"--fragment-known")){
+        size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
+        uint32_t id=0;for(size_t i=5;i<n;){uint32_t op=in[i]&65535u,k=in[i]>>16;if(!k||k>n-i)break;if(op==12&&k==8&&in[i+4]==50){id=in[i+2];break;}i+=k;}
+        uint32_t *out=mc7_uw_fc_ndc(in,n,&on,&cnt,id,2);free(in);
+        if(!out||cnt!=1){free(out);return 1;}
+        FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
+        bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
+    }
     VkRenderingAttachmentInfo depth={.imageView=(VkImageView)(uintptr_t)1};
     VkRenderingInfo ri={.pDepthAttachment=&depth,.layerCount=1,.renderArea={{0,0},{1280,720}}};
     if(!mc7_rd_area(&ri))return 1;

@@ -107,6 +107,10 @@ jobs:
           /tmp/test-uw /tmp/uw-in.spv /tmp/uw-out.spv /tmp/uw-full.spv
           spirv-val --target-env vulkan1.1 /tmp/uw-out.spv
           spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
+          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_uw_fs.frag -o /tmp/uw-r2-fs.spv
+          /tmp/test-uw --fragment-known /tmp/uw-r2-fs.spv /tmp/uw-r2-fs-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/uw-r2-fs-out.spv
+          spirv-dis /tmp/uw-r2-fs-out.spv | grep -q 'SpecId 19780'
       - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
         run: |
           set -euxo pipefail
@@ -287,21 +291,21 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40.78 R1 Replay UW ID9",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor HAL Bridge R118 P40.78 R2 Replay UW ID9",
                       description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, and the 118.40.16 texture streaming profile for TOTK. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.78-R1",
+                      author="MC7 experimental port", packageVersion="118.40.78-R2",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-R1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-R2.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-R1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.78-R2
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78-R1%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.78-R2%s | native ID9 bridge\napp=%s time=%s pid=%ld\n",MC7_UW_BUILD?" UW TEST":"",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2275,9 +2275,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     /* P42 (118.40.78): ultrawide test, vertex shaders squeezed by a
      * specialization constant the pipeline sets (mc7_uw.h) */
-    uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;
+    uint32_t *uw=NULL;bool uw_fs=false;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;
     if(mc7_uw_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un);
+        if(!uw&&mc7_rd_on()&&mc7_rd_fs_on()&&mc7_uw_fc_ndc_id(h)&&mc7_spv_hash(ci->pCode,ci->codeSize)==h){
+            unsigned count=0;uw=mc7_uw_fc_ndc(ci->pCode,ci->codeSize/4,&un,&count,mc7_uw_fc_ndc_id(h),h==0x462952de692c031eull?8:4);
+            uw_fs=uw!=NULL;
+            LOGI("P43 R2 NDC module %016llx specialized=%d",(unsigned long long)h,uw_fs);
+        }
         if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
     }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
@@ -2294,7 +2299,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out);
+    if(uw&&!uw_fs&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out);
     if(r==VK_SUCCESS&&out)mc7_rd_note(*out,h,uw&&ci==&uwm);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
