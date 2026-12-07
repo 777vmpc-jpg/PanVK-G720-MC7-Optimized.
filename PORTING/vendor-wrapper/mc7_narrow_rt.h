@@ -127,8 +127,8 @@ static int mc7_nr_on(void){
     return s;
 }
 static unsigned mc7_nr_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&255u);}
-static void mc7_nr_remember(VkShaderModule m,const uint32_t *w,size_t bytes){
-    if(!mc7_nr_on()||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
+static void mc7_nr_remember(VkShaderModule m,const uint32_t *w,size_t bytes,int force){
+    if((!force&&!mc7_nr_on())||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
     struct mc7_nr_entry *e=malloc(sizeof(*e));uint32_t *c=malloc(bytes);
     if(!e||!c){free(e);free(c);return;}
     pthread_mutex_lock(&mc7_nr_mu);
@@ -137,7 +137,6 @@ static void mc7_nr_remember(VkShaderModule m,const uint32_t *w,size_t bytes){
     pthread_mutex_unlock(&mc7_nr_mu);
 }
 static void mc7_nr_forget(VkShaderModule m){
-    if(atomic_load(&mc7_nr_state)<=0)return;
     pthread_mutex_lock(&mc7_nr_mu);
     struct mc7_nr_entry **p=&mc7_nr_map[mc7_nr_key(m)];while(*p&&(*p)->m!=m)p=&(*p)->next;
     if(*p){struct mc7_nr_entry *e=*p;*p=e->next;mc7_nr_total-=e->bytes;free(e->w);free(e);}
