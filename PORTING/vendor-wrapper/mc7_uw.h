@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * P42 ultrawide (118.40.78: a test copy; 118.40.79: in the one build, on by
- * default for DRAGON BALL Sparking! ZERO; 118.40.85 defaults FC 27 to native
- * projection to keep player markers and depth-reconstructed shadows aligned.
+ * default for FC 27 and DRAGON BALL Sparking! ZERO; 118.40.86 separates
+ * FC 27's depthless pulled overlays and keeps offscreen shadow targets native.
  * MC7_UW=0/1 for
  * any title). The game draws its 16:9 view; here the 3D view is squeezed
  * across so a wider field fits in the same picture, and the host's "Stretch
@@ -54,19 +54,18 @@ static int mc7_uw_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_UW");
     if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    /* FC 27: prefer the coherent native projection even in experimental builds. */
-    v=e?strcmp(e,"0")!=0:(!p1_title("/0100C49025D3E000")&&(MC7_UW_BUILD||p1_title("/010035F022078000")));
+    v=e?strcmp(e,"0")!=0:(MC7_UW_BUILD||p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
     atomic_store(&on,v);
-    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=0/1; native projection by default for FC 27; on for Sparking! ZERO)",v?"on":"off");
+    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=0/1; on by default for FC 27 and Sparking! ZERO)",v?"on":"off");
     return v;
 }
-/* the 2D layers too (see above): FC 27 by default */
+/* 118.40.86: preserve original HUD unless explicitly requested. */
 static int mc7_uw_ui_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(mc7_uw_on()<=0)return 0;
     const char *e=getenv("MC7_UW_UI");
-    v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
+    v=e?strcmp(e,"0")!=0:0;
     atomic_store(&on,v);
     LOGI("P42 ultrawide 2D layers (HUD, menus, markers) squeezed on screen-shaped targets: %s (MC7_UW_UI=0/1)",v?"on":"off");
     return v;
@@ -172,7 +171,8 @@ static int mc7_uw_vec_kind(const mc7_uw_ctx *c,uint32_t v,unsigned comp){
     }
     return MC7_UW_K_CALC;
 }
-/* malloc'd module with the squeeze, or NULL; *cls 1 = 3D, 2 = 2D (see above). */
+/* *cls 1 = projected with vertex inputs, 2 = flat, 4 = projected pulled vertices.
+ * Class 4 is still valid 3D; classify possible overlays at pipeline creation. */
 static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     *cls=0;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
@@ -314,7 +314,7 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
         i+=len;
     }
     if(v.oom){free(v.w);goto done;}
-    v.w[3]=next;out=v.w;*out_n=v.n;*cls=kind;
+    v.w[3]=next;out=v.w;*out_n=v.n;*cls=kind==1&&!inputs?4:kind;
 done:
     free(loc);free(sc);free(cst);free(pc);free(vsz);free(ptr_pointee);free(ptr_sc);free(var_ptr);free(def);free(cval);free(ty);
     return out;
@@ -478,7 +478,7 @@ static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *c
         if(!first_fn&&!first_decl&&((op>=19&&op<=39)||(op>=41&&op<=52)||op==59))first_decl=i;
         i+=len;
     }}
-    if(!glsl||!t_float||!first_fn||!first_decl||spec_used)goto done;
+    if(!t_float||!first_fn||!first_decl||spec_used)goto done;
     /* taint to a fixed point: TX from gl_FragCoord.x, TS from texture reads and other inputs */
     for(int it=0;it<16;it++){
         bool ch=false;
@@ -496,9 +496,9 @@ static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *c
             else if(!mc7_uw_fs_nores(op)&&op!=54&&op!=55&&op!=59&&op!=248&&len>=3&&a[1]<bound){
                 uint32_t r=a[1];uint8_t x=0;
                 if(op==61){uint32_t ptr=a[2],b=ptr<bound&&base[ptr]?base[ptr]:ptr;
-                    if(b<bound&&fcv[b]){if(ptr==b){fvec[r]=1;x=TX;}else if(fcp[ptr]==1)x=TX;}
+                    if(b<bound&&fcv[b]){if(ptr==b){fvec[r]=1;x=TX;}else if(fcp[ptr]==1)x=TX;else x=TS;}
                     else if(b<bound){x=vt[b];if(sc[b]==2)x|=TS;}}
-                else if(op==81&&len>=4&&a[2]<bound){if(fvec[a[2]])x=len>=5&&a[3]==0?TX:0;else x=t[a[2]];}
+                else if(op==81&&len>=4&&a[2]<bound){if(fvec[a[2]])x=len>=5&&a[3]==0?TX:TS;else x=t[a[2]];}
                 else if(op>=87&&op<=98)x=TS;
                 else for(unsigned j=2;j<len-1;j++)if(a[j]<bound)x|=t[a[j]];
                 if((t[r]|x)!=t[r]){t[r]|=x;ch=true;}
@@ -507,13 +507,26 @@ static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *c
         }
         if(!ch)break;
     }
-    /* candidates: fma(x, 2.0, -1.0) with x from gl_FragCoord.x alone */
+    /* Reuse repl as temporary flags for scalar 2*x (only x-tainted). */
+    for(size_t i=first_fn;i<nw;){
+        uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        if(op==133&&len==5&&a[0]==t_float&&a[1]<bound&&a[2]<bound&&a[3]<bound){
+            for(unsigned q=2;q<=3;q++)if(cst[a[q]]&&cty[a[q]]==t_float&&cval[a[q]]==0x40000000u&&t[a[5-q]]==TX)repl[a[1]]=1;
+        }
+        i+=len;
+    }
+    /* Candidates: fma(x,2,-1), or split 2*x-1 / 2*x+(-1). */
     unsigned nc=0;
     for(size_t i=first_fn;i<nw;){
         uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
-        if(op==12&&len==8&&a[2]==glsl&&a[3]==50&&a[1]<bound&&a[4]<bound&&a[5]<bound&&a[6]<bound&&
+        if(glsl&&op==12&&len==8&&a[0]==t_float&&a[2]==glsl&&a[3]==50&&a[1]<bound&&a[4]<bound&&a[5]<bound&&a[6]<bound&&
            (t[a[4]]&TX)&&!(t[a[4]]&TS)&&cst[a[5]]&&cval[a[5]]==0x40000000u&&cty[a[5]]==t_float&&
            cst[a[6]]&&cval[a[6]]==0xbf800000u&&cty[a[6]]==t_float){cand[a[1]]=1;nc++;}
+        else if(p1_title("/0100C49025D3E000")&&(op==129||op==131)&&len==5&&a[0]==t_float&&a[1]<bound&&a[2]<bound&&a[3]<bound){
+            bool match=repl[a[2]]&&cst[a[3]]&&cty[a[3]]==t_float&&cval[a[3]]==(op==131?0x3f800000u:0xbf800000u);
+            if(op==129)match|=repl[a[3]]&&cst[a[2]]&&cty[a[2]]==t_float&&cval[a[2]]==0xbf800000u;
+            if(match){cand[a[1]]=1;nc++;}
+        }
         i+=len;
     }
     if(!nc)goto done;
@@ -529,6 +542,7 @@ static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *c
         i+=len;
     }
     if(!nc)goto done;
+    memset(repl,0,bound*sizeof(*repl));
     uint32_t next=bound,kinv=next++;
     for(uint32_t id=0;id<bound;id++)if(cand[id])repl[id]=next++;
     mc7_uw_vec v={0};
@@ -543,7 +557,7 @@ static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *c
             if(i>=first_fn&&id<bound&&cand[id]&&!(j==1&&!mc7_uw_fs_nores(op))&&mc7_uw_fs_idpos(op,j,len))id=repl[id];
             mc7_uw_push(&v,id);
         }
-        if(i>=first_fn&&op==12&&len>=3&&a[1]<bound&&cand[a[1]]){uint32_t o[4]={t_float,repl[a[1]],a[1],kinv};mc7_uw_ins(&v,133,o,4);}
+        if(i>=first_fn&&(op==12||op==129||op==131)&&len>=3&&a[1]<bound&&cand[a[1]]){uint32_t o[4]={t_float,repl[a[1]],a[1],kinv};mc7_uw_ins(&v,133,o,4);}
         i+=len;
     }
     if(v.oom){free(v.w);goto done;}
@@ -751,6 +765,18 @@ static bool mc7_dual_fix(VkDevice dev,const VkGraphicsPipelineCreateInfo *ci,VkG
     *cb=*b;*att=*x;att->dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;cb->pAttachments=att;t->pColorBlendState=cb;
     return true;
 }
+/* FC27: a depthless pulled draw is a candidate overlay, not proven geometry.
+ * Preserve its native coordinates unless explicitly opting in. Depth-writing
+ * pulled geometry remains eligible; fragment reconstruction is independent. */
+static bool mc7_uw_native_overlay(int vc,bool fc_title,bool depth_write,bool depth_test,bool blended){
+    const char *e=getenv("MC7_UW_PULL_OVERLAY");
+    return fc_title&&vc==4&&(!e||strcmp(e,"1"))&&!depth_write&&(!depth_test||blended);
+}
+static bool mc7_uw_shadow_target(const VkPipelineRenderingCreateInfo *ri,const VkPipelineRasterizationStateCreateInfo *rs){
+    if(!ri)return false;
+    if(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)return true;
+    return ri->colorAttachmentCount==0&&ri->depthAttachmentFormat!=VK_FORMAT_UNDEFINED&&rs&&rs->depthBiasEnable;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
@@ -785,7 +811,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         uint64_t vh=0,fh=0;
         int vc=mc7_uw_class_hash(ci[i].pStages[vs].module,&vh),fc=fs>=0?mc7_uw_class_hash(ci[i].pStages[fs].module,&fh):0;
         gate[i]=mc7_uw_gate_is_module(ci[i].pStages[vs].module);
-        bool vsq=vc==1||vc==2,fsq=fc==3;
+        bool fc_title=p1_title("/0100C49025D3E000");
+        bool vsq=vc==1||vc==2||vc==4,fsq=fc==3;
+        const VkPipelineDepthStencilStateCreateInfo *ds=ci[i].pDepthStencilState;
+        const VkPipelineColorBlendStateCreateInfo *cb=ci[i].pColorBlendState;
+        bool blended=cb&&cb->attachmentCount==1&&cb->pAttachments&&cb->pAttachments[0].blendEnable;
+        /* Require known static depth state or a blended colour-only pipeline.
+         * Dynamic depth state is not assumed disabled. */
+        bool dynamic_depth=false;
+        const VkPipelineDynamicStateCreateInfo *dy=ci[i].pDynamicState;
+        if(dy&&dy->pDynamicStates)for(uint32_t d=0;d<dy->dynamicStateCount;d++){
+            VkDynamicState x=dy->pDynamicStates[d];
+            if(x==VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE||x==VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE)dynamic_depth=true;
+        }
+        if(!dynamic_depth&&!fsq&&mc7_uw_native_overlay(vc,fc_title,ds&&ds->depthWriteEnable,ds&&ds->depthTestEnable,blended)){
+            static atomic_uint overlays;unsigned q=atomic_fetch_add(&overlays,1)+1;
+            if(q<=32)LOGI("P42 FC27 native pulled overlay candidate: vs %016llx fs %016llx",(unsigned long long)vh,(unsigned long long)fh);
+            vsq=false;
+        }
         if(!vsq&&!fsq)continue;
         /* 118.40.81: a 16-bit depth target is a shadow map (FC 27 and Unreal
          * draw their scenes with 24/32-bit depth): never squeezed, even when
@@ -793,7 +836,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         const VkPipelineRenderingCreateInfo *ri=NULL;
         for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
             if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
-        if(ri&&(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
+        if(mc7_uw_shadow_target(ri,fc_title?ci[i].pRasterizationState:NULL)){
             atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);continue;}
         struct mc7_uw_job *j=calloc(1,sizeof(*j));if(!j)continue;
         memcpy(j->st,ci[i].pStages,ci[i].stageCount*sizeof(VkPipelineShaderStageCreateInfo));
@@ -854,7 +897,10 @@ static bool mc7_uw_shape(float w,float h){
     return a>1.7244f&&a<1.8311f;
 }
 static bool mc7_uw_screen(const struct mc7_uw_cbs *s){
-    return s->rendering&&s->gate&&(s->vp_set?s->vp:s->area);
+    /* A screen-shaped viewport inside a shadow atlas is not a screen pass.
+     * FC27 requires the render area too; other titles retain old policy. */
+    return s->rendering&&s->gate&&(s->vp_set?s->vp:s->area)&&
+        (!p1_title("/0100C49025D3E000")||s->area);
 }
 /* 118.40.83: what the device does with the twins (bounded logs): each new
  * (vertex shader, fragment shader, render area, viewport, twin bound or not),

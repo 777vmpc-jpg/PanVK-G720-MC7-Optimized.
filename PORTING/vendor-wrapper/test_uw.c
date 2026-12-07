@@ -37,22 +37,38 @@ static int run(const char *in,const char *out){
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--policy")){
         const char *e=getenv("MC7_UW");
-        bool expected=e?strcmp(e,"0")!=0:p1_title("/010035F022078000");
+        bool expected=e?strcmp(e,"0")!=0:(p1_title("/010035F022078000")||p1_title("/0100C49025D3E000"));
         const char *d=getenv("MC7_FC_DUAL2");
         bool dual=d?strcmp(d,"0")!=0:p1_title("/0100C49025D3E000");
         if((mc7_uw_on()>0)!=expected||(mc7_dual_on()>0)!=dual)return 1;
         if(!expected&&mc7_uw_ui_on()>0)return 1;
+        if(expected&&!getenv("MC7_UW_UI")&&mc7_uw_ui_on()>0)return 1;
+        if(!mc7_uw_native_overlay(4,true,false,false,true)||mc7_uw_native_overlay(4,true,true,true,true)||mc7_uw_native_overlay(1,true,false,false,true))return 1;
+        VkPipelineRenderingCreateInfo ri={.depthAttachmentFormat=VK_FORMAT_D32_SFLOAT};
+        VkPipelineRasterizationStateCreateInfo rs={.depthBiasEnable=VK_TRUE};
+        if(!mc7_uw_shadow_target(&ri,&rs))return 1;
+        rs.depthBiasEnable=VK_FALSE;if(mc7_uw_shadow_target(&ri,&rs))return 1;
+        struct mc7_uw_cbs state={.rendering=true,.gate=true,.vp_set=true,.vp=true,.area=false};
+        if(p1_title("/0100C49025D3E000")&&mc7_uw_screen(&state))return 1;
+        state.area=true;if(!mc7_uw_screen(&state))return 1;
         /* Pipeline route remains enabled for the independent crowd repair. */
         PFN_vkVoidFunction f=(PFN_vkVoidFunction)vendor_device_proc;
         PFN_vkVoidFunction p=mc7_uw_route("vkCreateGraphicsPipelines",f);
         if(p!=((expected||dual)?(PFN_vkVoidFunction)mc7_uw_pipelines:f))return 1;
         printf("PASS projection/crowd policy\n");return 0;
     }
+    if(argc==4&&!strcmp(argv[1],"--fragment")){
+        size_t n=0,on=0;unsigned cnt=0;uint32_t *in=load(argv[2],&n);if(!in)return 2;
+        uint32_t *out=mc7_uw_fs(in,n,&on,&cnt);free(in);
+        if(!out||cnt!=1){free(out);return 1;}
+        FILE *f=fopen(argv[3],"wb");if(!f){free(out);return 2;}
+        bool ok=fwrite(out,4,on,f)==on;fclose(f);free(out);return ok?0:2;
+    }
     if(argc<10)return 2;
     const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
     int a=run(argv[1],argv[2]),b=run(argv[3],NULL),c=run(argv[4],argv[5]),d=run(argv[6],argv[7]);
     printf("3D with attributes %d, full-screen %d, 3D pulled %d, 2D %d (2D layers %s)\n",a,b,c,d,ui?"on":"off");
-    if(a!=1||b!=(ui?2:0)||c!=1||d!=(ui?2:0)){printf("FAIL\n");return 1;}
+    if(a!=1||b!=(ui?2:0)||c!=4||d!=(ui?2:0)){printf("FAIL\n");return 1;}
     {size_t n=0,on=0;unsigned cnt=0;uint32_t *w=load(argv[8],&n);if(!w)return 2;
      uint32_t *o=mc7_uw_fs(w,n,&on,&cnt);
      printf("fragment shader: %u values taken back by 1/k\n",cnt);
