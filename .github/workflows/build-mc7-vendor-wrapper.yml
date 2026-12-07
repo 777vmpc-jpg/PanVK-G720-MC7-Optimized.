@@ -1,16 +1,16 @@
-name: Mali-G720 MC7 NC17R1 ETC2 ID9
+name: Mali-G720 MC7 NC18 Native Textures ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-88-nc17-native-quality]
+    branches: [p40-89-nc18-native-textures]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
 permissions:
   contents: read
-# Retry NC17 without changing the driver source or build settings.
+# Single full-resolution build with restored NC16 texture policy.
 concurrency:
-  group: nc17-etc2-${{ github.ref }}
+  group: nc18-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
@@ -400,15 +400,15 @@ jobs:
           assert 'uint32_t nc=mc7_coalesce_copies(copies,n);' in bc
           assert 'if(at!=total)' in bc
           guard=Path("PORTING/vendor-wrapper/mc7_etc_copy_guard.h").read_text()
-          assert 'bool etc_requested=etc_host&&(!etc_mode||strcmp(etc_mode,"0"));' in c
-          assert 'p1_is_0111(host_build)' in c
-          assert '(!etc||strcmp(etc,"0"))&&(d->etc_enabled||d->astc_enabled)' in c
+          assert 'bool etc_requested=etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);' in c
+          assert 'NC17 universal ETC2/EAC' not in c
+          assert 'sdk>=37?(etc&&!strcmp(etc,"1"))' in c
           assert 'r42_runtime_mode(dev,ci->format)' in bc
           assert 'r32_etc_device(dev,&pd)' in bc
           assert '(!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))' in bc
-          assert 'astc_opt&&!strcmp(astc_opt,"1")' in bc
-          assert 'si.native_format==VK_FORMAT_R32G32_UINT' in guard
-          assert 'si.native_format==VK_FORMAT_R32G32B32A32_UINT' in guard
+          assert 'bool allow_src=!mode||strcmp(mode,"1")!=0;' in bc
+          assert 'if(etc&&r45_astc_prefer(ci->format)' in bc
+          assert 'NC17: an ETC2 destination' not in guard
           assert 'else p47_db_runtime();' in c
           assert 'p26_sample_pressure(r105_available_mib())' in c
           assert 'const bool gpu=(deep&4)&&!compute;' in opt
@@ -554,7 +554,7 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
-      - name: Package single NC17 ETC2 full-resolution driver
+      - name: Package single NC18 native-texture full-resolution driver
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -562,17 +562,17 @@ jobs:
           from pathlib import Path
           root=Path("dist")
           lib=root/"package"/"libvulkan_mc7_vendor.so"
-          for variant,quality in (("ETC2","original render resolution; ETC2/EAC preferred for validated compatible textures"),):
-              name=f"FC27_NATIVE_CAMERA MC7 NC17R1 {variant} ID9"
+          for variant,quality in (("NATIVE","original render resolution; NC16 texture selection and normal BC decoder"),):
+              name=f"FC27_NATIVE_CAMERA MC7 NC18 {variant} ID9"
               installed=re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_",name))[:64]
-              assert installed==f"FC27_NATIVE_CAMERA_MC7_NC17R1_{variant}_ID9"
+              assert installed==f"FC27_NATIVE_CAMERA_MC7_NC18_{variant}_ID9"
               subprocess.run(["/tmp/test-fc-native-camera","/drivers/"+installed],check=True)
               out=root/variant
               out.mkdir(exist_ok=True)
               shutil.copy2(lib,out/lib.name)
-              meta=dict(schemaVersion=1,name=name,description=f"NC17: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. ETC2/EAC is preferred across reviewed gameplay titles, gated by native GPU probes and per-image compatibility; BC fallback retained. Transcoding may change texel values. Android 17 probe is experimental. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.88-NC17R1-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
+              meta=dict(schemaVersion=1,name=name,description=f"NC18: {quality}. Exact BC input packing, adjacent copy coalescing, bounded scratch retention, adaptive Sparking memory reserve and isolated pipeline caches. Native ID9, stock NXNative 0.1.11. Experimental; no verified 60 FPS. Hogwarts keeps its atomic workaround. Restored NC16 texture selection without universal ETC2/EAC conversion; Android 17 compression probe remains explicit opt-in. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",author="MC7 experimental port",packageVersion=f"118.40.89-NC18-{variant}",vendor="MC7 vendor bridge",driverVersion="vendor-native",minApi=31,libraryName=lib.name)
               (out/"meta.json").write_text(json.dumps(meta,indent=2)+"\n")
-              archive=root/f"Mali-G720-MC7-NC17R1-{variant}-ID9.zip"
+              archive=root/f"Mali-G720-MC7-NC18-{variant}-ID9.zip"
               with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
                   for item in sorted(out.iterdir()):z.write(item,item.name)
               with zipfile.ZipFile(archive) as z:
@@ -580,12 +580,12 @@ jobs:
                   assert sorted(z.namelist())==["libvulkan_mc7_vendor.so","meta.json"]
               print(archive,archive.stat().st_size)
           PY
-          sha256sum dist/Mali-G720-MC7-NC17R1-*-ID9.zip
+          sha256sum dist/Mali-G720-MC7-NC18-*-ID9.zip
           rm -rf dist/debug dist/research
       - uses: actions/upload-artifact@v4
         with:
-          name: Mali-G720-MC7-NC17R1-ETC2-ID9
-          path: dist/ETC2/
+          name: Mali-G720-MC7-NC18-NATIVE-ID9
+          path: dist/NATIVE/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
