@@ -1,0 +1,25 @@
+diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
+--- a/dm/gfx/vk_android/vka_draw.c
++++ b/dm/gfx/vk_android/vka_draw.c
+@@ -3045,4 +3045,21 @@
+     uint64_t ind = memu_e ? 0 : dw ? dw->ind : di->ind;
+     uint32_t inst = (dw ? dw->instances : di->instances) > 0 ? (uint32_t)(dw ? dw->instances : di->instances) : 1;   // direct record convention   // PEANUTS: bounded draw ranges
++    /* NC8: bounded trace, not a forced instance count or culling override. */
++    if (VKA_ENV("DM_VK_MC7_CROWD_TRACE", 0) && sh[0]) {
++        const uint64_t key = sh[0]->key;
++        int slot = key == UINT64_C(0x41d3f89a5f2bd18f) ? 0 :
++                   key == UINT64_C(0x7bb6b75af21f9539) ? 1 :
++                   key == UINT64_C(0xc35f44bf6dc6f1fb) ? 2 : -1;
++        if (slot >= 0) {
++            static _Atomic unsigned samples[3];
++            unsigned n = atomic_fetch_add(&samples[slot], 1);
++            if (n < 8 || (n < 65536 && !(n & 511))) {
++                VLOG("NC8 crowd trace vs=%016llx fs=%016llx count=%d instances=%u base=%u indirect=%d subgroup=%d discard=%d cull=%d",
++                    (unsigned long long)key, sh[1] ? (unsigned long long)sh[1]->key : 0ull,
++                    dw ? dw->count : di->count, inst, d->b.base_instance, ind != 0,
++                    !!(sh[0]->e->flags & DMSH_VK_F_SUBGROUP), !!d->rast_discard, (int)d->poly.cull);
++            }
++        }
++    }
+     // A geometry shader that writes memory makes those writes in the run that claims its primitive (vka_spv_gs_claim): a zeroed word per primitive at VKA_GS_CLAIM_BINDING.
+     // Primitive IDs restart with each instance and an indirect draw's count is the GPU's, so those draws take the shader as it is (each run writing)
