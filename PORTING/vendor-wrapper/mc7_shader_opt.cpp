@@ -96,3 +96,10 @@ extern "C" int mc7_p37_retype(const uint32_t *words,size_t n,uint64_t um,uint64_
         *out=p;*out_n=nn;return 1;
     }catch(const std::bad_alloc&){return 0;}
 }
+
+/* NC11: never submit an invalid narrow-output rewrite to the vendor. */
+extern "C" int mc7_nc11_validate(const uint32_t *w,size_t n){
+    if(!w||n<5||n>1048576||w[0]!=0x07230203u||!w[3]||w[3]>262144)return 0;
+    try { spvtools::SpirvTools val(SPV_ENV_VULKAN_1_3);return val.Validate(w,n)?1:0; }
+    catch(const std::bad_alloc&){return 0;}
+}
