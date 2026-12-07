@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2304,6 +2304,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(dn){dm=*ci;dm.pCode=dn;dm.codeSize=dn_n*4;use=&dm;}
     }
     VkResult r=r63_create_shader_inner(dev,use,a,out);
+    const VkShaderModuleCreateInfo *made=dn?NULL:use;   /* the code the module was made from (dual-source note below) */
     if(dn){
         static atomic_uint dnk;unsigned k=atomic_fetch_add(&dnk,1)+1;
         if(k<=4||!(k&1023u))LOGI("P41 DenormPreserve: %u modules, last result %d",k,r);
@@ -2311,16 +2312,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         free(dn);
     }
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
-        ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
+        ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);made=ci;}
     if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls,h);
     if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
-        ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
+        ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);made=NULL;}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
-        ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
+        ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);made=NULL;}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
-        ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
+        ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);made=NULL;}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+    if(r==VK_SUCCESS&&out&&made&&made->pCode&&!(made->codeSize%4))mc7_dual_note(*out,made->pCode,made->codeSize/4);
     free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
@@ -2328,7 +2330,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_dual_forget(dev,m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }

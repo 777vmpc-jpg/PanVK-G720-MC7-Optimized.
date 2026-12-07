@@ -634,11 +634,130 @@ static bool mc7_uw_waiting_thread(void){
     if(w<0){char nm[32]={0};w=prctl(PR_GET_NAME,(unsigned long)nm,0,0,0)!=0||strncmp(nm,"vk-prewarm",10)!=0;}
     return w;
 }
+/* ---------- FC 27: the crowd's second blend source ----------
+ * 118.40.84: the host's shader pack lacks the dual-source module of some of
+ * FC 27's crowd pixel shaders (host log: "a SRC1 blend factor with no
+ * dual-source module ... the second source reads as zero"). The host then
+ * creates the pipeline with ONE_MINUS_SRC1_COLOR made ONE: the crowd's
+ * coverage is lost and the people vanish from the stands. A pipeline with
+ * exactly that result (one colour target; colour ONE + ONE, alpha ONE +
+ * ONE_MINUS_SRC_ALPHA, both ADD; 118.40.52 read the crowd's real blend as
+ * colour ONE + ONE_MINUS_SRC1_COLOR, alpha ONE + ONE_MINUS_SRC_ALPHA) and a
+ * pixel shader whose only outputs are locations 0 and 1 gets that shader with
+ * output 1 as the second source of location 0 (Index 1) and colour ONE +
+ * ONE_MINUS_SRC1_COLOR. MC7_FC_DUAL2=0 turns it off. */
+struct mc7_dual_mod { VkShaderModule m,dual; uint32_t *w; size_t n; };
+static struct mc7_dual_mod mc7_dual_mods[512];
+static unsigned mc7_dual_n;static size_t mc7_dual_bytes;
+static pthread_mutex_t mc7_dual_mu=PTHREAD_MUTEX_INITIALIZER;
+static int mc7_dual_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    if(mc7_uw_on()<0||!nx_compat_mode())return 0;
+    const char *e=getenv("MC7_FC_DUAL2");
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
+    atomic_store(&on,v);
+    LOGI("P42 FC 27 crowd blend with its second source restored where the host zeroed it: %s (MC7_FC_DUAL2=0/1)",v?"on":"off");
+    return v;
+}
+/* a pixel shader whose outputs are exactly locations 0 and 1, with no Index */
+static bool mc7_dual_candidate(const uint32_t *w,size_t nw){
+    if(!w||nw<6||w[0]!=0x07230203u)return false;
+    uint32_t bound=w[3];if(!bound||bound>(1u<<22))return false;
+    bool frag=false;unsigned outs=0,mask=0;
+    uint32_t *loc=calloc(bound,4);uint8_t *idx=calloc(bound,1);
+    if(!loc||!idx){free(loc);free(idx);return false;}
+    for(uint32_t i=0;i<bound;i++)loc[i]=~0u;
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&0xffffu,len=w[i]>>16;if(!len||i+len>nw)break;const uint32_t *a=w+i+1;
+        if(op==15&&len>=3&&a[0]==4)frag=true;
+        if(op==71&&len>=4&&a[0]<bound){if(a[1]==30)loc[a[0]]=a[2];if(a[1]==32)idx[a[0]]=1;}
+        if(op==59&&len>=4&&a[2]==3&&a[1]<bound&&loc[a[1]]!=~0u){outs++;if(loc[a[1]]<32)mask|=1u<<loc[a[1]];if(idx[a[1]])mask|=1u<<31;}
+        if(op==54)break;
+        i+=len;}
+    free(loc);free(idx);
+    return frag&&outs==2&&mask==3u;
+}
+static void mc7_dual_note(VkShaderModule m,const uint32_t *w,size_t nw){
+    if(!m||mc7_dual_on()<=0||!mc7_dual_candidate(w,nw))return;
+    uint32_t *c=malloc(nw*4);if(!c)return;memcpy(c,w,nw*4);
+    pthread_mutex_lock(&mc7_dual_mu);
+    if(mc7_dual_n<512&&mc7_dual_bytes+nw*4<(24u<<20)){mc7_dual_mods[mc7_dual_n++]=(struct mc7_dual_mod){m,VK_NULL_HANDLE,c,nw};mc7_dual_bytes+=nw*4;c=NULL;}
+    pthread_mutex_unlock(&mc7_dual_mu);
+    free(c);
+}
+static void mc7_dual_forget(VkDevice dev,VkShaderModule m){
+    if(!m||!atomic_load_explicit((atomic_uint *)&mc7_dual_n,memory_order_relaxed))return;
+    VkShaderModule d=VK_NULL_HANDLE;uint32_t *w=NULL;
+    pthread_mutex_lock(&mc7_dual_mu);
+    for(unsigned i=0;i<mc7_dual_n;i++)if(mc7_dual_mods[i].m==m){d=mc7_dual_mods[i].dual;w=mc7_dual_mods[i].w;mc7_dual_bytes-=mc7_dual_mods[i].n*4;
+        mc7_dual_mods[i]=mc7_dual_mods[--mc7_dual_n];break;}
+    pthread_mutex_unlock(&mc7_dual_mu);
+    free(w);
+    if(d&&dev){PFN_vkDestroyShaderModule f=(PFN_vkDestroyShaderModule)vendor_device_proc(dev,"vkDestroyShaderModule");if(f)f(dev,d,NULL);}
+}
+/* output 1 as the second source of location 0 */
+static uint32_t *mc7_dual_patch(const uint32_t *w,size_t nw,size_t *on){
+    uint32_t bound=w[3];uint32_t var=0;
+    uint8_t *out=calloc(bound,1);if(!out)return NULL;
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&0xffffu,len=w[i]>>16;if(!len||i+len>nw)break;const uint32_t *a=w+i+1;
+        if(op==59&&len>=4&&a[2]==3&&a[1]<bound)out[a[1]]=1;
+        if(op==54)break;
+        i+=len;}
+    for(size_t i=5;i<nw&&!var;){uint32_t op=w[i]&0xffffu,len=w[i]>>16;if(!len||i+len>nw)break;const uint32_t *a=w+i+1;
+        if(op==71&&len==4&&a[1]==30&&a[2]==1&&a[0]<bound&&out[a[0]])var=a[0];
+        if(op==54)break;
+        i+=len;}
+    free(out);
+    if(!var)return NULL;
+    uint32_t *r=malloc((nw+4)*4);if(!r)return NULL;
+    size_t k=0;
+    for(size_t i=0;i<5;i++)r[k++]=w[i];
+    for(size_t i=5;i<nw;){uint32_t op=w[i]&0xffffu,len=w[i]>>16;const uint32_t *a=w+i+1;
+        for(uint32_t q=0;q<len;q++)r[k++]=w[i+q];
+        if(op==71&&len==4&&a[0]==var&&a[1]==30&&a[2]==1){r[k-1]=0;r[k++]=(4u<<16)|71u;r[k++]=var;r[k++]=32u;r[k++]=1u;}   /* Location 0, Index 1 */
+        i+=len;}
+    *on=k;return r;
+}
+/* the pipeline's pixel stage turned dual-source if it is the zeroed crowd blend; true when ci was copied into *t */
+static bool mc7_dual_fix(VkDevice dev,const VkGraphicsPipelineCreateInfo *ci,VkGraphicsPipelineCreateInfo *t,
+                         VkPipelineShaderStageCreateInfo *st,VkPipelineColorBlendStateCreateInfo *cb,VkPipelineColorBlendAttachmentState *att){
+    if(!atomic_load_explicit((atomic_uint *)&mc7_dual_n,memory_order_relaxed)||!ci->pStages||ci->stageCount>8)return false;
+    const VkPipelineColorBlendStateCreateInfo *b=ci->pColorBlendState;
+    if(!b||b->attachmentCount!=1||!b->pAttachments)return false;
+    const VkPipelineColorBlendAttachmentState *x=&b->pAttachments[0];
+    if(!x->blendEnable||x->srcColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->colorBlendOp!=VK_BLEND_OP_ADD||
+       x->srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||x->alphaBlendOp!=VK_BLEND_OP_ADD)return false;
+    int fs=-1;for(uint32_t s=0;s<ci->stageCount;s++)if(ci->pStages[s].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=(int)s;
+    if(fs<0)return false;
+    VkShaderModule m=ci->pStages[fs].module,d=VK_NULL_HANDLE;
+    pthread_mutex_lock(&mc7_dual_mu);
+    int at=-1;for(unsigned i=0;i<mc7_dual_n;i++)if(mc7_dual_mods[i].m==m){at=(int)i;d=mc7_dual_mods[i].dual;break;}
+    if(at>=0&&!d){
+        size_t on=0;uint32_t *pw=mc7_dual_patch(mc7_dual_mods[at].w,mc7_dual_mods[at].n,&on);
+        PFN_vkCreateShaderModule cm=(PFN_vkCreateShaderModule)vendor_device_proc(dev,"vkCreateShaderModule");
+        if(pw&&cm){VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=on*4,.pCode=pw};
+            if(cm(dev,&mi,NULL,&d)!=VK_SUCCESS)d=VK_NULL_HANDLE;}
+        free(pw);
+        mc7_dual_mods[at].dual=d;
+        if(d){static atomic_uint nd;unsigned q=atomic_fetch_add(&nd,1)+1;if(q<=16)LOGI("P42 FC 27 crowd: a pixel shader made dual-source (%u)",q);}
+    }
+    pthread_mutex_unlock(&mc7_dual_mu);
+    if(!d)return false;
+    *t=*ci;memcpy(st,ci->pStages,ci->stageCount*sizeof(*st));st[fs].module=d;t->pStages=st;
+    *cb=*b;*att=*x;att->dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;cb->pAttachments=att;t->pColorBlendState=cb;
+    return true;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
+    /* 118.40.84: the crowd's second blend source first (above) */
+    VkGraphicsPipelineCreateInfo dci[16];VkPipelineShaderStageCreateInfo dst_[16][8];VkPipelineColorBlendStateCreateInfo dcb[16];VkPipelineColorBlendAttachmentState datt[16];
+    bool dany=false;
+    if(mc7_dual_on()>0)for(uint32_t i=0;i<n;i++){dci[i]=ci[i];if(mc7_dual_fix(dev,&ci[i],&dci[i],dst_[i],&dcb[i],&datt[i]))dany=true;}
+    if(dany)ci=dci;
     /* 118.40.80: every pipeline whose vertex shader carries the constant is
      * made as asked (k = 1: shadow maps, reflections, atlases, cube maps)
      * and once more with k, bound only while the viewport is screen-shaped.

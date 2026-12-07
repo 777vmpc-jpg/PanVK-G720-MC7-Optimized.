@@ -131,6 +131,10 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - **Diagnóstico novo no `mc7_display`:** `P42 ultrawide target` (cada formato de alvo novo, se é 16:9) e `P42 ultrawide pass` (cada combinação nova de VS, FS, área, viewport e se o gêmeo foi usado); `P42 crowd in 10 s` (draws e instâncias da torcida). Com isso dá para ver se o passe da máscara de sombra (`94f589fbb4304b6e` + `5eaf3662815ee289`) usa o gêmeo e se a torcida some por falta de draws ou de instâncias.
 - Torcida: o host re-envia a textura 16384×34 da torcida só depois que a escrita da GPU termina ("a GPU write into its storage … is done, re-uploaded"); suspeita principal, ainda sem correção.
 
+### 118.40.84
+- **Torcida (causa provável achada):** o log do host tem "a SRC1 blend factor with no dual-source module ... the second source reads as zero". O pacote de shaders do usuário não tem o módulo dual-source de alguns FS da torcida (o perfil `dm/games/0100C49025D3E000/dual_want.tsv` lista 8; nos dumps 5 já vêm com `Index 1`). Sem ele o host troca ONE_MINUS_SRC1_COLOR por ONE: a cobertura some e as pessoas desaparecem da arquibancada (aditivo escuro sobre as cadeiras). Agora (`mc7_dual_*` em `mc7_uw.h`, `MC7_FC_DUAL2=0` desliga): pipeline com 1 alvo de cor, cor ONE+ONE e alfa ONE+ONE_MINUS_SRC_ALPHA (ADD), e FS com saídas só nas locations 0 e 1 → o FS ganha a saída 1 como segunda fonte da location 0 (Index 1) e a cor volta a ONE+ONE_MINUS_SRC1_COLOR. Lavapipe: pixel 255,153,89 (dual) em vez de 255,179,115 (aditivo).
+- A aproximação antiga (`MC7_FC_DUAL`) nunca agia neste host: ele já zera os fatores SRC1 antes de criar o pipeline.
+
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.
 - Variáveis `DM_VK_*` do Peanuts também podem ir no Ambiente extra (ex.: `DM_VK_QUAD_SHFL=1`). Muitas só valem após reiniciar o jogo.
