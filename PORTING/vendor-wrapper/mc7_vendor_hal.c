@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC6 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3357,6 +3357,20 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     setenv("DM_VK_PACE_LOG","5000",0);
     setenv("DM_THERMAL_CAP","1",0);
     if(exact){
+        /* NC6: GPU-authored storage ranges must not be sampled through stale
+         * CPU-side texel copies. Peanuts 663e598b3c93 implements this for
+         * sized writable SSBO bindings via DM_VK_SB_GW; the FC profile has
+         * not enabled it. Keep CPU-owned snapshots and the host's alignment,
+         * fence and format checks. No forced barriers or staging mode.
+         * This is an FC-specific compatibility candidate, not a visual fix
+         * verified on G720. Explicit overrides retain the NC3-L1 A/B. */
+        const char *gw=getenv("MC7_NC6_GPU_AUTHORITY");
+        if(!gw||strcmp(gw,"0")){
+            setenv("DM_VK_SB_GW","1",0);
+            setenv("DM_VK_TBUF_GW","1",0);
+            LOGI("NC6 FC GPU-authority: sb_gw=%s tbuf_gw=%s tbuf_copy=%s; host sized SSBO tracking and pending GPU writes; check host tbuf gw logs",
+                getenv("DM_VK_SB_GW"),getenv("DM_VK_TBUF_GW"),getenv("DM_VK_TBUF_COPY")?getenv("DM_VK_TBUF_COPY"):"host");
+        }
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
