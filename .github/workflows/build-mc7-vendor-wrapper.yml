@@ -1,8 +1,8 @@
-name: MC7 NC12 Sparking ZERO Performance ID9
+name: MC7 NC13 Sparking ZERO Mali Optimization ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-83-nc12-sparking-performance]
+    branches: [p40-84-nc13-sparking-mali]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -274,7 +274,7 @@ jobs:
           spirv-dis /tmp/nc11-out.spv -o /tmp/nc11-out.txt
           grep -F OpBitwiseAnd /tmp/nc11-out.txt
           grep -F OpShiftRightArithmetic /tmp/nc11-out.txt
-      - name: Test NC12 title-scoped performance profile
+      - name: Test NC13 title-scoped performance profile
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -318,6 +318,11 @@ jobs:
               assert(!strcmp(getenv("DM_FPS_LIMIT"),"60"));
               assert(!strcmp(getenv("DM_VK_ENC_BATCH"),"8192"));
               assert(!strcmp(getenv("DM_VK_CS_ASYNC"),"0"));
+              assert(!strcmp(getenv("DM_VK_CHUNK"),"150"));
+              assert(!strcmp(getenv("DM_VK_FSR"),"0"));
+              assert(!strcmp(getenv("DM_VK_PRESENT_SGSR"),"1"));
+              assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));
+              assert(!strcmp(getenv("MC7_DRAW_TIME"),"0"));
               assert(!strcmp(getenv("DM_THERMAL_CAP"),"1"));
               assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
               assert(!getenv("DM_FPS_TARGET"));
@@ -325,32 +330,48 @@ jobs:
               setenv("MC7_GPU_HINT","0",1);
               assert(p45_db_defaults());
               assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
-              puts("NC12 profile isolation and defaults passed");
+              puts("NC13 profile isolation and defaults passed");
               return 0;
           }
           ''')
           PY
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -IPORTING/vendor-wrapper /tmp/test-nc12.c -o /tmp/test-nc12
           /tmp/test-nc12
+      - name: Check NC13 optimizer isolation and release packaging
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          c=Path("PORTING/vendor-wrapper/mc7_vendor_hal.c").read_text()
+          opt=Path("PORTING/vendor-wrapper/mc7_shader_opt.cpp").read_text()
+          assert 'p1_title("/010035F022078000")' in c.split("static bool p46_db_opt(void){",1)[1].split("static bool r63_opt_enabled",1)[0]
+          assert '(db_compute&&ci->pCode[i+1]==5)' in c
+          assert '(r64_deep?1:0)|(db_compute?2:0)' in c
+          assert 'words[i+1]==5&&(deep&2)' in opt
+          assert 'if(!compute)opt.RegisterPass(spvtools::CreateAggressiveDCEPass(true));' in opt
+          assert 'options.set_preserve_bindings(true)' in opt
+          assert 'options.set_preserve_spec_constants(true)' in opt
+          assert 'validator.Validate(result)' in opt
+          PY
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
           tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p dist/package
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -ffunction-sections -fdata-sections -fPIC \
             -Wall -Wextra -Werror -fvisibility=hidden \
             -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
             -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O3 -flto=thin -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O3 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
             -Wall -Wextra -Werror -Iheaders/include \
             -c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/mc7-mesa-hash.o
-          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O3 -flto=thin -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang++" -std=c++17 -O3 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
             -Wall -Wextra -Werror -Ispirv-tools/include -Ispirv-tools/external/spirv-headers/include \
             -c PORTING/vendor-wrapper/mc7_shader_opt.cpp -o /tmp/mc7-opt.o
-          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -fPIC -fvisibility=hidden \
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -ffunction-sections -fdata-sections -fPIC -fvisibility=hidden \
             -c PORTING/vendor-wrapper/vka_spvpatch.c -o /tmp/mc7-spvpatch.o
           "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
-            -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
+            -Wl,--no-undefined -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
             /tmp/mc7-hal.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o \
             spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
             -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
@@ -405,9 +426,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.83 NC12 Sparking ID9",
-                      description="NC12: automatic title-scoped Sparking ZERO performance profile on stock NXNative 0.1.11, ADPF hints, encoder batching, bounded prewarm, compute synchronization and guest-aware soft textures. Keeps host render resolution and native Vulkan ID9. Preserves NC11 FC27 camera behavior and all other title paths. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.83-NC12",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.84 NC13 Sparking ID9",
+                      description="NC13: title-scoped validated Mali graphics and conservative compute SPIR-V optimization, one-pass SGSR presentation, anonymous shader pools when startup RAM permits, reduced replay diagnostics, bounded prewarm and native-resolution rendering on stock NXNative 0.1.11. Preserves NC11 FC27 camera behavior and native ID9. No APK or vendor binary. Experimental, 60 FPS goal not a benchmark result. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
+                      author="MC7 experimental port", packageVersion="118.40.84-NC13",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -417,14 +438,16 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-NC12.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-NC13.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
+          rm -rf dist/debug dist/research
+          test "$(find dist/package -maxdepth 1 -type f | wc -l)" -eq 2
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-NC12
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-NC13
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
