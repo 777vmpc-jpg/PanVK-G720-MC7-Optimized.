@@ -37,6 +37,25 @@ int main(void){
     assert(mc7_warm_pool_count(32,0)==4&&mc7_warm_pool_count(32,1)==2&&mc7_warm_pool_count(32,2)==1);
     assert(mc7_warm_pool_count(0,2)==0);
     assert(mc7_pool_slot_matches(42,42,255)&&!mc7_pool_slot_matches(42,42,256)&&!mc7_pool_slot_matches(42,43,0));
-    puts("P96 mapped ranges, compact scratch, global barrier and descriptor reuse policy tests passed");
+    atomic_uint_fast64_t idle=0;
+    const uint64_t mib=1ull<<20;
+    assert(mc7_idle_scratch_budget(0)==32*mib);
+    assert(mc7_idle_scratch_budget(1)==8*mib);
+    assert(mc7_idle_scratch_budget(2)==0);
+    assert(!mc7_idle_scratch_reserve(&idle,0,0));
+    for(unsigned i=0;i<8;i++)assert(mc7_idle_scratch_reserve(&idle,4*mib,0));
+    assert(atomic_load(&idle)==32*mib);
+    assert(!mc7_idle_scratch_reserve(&idle,1,0));
+    assert(!mc7_idle_scratch_reserve(&idle,1,1));
+    mc7_idle_scratch_release(&idle,28*mib);
+    assert(atomic_load(&idle)==4*mib);
+    assert(mc7_idle_scratch_reserve(&idle,4*mib,1));
+    assert(!mc7_idle_scratch_reserve(&idle,1,1));
+    assert(!mc7_idle_scratch_reserve(&idle,1,2));
+    mc7_idle_scratch_release(&idle,8*mib);
+    assert(atomic_load(&idle)==0);
+    assert(!mc7_idle_scratch_reserve(&idle,1,2));
+    assert(!mc7_idle_scratch_reserve(&idle,UINT64_MAX,0));
+    puts("P97 mapped ranges, scratch residency, barriers and descriptor policy tests passed");
     return 0;
 }
