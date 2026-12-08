@@ -2766,7 +2766,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
  * No implicit wait, no new memory types, no replacement of guest dirty tracking. */
 static uint32_t p95_ranges(uint32_t n,const VkMappedMemoryRange *ranges,VkMappedMemoryRange *merged){
     const char *opt=getenv("MC7_SYNC_MERGE");
-    if(!ranges||n<2||n>MC7_SYNC_MAX_RANGES||(opt&&!strcmp(opt,"0")))return n;
+    if(p1_title("/0100C49025D3E000")||!ranges||n<2||n>MC7_SYNC_MAX_RANGES||(opt&&!strcmp(opt,"0")))return n;
     if(!p1_reviewed_host(getenv("DM_BUILD_COMMIT")))return n;
     return mc7_sync_merge(n,ranges,merged);
 }
@@ -2804,7 +2804,7 @@ static _Atomic(PFN_vkCmdPipelineBarrier) p96_native_barrier;
 static _Atomic(PFN_vkCmdCopyBuffer) p96_native_copy_buffer;
 static bool p96_sync_enabled(void){
     const char *opt=getenv("MC7_M8B_SYNC");
-    return (!opt||strcmp(opt,"0"))&&p1_reviewed_host(getenv("DM_BUILD_COMMIT"));
+    return !p1_title("/0100C49025D3E000")&&(!opt||strcmp(opt,"0"))&&p1_reviewed_host(getenv("DM_BUILD_COMMIT"));
 }
 static VKAPI_ATTR void VKAPI_CALL p96_barrier(VkCommandBuffer cb,VkPipelineStageFlags src,
     VkPipelineStageFlags dst,VkDependencyFlags flags,uint32_t nm,const VkMemoryBarrier *m,
@@ -2844,7 +2844,8 @@ static VKAPI_ATTR void VKAPI_CALL p96_copy_buffer(VkCommandBuffer cb,VkBuffer sr
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
-    if(nx_compat_mode()&&!p3_sample_mode()){
+    /* R1: restore original FC command routing while isolating P95/P96 regressions. */
+    if(nx_compat_mode()&&!p3_sample_mode()&&!p1_title("/0100C49025D3E000")){
         if(!strcmp(name,"vkCmdPipelineBarrier")){
             atomic_store_explicit(&p96_native_barrier,(PFN_vkCmdPipelineBarrier)real,memory_order_release);
             return (PFN_vkVoidFunction)p96_barrier;
@@ -2855,7 +2856,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         }
     }
 
-    if(nx_compat_mode()&&!p3_sample_mode()){
+    if(nx_compat_mode()&&!p3_sample_mode()&&!p1_title("/0100C49025D3E000")){
         if(!strcmp(name,"vkFlushMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_flush;
         if(!strcmp(name,"vkInvalidateMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_invalidate;
     }
@@ -3457,7 +3458,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
          * Scope to this reviewed title and leave explicit overrides intact.
          * This does not manufacture missing MOD_DUAL shader variants. */
         const char *mali_visual=getenv("MC7_FC_MALI_VISUAL");
-        if(!mali_visual||strcmp(mali_visual,"0")){
+        if(mali_visual&&!strcmp(mali_visual,"1")){
             setenv("DM_VK_TBUF_GW","0",0);
             setenv("DM_VK_CLASSIC_RP","1",0);
             LOGI("P96 FC Mali H2B/M11D profile: tbuf_gw=%s classic_rp=%s; native host owns copy and render pass selection",
