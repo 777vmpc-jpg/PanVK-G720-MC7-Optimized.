@@ -38,6 +38,15 @@ int main(void){
     assert(!p1_new_host("663e598b3c93"));
     assert(!p40_push_requested("663e598b3c93",NULL));
     assert(!p40_fc_etc_host("663e598b3c93"));
+    assert(p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game"));
+    assert(p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game:renderer"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.m9b4.test_game"));
+    assert(!p30_mc7_package("dev.nxnative.peanutmali.m9b4.test_game"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game.other"));
+    assert(!p83_mali_native_package("other.dev.nxnative.peanutmali.m9b4.test_game"));
+    assert(!p83_mali_native_package("dev.nxnative.android.peanuts"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.mc7"));
+    assert(!p83_mali_native_package(NULL));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
     assert(p30_mali_package("dev.nxnative.peanutmali.mc7"));
     assert(p30_mc7_package("dev.nxnative.peanutmali.mc7"));
