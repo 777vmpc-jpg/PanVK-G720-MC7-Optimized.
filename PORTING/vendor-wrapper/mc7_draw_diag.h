@@ -23,6 +23,35 @@ static PFN_vkCmdDrawIndexed mc7_dd_drawi_n;
 static PFN_vkCmdDrawIndirect mc7_dd_drawn_n;
 static PFN_vkCmdDrawIndexedIndirect mc7_dd_drawin_n;
 static PFN_vkQueuePresentKHR mc7_dd_present_n;
+/* FC27: correlate original SPIR-V hashes with actual draws. No draw
+ * suppression or state modification. Unlike the old TLS-only diagnostic,
+ * keep the bound pipeline per command buffer, including across threads.
+ * The bounded direct-mapped table may miss on collision, never mislabel. */
+static atomic_bool mc7_fc_audit_active;
+static int mc7_fc_audit_on(void){
+    if(atomic_load_explicit(&mc7_fc_audit_active,memory_order_relaxed))return 1;
+    const char *host=getenv("DM_BUILD_COMMIT"),*e=getenv("MC7_FC_SHADER_AUDIT");
+    if(!host||strcmp(host,"663e598b3c93")||!e||strcmp(e,"1")||!p1_title("/0100C49025D3E000"))return 0;
+    if(!atomic_exchange(&mc7_fc_audit_active,true))
+        LOGI("NC3 shader correlation: enabled; all draws retained, original module hashes, per-command-buffer state");
+    return 1;
+}
+struct mc7_fc_cb_state{VkCommandBuffer cb;VkPipeline pipe;};
+static struct mc7_fc_cb_state mc7_fc_cb[1024];
+static pthread_mutex_t mc7_fc_audit_mu=PTHREAD_MUTEX_INITIALIZER;
+static unsigned mc7_fc_cb_slot(VkCommandBuffer cb){
+    uintptr_t u=(uintptr_t)cb;return (unsigned)((u>>4)^(u>>15))&1023u;
+}
+static void mc7_fc_cb_set(VkCommandBuffer cb,VkPipeline p){
+    if(!atomic_load_explicit(&mc7_fc_audit_active,memory_order_relaxed))return;
+    pthread_mutex_lock(&mc7_fc_audit_mu);
+    mc7_fc_cb[mc7_fc_cb_slot(cb)]=(struct mc7_fc_cb_state){cb,p};
+    pthread_mutex_unlock(&mc7_fc_audit_mu);
+}
+static PFN_vkBeginCommandBuffer mc7_fc_begin_n;
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_fc_begin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
+    VkResult r=mc7_fc_begin_n(cb,bi);if(r==VK_SUCCESS)mc7_fc_cb_set(cb,VK_NULL_HANDLE);return r;
+}
 static int mc7_dd_init(void){
     if(mc7_dd_on>=0)return mc7_dd_on;
     const char *e=getenv("MC7_DRAW_LIST");mc7_dd_every=e?atoi(e):0;
@@ -73,7 +102,7 @@ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
     pthread_mutex_unlock(&mc7_dd_mu);
 }
 static void mc7_dd_notes(uint32_t n,const VkGraphicsPipelineCreateInfo *ci,const VkPipeline *out){
-    if(mc7_dd_init()<=0||!out)return;
+    if(!out||(!mc7_fc_audit_on()&&mc7_dd_init()<=0))return;
     for(uint32_t i=0;i<n;i++)mc7_dd_note(out[i],&ci[i]);
 }
 static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
@@ -82,6 +111,35 @@ static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
     pthread_mutex_lock(&mc7_dd_mu);
     for(int i=0;i<MC7_DD_N;i++){unsigned j=(k+i)%MC7_DD_N;if(!mc7_dd_tab[j].p)break;if(mc7_dd_tab[j].p==p){r=mc7_dd_tab[j];break;}}
     pthread_mutex_unlock(&mc7_dd_mu);return r;
+}
+/* One row for each observed large direct-instanced or indirect draw shape.
+ * Indirect arguments are deliberately NOT read from CPU memory: GPU-produced
+ * arguments may not be ready until execution. Record kind, count and offset
+ * instead. First-instance min/max are for direct draws only. */
+struct mc7_fc_draw_sig{uint64_t v,f,n;uint32_t kind,count,inst,lo,hi;};
+static struct mc7_fc_draw_sig mc7_fc_sig[256];
+static unsigned mc7_fc_nsig;
+static void mc7_fc_audit_draw(VkCommandBuffer cb,unsigned kind,uint32_t count,uint32_t inst,uint32_t first,uint32_t base,int32_t vertex,VkDeviceSize off){
+    if(!atomic_load_explicit(&mc7_fc_audit_active,memory_order_relaxed)||(kind<2&&inst<128))return;
+    pthread_mutex_lock(&mc7_fc_audit_mu);
+    struct mc7_fc_cb_state s=mc7_fc_cb[mc7_fc_cb_slot(cb)];
+    pthread_mutex_unlock(&mc7_fc_audit_mu);
+    if(s.cb!=cb||!s.pipe){static atomic_uint miss;unsigned m=atomic_fetch_add(&miss,1)+1;
+        if(m<=4||!(m&1023u))LOGI("NC3 shader correlation: missing CB pipeline count=%u",m);
+        return;}
+    struct mc7_dd_pipe p=mc7_dd_find(s.pipe);
+    if(!p.v||!p.f)return;
+    uint64_t n=0;uint32_t lo=0,hi=0;
+    pthread_mutex_lock(&mc7_fc_audit_mu);
+    unsigned i=0;
+    for(;i<mc7_fc_nsig;i++){struct mc7_fc_draw_sig *d=&mc7_fc_sig[i];
+        if(d->v==p.v&&d->f==p.f&&d->kind==kind&&d->count==count&&d->inst==inst)break;}
+    if(i==mc7_fc_nsig&&i<256){mc7_fc_sig[i]=(struct mc7_fc_draw_sig){p.v,p.f,0,kind,count,inst,base,base};mc7_fc_nsig++;}
+    if(i<mc7_fc_nsig){struct mc7_fc_draw_sig *d=&mc7_fc_sig[i];n=++d->n;
+        if(base<d->lo)d->lo=base;if(base>d->hi)d->hi=base;lo=d->lo;hi=d->hi;}
+    pthread_mutex_unlock(&mc7_fc_audit_mu);
+    if(n&&(n==1||!(n&(n-1))))LOGI("NC3 shader correlation: vs=%016llx fs=%016llx kind=%u count=%u instances=%u first=%u base_instance=%u base_range=%u..%u vertex_offset=%d indirect_offset=%llu samples=%llu fmt=%d depth=%d dual=%d",
+        (unsigned long long)p.v,(unsigned long long)p.f,kind,count,inst,first,base,lo,hi,vertex,(unsigned long long)off,(unsigned long long)n,p.fmt,p.depth,p.dual);
 }
 /* Decides one draw: logs it when its frame is listed, returns 1 to skip it. */
 static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
@@ -113,20 +171,20 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
     return hide;
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_bind(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipeline p){
-    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS)mc7_dd_cur=p;
+    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS){mc7_dd_cur=p;mc7_fc_cb_set(cb,p);}
     mc7_dd_bind_n(cb,bp,p);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_draw_f(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
-    if(mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
+    mc7_fc_audit_draw(cb,0,vc,ic,fv,fi,0,0);if(mc7_dd_hooks&&mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawi_f(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
-    if(mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
+    mc7_fc_audit_draw(cb,1,xc,ic,fx,fi,vo,0);if(mc7_dd_hooks&&mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawn_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
+    mc7_fc_audit_draw(cb,2,dc,0,0,0,0,o);if(mc7_dd_hooks&&mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
+    mc7_fc_audit_draw(cb,3,dc,0,0,0,0,o);if(mc7_dd_hooks&&mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);
@@ -136,14 +194,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresent
 }
 /* Last link of vkGetDeviceProcAddr: puts the hooks around whatever it chose. */
 static PFN_vkVoidFunction mc7_dd_wrap(const char *name,PFN_vkVoidFunction f){
-    if(!f||!name||mc7_dd_init()<=0||!mc7_dd_hooks)return f;
+    if(!f||!name)return f;
+    int audit=mc7_fc_audit_on();(void)mc7_dd_init();
+    if(!audit&&!mc7_dd_hooks)return f;
+    if(audit&&!strcmp(name,"vkBeginCommandBuffer")){mc7_fc_begin_n=(PFN_vkBeginCommandBuffer)f;return (PFN_vkVoidFunction)mc7_fc_begin;}
 #define DD(n,nat,my) if(!strcmp(name,n)){nat=(__typeof__(nat))f;return (PFN_vkVoidFunction)my;}
     DD("vkCmdBindPipeline",mc7_dd_bind_n,mc7_dd_bind)
     DD("vkCmdDraw",mc7_dd_draw_n,mc7_dd_draw_f)
     DD("vkCmdDrawIndexed",mc7_dd_drawi_n,mc7_dd_drawi_f)
     DD("vkCmdDrawIndirect",mc7_dd_drawn_n,mc7_dd_drawn_f)
     DD("vkCmdDrawIndexedIndirect",mc7_dd_drawin_n,mc7_dd_drawin_f)
-    DD("vkQueuePresentKHR",mc7_dd_present_n,mc7_dd_present_f)
+    if(mc7_dd_hooks){DD("vkQueuePresentKHR",mc7_dd_present_n,mc7_dd_present_f)}
 #undef DD
     return f;
 }
