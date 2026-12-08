@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-96-r3-nc3l1-camera-dual]
+    branches: [p40-97-nc3l1-memory-render]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -204,7 +204,7 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_heap_budget.c -o /tmp/test-heap-budget
           /tmp/test-heap-budget
-      - name: Test Mali mapped memory range union and compact scratch
+      - name: Test Mali memory ranges, idle scratch budget and barrier policy
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_mali_sync.c -o /tmp/test-mali-sync
           /tmp/test-mali-sync
@@ -334,9 +334,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.96 R3 NC3L1 ID9",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.97 NC3L1 MEMORY ID9",
                       description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-96-nc3l1-mali-mc7/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
-                      author="MC7 experimental port", packageVersion="118.40.96-R3-NC3L1-CAMERA-DUAL",
+                      author="MC7 experimental port", packageVersion="118.40.97-NC3L1-MEMORY-RENDER",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -346,14 +346,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R3-NC3L1-CAMERA-DUAL.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.97-NC3L1-MEMORY-RENDER.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R3-NC3L1-CAMERA-DUAL
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.97-NC3L1-MEMORY-RENDER
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -400,7 +400,7 @@ jobs:
           sha256sum audit/full-reference.patch
       - uses: actions/upload-artifact@v4
         with:
-          name: MaliPeanutGPT-complete-reference-audit-P96-R3
+          name: MaliPeanutGPT-complete-reference-audit-P97
           path: audit/
           if-no-files-found: error
           retention-days: 14
@@ -437,7 +437,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Native-M5E-source-patch-P96-R3
+          name: Native-M5E-source-patch-P97
           path: PORTING/host-patches/native-mali-m5e-retire.patch
           if-no-files-found: error
           retention-days: 14
