@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-FIX | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,6 +3347,35 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
+    /* FC27 correctness experiment: INST4 established a visual link with
+     * guest FS 0a9b045e5817455f, 84f0deea1c256e61, 34161821dec3aa31,
+     * f24615a4d8e18d76. Host retypes their integer texture bindings.
+     * Their SPIR-V hashes are not mapped, so bypass the extra graphics
+     * optimizer for this title only, not by guessed module IDs.
+     * Keep host integer retyping, blend/depth and original atomic workaround.
+     * Use host's documented full barriers and dispatch/UB ordering.
+     * No draw suppression. Explicit opt-out restores NC3-L1 defaults. */
+    const char *fix=getenv("MC7_FC_CROWD_FIX");
+    if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!fix||strcmp(fix,"0"))){
+        setenv("MC7_SHADER_OPT","0",0);
+        setenv("DM_VK_BAR_SCOPED","0",0);
+        setenv("DM_VK_BAR_KEEP","0",0);
+        setenv("DM_VK_BAR_NARROW","0",0);
+        setenv("DM_VK_DISPATCH_ORDER","1",0);
+        setenv("DM_VK_UB_DEFER","0",0);
+        setenv("DM_VK_UB_DEFER_OUTSIDE","0",0);
+        setenv("DM_VK_SHADER_STATS","1",0);
+        const char *tmp=getenv("DM_TEMP");
+        char cache[1024];
+        int n=tmp?snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-nc3-crowd-native-v1.bin",tmp):0;
+        if(n>0&&(size_t)n<sizeof(cache)&&!getenv("DM_VK_PREWARM_FILE"))setenv("DM_VK_PCACHE",cache,0);
+        LOGI("NC3 CROWD-FIX optimizer=%s scoped=%s keep=%s narrow=%s dispatch_order=%s uniform_defer=%s outside=%s fs_skip=%s draw_skip=%s cache=%s (correctness experiment)",
+            getenv("MC7_SHADER_OPT"),getenv("DM_VK_BAR_SCOPED"),getenv("DM_VK_BAR_KEEP"),getenv("DM_VK_BAR_NARROW"),
+            getenv("DM_VK_DISPATCH_ORDER"),getenv("DM_VK_UB_DEFER"),getenv("DM_VK_UB_DEFER_OUTSIDE"),
+            getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"unset",
+            getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset",
+            getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
+    }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
