@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-83-mali-native-parity]
+    branches: [p40-84-universal-mali]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -305,27 +305,60 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 P40.83 MALI NATIVE ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.83-MALI-NATIVE",
+          meta = dict(schemaVersion=1, name="MC7 P40.84 UNIVERSAL ID9",
+                      description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-84-universal-mali/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
+                      author="MC7 experimental port", packageVersion="118.40.84-UNIVERSAL",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
           import re, subprocess
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
-          assert installed.startswith("FC27_NATIVE_CAMERA_"), installed
-          subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
+          assert installed.startswith("MC7_P40.84_UNIVERSAL_"), installed
+          assert "FC27_NATIVE_CAMERA" not in installed
+          subprocess.run(["/tmp/test-fc-native-camera"], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-MALI-NATIVE.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-UNIVERSAL.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.83-MALI-NATIVE
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-UNIVERSAL
           path: dist/package/
           compression-level: 9
+          if-no-files-found: error
+          retention-days: 14
+  reference-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compare complete pinned reference history without running upstream code
+        run: |
+          set -euxo pipefail
+          base=663e598b3c9381410eae6ba66be1afe7dbf587ce
+          head=08647d5c5de8022127a9f423a07401dc8a26509e
+          git init reference
+          git -C reference remote add origin https://github.com/Elphari97/MaliPeanutGPT.git
+          git -C reference fetch --no-tags --filter=blob:none origin "$head" "$base"
+          git -C reference merge-base --is-ancestor "$base" "$head"
+          mkdir -p audit
+          printf 'base=%s\nhead=%s\n' "$base" "$head" > audit/reference.txt
+          git -C reference rev-list --count "$base..$head" >> audit/reference.txt
+          git -C reference log --format='%H %s' "$base..$head" > audit/commits.txt
+          git -C reference diff --no-ext-diff --name-status "$base" "$head" > audit/files.tsv
+          git -C reference diff --no-ext-diff --numstat "$base" "$head" > audit/numstat.tsv
+          git -C reference diff --no-ext-diff --binary "$base" "$head" > audit/full-reference.patch
+          git ls-files PORTING/vendor-wrapper > audit/mc7-source-files.txt
+          cp PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md audit/
+          cp PORTING/vendor-wrapper/mali-reference-compare.json audit/
+          wc -l audit/commits.txt audit/files.tsv
+          sha256sum audit/full-reference.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaliPeanutGPT-complete-reference-audit-P84
+          path: audit/
           if-no-files-found: error
           retention-days: 14
