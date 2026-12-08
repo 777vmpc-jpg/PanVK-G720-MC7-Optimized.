@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-STATE | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,6 +3347,28 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
+    /* Independent A/B against CROWD-BUFFER. Restore every draw.
+     * Reviewed host vka_draw.c: g_dyn_filter=2 invalidates dynamic
+     * state at each render pass; DM_VK_DRV_STAMP=0 checks the actual
+     * bytes instead of reusing the driver segment by its stamp;
+     * DM_VK_PUSH_DEDUP=0 writes every pushed descriptor.
+     * Isolate stale state/descriptor reuse, not pending-write tracking.
+     * Retain ordinary byte-comparison memo and native shaders/atomics.
+     * No draw suppression, full barriers, or texture format changes. */
+    const char *statefix=getenv("MC7_FC_CROWD_STATE");
+    if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!statefix||strcmp(statefix,"0"))){
+        int dy=setenv("DM_VK_DYN_FILTER","2",0);
+        int ds=setenv("DM_VK_DRV_STAMP","0",0);
+        int pd=setenv("DM_VK_PUSH_DEDUP","0",0);
+        int st=setenv("DM_VK_SHADER_STATS","1",0);
+        LOGI("NC3 CROWD-STATE dynamic=%s stamp=%s push_dedup=%s stats=%s setenv=%d/%d/%d/%d fs_skip=%s draw_skip=%s",
+            getenv("DM_VK_DYN_FILTER")?getenv("DM_VK_DYN_FILTER"):"unset",
+            getenv("DM_VK_DRV_STAMP")?getenv("DM_VK_DRV_STAMP"):"unset",
+            getenv("DM_VK_PUSH_DEDUP")?getenv("DM_VK_PUSH_DEDUP"):"unset",
+            getenv("DM_VK_SHADER_STATS")?getenv("DM_VK_SHADER_STATS"):"unset",dy,ds,pd,st,
+            getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"unset",
+            getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
+    }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
