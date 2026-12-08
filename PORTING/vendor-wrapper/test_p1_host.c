@@ -47,6 +47,13 @@ int main(void){
     assert(!p83_mali_native_package("dev.nxnative.android.peanuts"));
     assert(!p83_mali_native_package("dev.nxnative.peanutmali.mc7"));
     assert(!p83_mali_native_package(NULL));
+    assert(p83_mali_native_package("dev.nxnative.peanutmali.gpt"));
+    assert(p83_mali_native_package("dev.nxnative.peanutmali.future.release:game"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali."));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.future..release"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.future:"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.2future"));
+    assert(!p83_mali_native_package("dev.nxnative.peanutmali.mc7:game"));
     assert(p30_mali_package("dev.nxnative.peanutmali.gpt"));
     assert(p30_mali_package("dev.nxnative.peanutmali.mc7"));
     assert(p30_mc7_package("dev.nxnative.peanutmali.mc7"));
