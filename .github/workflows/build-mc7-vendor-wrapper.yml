@@ -1,8 +1,8 @@
-name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
+name: MC7 NC3 CROWD RGBA16F ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-light-atomic]
+    branches: [p40-82-nc3-crowd-rgba16f]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -232,6 +232,72 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
+      - name: Validate narrow RGBA16F shader specialization
+        run: |
+          set -euxo pipefail
+          cat >/tmp/nc3-format.spvasm <<'SPV'
+          OpCapability Shader
+          OpCapability ImageBuffer
+          OpCapability StorageImageWriteWithoutFormat
+          OpMemoryModel Logical GLSL450
+          OpEntryPoint GLCompute %main "main"
+          OpExecutionMode %main LocalSize 64 1 1
+          OpDecorate %dst DescriptorSet 0
+          OpDecorate %dst Binding 12
+          OpDecorate %dst NonReadable
+          %void = OpTypeVoid
+          %fn = OpTypeFunction %void
+          %float = OpTypeFloat 32
+          %int = OpTypeInt 32 1
+          %vec = OpTypeVector %float 4
+          %image = OpTypeImage %float Buffer 0 0 0 2 Unknown
+          %ptr = OpTypePointer UniformConstant %image
+          %dst = OpVariable %ptr UniformConstant
+          %i = OpConstant %int 0
+          %f = OpConstant %float 1
+          %color = OpConstantComposite %vec %f %f %f %f
+          %main = OpFunction %void None %fn
+          %entry = OpLabel
+          %im = OpLoad %image %dst
+          OpImageWrite %im %i %color
+          OpReturn
+          OpFunctionEnd
+          SPV
+          spirv-as --target-env vulkan1.1 /tmp/nc3-format.spvasm -o /tmp/nc3-format.spv
+          spirv-val --target-env vulkan1.1 /tmp/nc3-format.spv
+          cat >/tmp/nc3-format-test.c <<'C'
+          #include <assert.h>
+          #include <stdio.h>
+          #include "mc7_fc_rgba16f.h"
+          int main(int argc,char **argv){
+              assert(argc==3);
+              FILE *f=fopen(argv[1],"rb");assert(f);
+              assert(fseek(f,0,SEEK_END)==0);
+              long len=ftell(f);assert(len>20&&len%4==0);
+              rewind(f);uint32_t *w=malloc((size_t)len);assert(w);
+              assert(fread(w,1,(size_t)len,f)==(size_t)len);fclose(f);
+              size_t n=0;uint32_t *p=nc3_rgba16f(w,(size_t)len/4,&n);
+              assert(p&&n==(size_t)len-8);
+              size_t again=0;assert(!nc3_rgba16f(p,n/4,&again));
+              f=fopen(argv[2],"wb");assert(f);
+              assert(fwrite(p,1,n,f)==n);fclose(f);
+              for(size_t i=5;i<(size_t)len/4;i+=w[i]>>16){
+                  if((w[i]&65535)==71&&(w[i]>>16)==4&&w[i+2]==33&&w[i+3]==12){
+                      w[i+3]=11;break;
+                  }
+              }
+              assert(!nc3_rgba16f(w,(size_t)len/4,&again));
+              free(w);free(p);return 0;
+          }
+          C
+          cc -std=c11 -O2 -Wall -Wextra -Werror -IPORTING/vendor-wrapper /tmp/nc3-format-test.c -o /tmp/nc3-format-test
+          /tmp/nc3-format-test /tmp/nc3-format.spv /tmp/nc3-format-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/nc3-format-out.spv
+          spirv-dis /tmp/nc3-format-out.spv -o /tmp/nc3-format-out.txt
+          grep -q 'OpTypeImage .* Rgba16f' /tmp/nc3-format-out.txt
+          ! grep -q 'OpCapability StorageImageWriteWithoutFormat' /tmp/nc3-format-out.txt
+          grep -q 'OpImageWrite' /tmp/nc3-format-out.txt
+          grep -q '0xbb3d8499e967133b' PORTING/vendor-wrapper/mc7_vendor_hal.c
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -305,9 +371,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 L1 ID9",
-                      description="Android 16 and 17 Vulkan bridge for Peanuts Native 0.1.11. Hogwarts on the host texture-table path with background pipelines, RAM saver for TOTK and FC, FC mutable colour images, FC on the host barrier defaults without native push, the 118.40.16 texture streaming profile for TOTK, and the user-confirmed native FC27 F570 camera plan prepared during readiness (dedicated FC27 edition, use Fit; no vertex squeeze). Use only for FC27; other builds retain their original camera when the plan build ID does not match. ARM64 ID9. Third-party notices: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/mali/mc7-r118-p40-auto-texel/PORTING/vendor-wrapper/MESA-HYBRID.md",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-L1",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 CROWD RGBA16F ID9",
+                      description="Original NC3-L1. FC27 exact host and captured shader hash only: explicit Rgba16f storage texel buffer specialization instead of formatless write, original fallback on module failure. No object suppression, resolution or texture changes. Visual validation required.",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC3-CROWD-RGBA16F",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -317,14 +383,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-RGBA16F.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-RGBA16F
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
