@@ -72,3 +72,23 @@ static inline unsigned mc7_warm_pool_count(unsigned n,unsigned pressure){
 static inline bool mc7_pool_slot_matches(uint64_t layout,uint64_t want,unsigned used){
     return layout==want&&used<256u;
 }
+
+/* P97: count actual committed bytes in the idle scratch cache separately
+ * from in-flight storage. The limit is aggregate across worker threads.
+ * A falling budget prevents new retention; it never frees active memory. */
+#include <stdatomic.h>
+static inline uint64_t mc7_idle_scratch_budget(unsigned pressure){
+    return pressure>=2?0:pressure==1?(8ull<<20):(32ull<<20);
+}
+static inline bool mc7_idle_scratch_reserve(atomic_uint_fast64_t *idle,uint64_t bytes,unsigned pressure){
+    uint64_t limit=mc7_idle_scratch_budget(pressure);
+    uint_fast64_t old=atomic_load_explicit(idle,memory_order_relaxed);
+    if(!bytes)return false;
+    do{
+        if(old>limit||bytes>limit-old)return false;
+    }while(!atomic_compare_exchange_weak_explicit(idle,&old,old+bytes,memory_order_relaxed,memory_order_relaxed));
+    return true;
+}
+static inline void mc7_idle_scratch_release(atomic_uint_fast64_t *idle,uint64_t bytes){
+    atomic_fetch_sub_explicit(idle,bytes,memory_order_relaxed);
+}
