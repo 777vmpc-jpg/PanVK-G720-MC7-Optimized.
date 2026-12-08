@@ -43,3 +43,32 @@ static inline uint64_t mc7_compact_scratch(uint64_t size,uint64_t cap,bool compa
     }
     return c>=size?c:0;
 }
+
+/* M8B-inspired: union identical global dependencies within ONE legacy
+ * barrier call. Never remove a call, a buffer/image barrier, or a pNext
+ * dependency; do not narrow app-provided stage or access masks. */
+static inline uint32_t mc7_unique_memory_barriers(uint32_t n,const VkMemoryBarrier *in,VkMemoryBarrier *out){
+    uint32_t used=0;
+    for(uint32_t i=0;i<n;i++){
+        bool duplicate=false;
+        if(in[i].sType==VK_STRUCTURE_TYPE_MEMORY_BARRIER&&!in[i].pNext){
+            for(uint32_t j=0;j<used;j++){
+                if(out[j].sType==in[i].sType&&!out[j].pNext&&
+                   out[j].srcAccessMask==in[i].srcAccessMask&&out[j].dstAccessMask==in[i].dstAccessMask){
+                    duplicate=true;break;
+                }
+            }
+        }
+        if(!duplicate)out[used++]=in[i];
+    }
+    return used;
+}
+/* Retain bounded descriptor pools after an externally synchronized reset.
+ * High pressure selects one warm pool; medium pressure selects two. */
+static inline unsigned mc7_warm_pool_count(unsigned n,unsigned pressure){
+    unsigned cap=pressure>=2?1u:pressure==1?2u:4u;
+    return n<cap?n:cap;
+}
+static inline bool mc7_pool_slot_matches(uint64_t layout,uint64_t want,unsigned used){
+    return layout==want&&used<256u;
+}
