@@ -70,12 +70,62 @@ static int mc7_dd_in(const char *l,uint64_t k){
         l=e;while(*l==','||*l==' ')l++;}
     return 0;
 }
+/* FC27: exact input contract of the three decoded matrix-selection modules.
+ * Only pipeline creation, no shader replacement, draw filtering or memory reads.
+ * A missing W lane is reported, not corrected: the guest format must be known. */
+static int mc7_fc_vi_location(uint64_t v){
+    switch(v){
+    case UINT64_C(0xfcb02648345afbca):
+    case UINT64_C(0xec2a52c752787678):return 2;
+    case UINT64_C(0xe38404aa6d2bcaa9):return 1;
+    default:return -1;
+    }
+}
+static unsigned mc7_fc_vi_uint_lanes(VkFormat f){
+    switch(f){
+    case VK_FORMAT_R8_UINT:case VK_FORMAT_R16_UINT:case VK_FORMAT_R32_UINT:return 1;
+    case VK_FORMAT_R8G8_UINT:case VK_FORMAT_R16G16_UINT:case VK_FORMAT_R32G32_UINT:return 2;
+    case VK_FORMAT_R8G8B8_UINT:case VK_FORMAT_B8G8R8_UINT:case VK_FORMAT_R16G16B16_UINT:case VK_FORMAT_R32G32B32_UINT:return 3;
+    case VK_FORMAT_R8G8B8A8_UINT:case VK_FORMAT_B8G8R8A8_UINT:case VK_FORMAT_A8B8G8R8_UINT_PACK32:
+    case VK_FORMAT_A2R10G10B10_UINT_PACK32:case VK_FORMAT_A2B10G10R10_UINT_PACK32:
+    case VK_FORMAT_R16G16B16A16_UINT:case VK_FORMAT_R32G32B32A32_UINT:return 4;
+    default:return 0;
+    }
+}
+static void mc7_fc_vi_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci,uint64_t v,uint64_t f){
+    int loc=mc7_fc_vi_location(v);
+    if(loc<0||!mc7_fc_audit_on()||!ci)return;
+    bool dyn=false,dyn_stride=false;
+    if(ci->pDynamicState&&ci->pDynamicState->pDynamicStates)
+        for(uint32_t i=0;i<ci->pDynamicState->dynamicStateCount;i++){
+            VkDynamicState d=ci->pDynamicState->pDynamicStates[i];
+            if(d==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT)dyn=true;
+            if(d==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE)dyn_stride=true;
+        }
+    const VkPipelineVertexInputStateCreateInfo *vi=ci->pVertexInputState;
+    if(dyn||!vi){LOGI("NC3 vertex contract: vs=%016llx fs=%016llx pipeline=%p expected_loc=%d dynamic=%d static_state=%d; layout unknown",
+        (unsigned long long)v,(unsigned long long)f,(void *)(uintptr_t)p,loc,dyn,vi!=NULL);return;}
+    const VkVertexInputAttributeDescription *a=NULL;
+    if(vi->pVertexAttributeDescriptions)
+        for(uint32_t i=0;i<vi->vertexAttributeDescriptionCount;i++)
+            if(vi->pVertexAttributeDescriptions[i].location==(uint32_t)loc){a=&vi->pVertexAttributeDescriptions[i];break;}
+    if(!a){LOGI("NC3 vertex contract: vs=%016llx fs=%016llx pipeline=%p expected_loc=%d missing_attribute=1",
+        (unsigned long long)v,(unsigned long long)f,(void *)(uintptr_t)p,loc);return;}
+    const VkVertexInputBindingDescription *b=NULL;
+    if(vi->pVertexBindingDescriptions)
+        for(uint32_t i=0;i<vi->vertexBindingDescriptionCount;i++)
+            if(vi->pVertexBindingDescriptions[i].binding==a->binding){b=&vi->pVertexBindingDescriptions[i];break;}
+    unsigned lanes=mc7_fc_vi_uint_lanes(a->format);
+    LOGI("NC3 vertex contract: vs=%016llx fs=%016llx pipeline=%p location=%u binding=%u format=%d uint_lanes=%u attr_offset=%u binding_found=%d stride=%u rate=%d dynamic_stride=%d missing_w=%d",
+        (unsigned long long)v,(unsigned long long)f,(void *)(uintptr_t)p,a->location,a->binding,(int)a->format,lanes,a->offset,b!=NULL,b?b->stride:0,b?(int)b->inputRate:-1,dyn_stride,lanes>0&&lanes<4);
+}
 static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
     if(!p||!ci)return;
     struct mc7_dd_pipe e={p,0,0,0,0,0};
     for(uint32_t i=0;i<ci->stageCount;i++){uint64_t h=mc7_mod_hash(ci->pStages[i].module);
         if(ci->pStages[i].stage==VK_SHADER_STAGE_VERTEX_BIT)e.v=h;
         if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)e.f=h;}
+    mc7_fc_vi_note(p,ci,e.v,e.f);
     for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci->pNext;b;b=b->pNext)
         if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
             const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
