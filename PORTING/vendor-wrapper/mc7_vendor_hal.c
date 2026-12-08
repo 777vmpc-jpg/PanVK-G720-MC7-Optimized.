@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-DENORM | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,6 +3347,22 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
+    /* Independent FC27 diagnostic after BUFFER/STATE failed visually.
+     * Use existing float-control injection; small integer bits passed as floats may be flushed.
+     * No shader suppression; original NC3-L1 defaults otherwise. */
+    const char *diag=getenv("MC7_FC_CROWD_DENORM");
+    if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!diag||strcmp(diag,"0"))){
+        setenv("MC7_DENORM","1",0);
+        setenv("DM_VK_SHADER_STATS","1",0);
+        const char *tmp=getenv("DM_TEMP");
+        char cache[1024];
+        int n=tmp?snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-crowd-denorm-v1.bin",tmp):0;
+        if(n>0&&(size_t)n<sizeof(cache)&&!getenv("DM_VK_PREWARM_FILE"))setenv("DM_VK_PCACHE",cache,0);
+        LOGI("NC3 CROWD-DENORM MC7_DENORM=%s cache=%s draw_skip=%s",
+            getenv("MC7_DENORM")?getenv("MC7_DENORM"):"unset",
+            getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
+            getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
+    }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
