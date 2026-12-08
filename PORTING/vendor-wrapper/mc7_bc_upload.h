@@ -44,7 +44,7 @@ struct bc_image {
     VkImageCreateFlags flags;
     struct bc_image *next;
 };
-struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
+struct bc_temp { VkBuffer buf; VkDeviceMemory mem; uint64_t bytes,capacity; bool used,idle; VkDescriptorPool descriptor_pool; VkDescriptorSet descriptor_set; struct bc_temp *next; };
 struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t off,size; unsigned char data[256]; };
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
 struct bc_device;
@@ -61,7 +61,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
     bool fbl_in,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
     VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
-static void p40_push_pools_reset(struct bc_cmd *c);
+static void p40_push_pools_reset(struct bc_cmd *c,bool retain);
 static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped
  * to the live decoder device. Extent and mip checks still run per image. */
@@ -95,7 +95,7 @@ static atomic_uint_fast64_t r69_decoder_epoch=1;
 static _Thread_local struct {VkDevice dev;struct bc_device *d;uint64_t epoch;} r69_decoder_memo;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
-static atomic_uint_fast64_t r52_scratch_retained;
+static atomic_uint_fast64_t r52_scratch_retained,p97_idle_scratch_bytes;
 static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
 static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
@@ -232,9 +232,13 @@ static VkFormat r32_image_etc(VkImage img){
     VkFormat fmt=VK_FORMAT_UNDEFINED;
     bc_find_image_pair(img,&fmt);return fmt;
 }
+static void p97_scratch_activate(struct bc_temp *t){
+    if(t->idle){mc7_idle_scratch_release(&p97_idle_scratch_bytes,t->bytes);t->idle=false;}
+}
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
-    p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
+    p40_push_pools_reset(c,retain);
+    for(struct bc_temp *t=c->temps;t;t=t->next)p97_scratch_activate(t);   /* the command buffer is recorded again or released */
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -252,12 +256,14 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     if(retain && pressure<2u && live<(64ull<<20)){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
-            if((*p)->capacity<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
-        if(best){keep=*best;*best=keep->next;keep->next=NULL;
+            if((*p)->bytes<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
+        if(best&&mc7_idle_scratch_reserve(&p97_idle_scratch_bytes,(*best)->bytes,pressure)){
+            keep=*best;*best=keep->next;keep->next=NULL;keep->idle=true;
             atomic_fetch_add_explicit(&r52_scratch_retained,1,memory_order_relaxed);}
     }
     struct bc_temp *release=c->temps;c->temps=keep;
-    if(keep)keep->used=false;
+    /* Preserve the prior access history for the first reuse barrier. */
+    if(keep)keep->used=true;
     r58_journal_clear(&c->r58_journal);
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
     c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
@@ -270,6 +276,7 @@ static void bc_free_temps(VkDevice dev,struct bc_temp *list){
     BC_FN(PFN_vkFreeMemory,fr,"vkFreeMemory",dev);
     BC_FN(PFN_vkDestroyDescriptorPool,dp,"vkDestroyDescriptorPool",dev);
     while(list){struct bc_temp *t=list;list=t->next;
+        p97_scratch_activate(t);
         if(t->descriptor_pool&&dp)dp(dev,t->descriptor_pool,NULL);
         if(t->buf&&db)db(dev,t->buf,NULL);
         if(t->mem&&fr)fr(dev,t->mem,NULL);
@@ -1070,7 +1077,7 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
         if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
         if(best&&best->capacity==size)break; /* P22: exact minimum */
     }
-    if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
+    if(best){p97_scratch_activate(best);*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     const char *compact=getenv("MC7_COMPACT_SCRATCH");
     uint64_t capacity=mc7_compact_scratch(size,BC_MAX_BYTES,!p1_title("/0100C49025D3E000")&&(!compact||strcmp(compact,"0")));
     if(!capacity)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -1288,6 +1295,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         return;
     }
     uint64_t done=atomic_fetch_add_explicit(&bc_uploads,1,memory_order_relaxed)+1;
+    if(done%1024==0)LOGI("P97 scratch committed=%llu MiB idle=%llu MiB pressure=%u",(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)(atomic_load(&p97_idle_scratch_bytes)>>20),atomic_load(&p26_scratch_pressure));
     if(done<=8||done%1024==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
