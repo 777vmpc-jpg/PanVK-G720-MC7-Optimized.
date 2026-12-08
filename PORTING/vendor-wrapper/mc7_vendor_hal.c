@@ -3451,6 +3451,18 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     setenv("DM_VK_PACE_LOG","5000",0);
     setenv("DM_THERMAL_CAP","1",0);
     if(exact){
+        /* MaliPeanutGPT H2B (Eclipse) and M11D: the ARM r49p1 FC27
+         * profile uses CPU texel-buffer copies and classic render passes.
+         * Both switches are implemented by the stock 0.1.11 host.
+         * Scope to this reviewed title and leave explicit overrides intact.
+         * This does not manufacture missing MOD_DUAL shader variants. */
+        const char *mali_visual=getenv("MC7_FC_MALI_VISUAL");
+        if(!mali_visual||strcmp(mali_visual,"0")){
+            setenv("DM_VK_TBUF_GW","0",0);
+            setenv("DM_VK_CLASSIC_RP","1",0);
+            LOGI("P96 FC Mali H2B/M11D profile: tbuf_gw=%s classic_rp=%s; native host owns copy and render pass selection",
+                 getenv("DM_VK_TBUF_GW"),getenv("DM_VK_CLASSIC_RP"));
+        }
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
         struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
