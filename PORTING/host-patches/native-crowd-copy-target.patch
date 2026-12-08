@@ -1,0 +1,81 @@
+--- a/dm/gfx/vk_android/vka_tbuf.h
++++ b/dm/gfx/vk_android/vka_tbuf.h
+@@ -34,1 +34,10 @@
+-// PEANUTS: a storage buffer binding the shader may store into (vka_draw.c bind_sets): 1 = its stores are kept as a storage texel buffer's (counted by vka_tbuf_gw_pending).
++// Opt-in crowd diagnostic: select an exact measured format and element count.
++// The overlap test excludes empty and overflowing ranges. Fence 0 is recording.
++static inline int vka_crowd_copy_target(int format, uint32_t elems, int target_format, uint32_t target_elems) {
++    return target_format > 0 && target_elems && format == target_format && elems == target_elems;
++}
++static inline int vka_crowd_copy_pending(uint64_t lo, uint64_t hi, uint64_t fence, int is_copy, uint64_t addr, uint64_t bytes, uint64_t done) {
++    return is_copy && lo < hi && bytes && bytes <= UINT64_MAX - addr &&
++           (!fence || fence > done) && lo < addr + bytes && addr < hi;
++}
++// PEANUTS: a storage buffer binding the shader may store into (vka_draw.c bind_sets): 1 = its stores are kept as a storage texel buffer's (counted by vka_tbuf_gw_pending).
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -953,1 +953,15 @@
+-// The newest write's sequence number now, and whether a write recorded after `seq` (not done) overlaps [addr, addr + n): a copy of the range taken at `seq` is still what the
++// Opt-in diagnostic: a buffer copy, not an opaque store, overlapping a target image.
++int vka_tex_crowd_copy_pending(uint64_t addr, uint64_t bytes) {
++    if (!bytes || bytes > UINT64_MAX - addr ||
++        !atomic_load_explicit(&g_ngw_atom, memory_order_acquire) ||
++        !gwf_may_hit(&g_gwf, addr, bytes)) return 0;
++    int r = 0;
++    pthread_mutex_lock(&g_tmu);
++    for (int i = g_ngw - 1; i >= 0 && !r; --i) {
++        const gw_t *w = &g_gw[i];
++        r = vka_crowd_copy_pending(w->lo, w->hi, w->fence, w->kind == GW_COPY, addr, bytes, g_gw_done);
++    }
++    pthread_mutex_unlock(&g_tmu);
++    return r;
++}
++// The newest write's sequence number now, and whether a write recorded after `seq` (not done) overlaps [addr, addr + n): a copy of the range taken at `seq` is still what the
+--- a/dm/gfx/vk_android/vka_draw.c
++++ b/dm/gfx/vk_android/vka_draw.c
+@@ -1573,3 +1573,5 @@
+-static vktb_memo g_tig;
+-static int tbuf_img_ask(int tid, uint8_t dim) {
+-    if (!vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
++static vktb_memo g_tig;
++int vka_tex_crowd_copy_pending(uint64_t addr, uint64_t bytes);
++static int tbuf_img_ask(int tid, uint8_t dim) {
++    int fc = VKA_ENV("DM_VK_CROWD_COPY_DIAG", 0) != 0;
++    if (!fc && !vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
+@@ -1584,1 +1586,10 @@
+-    int gw = vka_tex_gw_tbuf_pending(addr, bytes), ch = vka_tbuf_img_choice(sw, shape, want == have, fits, gw, placed, placed && !(o % f.bpb));
++    int gw = vka_tex_gw_tbuf_pending(addr, bytes);
++    int target = fc && vka_crowd_copy_target(format, elems, VKA_ENV("DM_VK_CROWD_COPY_FORMAT", 0), (uint32_t)VKA_ENV("DM_VK_CROWD_COPY_ELEMS", 0));
++    int pending_copy = target && vka_tex_crowd_copy_pending(addr, bytes);
++    int ch = vka_tbuf_img_choice(sw, shape, want == have, fits, gw || pending_copy, placed, placed && !(o % f.bpb));
++    if (target) {
++        static _Atomic unsigned count;
++        if (atomic_fetch_add(&count, 1) < 64)
++            VLOG("Crowd copy target: tid=%d addr=%#llx bytes=%llu pending_copy=%d store=%d class=%d fits=%d placed=%d aligned=%d path=%d",
++                 tid, (unsigned long long)addr, (unsigned long long)bytes, pending_copy, gw, want == have, fits, placed, placed && !(o % f.bpb), ch);
++    }
+--- a/dm/host/tests/t_android_tbuf.c
++++ b/dm/host/tests/t_android_tbuf.c
+@@ -141,1 +141,21 @@
+-    if (fails) { printf("t_android_tbuf: %d FAILED\n", fails); return 1; }
++    // Pending buffer copies select GPU row images only for an explicitly measured target.
++    CHECK(vka_crowd_copy_target(0x2e, 551712, 0x2e, 551712), "FC27 captured buffer");
++    CHECK(!vka_crowd_copy_target(0x2e, 65000, 0x2e, 551712) && !vka_crowd_copy_target(0x2f, 551712, 0x2e, 551712), "other buffers unchanged");
++    CHECK(!vka_crowd_copy_target(0x2e, 551712, 0, 0), "unset target is disabled");
++    CHECK(vka_crowd_copy_target(0x31, 1024, 0x31, 1024), "independent measured target");
++    const uint64_t a = 0x100000, len = 0x29a00;
++    CHECK(vka_crowd_copy_pending(a, a+len, 0, 1, a+4, 8, 20), "recorded overlapping copy");
++    CHECK(vka_crowd_copy_pending(a, a+len, 21, 1, a-4, 8, 20), "queued overlapping copy");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 21, 1, a, len, 21), "completed copy");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 0, 0, a, len, 20), "not a copy");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 0, 1, a+len, 8, 20), "adjacent range");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 0, 1, a-8, 8, 20), "adjacent lower range");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 0, 1, a, 0, 20), "empty range");
++    CHECK(!vka_crowd_copy_pending(a, a+len, 0, 1, UINT64_MAX-1, 4, 20), "overflowing range");
++    CHECK(!vka_crowd_copy_pending(a, a, 0, 1, a, 4, 20), "empty write");
++    for (int i = 0; i < 64; ++i) {
++        int sw=i&1, shape=i>>1&1, cls=i>>2&1, fits=i>>3&1, placed=i>>4&1, grid=i>>5&1;
++        int pending_copy=vka_crowd_copy_pending(a,a+len,0,1,a,len,20);
++        CHECK(vka_tbuf_img_choice(sw,shape,cls,fits,pending_copy,placed,grid)==(i==63), "FC27 copy: all existing safety gates (%d)",i);
++    }
++    if (fails) { printf("t_android_tbuf: %d FAILED\n", fails); return 1; }
