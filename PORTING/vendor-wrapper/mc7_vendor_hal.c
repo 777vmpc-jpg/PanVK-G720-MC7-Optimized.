@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83-MALI-NATIVE | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1142,7 +1142,7 @@ static pthread_once_t android_once=PTHREAD_ONCE_INIT;
 static ahb_release_fn ahb_release;
 static ahb_describe_fn ahb_describe;
 static ahb_handle_fn ahb_handle;
-static bool nx_process,p30_mali_process,p30_mc7_process;
+static bool nx_process,p30_mali_process,p30_mc7_process,p83_mali_process;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
 static void init_android(void)
@@ -1156,7 +1156,7 @@ static void init_android(void)
 #undef SYM
     char name[256]={0};
     int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
-    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
+    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p83_mali_process=p83_mali_native_package(name);p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
 }
 static bool nx_compat_mode(void)
 {
@@ -3911,6 +3911,16 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     b->vendor = raw;
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
+    /* P83: use the same vendor entry points as the functional stock-driver
+     * run on MaliPeanutGPT. The copied HAL already owns native CreateInstance
+     * and enumeration. Do not set host env or route through bridge_gipa,
+     * which would enable placed-map, BC, shader or descriptor emulation.
+     * Legacy NXNative remains on the unchanged NC3-L1 branch path. */
+    if(p83_mali_process){
+        b->hal.GetInstanceProcAddr=v->GetInstanceProcAddr;
+        LOGI("P83 MaliPeanutGPT native parity: raw vendor dispatch; all host staging, readback, upload, BC and descriptor policies retained; bridge graphics hooks off");
+        return 0;
+    }
     if(p30_mali_process)p30_mali_defaults();
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
