@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-BUFFER | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3347,6 +3347,29 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
+    /* FC27: no hidden objects. CROWD-FIX full ordering did not cure the
+     * flicker. Reviewed host vka_tbuf.h / vka_draw.c stage_writes can
+     * track sized writable storage buffers as pending texel-buffer writes.
+     * A later image binding over these bytes can choose the existing
+     * GPU-copy path rather than a stale CPU row image. No change to
+     * native image layouts, descriptor types, SPIR-V or atomic semantics.
+     * The log observed a pending GPU-written image read, not proof of
+     * the specific crowd bug. Keep normal CPU snapshots for other ranges.
+     * Opt out with MC7_FC_CROWD_BUFFER=0; explicit host overrides win. */
+    const char *cbfix=getenv("MC7_FC_CROWD_BUFFER");
+    if(exact&&build&&!strcmp(build,"663e598b3c93")&&(!cbfix||strcmp(cbfix,"0"))){
+        int sb=setenv("DM_VK_SB_GW","1",0);
+        int tb=setenv("DM_VK_TBUF_GW","1",0);
+        int st=setenv("DM_VK_SHADER_STATS","1",0);
+        int tl=setenv("DM_VK_TBUF_LOG","128",0);
+        LOGI("NC3 CROWD-BUFFER sb_gw=%s tbuf_gw=%s stats=%s tbuf_log=%s setenv=%d/%d/%d/%d fs_skip=%s draw_skip=%s",
+            getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"unset",
+            getenv("DM_VK_TBUF_GW")?getenv("DM_VK_TBUF_GW"):"unset",
+            getenv("DM_VK_SHADER_STATS")?getenv("DM_VK_SHADER_STATS"):"unset",
+            getenv("DM_VK_TBUF_LOG")?getenv("DM_VK_TBUF_LOG"):"unset",sb,tb,st,tl,
+            getenv("DM_VK_SKIP_FS")?getenv("DM_VK_SKIP_FS"):"unset",
+            getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
+    }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
