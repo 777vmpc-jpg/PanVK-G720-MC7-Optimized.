@@ -1,0 +1,38 @@
+name: FC27 host copy patch validation
+on:
+  push:
+    branches: [fc27-crowd-host-copy-audit]
+    paths:
+      - 'PORTING/host-patches/fc27-crowd-copy-v2.patch'
+      - '.github/workflows/fc27-host-copy-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: igawa6/peanuts-native
+          ref: 663e598b3c9381410eae6ba66be1afe7dbf587ce
+          path: host-source
+          persist-credentials: false
+      - name: Verify original source and patch
+        run: |
+          set -euxo pipefail
+          cd host-source
+          test "$(git rev-parse HEAD)" = 663e598b3c9381410eae6ba66be1afe7dbf587ce
+          git apply --unidiff-zero --check ../PORTING/host-patches/fc27-crowd-copy-v2.patch
+          git apply --unidiff-zero ../PORTING/host-patches/fc27-crowd-copy-v2.patch
+          git diff --check
+          git diff --stat
+      - name: Run upstream and added texel buffer logic tests
+        run: |
+          set -euxo pipefail
+          cd host-source
+          cc -std=gnu11 -O2 -Wall -Wextra dm/host/tests/t_android_tbuf.c -o /tmp/t_android_tbuf
+          /tmp/t_android_tbuf
+          cc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer dm/host/tests/t_android_tbuf.c -o /tmp/t_android_tbuf_san
+          /tmp/t_android_tbuf_san
