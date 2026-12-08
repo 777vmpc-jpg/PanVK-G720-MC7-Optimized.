@@ -131,6 +131,11 @@ static VkDescriptorSetLayout p40_pl_set(VkPipelineLayout pl,uint32_t set){
 static void p40_push_pools_reset(struct bc_cmd *c){
     if(!c||!c->p40_npools)return;
     PFN_vkResetDescriptorPool rs=(PFN_vkResetDescriptorPool)r56_cached_proc(c->dev,"vkResetDescriptorPool");
+    /* FC27 visual regression isolation: original P86 reset/retention policy. */
+    if(p1_title("/0100C49025D3E000")){
+        for(uint32_t i=0;i<c->p40_npools;i++)if(rs)rs(c->dev,c->p40_pools[i],0);
+        c->p40_cur=0;return;
+    }
     PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
     if(!rs||!dp){for(uint32_t i=0;i<c->p40_npools;i++)c->p96_pool_used[i]=256;return;}
     unsigned pressure=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
@@ -173,7 +178,14 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     /* Pools of a command buffer fill in order: only the newest can have
      * room, so a full one is never tried again (two at most for a layout
      * of other descriptor types). */
-    for(uint32_t i=c->p40_npools;i>0;i--){
+    if(p1_title("/0100C49025D3E000")){
+        /* P86 tries at most two newest pools; no exact-layout filtering. */
+        for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
+            ai.descriptorPool=c->p40_pools[i-1];
+            VkDescriptorSet s=VK_NULL_HANDLE;
+            if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
+        }
+    }else for(uint32_t i=c->p40_npools;i>0;i--){
         unsigned k=i-1;
         if(!mc7_pool_slot_matches((uint64_t)(uintptr_t)c->p96_pool_layout[k],
                                   (uint64_t)(uintptr_t)l,c->p96_pool_used[k]))continue;
