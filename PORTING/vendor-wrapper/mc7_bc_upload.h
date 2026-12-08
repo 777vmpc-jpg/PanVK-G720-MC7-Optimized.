@@ -6,6 +6,10 @@
  */
 #include "bc/panvk_bc.h"
 #include "bc/mc7_etc_runtime_spv.h"
+#include "bc/mc7_mali_s3tc_spv.h"
+#include "bc/mc7_mali_rgtc_spv.h"
+#include "bc/mc7_mali_bc6_spv.h"
+#include "bc/mc7_mali_bc7_spv.h"
 #include "bc/mc7_astc_spv.h"
 #include "mc7_copy_coalesce.h"
 #include "mc7_pool_bind.h"
@@ -69,7 +73,7 @@ struct bc_etc_caps {
     VkImageFormatProperties props;
     bool valid;
 };
-struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[9]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
+struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[9]; VkPipeline mali_pipe[4]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 /* Image metadata never needs the decoder/command allocation mutex. */
 static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -339,6 +343,7 @@ static void bc_destroy_device(VkDevice dev){
         BC_FN(PFN_vkDestroyPipelineLayout,dl,"vkDestroyPipelineLayout",dev);
         BC_FN(PFN_vkDestroyDescriptorSetLayout,ds,"vkDestroyDescriptorSetLayout",dev);
         for(unsigned j=0;j<9;j++)if(d->pipe[j]&&dp)dp(dev,d->pipe[j],NULL);
+        for(unsigned j=0;j<4;j++)if(d->mali_pipe[j]&&dp)dp(dev,d->mali_pipe[j],NULL);
         if(d->layout&&dl)dl(dev,d->layout,NULL);
         if(d->set_layout&&ds)ds(dev,d->set_layout,NULL);
         free(d);
@@ -395,6 +400,37 @@ static struct bc_device *bc_init(VkDevice dev){
             LOGI("R62 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
         if(i==4)LOGI("R62 ETC runtime pipeline initialized local=16x4 subgroup=16");
         if(i>=5)LOGI("R62 PR112 ASTC pipeline mode=%u local=16x4",astc_modes[i-5]);
+    }
+    /* P86: the actual reference GLSL is adapted at build time to the
+     * existing scratch ABI. All four variants are optional; native Mesa
+     * pipelines remain available if the reference pipeline fails to create.
+     * Default on in this experimental branch; MC7_BC_BACKEND=mesa is A/B. */
+    const char *backend=getenv("MC7_BC_BACKEND");
+    if(!backend||strcmp(backend,"mesa")){
+        const struct {const uint32_t *code;size_t size;} mali[]={
+            {mc7_mali_s3tc_spv,sizeof(mc7_mali_s3tc_spv)},
+            {mc7_mali_rgtc_spv,sizeof(mc7_mali_rgtc_spv)},
+            {mc7_mali_bc6_spv,sizeof(mc7_mali_bc6_spv)},
+            {mc7_mali_bc7_spv,sizeof(mc7_mali_bc7_spv)}};
+        unsigned mask=0;
+        for(unsigned i=0;i<4;i++){
+            VkShaderModule m=VK_NULL_HANDLE;
+            VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=mali[i].size,.pCode=mali[i].code};
+            VkResult mr=sm(dev,&mi,NULL,&m);
+            if(mr==VK_SUCCESS){
+                VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                    .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=d->layout};
+                mr=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->mali_pipe[i]);ds(dev,m,NULL);
+            }
+            if(mr==VK_SUCCESS&&d->mali_pipe[i])mask|=1u<<i;
+            else if(d->mali_pipe[i]){
+                BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
+                if(dp)dp(dev,d->mali_pipe[i],NULL);
+                d->mali_pipe[i]=VK_NULL_HANDLE;
+            }
+            if(mr==VK_ERROR_DEVICE_LOST||mr==VK_ERROR_OUT_OF_DEVICE_MEMORY||mr==VK_ERROR_OUT_OF_HOST_MEMORY){r=mr;goto done;}
+        }
+        LOGI("P86 Mali BCn scratch shader backends mask=0x%x (S3TC/RGTC/BC6H/BC7); unavailable variants keep MC7",mask);
     }
     d->copy=(PFN_vkCmdCopyBuffer)r56_cached_proc(dev,"vkCmdCopyBuffer");
     d->bar=(PFN_vkCmdPipelineBarrier)r56_cached_proc(dev,"vkCmdPipelineBarrier");
@@ -1169,13 +1205,21 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     /* pc/decoded already hold offsets for compressed mode. Merge only
      * adjacent source AND scratch ranges, never copy across padding.
      * Expanded decoders still consume the original copies[] below. */
-    uint32_t nc=etc?mc7_coalesce_copies(copies,n):n;
+    /* Only merge identical contiguous source AND destination byte ranges.
+     * The decoder still uses the individual offsets below, so keep its
+     * region array intact. This extends batching to regular BC uploads. */
+    VkBufferCopy merged[256];
+    memcpy(merged,copies,n*sizeof(*merged));
+    uint32_t nc=mc7_coalesce_copies(merged,n);
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
-    copy(cb,src,t->buf,nc,copies);
+    copy(cb,src,t->buf,nc,merged);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
     reuse.size=total;
     bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,NULL,1,&reuse,0,NULL);
-    bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->pipe[astc?r45_astc_pipe(fmt):etc?4:panvk_bc_shader_index(fmt)]);
+    unsigned index=astc?r45_astc_pipe(fmt):etc?4:panvk_bc_shader_index(fmt);
+    VkPipeline decoder=d->pipe[index];
+    if(!etc&&index<4&&d->mali_pipe[index])decoder=d->mali_pipe[index];
+    bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,decoder);
     sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->layout,0,1,&t->descriptor_set,0,NULL);
     uint64_t etc_blocks=0;
     for(uint32_t i=0;i<n;i++){
