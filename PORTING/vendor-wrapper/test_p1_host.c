@@ -42,7 +42,12 @@ int main(void){
     assert(p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game:renderer"));
     assert(p30_mali_package("dev.nxnative.peanutmali.m9b4.test_game"));
     assert(!p30_mc7_package("dev.nxnative.peanutmali.m9b4.test_game"));
-    assert(!p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game.other"));
+    /* P84 family routing accepts valid descendant package names, but
+     * exact process matching must not treat them as the parent package. */
+    assert(p83_mali_native_package("dev.nxnative.peanutmali.m9b4.test_game.other"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.m9b4.test_game.other"));
+    assert(!p30_process_matches("dev.nxnative.peanutmali.m9b4.test_game.other","dev.nxnative.peanutmali.m9b4.test_game"));
+    assert(!p30_mc7_package("dev.nxnative.peanutmali.m9b4.test_game.other"));
     assert(!p83_mali_native_package("other.dev.nxnative.peanutmali.m9b4.test_game"));
     assert(!p83_mali_native_package("dev.nxnative.android.peanuts"));
     assert(!p83_mali_native_package("dev.nxnative.peanutmali.mc7"));
