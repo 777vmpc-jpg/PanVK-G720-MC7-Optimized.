@@ -1192,8 +1192,24 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         if(texel<4){uint32_t k=4/texel;x=(x+k-1)/k;}
         dispatch(cb,(x+7)/8,((uint32_t)pc[i].height+7)/8,(uint32_t)pc[i].depth);
     }
-    reuse.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
-    bar(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&reuse,0,NULL);
+    /* M9B-3 of MaliPeanutGPT: r49p1 CSF can mishandle cache-line
+     * dependencies on suballocated decoder scratch ranges. Use a global
+     * shader-write -> transfer-read dependency only for our own decoder.
+     * Unlike the host decoder, this scratch path has no CPU readback, so
+     * HOST_READ and HOST stage are unnecessary. Retain batching and all
+     * existing guest/compute-state restoration; do not touch app barriers.
+     * Reference: Elphari97/MaliPeanutGPT 08647d5c5de8, vka_bc_gpu_dispatch.
+     * MC7_BC_GLOBAL_BAR=0 restores the old range dependency for A/B. */
+    const char *global_bar=getenv("MC7_BC_GLOBAL_BAR");
+    if(!global_bar||strcmp(global_bar,"0")){
+        VkMemoryBarrier decode_done={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
+        bar(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0,1,&decode_done,0,NULL,0,NULL);
+    }else{
+        reuse.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+        bar(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&reuse,0,NULL);
+    }
     fn(cb,t->buf,img,layout,n,decoded);
     c->p13_compute_known=false;
     if(c->compute)bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,c->compute);
