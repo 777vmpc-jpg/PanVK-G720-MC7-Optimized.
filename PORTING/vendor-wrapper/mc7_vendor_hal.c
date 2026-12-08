@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.83-MALI-NATIVE | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84-UNIVERSAL | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3916,9 +3916,16 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
      * and enumeration. Do not set host env or route through bridge_gipa,
      * which would enable placed-map, BC, shader or descriptor emulation.
      * Legacy NXNative remains on the unchanged NC3-L1 branch path. */
-    if(p83_mali_process){
+    const char *native_parity=getenv("MC7_NATIVE_PARITY");
+    /* Explicit universal native escape hatch, also usable by an unknown
+     * future host. No global environment changes or fake capabilities.
+     * Normal non-NX applications need no guest-memory adaptation. Keep
+     * explicitly requested test/diagnostic interception available. */
+    const bool native_other=!nx_compat_mode()&&!p30_mali_process&&
+        !p3_sample_mode()&&!p37_enabled()&&!p40_auto();
+    if(p83_mali_process||native_other||(native_parity&&!strcmp(native_parity,"1"))){
         b->hal.GetInstanceProcAddr=v->GetInstanceProcAddr;
-        LOGI("P83 MaliPeanutGPT native parity: raw vendor dispatch; all host staging, readback, upload, BC and descriptor policies retained; bridge graphics hooks off");
+        LOGI("P84 universal native parity: mali_family=%d other_app=%d explicit=%d; native feature queries and graphics dispatch retained",p83_mali_process,native_other,native_parity&&!strcmp(native_parity,"1"));
         return 0;
     }
     if(p30_mali_process)p30_mali_defaults();
