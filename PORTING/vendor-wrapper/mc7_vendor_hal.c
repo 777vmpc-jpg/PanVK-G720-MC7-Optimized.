@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-RGBA16F | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -662,6 +662,7 @@ static bool p40_nan_guard_on(void){
     return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
 }
 #include "mc7_shader_io.h"
+#include "mc7_fc_rgba16f.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
@@ -2210,7 +2211,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
     size_t bytes=0;uint64_t h=0;
+    const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    bool rgba16f=false;
+    const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_FC_RGBA16F");
+    /* Captured module matches 16 bindings and the single storage write
+     * of guest key 1ea833150f0d011f; all 12 logged binding-12 records
+     * used NVN 0x29; the earlier trace reports VkFormat 97. Association
+     * is structural, not a proven guest-key mapping. Do not generalize. */
+    if(!p&&ci&&ci->codeSize==36284&&h==UINT64_C(0xbb3d8499e967133b)&&
+       nx_compat_mode()&&p1_title("/0100C49025D3E000")&&host&&!strcmp(host,"663e598b3c93")&&
+       (!opt||strcmp(opt,"0"))){
+        p=nc3_rgba16f(ci->pCode,ci->codeSize/4,&bytes);
+        rgba16f=p!=NULL;
+        LOGI("NC3 RGBA16F candidate hash=%016llx specialization=%d bytes=%zu",(unsigned long long)h,rgba16f,bytes);
+    }
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
@@ -2322,6 +2337,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
+    if(rgba16f){
+        LOGI("NC3 RGBA16F module result=%d",r);
+        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){
+            ci=original;r=r63_create_shader_inner(dev,ci,a,out);
+            LOGI("NC3 RGBA16F fallback original result=%d",r);
+        }
+    }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
