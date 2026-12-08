@@ -644,9 +644,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
-        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
+        /* NC3 COPYTRACE: the ETC probe is disabled in the NC3-L1 profile.
+         * Native-row tracking must not depend on ETC having passed. Limit
+         * additional metadata to the exact FC27 host and observed shapes.
+         * Register all formats at those dimensions to expose actual view
+         * classes instead of assuming the NVN format is the VkImage format. */
+        const char *ct_host=getenv("DM_BUILD_COMMIT"),*ct_opt=getenv("MC7_FC_COPY_TRACE");
+        bool ct=r==VK_SUCCESS&&ci&&out&&ct_host&&!strcmp(ct_host,"663e598b3c93")&&
+            p1_title("/0100C49025D3E000")&&(!ct_opt||strcmp(ct_opt,"0"))&&
+            ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.width==16384&&
+            (ci->extent.height==34||ci->extent.height==14)&&ci->extent.depth==1&&
+            ci->mipLevels==1&&ci->arrayLayers==1;
+        if(r==VK_SUCCESS&&(ct||atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev)){
             struct bc_image *i=malloc(sizeof(*i));
             if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
+            if(ct){
+                static atomic_uint ct_created;unsigned k=atomic_fetch_add(&ct_created,1)+1;
+                if(k<=32||!(k&255u))LOGI("NC3 crowd copytrace registration: image=%p fmt=%d h=%u usage=0x%x registered=%d count=%u",
+                    (void *)(uintptr_t)*out,(int)ci->format,ci->extent.height,(unsigned)ci->usage,i!=NULL,k);
+            }
         }
         return r;
     }
@@ -1239,15 +1255,14 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
  * Geometry is evidence of the path, not proof of memory contents.
  * No extra Vulkan commands, no resource retention or modification. */
 static void mc7_fc_copy_trace(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *r){
-    if(!r||!n||n>2||r[0].imageExtent.width!=16384)return;
+    if(!r||!n)return;
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_FC_COPY_TRACE");
     if(!host||strcmp(host,"663e598b3c93")||!p1_title("/0100C49025D3E000")||(opt&&!strcmp(opt,"0")))return;
-    uint32_t height=0;
+    uint32_t height=0;VkFormat actual=VK_FORMAT_UNDEFINED;
     pthread_mutex_lock(&r47_image_mu);
     for(struct bc_image *i=bc_images[bc_image_bucket(img)];i;i=i->next)
-        if(i->image==img&&i->native_format==VK_FORMAT_R32G32B32A32_SFLOAT&&
-           i->extent.width==16384&&i->extent.depth==1&&i->mip_levels==1&&i->array_layers==1&&
-           (i->extent.height==34||i->extent.height==14)){height=i->extent.height;break;}
+        if(i->image==img&&i->extent.width==16384&&i->extent.depth==1&&i->mip_levels==1&&i->array_layers==1&&
+           (i->extent.height==34||i->extent.height==14)){height=i->extent.height;actual=i->native_format;break;}
     pthread_mutex_unlock(&r47_image_mu);
     if(!height)return;
     bool direct=n==2&&r[0].imageOffset.x==0&&r[0].imageOffset.y==0&&
@@ -1259,8 +1274,8 @@ static void mc7_fc_copy_trace(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImag
     static atomic_uint_fast64_t count[2][3];
     unsigned h=height==34?0:1,p=direct?1:rows?0:2;
     uint64_t k=atomic_fetch_add_explicit(&count[h][p],1,memory_order_relaxed)+1;
-    if(k<=16||!(k&255u))LOGI("NC3 crowd copytrace: h=%u path=%s count=%llu cb=%p src=%p img=%p layout=%d regions=%u y=%d rows=%u offset=%llu tail=%u row0=%llu direct=%llu other=%llu",
-        height,direct?"direct-signature":rows?"row-signature":"other",(unsigned long long)k,
+    if(k<=16||!(k&255u))LOGI("NC3 crowd copytrace: h=%u fmt=%d path=%s count=%llu cb=%p src=%p img=%p layout=%d regions=%u y=%d rows=%u offset=%llu tail=%u row0=%llu direct=%llu other=%llu",
+        height,(int)actual,direct?"direct-signature":rows?"row-signature":"other",(unsigned long long)k,
         (void *)(uintptr_t)cb,(void *)(uintptr_t)src,(void *)(uintptr_t)img,(int)layout,n,
         r[0].imageOffset.y,r[0].imageExtent.height,(unsigned long long)r[0].bufferOffset,
         n==2?r[1].imageExtent.width:0,
