@@ -1232,7 +1232,42 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
  * original compressed block rows and array/depth slices. The source
  * pitch is unchanged; each emitted copy targets the corresponding
  * uncompressed image offset. Scratch space remains command-local. */
+/* FC27 copy-path audit. Only native RGBA32F row images of the two
+ * observed sizes. One region covering full rows is the CPU-row-upload
+ * signature; two regions including the exact unpadded tail are the
+ * direct GPU-row-copy signature in reviewed host 663e598b3c93.
+ * Geometry is evidence of the path, not proof of memory contents.
+ * No extra Vulkan commands, no resource retention or modification. */
+static void mc7_fc_copy_trace(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *r){
+    if(!r||!n||n>2||r[0].imageExtent.width!=16384)return;
+    const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_FC_COPY_TRACE");
+    if(!host||strcmp(host,"663e598b3c93")||!p1_title("/0100C49025D3E000")||(opt&&!strcmp(opt,"0")))return;
+    uint32_t height=0;
+    pthread_mutex_lock(&r47_image_mu);
+    for(struct bc_image *i=bc_images[bc_image_bucket(img)];i;i=i->next)
+        if(i->image==img&&i->native_format==VK_FORMAT_R32G32B32A32_SFLOAT&&
+           i->extent.width==16384&&i->extent.depth==1&&i->mip_levels==1&&i->array_layers==1&&
+           (i->extent.height==34||i->extent.height==14)){height=i->extent.height;break;}
+    pthread_mutex_unlock(&r47_image_mu);
+    if(!height)return;
+    bool direct=n==2&&r[0].imageOffset.x==0&&r[0].imageOffset.y==0&&
+        r[0].imageExtent.height==height-1&&r[1].imageOffset.x==0&&
+        r[1].imageOffset.y==(int32_t)(height-1)&&r[1].imageExtent.height==1&&
+        r[1].imageExtent.width>0&&r[1].imageExtent.width<16384&&
+        r[1].bufferOffset==r[0].bufferOffset+(uint64_t)16384*(height-1)*16;
+    bool rows=n==1&&r[0].imageExtent.height>0&&r[0].imageOffset.x==0;
+    static atomic_uint_fast64_t count[2][3];
+    unsigned h=height==34?0:1,p=direct?1:rows?0:2;
+    uint64_t k=atomic_fetch_add_explicit(&count[h][p],1,memory_order_relaxed)+1;
+    if(k<=16||!(k&255u))LOGI("NC3 crowd copytrace: h=%u path=%s count=%llu cb=%p src=%p img=%p layout=%d regions=%u y=%d rows=%u offset=%llu tail=%u row0=%llu direct=%llu other=%llu",
+        height,direct?"direct-signature":rows?"row-signature":"other",(unsigned long long)k,
+        (void *)(uintptr_t)cb,(void *)(uintptr_t)src,(void *)(uintptr_t)img,(int)layout,n,
+        r[0].imageOffset.y,r[0].imageExtent.height,(unsigned long long)r[0].bufferOffset,
+        n==2?r[1].imageExtent.width:0,
+        (unsigned long long)atomic_load(&count[h][0]),(unsigned long long)atomic_load(&count[h][1]),(unsigned long long)atomic_load(&count[h][2]));
+}
 static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
+    mc7_fc_copy_trace(cb,src,img,layout,n,regions);
     VkFormat native_etc=VK_FORMAT_UNDEFINED;
     VkFormat fmt=bc_find_image_pair(img,&native_etc);
     if(!panvk_format_is_bc(fmt)){
