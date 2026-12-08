@@ -12,6 +12,7 @@
 #include "bc/mc7_mali_bc7_spv.h"
 #include "bc/mc7_astc_spv.h"
 #include "mc7_copy_coalesce.h"
+#include "mc7_mali_sync.h"
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
@@ -1069,9 +1070,9 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
         if(best&&best->capacity==size)break; /* P22: exact minimum */
     }
     if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
-    uint64_t capacity=4096;
-    while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
-    if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    const char *compact=getenv("MC7_COMPACT_SCRATCH");
+    uint64_t capacity=mc7_compact_scratch(size,BC_MAX_BYTES,!compact||strcmp(compact,"0"));
+    if(!capacity)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
     BC_FN(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements",dev);
