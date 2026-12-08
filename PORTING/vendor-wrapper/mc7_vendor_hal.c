@@ -3458,11 +3458,15 @@ static void p38_fc_defaults(const char *build,bool reviewed){
          * Scope to this reviewed title and leave explicit overrides intact.
          * This does not manufacture missing MOD_DUAL shader variants. */
         const char *mali_visual=getenv("MC7_FC_MALI_VISUAL");
-        if(mali_visual&&!strcmp(mali_visual,"1")){
-            setenv("DM_VK_TBUF_GW","0",0);
-            setenv("DM_VK_CLASSIC_RP","1",0);
-            LOGI("P96 FC Mali H2B/M11D profile: tbuf_gw=%s classic_rp=%s; native host owns copy and render pass selection",
-                 getenv("DM_VK_TBUF_GW"),getenv("DM_VK_CLASSIC_RP"));
+        if(!mali_visual||strcmp(mali_visual,"0")){
+            /* Match the verified FC27 ARM profile even if the launcher
+             * supplied its old default. Separate opt-out restores the host
+             * policy; never change ETC2/BCn/ASTC or render scale. */
+            int gw_rc=setenv("DM_VK_TBUF_GW","0",1);
+            int rp_rc=setenv("DM_VK_CLASSIC_RP","1",1);
+            LOGI("P96 R2 FC Eclipse/M11D profile: tbuf_gw=%s classic_rp=%s setenv=%d/%d; native host owns copy and render pass selection",
+                 getenv("DM_VK_TBUF_GW")?getenv("DM_VK_TBUF_GW"):"unset",
+                 getenv("DM_VK_CLASSIC_RP")?getenv("DM_VK_CLASSIC_RP"):"unset",gw_rc,rp_rc);
         }
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
