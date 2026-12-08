@@ -714,6 +714,52 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
         if(atomic_fetch_add(&reported,1)<2)LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics reported to the host (vendor=0; MC7_VTX_STORES=0 disables)");
     }
 }
+/* FC27 exact-pack recovery. The native host, not the bridge, selects
+ * MOD_DUAL before building its graphics pipeline. Prepare a separate
+ * validated shader library before the host opens the pack. */
+extern int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t cap);
+static void mc7_fc_dual_lib_prepare(const VkDeviceCreateInfo *info){
+    const char *option=getenv("MC7_FC_DUAL_LIB");
+    if(!info||(option&&!strcmp(option,"0"))||!nx_compat_mode()||
+       !p1_is_0111(getenv("DM_BUILD_COMMIT"))||!p1_title("/0100C49025D3E000")||
+       getenv("DM_VK_SHLIB"))return;
+    VkBool32 dual=info->pEnabledFeatures?info->pEnabledFeatures->dualSrcBlend:VK_FALSE;
+    for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext)
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2){
+            dual=((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend;break;
+        }
+    if(!dual){LOGI("P96 R3 FC dual pack: host did not enable dualSrcBlend");return;}
+    const char *dir=getenv("DM_TEMP");
+    const char suffix[]="/temp/0100C49025D3E000";
+    if(!dir)return;
+    size_t len=strlen(dir),sl=sizeof(suffix)-1;
+    if(len<sl||len-sl>1024||strcmp(dir+len-sl,suffix))return;
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    static bool attempted;
+    pthread_mutex_lock(&mu);
+    if(!attempted){
+        attempted=true;
+        char source[1400],dest[1200];
+        int n=snprintf(source,sizeof(source),"%.*s/packs/0100C49025D3E000/shaders/v-67daf7a35f16/dmsh_vk.lib",(int)(len-sl),dir);
+        int count=n>0&&(size_t)n<sizeof(source)?mc7_fc_build_dual_library(source,dir,dest,sizeof(dest)):-1;
+        if(count>0&&setenv("DM_VK_SHLIB",dest,0)==0)
+            LOGI("P96 R3 FC dual pack: %d validated additional variants, host override=%s",count,dest);
+        else LOGI("P96 R3 FC dual pack: unsupported/unavailable (%d), original library retained",count);
+    }
+    pthread_mutex_unlock(&mu);
+}
+static bool mc7_fc_has_dual_index(const VkShaderModuleCreateInfo *ci){
+    if(!ci||!ci->pCode||ci->codeSize<20||ci->codeSize%4||ci->pCode[0]!=0x07230203u)return false;
+    size_t n=ci->codeSize/4;bool frag=false,index=false;
+    for(size_t i=5;i<n;){
+        unsigned len=ci->pCode[i]>>16,op=ci->pCode[i]&65535u;
+        if(!len||len>n-i)return false;
+        if(op==15&&len>=4&&ci->pCode[i+1]==4)frag=true;
+        if(op==71&&len==4&&ci->pCode[i+2]==32&&ci->pCode[i+3]==1)index=true;
+        i+=len;
+    }
+    return frag&&index;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -1053,6 +1099,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
     }
     if (r != VK_SUCCESS || !props) return r;
+    mc7_fc_dual_lib_prepare(info);
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
     d->device = *out;
@@ -2537,6 +2584,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
                 (unsigned long long)k,(unsigned long long)st,r);
             if(r==VK_SUCCESS)return r;
         }
+    }
+    if(p1_title("/0100C49025D3E000")&&mc7_fc_has_dual_index(ci)){
+        static atomic_uint logged;
+        if(atomic_fetch_add(&logged,1)<8)LOGI("P96 R3 FC dual-source interface preserved");
+        return fn(dev,ci,a,out);
     }
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
