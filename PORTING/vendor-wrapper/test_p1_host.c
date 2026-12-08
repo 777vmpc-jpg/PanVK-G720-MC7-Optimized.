@@ -65,7 +65,8 @@ int main(void){
     assert(p30_mali_package("dev.nxnative.peanutmali.lab"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab:renderer"));
     assert(!p30_mali_package("dev.nxnative.android.peanuts"));
-    assert(!p30_mali_package("dev.nxnative.peanutmali.gpt.other"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.gpt.other"));
+    assert(!p30_process_matches("dev.nxnative.peanutmali.gpt.other","dev.nxnative.peanutmali.gpt"));
     assert(!p30_mali_package("other.dev.nxnative.peanutmali.gpt"));
     assert(!p30_mali_package(NULL));
     assert(p30_mali_reviewed("723fe0b3e8f9"));
