@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-84-universal-mali]
+    branches: [p40-85-mali-full-source]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -305,27 +305,27 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 P40.84 UNIVERSAL ID9",
-                      description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-84-universal-mali/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
-                      author="MC7 experimental port", packageVersion="118.40.84-UNIVERSAL",
+          meta = dict(schemaVersion=1, name="MC7 P40.85 MALI FULL ID9",
+                      description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-85-mali-full-source/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
+                      author="MC7 experimental port", packageVersion="118.40.85-MALI-FULL",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
           import re, subprocess
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
-          assert installed.startswith("MC7_P40.84_UNIVERSAL_"), installed
+          assert installed.startswith("MC7_P40.85_MALI_FULL_"), installed
           assert "FC27_NATIVE_CAMERA" not in installed
           subprocess.run(["/tmp/test-fc-native-camera"], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-UNIVERSAL.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-MALI-FULL.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.84-UNIVERSAL
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-MALI-FULL
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -351,6 +351,19 @@ jobs:
           git -C reference diff --no-ext-diff --name-status "$base" "$head" > audit/files.tsv
           git -C reference diff --no-ext-diff --numstat "$base" "$head" > audit/numstat.tsv
           git -C reference diff --no-ext-diff --binary "$base" "$head" > audit/full-reference.patch
+          # Verify every tracked change reconstructs the exact functional tree.
+          git -C reference read-tree "$base"
+          git -C reference apply --cached --binary "$PWD/audit/full-reference.patch"
+          rebuilt="$(git -C reference write-tree)"
+          expected="$(git -C reference rev-parse "$head^{tree}")"
+          printf 'rebuilt=%s\nexpected=%s\n' "$rebuilt" "$expected" | tee audit/tree-verification.txt
+          test "$rebuilt" = "$expected"
+          # Complete tracked host source, separate from the driver ZIP.
+          git -C reference archive --format=tar.gz --prefix=peanuts-native-mali/ "$head" > audit/peanuts-native-mali-source.tar.gz
+          git -C reference ls-tree -r "$head" > audit/host-tree.txt
+          awk '$1 == "160000"' audit/host-tree.txt > audit/host-submodules.txt
+          git archive --format=tar.gz --prefix=mc7/ HEAD PORTING/vendor-wrapper .github/workflows/build-mc7-vendor-wrapper.yml > audit/mc7-driver-source.tar.gz
+          cp PORTING/vendor-wrapper/MALI-FULL-SOURCE.md audit/
           git ls-files PORTING/vendor-wrapper > audit/mc7-source-files.txt
           cp PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md audit/
           cp PORTING/vendor-wrapper/mali-reference-compare.json audit/
@@ -358,7 +371,7 @@ jobs:
           sha256sum audit/full-reference.patch
       - uses: actions/upload-artifact@v4
         with:
-          name: MaliPeanutGPT-complete-reference-audit-P84
+          name: MaliPeanutGPT-complete-reference-audit-P85
           path: audit/
           if-no-files-found: error
           retention-days: 14
