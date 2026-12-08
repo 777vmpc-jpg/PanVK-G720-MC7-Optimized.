@@ -1,0 +1,9 @@
+diff --git a/dm/gfx/vk_android/vka_tbuf.c b/dm/gfx/vk_android/vka_tbuf.c
+--- a/dm/gfx/vk_android/vka_tbuf.c
++++ b/dm/gfx/vk_android/vka_tbuf.c
+@@ -43,1 +43,1 @@
+-static void retire_view(VkBufferView v) { if (v) vka_after(vka_fence_last(), destroy_view, (void *)v); }
++static void retire_view(VkBufferView v) { if (v) vka_after((vka_fence_last() + (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1u : 0u)), destroy_view, (void *)v); }
+@@ -100,1 +100,1 @@
+-static void retire_img(const timg *x) { timg *c = malloc(sizeof *c); if (!c) return; *c = *x; vka_after(vka_fence_last(), destroy_img, c); }
++static void retire_img(const timg *x) { timg *c = malloc(sizeof *c); if (!c) return; *c = *x; vka_after((vka_fence_last() + (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1u : 0u)), destroy_img, c); }
