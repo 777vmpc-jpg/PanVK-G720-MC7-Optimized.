@@ -1,8 +1,8 @@
-name: MC7 NC3-L1 STANDS12 FC27 ID9
+name: MC7 NC3-L1 STANDS13 FC27 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-l1-stands12]
+    branches: [p40-82-nc3-l1-stands13]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -232,7 +232,7 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
           cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
-      - name: Check twelve-key measured candidate isolation
+      - name: Check thirteen-key measured candidate isolation
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -248,8 +248,8 @@ jobs:
           assert 'setenv("DM_VK_MESH_LOG","1",0)' in f
           assert 'setenv("DM_VK_SHADER_STATS","1",0)' in f
           keys=re.search(r'static const char keys\[\]="([0-9a-f,]+)"',f).group(1).split(",")
-          assert keys==["0a9b045e5817455f","84f0deea1c256e61","34161821dec3aa31","f24615a4d8e18d76","07b35e9d8e2b542f","43de7ef27fa64a93","db1231a45ebbc91a","26afcf7d3b13976a","d5912e5999bff1ff","64a2d6218d8705d9","b374b1ab39cf44ad","7e42638419f2429f"]
-          assert len(keys)==len(set(keys))==12
+          assert keys==["0a9b045e5817455f","84f0deea1c256e61","34161821dec3aa31","f24615a4d8e18d76","07b35e9d8e2b542f","43de7ef27fa64a93","db1231a45ebbc91a","26afcf7d3b13976a","d5912e5999bff1ff","64a2d6218d8705d9","b374b1ab39cf44ad","7e42638419f2429f","52d688b51f5ad49f"]
+          assert len(keys)==len(set(keys))==13
           assert len(",".join(keys))<1024
           PY
       - name: Compile native ARM64 HAL bridge
@@ -325,9 +325,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 STANDS12 ID9",
-                      description="Original NC3-L1. Diagnostic FC27 early draw filter for four retained INST4 guest pixel keys plus eight residual instanced candidates measured in INST4, mesh triple logging and shader statistics on reviewed host 663e598b3c93. Not a verified crowd-only filter. Original resolution and compiler recipe. No APK.",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-STANDS12",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 STANDS13 ID9",
+                      description="Original NC3-L1. Diagnostic FC27 early draw filter for twelve STANDS12 keys plus one residual measured shader sharing the crowd vertex shader, not a confirmed reporter identity, mesh triple logging and shader statistics on reviewed host 663e598b3c93. Not a verified crowd-only filter. Original resolution and compiler recipe. No APK.",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC3-STANDS13",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -337,14 +337,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-STANDS12.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-STANDS13.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-STANDS12
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-STANDS13
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
