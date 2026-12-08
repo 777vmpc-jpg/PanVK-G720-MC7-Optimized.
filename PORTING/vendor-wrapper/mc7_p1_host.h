@@ -57,8 +57,15 @@ static inline bool p30_process_matches(const char *name,const char *pkg){
     size_t n=strlen(pkg);
     return name&&!strncmp(name,pkg,n)&&(name[n]=='\0'||name[n]==':');
 }
+/* P83: exact community preview package tested with native r49p1.
+ * Its Mali memory/BC/descriptor implementation must own the entire dispatch.
+ * Do not confuse it with the legacy MC7 fork or match unrelated packages. */
+static inline bool p83_mali_native_package(const char *name){
+    return p30_process_matches(name,"dev.nxnative.peanutmali.m9b4.test_game");
+}
 static inline bool p30_mali_package(const char *name){
-    return p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
+    return p83_mali_native_package(name)||
+           p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
            p30_process_matches(name,"dev.nxnative.peanutmali.lab")||
            p30_process_matches(name,"dev.nxnative.peanutmali.mc7");   /* Peanut Mali GPT MC7: the fork's Mali work on Peanuts 0.1.11 */
 }
