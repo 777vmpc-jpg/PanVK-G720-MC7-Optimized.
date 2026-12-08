@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-85-mali-full-source]
+    branches: [p40-86-mali-bcn-port]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -67,6 +67,16 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools
           python3 PORTING/vendor-wrapper/build_bc_ssbo.py bc-upstream/src/compat/bc bc-upstream/src/compat/bc
+          # Pin and extract only the decoder source and helper headers; no upstream execution.
+          git init mali-bcn-reference
+          git -C mali-bcn-reference remote add origin https://github.com/Elphari97/MaliPeanutGPT.git
+          git -C mali-bcn-reference fetch --depth=1 --filter=blob:none origin 08647d5c5de8022127a9f423a07401dc8a26509e
+          test "$(git -C mali-bcn-reference rev-parse FETCH_HEAD)" = 08647d5c5de8022127a9f423a07401dc8a26509e
+          git -C mali-bcn-reference checkout FETCH_HEAD -- dm/gfx/vk_android/bcn_spv
+          python3 PORTING/vendor-wrapper/build_mali_bcn.py mali-bcn-reference/dm/gfx/vk_android/bcn_spv bc-upstream/src/compat/bc
+          for name in s3tc rgtc bc6 bc7; do
+            spirv-val --target-env vulkan1.1 "bc-upstream/src/compat/bc/mc7_mali_${name}.spv"
+          done
           for name in s3tc rgtc bc6 bc7; do
             test -s "bc-upstream/src/compat/bc/mc7_${name}.spv"
             spirv-val --target-env vulkan1.1 "bc-upstream/src/compat/bc/mc7_${name}.spv"
@@ -305,27 +315,27 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 P40.85 MALI FULL ID9",
-                      description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-85-mali-full-source/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
-                      author="MC7 experimental port", packageVersion="118.40.85-MALI-FULL",
+          meta = dict(schemaVersion=1, name="MC7 P40.86 MALI BCN ID9",
+                      description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-86-mali-bcn-port/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
+                      author="MC7 experimental port", packageVersion="118.40.86-MALI-BCN",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
           import re, subprocess
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
-          assert installed.startswith("MC7_P40.85_MALI_FULL_"), installed
+          assert installed.startswith("MC7_P40.86_MALI_BCN_"), installed
           assert "FC27_NATIVE_CAMERA" not in installed
           subprocess.run(["/tmp/test-fc-native-camera"], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-MALI-FULL.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.86-MALI-BCN.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.85-MALI-FULL
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.86-MALI-BCN
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -371,7 +381,7 @@ jobs:
           sha256sum audit/full-reference.patch
       - uses: actions/upload-artifact@v4
         with:
-          name: MaliPeanutGPT-complete-reference-audit-P85
+          name: MaliPeanutGPT-complete-reference-audit-P86
           path: audit/
           if-no-files-found: error
           retention-days: 14
