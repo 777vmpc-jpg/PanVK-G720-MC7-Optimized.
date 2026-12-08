@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-DENORM | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-CROWD-DENORM2 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2308,7 +2308,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     VkResult r=r63_create_shader_inner(dev,use,a,out);
     if(dn){
         static atomic_uint dnk;unsigned k=atomic_fetch_add(&dnk,1)+1;
-        if(k<=4||!(k&1023u))LOGI("P41 DenormPreserve: %u modules, last result %d",k,r);
+        if(k<=16||!(k&255u))LOGI("NC3 DENORM2: %u modules with missing FP32 mode added, last result %d hash=%016llx",k,r,(unsigned long long)h);
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
@@ -3356,9 +3356,9 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_SHADER_STATS","1",0);
         const char *tmp=getenv("DM_TEMP");
         char cache[1024];
-        int n=tmp?snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-crowd-denorm-v1.bin",tmp):0;
+        int n=tmp?snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-crowd-denorm-v2.bin",tmp):0;
         if(n>0&&(size_t)n<sizeof(cache)&&!getenv("DM_VK_PREWARM_FILE"))setenv("DM_VK_PCACHE",cache,0);
-        LOGI("NC3 CROWD-DENORM MC7_DENORM=%s cache=%s draw_skip=%s",
+        LOGI("NC3 CROWD-DENORM2 MC7_DENORM=%s cache=%s draw_skip=%s",
             getenv("MC7_DENORM")?getenv("MC7_DENORM"):"unset",
             getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
             getenv("DM_VK_DRAW_SKIP_KEY")?getenv("DM_VK_DRAW_SKIP_KEY"):"unset");
