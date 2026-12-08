@@ -2762,9 +2762,49 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
 
 #include "mc7_p40_texel_auto.h"
 
+/* P95: consolidate only mapped-range unions within one native API call.
+ * No implicit wait, no new memory types, no replacement of guest dirty tracking. */
+static uint32_t p95_ranges(uint32_t n,const VkMappedMemoryRange *ranges,VkMappedMemoryRange *merged){
+    const char *opt=getenv("MC7_SYNC_MERGE");
+    if(!ranges||n<2||n>MC7_SYNC_MAX_RANGES||(opt&&!strcmp(opt,"0")))return n;
+    if(!p1_reviewed_host(getenv("DM_BUILD_COMMIT")))return n;
+    return mc7_sync_merge(n,ranges,merged);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p95_flush(VkDevice dev,uint32_t n,const VkMappedMemoryRange *ranges){
+    PFN_vkFlushMappedMemoryRanges fn=(PFN_vkFlushMappedMemoryRanges)r56_cached_proc(dev,"vkFlushMappedMemoryRanges");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkMappedMemoryRange merged[MC7_SYNC_MAX_RANGES];
+    uint32_t count=p95_ranges(n,ranges,merged);
+    static atomic_uint_fast64_t saved;
+    VkResult r=fn(dev,count,count<n?merged:ranges);
+    if(r==VK_SUCCESS&&count<n){
+        uint64_t before=atomic_fetch_add_explicit(&saved,n-count,memory_order_relaxed);
+        if(!before||before/1024!=(before+n-count)/1024)
+            LOGI("P95 flush ranges eliminated=%llu",(unsigned long long)(before+n-count));
+    }
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p95_invalidate(VkDevice dev,uint32_t n,const VkMappedMemoryRange *ranges){
+    PFN_vkInvalidateMappedMemoryRanges fn=(PFN_vkInvalidateMappedMemoryRanges)r56_cached_proc(dev,"vkInvalidateMappedMemoryRanges");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkMappedMemoryRange merged[MC7_SYNC_MAX_RANGES];
+    uint32_t count=p95_ranges(n,ranges,merged);
+    static atomic_uint_fast64_t saved;
+    VkResult r=fn(dev,count,count<n?merged:ranges);
+    if(r==VK_SUCCESS&&count<n){
+        uint64_t before=atomic_fetch_add_explicit(&saved,n-count,memory_order_relaxed);
+        if(!before||before/1024!=(before+n-count)/1024)
+            LOGI("P95 invalidate ranges eliminated=%llu",(unsigned long long)(before+n-count));
+    }
+    return r;
+}
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
+    if(nx_compat_mode()&&!p3_sample_mode()){
+        if(!strcmp(name,"vkFlushMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_flush;
+        if(!strcmp(name,"vkInvalidateMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_invalidate;
+    }
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     if(p37_enabled()&&!strcmp(name,"vkCreateShaderModule"))return (PFN_vkVoidFunction)p37_shader;
     if(p40_auto())return p40_route(name,real);
