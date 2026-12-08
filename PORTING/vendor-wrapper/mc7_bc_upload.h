@@ -1072,7 +1072,7 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     }
     if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     const char *compact=getenv("MC7_COMPACT_SCRATCH");
-    uint64_t capacity=mc7_compact_scratch(size,BC_MAX_BYTES,!compact||strcmp(compact,"0"));
+    uint64_t capacity=mc7_compact_scratch(size,BC_MAX_BYTES,!p1_title("/0100C49025D3E000")&&(!compact||strcmp(compact,"0")));
     if(!capacity)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
