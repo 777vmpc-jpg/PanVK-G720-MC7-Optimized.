@@ -61,7 +61,22 @@ static inline bool p30_process_matches(const char *name,const char *pkg){
  * Its Mali memory/BC/descriptor implementation must own the entire dispatch.
  * Do not confuse it with the legacy MC7 fork or match unrelated packages. */
 static inline bool p83_mali_native_package(const char *name){
-    return p30_process_matches(name,"dev.nxnative.peanutmali.m9b4.test_game");
+    /* Family matching only selects the conservative native path; it
+     * never grants experimental features. Keep the separately tuned legacy
+     * MC7 host isolated and reject malformed package components. */
+    const char prefix[]="dev.nxnative.peanutmali.";
+    if(!name||strncmp(name,prefix,sizeof(prefix)-1)||
+       p30_process_matches(name,"dev.nxnative.peanutmali.mc7"))return false;
+    const char *p=name+sizeof(prefix)-1;
+    bool component=false;
+    for(;*p&&*p!=':';p++){
+        if(*p=='.'){if(!component)return false;component=false;continue;}
+        if(!component&&((*p>='0'&&*p<='9')||*p=='_'))return false;
+        if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||
+             (*p>='0'&&*p<='9')||*p=='_'))return false;
+        component=true;
+    }
+    return component&&(*p!=':'||p[1]!='\0');
 }
 static inline bool p30_mali_package(const char *name){
     return p83_mali_native_package(name)||
