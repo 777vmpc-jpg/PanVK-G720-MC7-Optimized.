@@ -128,26 +128,22 @@ static VkDescriptorSetLayout p40_pl_set(VkPipelineLayout pl,uint32_t set){
     return r;
 }
 /* Pools of one command buffer: reset when it is recorded again. */
-static void p40_push_pools_reset(struct bc_cmd *c){
+static void p40_push_pools_reset(struct bc_cmd *c,bool retain){
     if(!c||!c->p40_npools)return;
     PFN_vkResetDescriptorPool rs=(PFN_vkResetDescriptorPool)r56_cached_proc(c->dev,"vkResetDescriptorPool");
-    /* FC27 visual regression isolation: original P86 reset/retention policy. */
-    if(p1_title("/0100C49025D3E000")){
-        for(uint32_t i=0;i<c->p40_npools;i++)if(rs)rs(c->dev,c->p40_pools[i],0);
-        c->p40_cur=0;return;
-    }
     PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
-    if(!rs||!dp){for(uint32_t i=0;i<c->p40_npools;i++)c->p96_pool_used[i]=256;return;}
     unsigned pressure=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
-    unsigned keep=mc7_warm_pool_count(c->p40_npools,pressure);
+    /* Keep the FC P86 normal-pressure policy, but honor RELEASE_RESOURCES
+     * and never put a pool whose reset failed back into circulation. */
+    unsigned keep=!retain||pressure>=2?0:
+        p1_title("/0100C49025D3E000")&&!pressure?c->p40_npools:mc7_warm_pool_count(c->p40_npools,pressure);
     uint32_t n=0;
     for(uint32_t i=0;i<c->p40_npools;i++){
-        if(i<c->p40_npools-keep||rs(c->dev,c->p40_pools[i],0)!=VK_SUCCESS){
-            dp(c->dev,c->p40_pools[i],NULL);continue;
-        }
+        bool reuse=i>=c->p40_npools-keep&&rs&&rs(c->dev,c->p40_pools[i],0)==VK_SUCCESS;
+        if(!reuse&&dp){dp(c->dev,c->p40_pools[i],NULL);continue;}
         c->p40_pools[n]=c->p40_pools[i];
         c->p96_pool_layout[n]=c->p96_pool_layout[i];
-        c->p96_pool_used[n++]=0;
+        c->p96_pool_used[n++]=reuse?0:256;
     }
     c->p40_npools=n;c->p40_cur=0;
 }
@@ -181,9 +177,15 @@ static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
     if(p1_title("/0100C49025D3E000")){
         /* P86 tries at most two newest pools; no exact-layout filtering. */
         for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
-            ai.descriptorPool=c->p40_pools[i-1];
+            unsigned k=i-1;
+            if(c->p96_pool_used[k]>=256)continue;
+            ai.descriptorPool=c->p40_pools[k];
             VkDescriptorSet s=VK_NULL_HANDLE;
-            if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
+            VkResult r=al(c->dev,&ai,&s);
+            if(r==VK_SUCCESS){c->p96_pool_used[k]++;return s;}
+            if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL)return VK_NULL_HANDLE;
+            /* A pool sized for another layout can reject this allocation
+             * without being full for its own layout. Preserve FC retries. */
         }
     }else for(uint32_t i=c->p40_npools;i>0;i--){
         unsigned k=i-1;
