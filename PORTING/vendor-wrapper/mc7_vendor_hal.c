@@ -2798,9 +2798,63 @@ static VKAPI_ATTR VkResult VKAPI_CALL p95_invalidate(VkDevice dev,uint32_t n,con
     }
     return r;
 }
+/* P96: preserve every app dependency; eliminate identical global entries
+ * only inside one vkCmdPipelineBarrier invocation. */
+static _Atomic(PFN_vkCmdPipelineBarrier) p96_native_barrier;
+static _Atomic(PFN_vkCmdCopyBuffer) p96_native_copy_buffer;
+static bool p96_sync_enabled(void){
+    const char *opt=getenv("MC7_M8B_SYNC");
+    return (!opt||strcmp(opt,"0"))&&p1_reviewed_host(getenv("DM_BUILD_COMMIT"));
+}
+static VKAPI_ATTR void VKAPI_CALL p96_barrier(VkCommandBuffer cb,VkPipelineStageFlags src,
+    VkPipelineStageFlags dst,VkDependencyFlags flags,uint32_t nm,const VkMemoryBarrier *m,
+    uint32_t nb,const VkBufferMemoryBarrier *b,uint32_t ni,const VkImageMemoryBarrier *im){
+    PFN_vkCmdPipelineBarrier fn=atomic_load_explicit(&p96_native_barrier,memory_order_acquire);
+    if(!fn)return;
+    VkMemoryBarrier unique[MC7_SYNC_MAX_RANGES];
+    uint32_t count=nm;
+    if(m&&nm>1&&nm<=MC7_SYNC_MAX_RANGES&&p96_sync_enabled())
+        count=mc7_unique_memory_barriers(nm,m,unique);
+    fn(cb,src,dst,flags,count,count<nm?unique:m,nb,b,ni,im);
+    if(count<nm){
+        static atomic_uint_fast64_t removed;
+        uint64_t old=atomic_fetch_add_explicit(&removed,nm-count,memory_order_relaxed);
+        if(!old||old/1024!=(old+nm-count)/1024)
+            LOGI("P96 duplicate global barrier entries removed=%llu",(unsigned long long)(old+nm-count));
+    }
+}
+static VKAPI_ATTR void VKAPI_CALL p96_copy_buffer(VkCommandBuffer cb,VkBuffer src,VkBuffer dst,
+    uint32_t n,const VkBufferCopy *regions){
+    PFN_vkCmdCopyBuffer fn=atomic_load_explicit(&p96_native_copy_buffer,memory_order_acquire);
+    if(!fn)return;
+    VkBufferCopy merged[MC7_SYNC_MAX_RANGES];
+    uint32_t count=n;
+    if(regions&&n>1&&n<=MC7_SYNC_MAX_RANGES&&src!=dst&&p96_sync_enabled()){
+        memcpy(merged,regions,n*sizeof(*merged));
+        count=mc7_coalesce_copies(merged,n);
+    }
+    fn(cb,src,dst,count,count<n?merged:regions);
+    if(count<n){
+        static atomic_uint_fast64_t removed;
+        uint64_t old=atomic_fetch_add_explicit(&removed,n-count,memory_order_relaxed);
+        if(!old||old/1024!=(old+n-count)/1024)
+            LOGI("P96 contiguous buffer copy regions merged=%llu",(unsigned long long)(old+n-count));
+    }
+}
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
+    if(nx_compat_mode()&&!p3_sample_mode()){
+        if(!strcmp(name,"vkCmdPipelineBarrier")){
+            atomic_store_explicit(&p96_native_barrier,(PFN_vkCmdPipelineBarrier)real,memory_order_release);
+            return (PFN_vkVoidFunction)p96_barrier;
+        }
+        if(!strcmp(name,"vkCmdCopyBuffer")){
+            atomic_store_explicit(&p96_native_copy_buffer,(PFN_vkCmdCopyBuffer)real,memory_order_release);
+            return (PFN_vkVoidFunction)p96_copy_buffer;
+        }
+    }
+
     if(nx_compat_mode()&&!p3_sample_mode()){
         if(!strcmp(name,"vkFlushMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_flush;
         if(!strcmp(name,"vkInvalidateMappedMemoryRanges"))return (PFN_vkVoidFunction)p95_invalidate;
