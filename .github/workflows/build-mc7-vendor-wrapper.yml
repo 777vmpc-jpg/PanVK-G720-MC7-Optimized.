@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-96-r1-nc3l1-fc-visual]
+    branches: [p40-96-r2-nc3l1-fc-eclipse]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -319,27 +319,27 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 P40.96 R1 NC3L1 MALI ID9",
+          meta = dict(schemaVersion=1, name="MC7 P40.96 R2 NC3L1 MALI ID9",
                       description="ARM64 Android Mali native ID9 bridge. Native dispatch for MaliPeanutGPT family and unknown apps; reviewed NXNative compatibility retained. No forced resolution scaling. Experimental, requires compatible custom-driver loader. Source audit: https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./blob/p40-96-nc3l1-mali-mc7/PORTING/vendor-wrapper/MALI-UNIVERSAL-AUDIT.md",
-                      author="MC7 experimental port", packageVersion="118.40.96-R1-NC3L1-MALI",
+                      author="MC7 experimental port", packageVersion="118.40.96-R2-NC3L1-MALI",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
           import re, subprocess
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
-          assert installed.startswith("MC7_P40.96_R1_NC3L1_MALI_"), installed
+          assert installed.startswith("MC7_P40.96_R2_NC3L1_MALI_"), installed
           assert "FC27_NATIVE_CAMERA" not in installed
           subprocess.run(["/tmp/test-fc-native-camera"], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R1-NC3L1-MALI.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R2-NC3L1-MALI.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R1-NC3L1-MALI
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.96-R2-NC3L1-MALI
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -386,7 +386,44 @@ jobs:
           sha256sum audit/full-reference.patch
       - uses: actions/upload-artifact@v4
         with:
-          name: MaliPeanutGPT-complete-reference-audit-P96-R1
+          name: MaliPeanutGPT-complete-reference-audit-P96-R2
           path: audit/
+          if-no-files-found: error
+          retention-days: 14
+
+  native-m5e-source-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: igawa6/peanuts-native
+          ref: 663e598b3c9381410eae6ba66be1afe7dbf587ce
+          path: native-source
+          persist-credentials: false
+      - name: Verify exact M5E host port and unchanged driver texture policy
+        run: |
+          set -euxo pipefail
+          git -C native-source apply --unidiff-zero --check "$PWD/PORTING/host-patches/native-mali-m5e-retire.patch"
+          git -C native-source apply --unidiff-zero "$PWD/PORTING/host-patches/native-mali-m5e-retire.patch"
+          git -C native-source diff --check
+          test "$(grep -c 'vka_fence_last() + (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1u : 0u)' native-source/dm/gfx/vk_android/vka_tbuf.c)" = 2
+          cc -std=gnu11 -O2 -Wall -Wextra native-source/dm/host/tests/t_android_tbuf.c -o /tmp/test-native-tbuf
+          /tmp/test-native-tbuf
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("PORTING/vendor-wrapper/mc7_vendor_hal.c").read_text()
+          a=s.index("static void p38_fc_defaults(")
+          b=s.index("static void p39_fc_defaults_fallback(void){",a)
+          f=s[a:b]
+          assert 'p1_title("/0100C49025D3E000")' in f
+          assert 'setenv("DM_VK_TBUF_GW","0",1)' in f
+          assert 'setenv("DM_VK_CLASSIC_RP","1",1)' in f
+          assert 'if(!mali_visual||strcmp(mali_visual,"0"))' in f
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native-M5E-source-patch-P96-R2
+          path: PORTING/host-patches/native-mali-m5e-retire.patch
           if-no-files-found: error
           retention-days: 14
