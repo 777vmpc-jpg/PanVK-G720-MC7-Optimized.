@@ -31,7 +31,9 @@ static struct p40_rec p40_copy(struct p40_rec *t,VkDevice dev,uint64_t h){
 }
 static bool p40_auto(void){
     const char *e=getenv("MC7_TEXEL_AUTO");
-    return !nx_compat_mode()&&!p30_mali_process&&!p37_enabled()&&(!e||strcmp(e,"0"));
+    /* P84: an unknown Vulkan application may use any descriptor lifetime model.
+     * Preserve native behavior by default; retain the experiment as explicit opt-in. */
+    return !nx_compat_mode()&&!p30_mali_process&&!p37_enabled()&&e&&!strcmp(e,"1");
 }
 static bool p40_dev_ok(VkDevice dev){return p40_copy(p40_devs,dev,H40(dev)).h!=0;}
 #define P40_FN(name) PFN_##name fn=(PFN_##name)vendor_device_proc(dev,#name)
