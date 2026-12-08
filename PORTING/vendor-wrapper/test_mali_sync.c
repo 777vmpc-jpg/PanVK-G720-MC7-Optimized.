@@ -24,6 +24,19 @@ int main(void){
     assert(mc7_compact_scratch(65537,8ull*1024*1024,true)==98304);
     assert(mc7_compact_scratch(65537,8ull*1024*1024,false)==131072);
     assert(mc7_compact_scratch(8ull*1024*1024+1,8ull*1024*1024,true)==0);
-    puts("P95 mapped range union and scratch size tests passed");
+    VkMemoryBarrier mem[5]={
+        {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT},
+        {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT},
+        {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT},
+        {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT},
+        {.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT}
+    },unique[5];
+    mem[3].pNext=&mem[0];
+    assert(mc7_unique_memory_barriers(5,mem,unique)==3);
+    assert(unique[1].srcAccessMask==VK_ACCESS_TRANSFER_WRITE_BIT&&unique[2].pNext==&mem[0]);
+    assert(mc7_warm_pool_count(32,0)==4&&mc7_warm_pool_count(32,1)==2&&mc7_warm_pool_count(32,2)==1);
+    assert(mc7_warm_pool_count(0,2)==0);
+    assert(mc7_pool_slot_matches(42,42,255)&&!mc7_pool_slot_matches(42,42,256)&&!mc7_pool_slot_matches(42,43,0));
+    puts("P96 mapped ranges, compact scratch, global barrier and descriptor reuse policy tests passed");
     return 0;
 }
