@@ -1,8 +1,8 @@
-name: MC7 NC3-L1 CROWD-DENORM FC27 ID9
+name: MC7 NC3-L1 CROWD-DENORM2 FC27 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-crowd-denorm]
+    branches: [p40-82-nc3-crowd-denorm2]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -247,8 +247,70 @@ jobs:
           assert 'setenv("DM_VK_SHADER_STATS","1",0)' in f
           for k in ("DM_VK_SKIP_FS","DM_VK_DRAW_SKIP_KEY","DM_VK_MESH_SKIP","DM_VK_BISECT","MC7_HIDE_FS","MC7_HIDE_VS"):
               assert f'setenv("{k}"' not in t, k
-          assert "vk_pipelines-MC7-crowd-denorm-v1.bin" in f
+          assert "vk_pipelines-MC7-crowd-denorm-v2.bin" in f
           PY
+      - name: Test denorm injection against SPIR-V validator
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/mc7-denorm2
+          cat >/tmp/mc7-denorm2/test.c <<'C'
+          #include <stdio.h>
+          #include <stdatomic.h>
+          #define LOGI(...) ((void)0)
+          #include "mc7_denorm.h"
+          int main(int argc,char **argv){
+              if(argc!=4)return 1;
+              FILE *f=fopen(argv[1],"rb");if(!f)return 2;
+              if(fseek(f,0,SEEK_END))return 3;
+              long bytes=ftell(f);if(bytes<=0||bytes%4)return 4;
+              rewind(f);uint32_t *w=malloc((size_t)bytes);
+              if(!w||fread(w,1,(size_t)bytes,f)!=(size_t)bytes)return 5;
+              fclose(f);
+              size_t n=0;uint32_t *p=mc7_dn_inject(w,(size_t)bytes/4,&n);
+              if((p!=NULL)!=atoi(argv[3]))return 6;
+              if(p){size_t again=0;uint32_t *q=mc7_dn_inject(p,n,&again);if(q){free(q);return 7;}}
+              f=fopen(argv[2],"wb");if(!f)return 8;
+              size_t count=p?n:(size_t)bytes/4;
+              if(fwrite(p?p:w,4,count,f)!=count)return 9;
+              fclose(f);free(p);free(w);return 0;
+          }
+          C
+          cc -std=c11 -O2 -I PORTING/vendor-wrapper /tmp/mc7-denorm2/test.c -o /tmp/mc7-denorm2/test
+          cd /tmp/mc7-denorm2
+          cat >round.spvasm <<'SPV'
+          OpCapability Shader
+          OpCapability RoundingModeRTE
+          OpExtension "SPV_KHR_float_controls"
+          OpMemoryModel Logical GLSL450
+          OpEntryPoint GLCompute %main "main"
+          OpExecutionMode %main LocalSize 1 1 1
+          OpExecutionMode %main RoundingModeRTE 32
+          %void = OpTypeVoid
+          %float = OpTypeFloat 32
+          %ft = OpTypeFunction %void
+          %main = OpFunction %void None %ft
+          %label = OpLabel
+          OpReturn
+          OpFunctionEnd
+          SPV
+          spirv-as --target-env vulkan1.1 round.spvasm -o round.spv
+          spirv-val --target-env vulkan1.1 round.spv
+          ./test round.spv round-out.spv 1
+          spirv-val --target-env vulkan1.1 round-out.spv
+          spirv-dis round-out.spv -o round-out.spvasm
+          test "$(grep -c 'OpExtension "SPV_KHR_float_controls"' round-out.spvasm)" = 1
+          grep -q 'OpExecutionMode .*DenormPreserve 32' round-out.spvasm
+          grep -q 'OpExecutionMode .*RoundingModeRTE 32' round-out.spvasm
+          sed 's/RoundingModeRTE/DenormFlushToZero/g' round.spvasm >flush.spvasm
+          spirv-as --target-env vulkan1.1 flush.spvasm -o flush.spv
+          ./test flush.spv flush-out.spv 0
+          cmp flush.spv flush-out.spv
+          spirv-val --target-env vulkan1.1 flush-out.spv
+          sed 's/RoundingModeRTE/DenormPreserve/g' round.spvasm >preserve.spvasm
+          spirv-as --target-env vulkan1.1 preserve.spvasm -o preserve.spv
+          ./test preserve.spv preserve-out.spv 0
+          cmp preserve.spv preserve-out.spv
+          spirv-val --target-env vulkan1.1 preserve-out.spv
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -322,9 +384,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 CROWD DENORM ID9",
-                      description="Original NC3-L1. All crowd and flag draws retained. FC27 663e598b3c93 isolated float-control preservation diagnostic. Separate pipeline cache, original resolution and ID9. Visual validation required.",
-                      author="MC7 experimental port", packageVersion="118.40.82-NC3-CROWD-DENORM",
+          meta = dict(schemaVersion=1, name="FC27_NATIVE_CAMERA P40.82 NC3 CROWD DENORM2 ID9",
+                      description="Original NC3-L1. All crowd and flag draws retained. FC27 663e598b3c93 refined FP32 denormal preservation without overriding explicit denorm modes or duplicating declarations. Separate pipeline cache, original resolution and ID9. Visual validation required.",
+                      author="MC7 experimental port", packageVersion="118.40.82-NC3-CROWD-DENORM2",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name.
@@ -334,14 +396,14 @@ jobs:
           subprocess.run(["/tmp/test-fc-native-camera", "/drivers/" + installed], check=True)
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-DENORM.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-DENORM2.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-DENORM
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.82-NC3-CROWD-DENORM2
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
