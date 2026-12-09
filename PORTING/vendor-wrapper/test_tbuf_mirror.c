@@ -182,22 +182,26 @@ int main(int argc,char **argv){
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);CHECK(n_up==1&&n_bar==0);       /* nothing mirrored yet */
     /* 2. the same answer from the next upload: learned, the copy's range is noted */
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==1);
+    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==2);       /* the copy's range, and the whole storage once */
+    CHECK(mc7_tm_imgs[0].sbuf==(uint64_t)(uintptr_t)PB&&mc7_tm_imgs[0].soff==G&&mc7_tm_imgs[0].sn==IMG_SZ&&mc7_tm_nkn==1);
     /* 3. a second GPU copy into the storage is noted at once */
     fill(pool+0x180000+0x20000,0x8000,2);
     VkBufferCopy c2={0x20000,0x40000,0x8000};
     cbuf(cb,STG,PB,1,&c2);memcpy(pool+0x40000,pool+0x180000+0x20000,0x8000);
-    CHECK(mc7_tm_imgs[0].nr==2);
+    CHECK(mc7_tm_imgs[0].nr==3);
     /* 4. the next render pass begins: both ranges, from the pool buffer, between two barriers */
     int up0=n_up,bar0=n_bar,begin0=n_begin;
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_begin==begin0+1&&n_bar==bar0+2&&n_up==up0+2);
+    CHECK(n_begin==begin0+1&&n_bar==bar0+2&&n_up==up0+3);
     CHECK(up_log[up0].buf==PB&&up_log[up0].n==2&&up_log[up0].r[0].bufferOffset==0x24000&&up_log[up0].r[0].imageOffset.x==4096&&
           up_log[up0].r[0].imageOffset.y==0&&up_log[up0].r[0].imageExtent.width==12288&&up_log[up0].r[1].imageOffset.x==0&&
           up_log[up0].r[1].imageOffset.y==1&&up_log[up0].r[1].imageExtent.width==4096&&up_log[up0].r[1].bufferOffset==0x24000+49152);
-    CHECK(up_log[up0+1].buf==PB&&up_log[up0+1].n==1&&up_log[up0+1].r[0].bufferOffset==0x40000&&up_log[up0+1].r[0].imageOffset.y==2&&
-          up_log[up0+1].r[0].imageExtent.width==8192);
+    CHECK(up_log[up0+1].buf==PB&&up_log[up0+1].n==1&&up_log[up0+1].r[0].bufferOffset==G&&up_log[up0+1].r[0].imageOffset.y==0&&           /* the whole storage */
+          up_log[up0+1].r[0].imageExtent.width==MC7_TM_ROW&&up_log[up0+1].r[0].imageExtent.height==4);
+    CHECK(up_log[up0+2].buf==PB&&up_log[up0+2].n==1&&up_log[up0+2].r[0].bufferOffset==0x40000&&up_log[up0+2].r[0].imageOffset.y==2&&
+          up_log[up0+2].r[0].imageExtent.width==8192);
     CHECK(up_log[up0].img==I&&up_log[up0].layout==VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(mc7_tm_imgs[0].nr==2);                                                  /* the whole storage was for once */
     /* 5. clean again: another pass copies nothing */
     up0=n_up;bar0=n_bar;
     begin(cb,NULL);
@@ -235,11 +239,37 @@ int main(int argc,char **argv){
     CHECK(n_up==up0);
     ri.flags=0;begin(cb,&ri);
     CHECK(n_up==up0+5);
+    /* 9b. the host makes the image of the same texture again, over the same storage: its first upload is what guest memory holds, the storage
+     *     is known at once, the whole of it goes into the rows */
+    VkImage I2;CHECK(cimg(dev,&ci,NULL,&I2)==VK_SUCCESS);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    up(cb,SC,I2,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I2)->base==pool+G&&g_learned_logs==2);
+    up0=n_up;rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up>=up0+2);                                                           /* the copy remembered while the first image was unknown, and the whole storage */
+    int whole=0;
+    for(int q=up0;q<n_up&&q<64;q++)if(up_log[q].img==I2&&up_log[q].r[0].bufferOffset==G&&up_log[q].r[0].imageExtent.height==4)whole=1;
+    CHECK(whole);
+    /* 9c. an image of that shape whose upload is not what guest memory holds there is not that storage */
+    VkImage I3;CHECK(cimg(dev,&ci,NULL,&I3)==VK_SUCCESS);
+    fill(scr+0x100,IMG_SZ,77);
+    up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I3)->base==NULL);
+    /* 9d. an upload with nothing in it says nothing: not that storage yet; the next one, with the data, is */
+    VkImage I4;CHECK(cimg(dev,&ci,NULL,&I4)==VK_SUCCESS);
+    memset(scr+0x100,0,IMG_SZ);
+    up(cb,SC,I4,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==NULL);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    up(cb,SC,I4,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==pool+G);
+    dimg(dev,I2,NULL);dimg(dev,I3,NULL);dimg(dev,I4,NULL);
+    CHECK(mc7_tm_nimg==1);
     /* 10. a destroyed pool buffer takes its ranges along */
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     dbuf(dev,PB,NULL);
     up0=n_up;rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_up==up0&&mc7_tm_imgs[0].nr==0);
+    CHECK(n_up==up0&&mc7_tm_imgs[0].nr==0&&mc7_tm_nkn==0&&mc7_tm_imgs[0].sbuf==0);
     /* 11. a destroyed image is forgotten */
     dimg(dev,I,NULL);
     CHECK(mc7_tm_nimg==0);
