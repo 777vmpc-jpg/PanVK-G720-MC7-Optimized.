@@ -30,7 +30,7 @@ static int mc7_dt_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_DRAW_TIME");
     if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    v=!(e&&!strcmp(e,"0"));
+    v=(e&&!strcmp(e,"1"))?1:0;
     atomic_store(&on,v);
     LOGI("P42 draw timing by state change: %s (MC7_DRAW_TIME=0/1)",v?"on":"off");
     return v;

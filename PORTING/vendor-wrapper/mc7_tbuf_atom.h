@@ -32,8 +32,8 @@ static int mc7_ta_on(void){
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_TBUF_ATOMIC");
-    if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    v=e?strcmp(e,"0")!=0:1;
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    v=e?strcmp(e,"0")!=0:!p1_title("/0100C49025D3E000");
     atomic_store(&on,v);
     LOGI("P41 texel buffer atomics past element 65535 done as load / op / store: %s (MC7_TBUF_ATOMIC=0/1)",v?"on":"off");
     return v;

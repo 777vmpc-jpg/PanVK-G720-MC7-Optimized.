@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.82-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.84-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -135,6 +135,7 @@ static void bridge_log(int priority,const char *fmt,...)
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
 #include "mc7_thermal_log.h"
+#include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
 static uint64_t r101_now_us(void)
 {
@@ -505,6 +506,8 @@ static void p39_native_audit(VkPhysicalDevice pd,
 
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
+#include "mc7_peanut_gpt.h"
+#include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
@@ -2300,6 +2303,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
                 if(q<=16||!(q&63u))LOGI("P42 ultrawide: %u fragment shaders take the pixel's x back by 1/k on squeezed passes (last %016llx, %u values)",q,(unsigned long long)h,nc);}}
         if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
     }
+    uint32_t *ce=NULL;const VkShaderModuleCreateInfo *pre_ce=ci;VkShaderModuleCreateInfo cem;
+    if(mc7_clip_emu_enabled()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t cn=0;ce=mc7_clip_emu_apply(ci->pCode,ci->codeSize/4,&cn);
+        if(ce){cem=*ci;cem.pCode=ce;cem.codeSize=cn*4;ci=&cem;
+            static atomic_uint cek;unsigned k=atomic_fetch_add(&cek,1)+1;
+            if(k<=16||!(k&63u))LOGI("MaliPeanutGPT ClipDistance[0] VS lowering: %u modules (last %016llx)",k,(unsigned long long)h);}
+    }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
     if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
@@ -2312,6 +2322,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
+    if(ce&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+        ci=pre_ce;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls);
@@ -2323,14 +2335,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
-    free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
+    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
+    free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -2353,10 +2366,9 @@ static bool p40_dual_approx_on(void){
     if(!nx_compat_mode()&&!p30_mali_process)return false;
     const char *e=getenv("MC7_FC_DUAL");
     if(!e&&!getenv("DM_TEMP"))return false;
-    /* 118.40.52: opt-in. Peanut Mali GPT MC7 0.1.11.6 builds the crowd's
-     * real dual-source modules (dual_want.tsv), whose SRC1 factors must
-     * stay; MC7_FC_DUAL=1 brings the approximation back for older packs. */
-    o=e?strcmp(e,"0")!=0:0;
+    /* Do not overwrite valid MOD_DUAL SRC1_COLOR pipelines by default
+     * (vka_draw.c only emits SRC1 when MOD_DUAL is active); MC7_FC_DUAL=1 opts in. */
+    o=(e&&!strcmp(e,"1"))?1:0;
     atomic_store(&on,o);
     LOGI("P40 dual-source approximation: %s (MC7_FC_DUAL=0/1)",o?"on":"off");
     return o;
@@ -2400,9 +2412,15 @@ static VkPipelineColorBlendAttachmentState p40_dual_map(VkPipelineColorBlendAtta
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
 /* P41 (118.40.52): MaliPeanutGPT is the host now. Its device dispatch stays
- * native except vkCreateGraphicsPipelines, for FC 27's crowd blend (above).
+ * native except vkCreateGraphicsPipelines and vkBeginCommandBuffer (thread affinity).
  * MC7_FORK_HOOKS=0 returns the raw native dispatch as before. */
 static _Atomic(PFN_vkCreateGraphicsPipelines) p41_pipes_native;
+static _Atomic(PFN_vkBeginCommandBuffer) p41_begin_native;
+static VKAPI_ATTR VkResult VKAPI_CALL p41_fork_begin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
+    p22_thread_policy();
+    PFN_vkBeginCommandBuffer next=atomic_load(&p41_begin_native);
+    return next?next(cb,bi):VK_ERROR_INITIALIZATION_FAILED;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p41_fork_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p41_pipes_native);
@@ -2417,6 +2435,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const
     PFN_vkVoidFunction real=g(dev,name);
     if(!real)return NULL;
     if(!strcmp(name,"vkGetDeviceProcAddr"))return (PFN_vkVoidFunction)p41_fork_gdpa;
+    if(!strcmp(name,"vkBeginCommandBuffer")){
+        atomic_store(&p41_begin_native,(PFN_vkBeginCommandBuffer)real);
+        return (PFN_vkVoidFunction)p41_fork_begin;
+    }
     if(!strcmp(name,"vkCreateGraphicsPipelines")){
         atomic_store(&p41_pipes_native,(PFN_vkCreateGraphicsPipelines)real);
         return (PFN_vkVoidFunction)p41_fork_pipelines;
@@ -2439,9 +2461,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp(VkDevice dev,const VkRenderPassCreateInfo *ci,const VkAllocationCallbacks *a,VkRenderPass *out){
+    PFN_vkCreateRenderPass fn=(PFN_vkCreateRenderPass)r56_cached_proc(dev,"vkCreateRenderPass");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=fn(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out)mc7_nr_note_rp1(*out,ci);
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp2(VkDevice dev,const VkRenderPassCreateInfo2 *ci,const VkAllocationCallbacks *a,VkRenderPass *out){
+    PFN_vkCreateRenderPass2 fn=(PFN_vkCreateRenderPass2)r56_cached_proc(dev,"vkCreateRenderPass2");
+    if(!fn)fn=(PFN_vkCreateRenderPass2)r56_cached_proc(dev,"vkCreateRenderPass2KHR");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=fn(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out)mc7_nr_note_rp2(*out,ci);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp,const VkAllocationCallbacks *a){
+    mc7_nr_rp_del(rp);
+    PFN_vkDestroyRenderPass fn=(PFN_vkDestroyRenderPass)r56_cached_proc(dev,"vkDestroyRenderPass");
+    if(fn)fn(dev,rp,a);
+}
 /* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
  * with an 8/16-bit integer colour target are replaced by a rewritten copy
- * for the one vkCreateGraphicsPipelines call. */
+ * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
+ * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
@@ -2457,6 +2500,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
                 if(r->pColorAttachmentFormats)mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
             }
+        if(!mask&&ci[i].renderPass)mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);
         if(!mask)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
             if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
@@ -2498,25 +2542,58 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
             for(uint32_t j=0;b&&b->pAttachments&&j<b->attachmentCount;j++){
                 const VkPipelineColorBlendAttachmentState *x=b->pAttachments+j;
                 if(x->blendEnable&&(p40_dual_f(x->srcColorBlendFactor)||p40_dual_f(x->dstColorBlendFactor)||p40_dual_f(x->srcAlphaBlendFactor)||p40_dual_f(x->dstAlphaBlendFactor)))
-                    LOGI("P44 FC SRC1 audit fs=%016llx attachment=%u color=%d,%d alpha=%d,%d approx=%d",(unsigned long long)fs,j,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,p40_dual_approx_on());
+                    LOGI("P44 FC SRC1 audit fs=%016llx attachment=%u color=%d,%d alpha=%d,%d approx=%d dual_spv=%d",(unsigned long long)fs,j,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,p40_dual_approx_on(),mc7_ds_on());
             }
         }
     }
-    if(!p40_dual_approx_on()||!uses_dual)return next(dev,cache,n,ci,a,out);
+    const bool ds_on=uses_dual&&mc7_ds_on()>0;
+    const bool approx_on=uses_dual&&p40_dual_approx_on();
+    if(!uses_dual||(!ds_on&&!approx_on))return next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
-    VkPipelineColorBlendStateCreateInfo *bs=malloc(n*sizeof(*bs));
-    VkPipelineColorBlendAttachmentState *at=malloc((size_t)n*8*sizeof(*at));
-    if(!c||!bs||!at){free(c);free(bs);free(at);return next(dev,cache,n,ci,a,out);}
+    VkPipelineColorBlendStateCreateInfo *bs=approx_on?malloc(n*sizeof(*bs)):NULL;
+    VkPipelineColorBlendAttachmentState *at=approx_on?malloc((size_t)n*8*sizeof(*at)):NULL;
+    VkPipelineShaderStageCreateInfo *st=ds_on?malloc((size_t)n*6*sizeof(*st)):NULL;
+    VkShaderModule *tmp=ds_on?calloc(n,sizeof(*tmp)):NULL;
+    if(!c||(approx_on&&(!bs||!at))||(ds_on&&(!st||!tmp))){
+        free(c);free(bs);free(at);free(st);free(tmp);
+        return next(dev,cache,n,ci,a,out);
+    }
+    PFN_vkCreateShaderModule mk=ds_on?(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule"):NULL;
+    PFN_vkDestroyShaderModule rm=ds_on?(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule"):NULL;
+    uint32_t ds_made=0;
     for(uint32_t i=0;i<n;i++){
         c[i]=ci[i];
-        const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
-        if(!b||!b->pAttachments||b->attachmentCount>8)continue;
-        bs[i]=*b;
-        for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
-        bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
+        bool ds_patched=false;
+        if(ds_on&&mk&&rm&&p40_dual_any(1,ci+i)&&ci[i].pStages&&ci[i].stageCount<=6){
+            for(uint32_t k=0;k<ci[i].stageCount;k++){
+                if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+                size_t dn=0;uint32_t *dw=mc7_ds_words(ci[i].pStages[k].module,&dn);
+                if(!dw)break;
+                VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,dn*4,dw};
+                VkShaderModule nm=VK_NULL_HANDLE;
+                if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                    memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
+                    st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
+                    ds_patched=true;ds_made++;
+                }
+                free(dw);break;
+            }
+        }
+        if(!ds_patched&&approx_on){
+            const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
+            if(!b||!b->pAttachments||b->attachmentCount>8)continue;
+            bs[i]=*b;
+            for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
+            bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
+        }
     }
     VkResult r=next(dev,cache,n,c,a,out);
-    free(c);free(bs);free(at);
+    if(tmp&&rm){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);}
+    if(ds_made){
+        static atomic_uint ds_cnt;unsigned k=atomic_fetch_add(&ds_cnt,ds_made)+ds_made;
+        if(k<=16||!(k&63u))LOGI("P45 dual-source pipelines patched with Location 0 Index 1: %u total",k);
+    }
+    free(c);free(bs);free(at);free(st);free(tmp);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2809,6 +2886,10 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
         BC_ROUTE(vkCreateShaderModule,r63_create_shader);
+        BC_ROUTE(vkCreateRenderPass,mc7_nr_create_rp);
+        BC_ROUTE(vkCreateRenderPass2,mc7_nr_create_rp2);
+        BC_ROUTE(vkCreateRenderPass2KHR,mc7_nr_create_rp2);
+        BC_ROUTE(vkDestroyRenderPass,mc7_nr_destroy_rp);
         BC_ROUTE(vkCreateDescriptorPool,r60_create_desc_pool);
         BC_ROUTE(vkAllocateDescriptorSets,p40_alloc_desc);
         BC_ROUTE(vkResetDescriptorPool,r60_reset_desc_pool);
@@ -3219,6 +3300,7 @@ static void p30_mali_defaults(void){
      * shadow/staging backend; do not fake Vulkan placed-map support.
      * Respect explicit overrides for diagnostic comparisons. */
     if(!build||!*build||p30_mali_reviewed(build)||p30_mc7_process){
+        mc7_peanut_gpt_apply_defaults(true);
         setenv("DM_VK_MALI_STAGING","1",0);
         setenv("DM_VK_PLACED_PROBE","0",0);
         setenv("DM_VK_FD_ALIAS","0",0);
@@ -3229,7 +3311,7 @@ static void p30_mali_defaults(void){
         setenv("DM_VK_MALI_READBACK_OPT","1",0);
         setenv("DM_VK_MALI_UPLOAD_OPT","1",0);
         setenv("DM_VK_MALI_ARCH_OPT","1",0);
-        setenv("DM_VK_MALI_HOST_CACHED","0",0);
+        setenv("DM_VK_MALI_HOST_CACHED","1",0);
         setenv("DM_VK_PSO_ASYNC","0",0);
         setenv("DM_VK_PACE_LOG","5000",0);
     }
@@ -3240,12 +3322,18 @@ static void p30_mali_defaults(void){
          * title environment is present, even if revision appeared earlier. */
         if(!temp||temp[0]!='/')goto done;
         const char *power=getenv("MC7_POWER_PROFILE");
-        if(!power||strcmp(power,"performance")){
+        bool cool=power&&(!strcmp(power,"cool")||!strcmp(power,"battery"));
+        if(cool){
             setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
             setenv("DM_VK_ADPF_SPAN","0",1);
-            setenv("DM_VK_ENC_SPIN","25",0);
+        }else{
+            setenv("DM_VK_GPU_FLOOR","1",0);
+            setenv("DM_VK_GPU_FLOOR_ADPF","1",0);
+            setenv("DM_VK_ADPF_SPAN","100",0);
+            setenv("DM_VK_REPLAY_NICE","-8",0);
         }
+        setenv("DM_VK_ENC_SPIN","25",0);
         /* P33: exact reviewed fork, tested title IDs, M6G staging only.
          * Do not enable bridge BC/ETC, alter sync, or force native capabilities.
          * Keep Basic/FlowState and other games untouched. */
@@ -3253,17 +3341,25 @@ static void p30_mali_defaults(void){
         const char *staging=getenv("DM_VK_MALI_STAGING");
         const char *tune=getenv("MC7_M6G_P90");
         bool fc=p1_title("/0100C49025D3E000"),totk=p1_title("/0100F2C0115B6000");
+        if(fc||totk){
+            const char *aff=getenv("MC7_THREAD_POLICY");
+            atomic_store_explicit(&p40_fc_replay_affinity,fc,memory_order_relaxed);
+            atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
+            atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+        }
         if((fc||totk)&&arch&&!strcmp(arch,"1")&&staging&&!strcmp(staging,"1")&&(!tune||strcmp(tune,"0"))){
             unsigned avail=r105_available_mib();
             double mem=r106_psi_avg10("/proc/pressure/memory","some");
             double cpu=r106_psi_avg10("/proc/pressure/cpu","some");
             struct mc7_p33_budget budget=mc7_p33_budget(avail,mem,cpu);
             bool balanced=!power||strcmp(power,"performance");
-            /* M6F validated boundary-only chunks of 150 draws; do not
-             * split active render passes. Preserve app hazard handling. */
-            setenv("DM_VK_CHUNK","150",0);
+            /* Pass-boundary chunks only; do not split active render passes.
+             * FC27 on MaliPeanutGPT benefits from 300-draw boundary chunks and
+             * 16 KiB encoder batches (150/8192 caused 80 part submits and 6-8 ms
+             * encoder core waits in v5 logs). */
+            setenv("DM_VK_CHUNK",fc?"300":"150",0);
             setenv("DM_VK_CHUNK_PASS","0",1);
-            setenv("DM_THERMAL_CAP","1",1);
+            setenv("DM_THERMAL_CAP","1",0);
             setenv("DM_VK_ADPF","1",0);
             setenv("DM_VK_ADPF_GPU","1",0);
             /* P34: exact reviewed M6G host; earlier producer handoff and
@@ -3272,13 +3368,13 @@ static void p30_mali_defaults(void){
             const char *fc60_opt=getenv("MC7_FC60");
             bool fc60=fc&&(!fc60_opt||strcmp(fc60_opt,"0"));
             setenv("DM_VK_ADPF_PIPELINE",(totk||fc60)?"1":"0",0);
-            setenv("DM_VK_ENC_BATCH",(totk||fc60)?"8192":"16384",0);
+            setenv("DM_VK_ENC_BATCH",totk?"8192":"16384",0);
             setenv("DM_VK_ENC_TAIL",totk?"8192":fc60?"32768":"16384",0);
-            /* Crowd correctness A/B on this fork: bypass image/sampler memo,
-             * without replacing shaders or dropping draws. Separate toggle
-             * because no proof yet that the crowd bug originates here. */
-            const char *crowd=getenv("MC7_FC_CROWD");
-            if(fc&&(!crowd||strcmp(crowd,"0")))setenv("DM_VK_TEX_MEMO","0",0);
+            /* Keep DM_VK_TEX_MEMO=1 by default: disabling it cost 10-14 ms/frame
+             * CPU in sets (31-44 FPS) without affecting crowd correctness.
+             * Opt-in MC7_FC_CROWD_MEMO_OFF=1 disables memo for A/B. */
+            const char *crowd_off=getenv("MC7_FC_CROWD_MEMO_OFF");
+            if(fc)setenv("DM_VK_TEX_MEMO",(crowd_off&&!strcmp(crowd_off,"1"))?"0":"1",0);
             /* P36: native r49p1 converts a mismatched integer texel
              * buffer numerically. Use the reviewed host's binding-aware
              * shader retyping (not a global VkFormat substitution).
@@ -3296,7 +3392,7 @@ static void p30_mali_defaults(void){
             if(fc)LOGI("P34 FC60 enabled=%d batch=%s tail=%s graphics_adpf=%s crowd_tex_memo=%s",
                 fc60,getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),getenv("DM_VK_ADPF_PIPELINE"),
                 getenv("DM_VK_TEX_MEMO")?getenv("DM_VK_TEX_MEMO"):"host");
-            if(balanced)setenv("DM_VK_ENC_SPIN","25",1);
+            if(balanced)setenv("DM_VK_ENC_SPIN","25",0);
             setenv("DM_VK_PSO_SLOTS",budget.compile_slots,0);
             setenv("DM_VK_PREWARM",budget.compile_slots,0);
             setenv("DM_VK_PSO_PREP_THREADS",budget.compile_slots,0);
@@ -3330,10 +3426,11 @@ static void p30_mali_defaults(void){
                 getenv("DM_VK_ENC_SPIN")?getenv("DM_VK_ENC_SPIN"):"host",getenv("DM_VK_PSO_ASYNC"),
                 getenv("DM_THERMAL_CAP"),getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
         }
-        LOGI("P34 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s; no bridge BC/ETC or placed-map emulation",build,
+        LOGI("P34 Mali fork revision=%.64s native dispatch; staging=%s readback=%s upload=%s arch=%s cached=%s floor=%s; no bridge BC/ETC or placed-map emulation",build,
             getenv("DM_VK_MALI_STAGING")?getenv("DM_VK_MALI_STAGING"):"auto",
             getenv("DM_VK_MALI_READBACK_OPT"),getenv("DM_VK_MALI_UPLOAD_OPT"),
-            getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"));
+            getenv("DM_VK_MALI_ARCH_OPT"),getenv("DM_VK_MALI_HOST_CACHED"),
+            getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
     }else LOGI("P30 Mali fork unreviewed revision=%.64s native dispatch; no forced defaults",build);
     atomic_store_explicit(&p30_defaults_done,true,memory_order_release);
 done:
@@ -3368,8 +3465,8 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_UPLOAD_BATCH_MB",b.batch,0);
         setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
         setenv("DM_VK_PREWARM_MAX",b.prewarm,0);
-        setenv("DM_VK_PREWARM","1",0);
-        setenv("DM_VK_PSO_SLOTS","1",0);
+        setenv("DM_VK_PREWARM","2",0);
+        setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         /* 118.40.23: the crowd test (DM_VK_BAR_KEEP=0, one GPU-timed frame
          * in 600) did not restore the stands; both cost frame time, so the
@@ -3384,10 +3481,11 @@ static void p38_fc_defaults(const char *build,bool reviewed){
             crowd_test&&!strcmp(crowd_test,"1"),
             getenv("DM_VK_BAR_KEEP")?getenv("DM_VK_BAR_KEEP"):"host",
             getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"off");
-        /* Reuse the host's verified sampled-view lookups. The crowd A/B
-         * did not restore the stands with the memo disabled. */
+        /* Keep sampled-view memo enabled for 60 FPS (disabling it added
+         * 7.8-10.6 ms/frame in texture prepare without fixing the crowd);
+         * MC7_FC_CROWD_MEMO_OFF=1 opts in to TEX_MEMO=0. */
         const char *crowd=getenv("MC7_FC_CROWD_MEMO_OFF");
-        setenv("DM_VK_TEX_MEMO",crowd&&!strcmp(crowd,"1")?"0":"1",0);
+        setenv("DM_VK_TEX_MEMO",(crowd&&!strcmp(crowd,"1"))?"0":"1",0);
         LOGI("P38 FC memory menu profile SDK=%d avail=%u reserve=%s batch=%s inflight=%s prewarm=%s texture_memo=%s",
             sdk,avail,getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_UPLOAD_BATCH_MB"),
             getenv("DM_VK_UPLOAD_INFLIGHT_MB"),getenv("DM_VK_PREWARM_MAX"),getenv("DM_VK_TEX_MEMO"));
@@ -3405,9 +3503,11 @@ static void p39_fc_defaults_fallback(void){
     pthread_mutex_lock(&perf_mu);
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!perf_applied&&!applied&&build&&*build&&p1_title("/0100C49025D3E000")){
+        mc7_peanut_gpt_apply_defaults(false);
         p38_fc_defaults(build,p1_reviewed_host(build));
         applied=true;
         LOGI("P39 FC profile fallback: native device succeeded without optional robustness chain");
+        mc7_env_snapshot_log();
     }
     pthread_mutex_unlock(&perf_mu);
 }
@@ -3418,6 +3518,7 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!build||!*build){LOGI("P25 defaults deferred: host revision unavailable");goto done;}
+    mc7_peanut_gpt_apply_defaults(false);
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
     bool frame_profile=p40_frame_host(build);
@@ -3467,11 +3568,14 @@ static void mc7_performance_defaults(void)
     if(totk_pacing)setenv("DM_VK_MAPS_HIST","0",0);
     /* Explicit MC7 performance opt-in is the only way to restore the
      * aggressive floor. Launcher defaults may otherwise request it. */
-    if(balanced){
+    if(balanced&&!frame_work){
         setenv("DM_VK_GPU_FLOOR","0",1);
         setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
-        if(!frame_work)setenv("DM_VK_ADPF_SPAN","0",1);
+        setenv("DM_VK_ADPF_SPAN","0",1);
         setenv("DM_VK_ENC_SPIN","25",1);
+        setenv("DM_VK_CHUNK_PASS","0",1);
+        setenv("DM_THERMAL_CAP","1",1);
+    }else if(balanced){
         setenv("DM_VK_CHUNK_PASS","0",1);
         setenv("DM_THERMAL_CAP","1",1);
     }
@@ -3869,6 +3973,7 @@ static void mc7_performance_defaults(void)
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
     if(p1_new_host(build))LOGI("R118-P40 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     perf_applied=true;
+    mc7_env_snapshot_log();
 done:
     pthread_mutex_unlock(&perf_mu);
 }

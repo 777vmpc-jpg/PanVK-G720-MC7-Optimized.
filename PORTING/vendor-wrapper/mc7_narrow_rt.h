@@ -122,8 +122,12 @@ static size_t mc7_nr_total;
 static atomic_int mc7_nr_state=-1;
 static int mc7_nr_on(void){
     int s=atomic_load(&mc7_nr_state);
-    if(s<0){const char *e=getenv("MC7_NARROW_RT");s=e&&strcmp(e,"0")!=0;atomic_store(&mc7_nr_state,s);
-        if(s)LOGI("P41 narrow integer RT wrapping: on (MC7_NARROW_RT=1)");}
+    if(s>=0)return s;
+    const char *e=getenv("MC7_NARROW_RT");
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&p1_title("/0100C49025D3E000"));
+    atomic_store(&mc7_nr_state,s);
+    if(s)LOGI("P41 narrow integer RT wrapping: on (MC7_NARROW_RT=0/1; classic RP + dynamic)");
     return s;
 }
 static unsigned mc7_nr_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&255u);}
@@ -165,4 +169,67 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
         mask|=m<<(3*i);
     }
     return mask;
+}
+/* Classic VkRenderPass support: remember narrow-RT masks per subpass so
+ * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping. */
+struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; struct mc7_nr_rp *next; };
+static struct mc7_nr_rp *mc7_nr_rpmap[128];
+static unsigned mc7_nr_rpkey(VkRenderPass rp){return (unsigned)(((uintptr_t)rp^((uintptr_t)rp>>9))&127u);}
+static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks){
+    if(!rp||!nsub)return;
+    uint32_t any=0;if(nsub>8)nsub=8;
+    for(uint32_t i=0;i<nsub;i++)any|=masks[i];
+    if(!any)return;
+    struct mc7_nr_rp *e=calloc(1,sizeof(*e));if(!e)return;
+    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));
+    unsigned k=mc7_nr_rpkey(rp);
+    pthread_mutex_lock(&mc7_nr_mu);
+    e->next=mc7_nr_rpmap[k];mc7_nr_rpmap[k]=e;
+    pthread_mutex_unlock(&mc7_nr_mu);
+}
+static void mc7_nr_rp_del(VkRenderPass rp){
+    if(!rp||atomic_load(&mc7_nr_state)<=0)return;
+    unsigned k=mc7_nr_rpkey(rp);
+    pthread_mutex_lock(&mc7_nr_mu);
+    struct mc7_nr_rp **p=&mc7_nr_rpmap[k];
+    while(*p&&(*p)->rp!=rp)p=&(*p)->next;
+    if(*p){struct mc7_nr_rp *e=*p;*p=e->next;free(e);}
+    pthread_mutex_unlock(&mc7_nr_mu);
+}
+static uint32_t mc7_nr_rp_mask(VkRenderPass rp,uint32_t subpass){
+    if(!rp||subpass>=8)return 0;
+    uint32_t m=0;
+    pthread_mutex_lock(&mc7_nr_mu);
+    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+        if(e->rp==rp){if(subpass<e->nsub)m=e->mask[subpass];break;}
+    pthread_mutex_unlock(&mc7_nr_mu);
+    return m;
+}
+static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
+    if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses||!mc7_nr_on())return;
+    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;
+    for(uint32_t s=0;s<nsub;s++){
+        const VkSubpassDescription *sp=&ci->pSubpasses[s];
+        VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
+        for(uint32_t i=0;i<nc;i++){
+            uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
+            fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
+        }
+        masks[s]=mc7_nr_mask(fmts,nc);
+    }
+    mc7_nr_rp_put(rp,nsub,masks);
+}
+static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
+    if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses||!mc7_nr_on())return;
+    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;
+    for(uint32_t s=0;s<nsub;s++){
+        const VkSubpassDescription2 *sp=&ci->pSubpasses[s];
+        VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
+        for(uint32_t i=0;i<nc;i++){
+            uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
+            fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
+        }
+        masks[s]=mc7_nr_mask(fmts,nc);
+    }
+    mc7_nr_rp_put(rp,nsub,masks);
 }

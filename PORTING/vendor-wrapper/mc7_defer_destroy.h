@@ -15,7 +15,8 @@ static pthread_mutex_t mc7_df_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct mc7_df_item *mc7_df_q;static size_t mc7_df_n,mc7_df_cap;
 static struct mc7_df_mem *mc7_df_mem[2048];
 static uint64_t mc7_df_stamp;
-static int mc7_df_state=-1,mc7_df_hold=12;
+static atomic_int mc7_df_state=-1;
+static int mc7_df_hold=16;
 static PFN_vkDestroyBufferView mc7_df_bv_n;
 static PFN_vkDestroyImageView mc7_df_iv_n;
 static PFN_vkDestroyImage mc7_df_im_n;
@@ -28,11 +29,17 @@ static VkResult (VKAPI_PTR *mc7_df_sub2_n)(VkQueue,uint32_t,const void *,VkFence
 struct mc7_df_mapinfo { VkStructureType sType; const void *pNext; VkFlags flags; VkDeviceMemory memory; };
 static int mc7_df_on(void){
     /* 118.40.81: on by default for FC 27 (its crowd and the people around
-     * the pitch flicker; this helped in the 118.40.55 test) */
-    if(mc7_df_state<0){const char *e=getenv("MC7_DEFER_DESTROY");mc7_df_state=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
-        e=getenv("MC7_DEFER_SUBMITS");if(e&&atoi(e)>0)mc7_df_hold=atoi(e);
-        if(mc7_df_state)LOGI("P41 deferred destroy of small image resources: on, held %d submits (MC7_DEFER_DESTROY=0/1)",mc7_df_hold);}
-    return mc7_df_state;
+     * the pitch flicker; this helped in the 118.40.55 test). Defer decision
+     * until DM_TEMP exists so Readiness Check cannot lock state to 0. */
+    int s=atomic_load(&mc7_df_state);
+    if(s>=0)return s;
+    const char *e=getenv("MC7_DEFER_DESTROY");
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&p1_title("/0100C49025D3E000"));
+    const char *h=getenv("MC7_DEFER_SUBMITS");if(h&&atoi(h)>0)mc7_df_hold=atoi(h);
+    atomic_store(&mc7_df_state,s);
+    if(s)LOGI("P41 deferred destroy of small image resources: on, held %d submits (MC7_DEFER_DESTROY=0/1)",mc7_df_hold);
+    return s;
 }
 static unsigned mc7_df_key(VkDeviceMemory m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>11))&2047u);}
 static void mc7_df_push(int kind,VkDevice dev,uint64_t h){

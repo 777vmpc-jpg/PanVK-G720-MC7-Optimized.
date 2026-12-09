@@ -8,6 +8,7 @@
 #include <string.h>
 #define LOGI(...) (printf(__VA_ARGS__),printf("\n"))
 static bool nx_compat_mode(void){return true;}
+#include "mc7_p1_host.h"   /* p1_title: the 118.40.82 v6 header leaves the FC 27 texel atomics alone by default */
 #include "mc7_tbuf_atom.h"
 int main(int argc,char **argv){
     if(!mc7_ta_excluded("1c9dd86557153af6,8090331AC973F3D0",UINT64_C(0x8090331ac973f3d0))||

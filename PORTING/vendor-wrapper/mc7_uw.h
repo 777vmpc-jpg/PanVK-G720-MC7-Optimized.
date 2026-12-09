@@ -51,9 +51,9 @@ static int mc7_uw_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_UW");
     if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    v=e?strcmp(e,"0")!=0:(MC7_UW_BUILD||p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
+    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD;
     atomic_store(&on,v);
-    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=0/1; on by default for FC 27 and Sparking! ZERO)",v?"on":"off");
+    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=1 enables)",v?"on":"off");
     return v;
 }
 /* the 2D layers too (see above): FC 27 by default */

@@ -10,8 +10,9 @@ struct mc7_p33_budget {
 static inline struct mc7_p33_budget mc7_p33_budget(unsigned available,double mem_psi,double cpu_psi){
     bool constrained=(available>0&&available<1536u)||mem_psi>=5.;
     bool ample=available>=3584u&&mem_psi>=0.&&mem_psi<5.&&cpu_psi>=0.&&cpu_psi<10.;
+    bool dual_slots=!constrained&&(available>=2048u||ample);
     return (struct mc7_p33_budget){
-        .compile_slots=ample?"2":"1",
+        .compile_slots=dual_slots?"2":"1",
         .upload_workers=ample?"3":"2",
         .upload_batch=constrained?"16":ample?"32":"24",
         .upload_inflight=constrained?"48":ample?"96":"64",

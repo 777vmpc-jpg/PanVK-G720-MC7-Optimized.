@@ -49,7 +49,12 @@ int main(void){
     assert(p30_mali_package("dev.nxnative.peanutmali.lab"));
     assert(p30_mali_package("dev.nxnative.peanutmali.lab:renderer"));
     assert(!p30_mali_package("dev.nxnative.android.peanuts"));
-    assert(!p30_mali_package("dev.nxnative.peanutmali.gpt.other"));
+    /* 118.40.84: every dev.nxnative.peanutmali.<name> package is a MaliPeanutGPT build (the prefix needs its dot: the bare name and look-alikes stay out) */
+    assert(p30_mali_package("dev.nxnative.peanutmali.gpt.other"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.cp1:game"));
+    assert(!p30_mali_package("dev.nxnative.peanutmali"));
+    assert(!p30_mali_package("dev.nxnative.peanutmalix.gpt"));
+    assert(p30_mali_reviewed("08647d5c")&&p30_mali_reviewed("ac0804e0")&&p30_mali_reviewed("d62c93af"));
     assert(!p30_mali_package("other.dev.nxnative.peanutmali.gpt"));
     assert(!p30_mali_package(NULL));
     assert(p30_mali_reviewed("723fe0b3e8f9"));
