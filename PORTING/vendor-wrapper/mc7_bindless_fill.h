@@ -18,6 +18,7 @@
 #pragma once
 
 static _Atomic(uintptr_t) p40_bl_layout;
+static _Atomic(uintptr_t) p40_bl_set_h,p40_bl_zero_view,p40_bl_zero_img;   /* 118.40.93: the filled set, its zero view and image (mc7_bindless_guard.h) */
 static uint32_t p40_bl_count[3];
 static VkDescriptorType p40_bl_type[3];
 
@@ -28,7 +29,8 @@ static int p40_bl_on(void){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_BINDLESS_FILL");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    o=e?strcmp(e,"0")!=0:p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    /* 118.40.93: FC 27 too (its crowd flickered where a pool slot held a stale or unwritten descriptor) */
+    o=e?strcmp(e,"0")!=0:(p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||p1_title("/0100C49025D3E000"));
     atomic_store(&on,o);
     LOGI("P40 bindless fill: %s (MC7_BINDLESS_FILL=0/1)",o?"on":"off");
     return o;
@@ -71,7 +73,7 @@ static void p40_bl_fill(VkDevice dev,VkDescriptorSet set){
     if(!view){
         VkImageCreateInfo ic={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
             .format=VK_FORMAT_R8G8B8A8_UNORM,.extent={1,1,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,
-            .tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT,
+            .tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
             .sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
         if(vkCreateImage_(dev,&ic,NULL,&img)!=VK_SUCCESS){LOGI("P40 bindless fill: zero image not made");return;}
         VkMemoryRequirements rq;vkGetImageMemoryRequirements_(dev,img,&rq);
@@ -90,6 +92,7 @@ static void p40_bl_fill(VkDevice dev,VkDescriptorSet set){
             .addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,.maxLod=0.25f};
         if(vkCreateSampler_(dev,&sc,NULL,&samp)!=VK_SUCCESS)samp=VK_NULL_HANDLE;
     }
+    atomic_store(&p40_bl_zero_img,(uintptr_t)img);atomic_store(&p40_bl_zero_view,(uintptr_t)view);atomic_store(&p40_bl_set_h,(uintptr_t)set);
     enum{CH=4096};
     VkDescriptorImageInfo *ii=malloc(CH*sizeof(*ii));
     if(!ii)return;

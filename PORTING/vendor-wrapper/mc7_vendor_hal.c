@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.92-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.93-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2024,6 +2024,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_tbuf_twin.h"
 #include "mc7_bindless_fill.h"
 #include "mc7_push_emu.h"
+#include "mc7_bindless_guard.h"
 static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescriptorSetAllocateInfo *ai,VkDescriptorSet *out){
     VkResult r=r60_alloc_desc(dev,ai,out);
     uintptr_t bl=atomic_load(&p40_bl_layout);
@@ -2904,13 +2905,14 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkBindBufferMemory2,mc7_lg_bind2);
         BC_ROUTE(vkBindBufferMemory2KHR,mc7_lg_bind2);
         BC_ROUTE(vkDestroyBufferView,mc7_tw_destroy_view);
-        BC_ROUTE(vkUpdateDescriptorSets,mc7_tw_update_sets);
+        BC_ROUTE(vkUpdateDescriptorSets,p48_update_sets);
+        BC_ROUTE(vkDestroyImageView,p48_destroy_view);
         BC_ROUTE(vkGetImageMemoryRequirements2,mc7_img_req2);
         BC_ROUTE(vkGetImageMemoryRequirements2KHR,mc7_img_req2);
         BC_ROUTE(vkCreateImageView,bc_create_view);
         BC_ROUTE(vkAllocateCommandBuffers,bc_alloc_cmd);
         BC_ROUTE(vkFreeCommandBuffers,bc_free_cmd);
-        BC_ROUTE(vkBeginCommandBuffer,bc_begin);
+        BC_ROUTE(vkBeginCommandBuffer,p48_begin);
         BC_ROUTE(vkResetCommandBuffer,bc_reset);
         BC_ROUTE(vkResetCommandPool,bc_reset_pool);
         BC_ROUTE(vkDestroyCommandPool,bc_destroy_pool);
