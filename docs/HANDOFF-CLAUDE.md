@@ -198,3 +198,16 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
   itself is kept, because remade images whose old copy is not destroyed yet rely on it (test cases 9c–9e and 14e).
 - Test: a pass after I3 is taken weak must not upload into I3. This check fails with the skip removed and passes with it.
 - Not done: the light flicker in the match-start cutscenes (crowd images are mapped 0.9–1.7 s after creation).
+
+## 118.40.105 — FC lighting (SRC1 put back) and less mirror copying
+- 104 result from the user: the crowd is 100%. Lighting is darker than on MaliPeanutGPT. The pre-match scenes run at 31–48 fps (GPU 17–26 ms,
+  host recording 16–24 ms); gameplay runs at 58–60.
+- 104 host log, 38 s in (pre-match): `[RED] vk: a SRC1 blend factor with no dual-source module ... the second source reads as zero`. One pixel
+  shader has no dual-source module in the pack, so the host turns SRC1_COLOR into ZERO. FC's dual blends are colour ONE,SRC1_COLOR and alpha
+  ONE,ONE_MINUS_SRC_ALPHA (P44 audit), so that draw replaced the scene behind it instead of multiplying it.
+- P54 (`mc7_vendor_hal.c`, before P45): FC only. A pipeline with 1 colour target, colour ONE,ZERO (ADD), alpha ONE,ONE_MINUS_SRC_ALPHA (ADD), and
+  a pixel module writing exactly Locations 0 and 1 (one P45 keeps) gets SRC1_COLOR back. P45 then remaps output 1 to Index 1. It logs
+  `P54 FC SRC1 put back: fs=...`. `MC7_FC_SRC1_RESTORE=0` turns it off. Not verified on a device.
+- Mirror: an upload read from the pool buffer (P53) no longer re-marks every range and its own rows for the next pass. 104 copied about
+  450 MiB/s, mostly those same rows. Test expectations follow `mc7_tm_pool_upload_on()`, and CI also runs `MC7_TM_POOL_UPLOAD=0`.
+- Menu stretch: still not done. The game draws the menus 16:9 inside the 20:9 picture (P52 never matched).

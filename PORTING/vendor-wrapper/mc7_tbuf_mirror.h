@@ -853,13 +853,9 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                 const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
                 if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows)&&scr)mc7_tm_check_weak(im,scr,(uint64_t)rows*MC7_TM_ROW*im->bpt,(uint64_t)row0*MC7_TM_ROW*im->bpt);
             }
-            if(im->base)for(unsigned k=0;k<im->nr;k++){im->pending[k]=1;atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);}
-            for(uint32_t k=0;k<n&&im->base&&im->sbuf;k++){          /* the rows it uploaded: from the pool buffer again */
-                const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
-                if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))mc7_tm_span(im,row0,rows);
-            }
             /* every region whole rows inside the known storage: the same rows, read from the pool buffer */
-            if(im->base&&!im->weak&&im->sbuf&&im->sn&&n<=PU_MAX&&mc7_tm_pool_upload_on()){
+            if(!mc7_tm_n_bar&&mc7_tm_dev)mc7_tm_n_bar=(PFN_vkCmdPipelineBarrier)r56_cached_proc(mc7_tm_dev,"vkCmdPipelineBarrier");
+            if(im->base&&!im->weak&&im->sbuf&&im->sn&&n<=PU_MAX&&mc7_tm_n_bar&&mc7_tm_pool_upload_on()){
                 const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt;
                 pool=1;
                 for(uint32_t k=0;k<n&&pool;k++){
@@ -872,6 +868,16 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                     npr+=c;
                 }
                 if(pool)pbuf=(VkBuffer)(uintptr_t)im->sbuf;
+            }
+            /* 118.40.105: an upload taken from the pool buffer already holds the GPU's bytes of the rows it writes, and leaves the other rows as
+             * they were: its rows are not copied in again before the next pass (in the 104 test the mirror copied ~450 MiB/s, most of it the
+             * same rows as these uploads). An upload of the host's own bytes still puts every range back. */
+            if(!pool){
+                if(im->base)for(unsigned k=0;k<im->nr;k++){im->pending[k]=1;atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);}
+                for(uint32_t k=0;k<n&&im->base&&im->sbuf;k++){          /* the rows it uploaded: from the pool buffer again */
+                    const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
+                    if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))mc7_tm_span(im,row0,rows);
+                }
             }
         }
         pthread_mutex_unlock(&mc7_tm_mu);

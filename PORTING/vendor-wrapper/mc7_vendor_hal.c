@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.104-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.105-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2530,7 +2530,61 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
     return r;
 }
+/* P54 (118.40.105): the host's SRC1 blend put back. A pixel shader the pack has no dual-source module for (not in the profile's
+ * dual_want.tsv; the 104 test: "[RED] vk: a SRC1 blend factor with no dual-source module ... the second source reads as zero", 38 s in, the
+ * pre-match scenes) reaches the driver with its SRC1 factor already turned into ZERO: FC 27's blends of that family are colour ONE, SRC1_COLOR
+ * / alpha ONE, ONE_MINUS_SRC_ALPHA (P44 audit), so the scene behind such a draw is replaced instead of multiplied (darker lighting than on
+ * MaliPeanutGPT). A pipeline with one colour target blending colour ONE, ZERO (ADD) and alpha ONE, ONE_MINUS_SRC_ALPHA (ADD) whose pixel
+ * module writes exactly colours 0 and 1 (P45 keeps those) gets SRC1_COLOR back; P45 then makes output 1 its second source. FC 27 only;
+ * MC7_FC_SRC1_RESTORE=0 off. */
+static bool p54_src1_on(void){
+    static atomic_int st=-1;int v=atomic_load(&st);
+    if(v<0){const char *e=getenv("MC7_FC_SRC1_RESTORE");v=!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000")&&mc7_ds_on()>0;atomic_store(&st,v);
+        LOGI("P54 FC SRC1 blends zeroed by the host put back (dual-source): %s (MC7_FC_SRC1_RESTORE=0 off)",v?"on":"off");}
+    return v;
+}
+static bool p54_src1_match(const VkGraphicsPipelineCreateInfo *c,uint64_t *fs){
+    const VkPipelineColorBlendStateCreateInfo *b=c->pColorBlendState;
+    if(!b||!b->pAttachments||b->attachmentCount!=1||b->logicOpEnable)return false;
+    const VkPipelineColorBlendAttachmentState *x=b->pAttachments;
+    if(!x->blendEnable||x->srcColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstColorBlendFactor!=VK_BLEND_FACTOR_ZERO||x->colorBlendOp!=VK_BLEND_OP_ADD||
+       x->srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||x->alphaBlendOp!=VK_BLEND_OP_ADD)return false;
+    if(!c->pStages||c->stageCount>6)return false;
+    for(uint32_t k=0;k<c->stageCount;k++){
+        if(c->pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+        size_t dn=0;uint32_t *dw=mc7_ds_words(c->pStages[k].module,&dn);
+        if(!dw)return false;
+        free(dw);*fs=mc7_mod_hash(c->pStages[k].module);return true;
+    }
+    return false;
+}
+static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    if(!ci||!n||!p54_src1_on())return p40_dual_create3(next,dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineColorBlendStateCreateInfo *bs=NULL;VkPipelineColorBlendAttachmentState *at=NULL;
+    unsigned got=0;
+    for(uint32_t i=0;i<n;i++){
+        uint64_t fs=0;
+        if(!p54_src1_match(&ci[i],&fs))continue;
+        if(!c){c=malloc(n*sizeof(*c));bs=malloc(n*sizeof(*bs));at=malloc(n*sizeof(*at));
+            if(!c||!bs||!at){free(c);free(bs);free(at);return p40_dual_create3(next,dev,cache,n,ci,a,out);}
+            memcpy(c,ci,n*sizeof(*c));}
+        bs[i]=*ci[i].pColorBlendState;at[i]=ci[i].pColorBlendState->pAttachments[0];
+        at[i].dstColorBlendFactor=VK_BLEND_FACTOR_SRC1_COLOR;
+        bs[i].pAttachments=&at[i];c[i].pColorBlendState=&bs[i];got++;
+        static atomic_uint nlog;
+        if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<32)LOGI("P54 FC SRC1 put back: fs=%016llx colour ONE,SRC1_COLOR alpha ONE,ONE_MINUS_SRC_ALPHA",(unsigned long long)fs);
+    }
+    if(!c)return p40_dual_create3(next,dev,cache,n,ci,a,out);
+    static atomic_uint tot;unsigned k=atomic_fetch_add(&tot,got)+got;
+    if(k<=8||!(k&63u))LOGI("P54 FC SRC1 blends put back: %u pipelines so far",k);
+    VkResult r=p40_dual_create3(next,dev,cache,n,c,a,out);
+    free(c);free(bs);free(at);
+    return r;
+}
+static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const bool uses_dual=ci&&p40_dual_any(n,ci);
     if(uses_dual&&p1_title("/0100C49025D3E000")){

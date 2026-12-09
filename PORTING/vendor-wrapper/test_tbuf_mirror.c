@@ -191,8 +191,9 @@ int main(int argc,char **argv){
     CHECK(mc7_tm_imgs[0].nr==3);
     /* 4. the next render pass begins: both ranges, from the pool buffer, between two barriers */
     int up0=n_up,bar0=n_bar,begin0=n_begin;
+    const int pu=mc7_tm_pool_upload_on();   /* 118.40.105: an upload read from the pool buffer is not followed by its rows again */
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_begin==begin0+1&&n_bar==bar0+2&&n_up==up0+4);      /* the ranges, the whole storage once, and the rows of the host's second upload */
+    CHECK(n_begin==begin0+1&&n_bar==bar0+2&&n_up==up0+(pu?3:4));      /* the ranges, the whole storage once, and the rows of the host's second upload */
     CHECK(up_log[up0].buf==PB&&up_log[up0].n==2&&up_log[up0].r[0].bufferOffset==0x24000&&up_log[up0].r[0].imageOffset.x==4096&&
           up_log[up0].r[0].imageOffset.y==0&&up_log[up0].r[0].imageExtent.width==12288&&up_log[up0].r[1].imageOffset.x==0&&
           up_log[up0].r[1].imageOffset.y==1&&up_log[up0].r[1].imageExtent.width==4096&&up_log[up0].r[1].bufferOffset==0x24000+49152);
@@ -200,7 +201,7 @@ int main(int argc,char **argv){
           up_log[up0+1].r[0].imageExtent.width==MC7_TM_ROW&&up_log[up0+1].r[0].imageExtent.height==4);
     CHECK(up_log[up0+2].buf==PB&&up_log[up0+2].n==1&&up_log[up0+2].r[0].bufferOffset==0x40000&&up_log[up0+2].r[0].imageOffset.y==2&&
           up_log[up0+2].r[0].imageExtent.width==8192);
-    CHECK(up_log[up0+3].buf==PB&&up_log[up0+3].n==1&&up_log[up0+3].r[0].bufferOffset==G&&up_log[up0+3].r[0].imageExtent.height==4);
+    CHECK(pu||(up_log[up0+3].buf==PB&&up_log[up0+3].n==1&&up_log[up0+3].r[0].bufferOffset==G&&up_log[up0+3].r[0].imageExtent.height==4));
     CHECK(up_log[up0].img==I&&up_log[up0].layout==VK_IMAGE_LAYOUT_GENERAL);
     CHECK(mc7_tm_imgs[0].nr==2);                                                  /* the whole storage was for once */
     /* 5. clean again: another pass copies nothing */
@@ -232,14 +233,14 @@ int main(int argc,char **argv){
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_up==up0+6);
+    CHECK(n_up==up0+(pu?0:6));                                               /* read from the pool buffer: nothing older to put back */
     /* 9. a pass that resumes a suspended render pass is left alone */
     VkRenderingInfo ri;memset(&ri,0,sizeof(ri));ri.sType=VK_STRUCTURE_TYPE_RENDERING_INFO;ri.flags=VK_RENDERING_RESUMING_BIT;
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;begin(cb,&ri);
     CHECK(n_up==up0);
     ri.flags=0;begin(cb,&ri);
-    CHECK(n_up==up0+6);
+    CHECK(n_up==up0+(pu?0:6));
     /* 9b. the host makes the image of the same texture again, over the same storage: its first upload is what guest memory holds, the storage
      *     is known at once, the whole of it goes into the rows */
     VkImage I2;CHECK(cimg(dev,&ci,NULL,&I2)==VK_SUCCESS);
@@ -442,8 +443,9 @@ int main(int argc,char **argv){
         CHECK(n_up>=u0+20);
         up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&host);rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);   /* a whole upload first: nothing left to check */
         VkBufferImageCopy part=host;part.imageOffset.y=1;part.imageExtent.height=2;
+        u0=n_up;                                                                /* with P53 the upload itself reads those rows from the pool buffer */
         up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&part);
-        u0=n_up;
+        if(!pu)u0=n_up;
         for(int q=0;q<4;q++)rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);   /* (other images of this test wait in the same passes) */
         int span=0;
         for(int q=u0;q<n_up&&q<1024;q++)
