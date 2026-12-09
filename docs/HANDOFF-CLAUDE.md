@@ -169,3 +169,7 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 
 ## 118.40.98
 - P52 (mc7_menu_fill.h): with the 20:9 camera FC 27 keeps its menus in the middle 16:9 of the frame (side bars). vkCmdSetViewport/vkCmdSetScissor rectangles that are centred, full height, 16/9-over-shape wide in a 16:9 frame are widened to the frame. FC only, needs DM_VK_PICTURE_ASPECT wider than 16:9; MC7_FC_MENU_FILL=0 off. Logs "P52 menu fill: N viewports widened". Unverified that the game uses viewports for its pillarbox.
+
+## 118.40.99
+- 98 test: P52 on but 0 viewports/scissors widened (FC pillarboxes its 20:9 menus another way, as FC does on PC ultrawide); a black row at ~23 % of the picture height appeared in every 98 frame and none of 95's (env identical). P52 is now not routed unless MC7_FC_MENU_FILL=1, so the bridge is 95 again plus the 97 defaults.
+- Open: crowd placard colors/flicker (P47 mirror maps 0 images in 98), menus with bars under the 20:9 camera (game behaviour).
