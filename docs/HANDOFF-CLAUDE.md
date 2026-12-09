@@ -184,3 +184,8 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 
 ## 118.40.102
 - 101 (= 98) plus the P48 count-only diagnostic (from the cancelled 100), at most 4096 scans: "P48 diagnostic: destroyed view still in N pool slot(s)". No visual change intended.
+
+## 118.40.103
+- 102 test: 1024 destroyed views were still named by pool slots in ~80 s, but no shader module reads the pool on this pack (no "modules report" line; dmsh_abi_vk.h: only untraced handles use set 1), so those slots are not what the crowd reads. Diagnostic removed again.
+- 102 video: the crowd alternates full / thin frame by frame (A-B-A), the 16384x34 per-instance image re-uploaded by the host 4506 times in 187 s.
+- P53 (mc7_tbuf_mirror.h): a host upload into a mapped (not weak) crowd image is recorded from the pool buffer (GPU bytes) instead of the host's staging bytes (old for the ring slot being written), with a transfer barrier first; the replay only ran at non-resuming render pass begins. MC7_TM_POOL_UPLOAD=0 off. test_tbuf_mirror passes locally with it.

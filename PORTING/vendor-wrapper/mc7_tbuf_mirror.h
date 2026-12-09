@@ -794,7 +794,21 @@ static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t 
 }
 /* The host's own upload of rows into an image of 16384-texel rows: learn where the image is, and mark the mirrored ranges again,
  * since this upload may hold older bytes than the GPU copies wrote. */
+/* 118.40.103: the host's upload of a mapped image comes from the pool buffer itself (the GPU's bytes, in GPU order) instead of its
+ * staging copy of the CPU's view, which for the ring slot the GPU is writing in this frame holds the slot's old bytes. The mirror put the
+ * new rows back only at the next render pass that is not a resumed one, so a draw between the two (a pass the host suspends around its
+ * uploads, 4506 uploads of the 16384x34 rows in 187 s in the 102 test) saw the old crowd: the crowd full in one frame and thin in the
+ * next. MC7_TM_POOL_UPLOAD=0 keeps the host's bytes. */
+static int mc7_tm_pool_upload_on(void){
+    static atomic_int st=-1;int v=atomic_load(&st);
+    if(v<0){const char *e=getenv("MC7_TM_POOL_UPLOAD");v=!(e&&!strcmp(e,"0"));atomic_store(&st,v);
+        LOGI("P53 mirror: host uploads of a mapped crowd image read the pool buffer (the GPU's bytes): %s (MC7_TM_POOL_UPLOAD=0 off)",v?"on":"off");}
+    return v;
+}
+static atomic_ullong mc7_tm_st_poolup;
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkImage img,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
+    enum { PU_MAX=16 };
+    VkBufferImageCopy pr[PU_MAX*3];unsigned npr=0;VkBuffer pbuf=VK_NULL_HANDLE;int pool=0;
     if(r&&n){
         uint64_t ih=(uint64_t)(uintptr_t)img,bh=(uint64_t)(uintptr_t)buf;
         pthread_mutex_lock(&mc7_tm_mu);
@@ -840,8 +854,37 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                 const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
                 if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))mc7_tm_span(im,row0,rows);
             }
+            /* every region whole rows inside the known storage: the same rows, read from the pool buffer */
+            if(im->base&&!im->weak&&im->sbuf&&im->sn&&n<=PU_MAX&&mc7_tm_pool_upload_on()){
+                const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt;
+                pool=1;
+                for(uint32_t k=0;k<n&&pool;k++){
+                    const uint32_t rl=r[k].bufferRowLength?r[k].bufferRowLength:r[k].imageExtent.width;
+                    const uint64_t io=(uint64_t)(uint32_t)r[k].imageOffset.y*pitch,nb=(uint64_t)r[k].imageExtent.height*pitch;
+                    if(r[k].imageOffset.x||r[k].imageOffset.y<0||r[k].imageOffset.z||r[k].imageExtent.width!=MC7_TM_ROW||rl!=MC7_TM_ROW||
+                       r[k].imageExtent.depth!=1||!r[k].imageExtent.height||io+nb>im->sn){pool=0;break;}
+                    unsigned c=mc7_tm_regions(&pr[npr],im->soff+io,io,nb,im->bpt,im->rows,r[k].imageSubresource.aspectMask);
+                    if(!c){pool=0;break;}
+                    npr+=c;
+                }
+                if(pool)pbuf=(VkBuffer)(uintptr_t)im->sbuf;
+            }
         }
         pthread_mutex_unlock(&mc7_tm_mu);
+    }
+    if(pool&&npr){
+        PFN_vkCmdPipelineBarrier bar=mc7_tm_n_bar;
+        if(!bar&&mc7_tm_dev)bar=(PFN_vkCmdPipelineBarrier)r56_cached_proc(mc7_tm_dev,"vkCmdPipelineBarrier");
+        if(bar){
+            /* the GPU's copies into the storage earlier in this command buffer are done before the rows are read */
+            const VkPipelineStageFlags work=VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT;
+            VkMemoryBarrier pre={VK_STRUCTURE_TYPE_MEMORY_BARRIER,NULL,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT};
+            bar(cb,work,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&pre,0,NULL,0,NULL);
+            unsigned long long k=atomic_fetch_add(&mc7_tm_st_poolup,1)+1;
+            if(k<=4||!(k&4095u))LOGI("P53 mirror: host upload %llu of a crowd image taken from the pool buffer (%u regions)",k,npr);
+            mc7_tm_n_up(cb,pbuf,img,l,npr,pr);
+            return;
+        }
     }
     mc7_tm_n_up(cb,buf,img,l,n,r);
 }
