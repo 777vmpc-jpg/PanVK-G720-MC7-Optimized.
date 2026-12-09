@@ -773,6 +773,10 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_cbuf2(VkCommandBuffer cb,const VkCopyBu
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_cbuf2khr(VkCommandBuffer cb,const VkCopyBufferInfo2 *i){
     mc7_tm_note_copy2(i);mc7_tm_n_cbuf2khr(cb,i);
 }
+/* 118.40.104: an image taken without proof is not mirrored until an upload agrees with that storage. In the 103 test a second 16384x16
+ * image of 8-byte texels was taken for the storage of the first (still alive, its own texture) and stayed unchecked for 1373 uploads (they
+ * never held two probes): the mirror wrote the first one's bytes into its rows, the crowd's wrong colours. Its ranges wait, and are put
+ * in once it is checked. */
 /* An image taken for a known storage without proof: the first upload with something in it must agree with guest memory there (one probe
  * is enough), else it is not that storage and is let go (its ranges too; the host's uploads put its own bytes back). Caller holds mc7_tm_mu. */
 static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn,uint64_t io0){
@@ -923,6 +927,7 @@ static void mc7_tm_replay(VkCommandBuffer cb){
     pthread_mutex_lock(&mc7_tm_mu);
     for(unsigned i=0;i<mc7_tm_nimg&&!left;i++){
         struct mc7_tm_img *im=&mc7_tm_imgs[i];
+        if(im->weak)continue;                          /* 118.40.104: not checked yet, see mc7_tm_check_weak: its ranges wait */
         for(unsigned k=0;k<im->nr;){
             if(!im->pending[k]){k++;continue;}
             if(nj==MC7_TM_JOBS){left=1;break;}
@@ -941,6 +946,7 @@ static void mc7_tm_replay(VkCommandBuffer cb){
     }
     for(unsigned i=0;i<mc7_tm_nimg&&!left;i++){
         struct mc7_tm_img *im=&mc7_tm_imgs[i];
+        if(im->weak)continue;
         for(unsigned k=0;k<im->nsp;){
             if(nj==MC7_TM_JOBS){left=1;break;}
             struct job *j=&jobs[nj];

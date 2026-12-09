@@ -189,3 +189,12 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - 102 test: 1024 destroyed views were still named by pool slots in ~80 s, but no shader module reads the pool on this pack (no "modules report" line; dmsh_abi_vk.h: only untraced handles use set 1), so those slots are not what the crowd reads. Diagnostic removed again.
 - 102 video: the crowd alternates full / thin frame by frame (A-B-A), the 16384x34 per-instance image re-uploaded by the host 4506 times in 187 s.
 - P53 (mc7_tbuf_mirror.h): a host upload into a mapped (not weak) crowd image is recorded from the pool buffer (GPU bytes) instead of the host's staging bytes (old for the ring slot being written), with a transfer barrier first; the replay only ran at non-resuming render pass begins. MC7_TM_POOL_UPLOAD=0 off. test_tbuf_mirror passes locally with it.
+
+## 118.40.104 — crowd colours: no mirror into an image that is not checked
+- 103 log: a second live 16384x16 image of 8-byte texels was taken (weak, "the storage of an image of its shape that is gone") for the
+  storage of the first one, which is still alive and is another texture. Its uploads never held two probes, so it stayed "mapped (not
+  checked yet)" for 1373 uploads, and the mirror kept writing the first image's bytes into it. That matches the wrong crowd colours.
+- Fix (`mc7_tbuf_mirror.h`): the refresh skips weak images. Their ranges wait until an upload agrees with the storage. Weak adoption
+  itself is kept, because remade images whose old copy is not destroyed yet rely on it (test cases 9c–9e and 14e).
+- Test: a pass after I3 is taken weak must not upload into I3. This check fails with the skip removed and passes with it.
+- Not done: the light flicker in the match-start cutscenes (crowd images are mapped 0.9–1.7 s after creation).

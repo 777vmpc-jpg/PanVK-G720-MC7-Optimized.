@@ -257,6 +257,9 @@ int main(int argc,char **argv){
     fill(scr+0x100,IMG_SZ,77);
     up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I3)->base==pool+G&&mc7_tm_img_find((uint64_t)(uintptr_t)I3)->weak);
+    up0=n_up;rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);   /* not checked yet: nothing mirrored into it */
+    int into3=0;for(int q=up0;q<n_up&&q<1024;q++)if(up_log[q].img==I3)into3=1;
+    CHECK(!into3);
     up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I3)->base==NULL);
