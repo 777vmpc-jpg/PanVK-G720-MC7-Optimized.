@@ -173,3 +173,8 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 ## 118.40.99
 - 98 test: P52 on but 0 viewports/scissors widened (FC pillarboxes its 20:9 menus another way, as FC does on PC ultrawide); a black row at ~23 % of the picture height appeared in every 98 frame and none of 95's (env identical). P52 is now not routed unless MC7_FC_MENU_FILL=1, so the bridge is 95 again plus the 97 defaults.
 - Open: crowd placard colors/flicker (P47 mirror maps 0 images in 98), menus with bars under the 20:9 camera (game behaviour).
+
+## 118.40.100
+- User: the black row appears when the phone is rotated (swapchain recreated; host present), not P52.
+- 98 crowd: P47 maps x34/x14/x16(8B); x4 16B image (2745 host uploads, CPU-side) never mapped but gets no GPU copies in the host log. No prunes. Web search: nothing on FC crowd flicker on Mali/Eden/Native.
+- P48 now counts, with the zero texture off, destroyed views still named by pool slots ("P48 diagnostic: destroyed view still in N pool slot(s)"), to test whether the leftover crowd flicker/colours are reads of such slots. Diagnostic only.

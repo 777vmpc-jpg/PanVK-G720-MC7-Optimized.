@@ -94,7 +94,9 @@ static VKAPI_ATTR void VKAPI_CALL p48_destroy_view(VkDevice dev,VkImageView v,co
     static atomic_int dz=-1;int z=atomic_load(&dz);
     if(z<0){const char *e=getenv("MC7_BINDLESS_DEAD_ZERO");z=e&&!strcmp(e,"1");atomic_store(&dz,z);}
     /* 118.40.94: off by default (the zero texture turned the crowd's cards black); the evictions behind it are now avoided (P49) */
-    if(z&&v&&set&&zv&&p48_on()){
+    /* 118.40.100: with the zero texture off, the slots that still name the view are only counted
+     * (P48 ... destroyed view still in N slots): the crowd's wrong colours / flicker is a read of such a slot. */
+    if(v&&set&&zv&&p48_on()){
         uint64_t key=(uint64_t)(uintptr_t)v;
         pthread_mutex_lock(&p48_mu);
         if(p48_bloom[p48_h(key)]){
@@ -105,6 +107,7 @@ static VKAPI_ATTR void VKAPI_CALL p48_destroy_view(VkDevice dev,VkImageView v,co
                 const VkDescriptorType ty=b?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 for(uint32_t k=0;k<p48_nslot[b];k++){
                     if(p48_slot[b][k]!=key)continue;
+                    if(!z){found++;continue;}
                     VkDescriptorImageInfo ii={VK_NULL_HANDLE,(VkImageView)zv,VK_IMAGE_LAYOUT_GENERAL};
                     VkWriteDescriptorSet w={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=(VkDescriptorSet)set,.dstBinding=b,
                         .dstArrayElement=k,.descriptorCount=1,.descriptorType=ty,.pImageInfo=&ii};
@@ -112,7 +115,13 @@ static VKAPI_ATTR void VKAPI_CALL p48_destroy_view(VkDevice dev,VkImageView v,co
                     p48_put(b,k,0);found++;
                 }
             }
-            if(found){
+            if(found&&!z){
+                static atomic_uint_fast64_t views,slots;
+                const uint64_t nv=atomic_fetch_add(&views,1)+1,ns=atomic_fetch_add(&slots,found)+found;
+                if(nv<=16||!(nv&(nv-1)))LOGI("P48 diagnostic: destroyed view still in %llu pool slot(s) (%llu views, %llu slots so far; MC7_BINDLESS_DEAD_ZERO=1 writes the zero texture there)",
+                    (unsigned long long)found,(unsigned long long)nv,(unsigned long long)ns);
+            }
+            else if(found){
                 uint64_t t=atomic_fetch_add(&p48_dead,found)+found;
                 if(t==found||(!(t&(t-1))&&t>=64))LOGI("P48 bindless guard: %llu slots that named a destroyed view now hold the zero texture",(unsigned long long)t);
             }
