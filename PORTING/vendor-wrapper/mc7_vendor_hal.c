@@ -2260,6 +2260,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
+    /* P98: the last FC27 trace showed these two exact original modules
+     * being split into non-atomic load/modify/store. Match only the
+     * reviewed 0.1.11 host and title; do not touch other games or external
+     * explicit shader patches. Preserve real dual-source interfaces
+     * before ANY transform, not merely inside the final optimizer.
+     * The native large-index atomic limitation remains a hardware risk. */
+    const char *fc_native=getenv("MC7_FC_NATIVE_SHADER");
+    if(!p&&p40_fc_etc_host(getenv("DM_BUILD_COMMIT"))&&(!fc_native||strcmp(fc_native,"0"))){
+        const bool atomic_exact=h==UINT64_C(0x1c9dd86557153af6)||h==UINT64_C(0x8090331ac973f3d0);
+        const bool dual=mc7_fc_has_dual_index(ci)&&mc7_uw_on()<=0;
+        if(atomic_exact||dual){
+            PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
+            if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+            VkResult r=fn(dev,ci,a,out);
+            if(r==VK_SUCCESS&&out){
+                if(h)mc7_mod_remember(*out,h);
+                if(ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
+            }
+            static atomic_uint reports;
+            if(atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)<24)
+                LOGI("P98 FC native shader hash=%016llx atomic_exact=%d dual=%d result=%d (MC7_FC_NATIVE_SHADER=0 restores prior transforms)",(unsigned long long)h,atomic_exact,dual,r);
+            return r;
+        }
+    }
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
      * (MC7_NAN_BITS=1). Decided once the title is known. */
     static atomic_int nb_on=-1;
@@ -2509,6 +2533,11 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
             size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
             if(!w)break;
+            const char *fc_native=getenv("MC7_FC_NATIVE_SHADER");
+            VkShaderModuleCreateInfo original={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,bytes,w};
+            if(p40_fc_etc_host(getenv("DM_BUILD_COMMIT"))&&(!fc_native||strcmp(fc_native,"0"))&&mc7_fc_has_dual_index(&original)){
+                free(w);break;
+            }
             size_t on=0;char err[96]="";uint32_t *o=mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err));
             free(w);
             if(!o)break;
