@@ -163,3 +163,6 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 ## 118.40.96
 - 95 test: camera plan applied (aspect plan 5 words, 2.2222), but P50 never took effect (stock default set DM_VK_EAGER_TEX=0 first; env showed 0) and the 20:9 picture raised GPU p90 to 22-30 ms (fps 41-58). Fixed: EAGER_TEX=1 is no longer overwritten for FC; P51 sets DM_RES_SCALE=0.75 at readiness when the camera plan is active (MC7_FC_RES_SCALE=1 off, launcher value wins).
 - Menus: the game draws its menu in the middle 16:9 of the 20:9 picture (black side bars). Not fixable from the driver; 16:9 + Stretch fills menus but loses the wide camera.
+
+## 118.40.97
+- 96 test "tudo bugado": DM_RES_SCALE=0.75 broke shaders that fetch by pixel (res scale lines) with GPU fence timeouts; DM_VK_EAGER_TEX=1 gave 60 ms texture prepare a frame and 1950 MiB images (fps 0.7-48). Both now off by default (MC7_FC_RES_SCALE=<f>, MC7_EAGER_TEX=1 opt in). Behaviour back to 95 (20:9 camera, 94 cache limit).

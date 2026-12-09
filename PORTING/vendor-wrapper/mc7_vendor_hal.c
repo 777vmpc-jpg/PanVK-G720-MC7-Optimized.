@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.96-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.97-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3762,7 +3762,7 @@ static void mc7_performance_defaults(void)
                 getenv("DM_VK_POOL_EAGER"),strict_tex);
             /* 118.40.96: FC 27 keeps P50's DM_VK_EAGER_TEX=1 (set below); 95's
              * default here came first and kept it 0. */
-            if(!p1_title("/0100C49025D3E000"))setenv("DM_VK_EAGER_TEX","0",0);
+            setenv("DM_VK_EAGER_TEX","0",0);
             setenv("DM_VK_DRV_STAMP","1",0);
             /* Coarsen dirty tracking before the mapping count reaches its
              * previous 30-46% peaks. Still track and upload every dirty block.
@@ -3823,10 +3823,10 @@ static void mc7_performance_defaults(void)
              * can name another one meanwhile (the light flicker left in 94).
              * DM_VK_EAGER_TEX=1 makes the image when its slot is written and keeps
              * it while the slot lives. MC7_EAGER_TEX=0 leaves the host's 0. */
-            if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_EAGER_TEX")){
+            if(p1_title("/0100C49025D3E000")){
                 const char *ee=getenv("MC7_EAGER_TEX");
-                if(!ee||strcmp(ee,"0"))setenv("DM_VK_EAGER_TEX","1",1);
-                LOGI("P50 FC 27 pool textures made when their slot is written: DM_VK_EAGER_TEX=%s (MC7_EAGER_TEX=0 off)",getenv("DM_VK_EAGER_TEX")?getenv("DM_VK_EAGER_TEX"):"0");
+                if(ee&&!strcmp(ee,"1"))setenv("DM_VK_EAGER_TEX","1",1);
+                LOGI("P50 FC 27 pool textures made when their slot is written: DM_VK_EAGER_TEX=%s (118.40.97: off by default, 96 had 60 ms texture prepare a frame; MC7_EAGER_TEX=1 on)",getenv("DM_VK_EAGER_TEX")?getenv("DM_VK_EAGER_TEX"):"0");
             }
             setenv("DM_VK_TEX_MEMO","1",0);
             setenv("DM_VK_IMGMEM","1",0);
@@ -4055,10 +4055,11 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
          * Resolution scale (DM_RES_SCALE) wins. */
         if(mc7_fc_camera_plan_active()&&!getenv("DM_RES_SCALE")){
             const char *rs=getenv("MC7_FC_RES_SCALE");
-            if(!rs||!*rs)rs="0.75";
-            if(strcmp(rs,"1"))setenv("DM_RES_SCALE",rs,1);
+            /* 118.40.97: off by default; 96 at 0.75 read scaled images at
+             * unscaled coordinates and hung the GPU (fence timeouts). */
+            if(rs&&*rs&&strcmp(rs,"1"))setenv("DM_RES_SCALE",rs,1);
         }
-        LOGI("P51 FC 27 20:9 render scale DM_RES_SCALE=%s (MC7_FC_RES_SCALE=1 full size)",getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"1");
+        LOGI("P51 FC 27 20:9 render scale DM_RES_SCALE=%s (off by default; MC7_FC_RES_SCALE=<f> sets one)",getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"1");
     }
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;
