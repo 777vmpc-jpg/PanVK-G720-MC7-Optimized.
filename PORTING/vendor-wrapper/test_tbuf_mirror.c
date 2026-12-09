@@ -50,6 +50,8 @@ static void f_dimg(VkDevice d,VkImage i,const VkAllocationCallbacks *a){(void)d;
 static void f_dbuf(VkDevice d,VkBuffer b,const VkAllocationCallbacks *a){(void)d;(void)b;(void)a;}
 static void f_cbuf(VkCommandBuffer cb,VkBuffer s,VkBuffer d,uint32_t n,const VkBufferCopy *r){(void)cb;(void)s;(void)d;(void)n;(void)r;n_cbuf++;}
 static void f_cbuf2(VkCommandBuffer cb,const VkCopyBufferInfo2 *i){(void)cb;(void)i;n_cbuf++;}
+static void f_fill(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize s,uint32_t d){(void)cb;(void)b;(void)o;(void)s;(void)d;n_cbuf++;}
+static void f_upd(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize s,const void *d){(void)cb;(void)b;(void)o;(void)s;(void)d;n_cbuf++;}
 static void f_up(VkCommandBuffer cb,VkBuffer b,VkImage im,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
     (void)cb;
     if(n_up<64){up_log[n_up].buf=b;up_log[n_up].img=im;up_log[n_up].layout=l;up_log[n_up].n=n;memcpy(up_log[n_up].r,r,n*sizeof(*r));}
@@ -96,7 +98,7 @@ int main(int argc,char **argv){
     CHECK(g_on_logs==1);
     static const char *const names[]={"vkAllocateMemory","vkFreeMemory","vkMapMemory","vkMapMemory2","vkMapMemory2KHR","vkUnmapMemory","vkUnmapMemory2",
         "vkUnmapMemory2KHR","vkBindBufferMemory","vkBindBufferMemory2","vkBindBufferMemory2KHR","vkCreateImage","vkDestroyImage","vkDestroyBuffer",
-        "vkCmdCopyBuffer","vkCmdCopyBuffer2","vkCmdCopyBuffer2KHR","vkCmdCopyBufferToImage","vkCmdBeginRendering","vkCmdBeginRenderingKHR",
+        "vkCmdCopyBuffer","vkCmdCopyBuffer2","vkCmdCopyBuffer2KHR","vkCmdFillBuffer","vkCmdUpdateBuffer","vkCmdCopyBufferToImage","vkCmdBeginRendering","vkCmdBeginRenderingKHR",
         "vkCmdBeginRenderPass","vkCmdBeginRenderPass2","vkCmdBeginRenderPass2KHR"};
     PFN_vkVoidFunction dummy=(PFN_vkVoidFunction)f_free;
     for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
@@ -136,6 +138,8 @@ int main(int argc,char **argv){
     PFN_vkDestroyImage dimg=(PFN_vkDestroyImage)wrap("vkDestroyImage",f_dimg);
     PFN_vkCmdCopyBuffer cbuf=(PFN_vkCmdCopyBuffer)wrap("vkCmdCopyBuffer",f_cbuf);
     wrap("vkCmdCopyBuffer2",f_cbuf2);wrap("vkCmdCopyBuffer2KHR",f_cbuf2);
+    PFN_vkCmdFillBuffer fillb=(PFN_vkCmdFillBuffer)wrap("vkCmdFillBuffer",f_fill);
+    PFN_vkCmdUpdateBuffer updb=(PFN_vkCmdUpdateBuffer)wrap("vkCmdUpdateBuffer",f_upd);
     PFN_vkCmdCopyBufferToImage up=(PFN_vkCmdCopyBufferToImage)wrap("vkCmdCopyBufferToImage",f_up);
     wrap("vkCmdPipelineBarrier",f_bar);
     PFN_vkCmdBeginRenderPass rp=(PFN_vkCmdBeginRenderPass)wrap("vkCmdBeginRenderPass",f_rp);
@@ -204,6 +208,15 @@ int main(int argc,char **argv){
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
     CHECK(n_up==up0+1&&n_bar==bar0+2&&up_log[up0].r[0].bufferOffset==0x60000-0x8000&&up_log[up0].r[0].imageOffset.y==3&&up_log[up0].r[0].imageOffset.x==8192&&
           up_log[up0].r[0].imageExtent.width==4096);
+    /* 6b. a fill and an inline update into the storage are ranges as well */
+    up0=n_up;bar0=n_bar;
+    fillb(cb,PB,0x30000,0x1000,0xdeadbeefu);
+    uint32_t inl[4]={1,2,3,4};
+    updb(cb,PB,0x31000,16,inl);
+    fillb(cb,PB,0x31000,VK_WHOLE_SIZE,0);                                   /* a whole-size fill is not a known range */
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up==up0+2&&up_log[up0].r[0].bufferOffset==0x30000&&up_log[up0].r[0].imageExtent.width==1024&&up_log[up0+1].r[0].bufferOffset==0x31000&&
+          up_log[up0+1].r[0].imageExtent.width==4);
     /* 7. a GPU copy that lands outside the storage, and one into scratch: nothing */
     up0=n_up;
     VkBufferCopy c4={0,0x100000,0x1000};cbuf(cb,STG,PB,1,&c4);
@@ -214,14 +227,14 @@ int main(int argc,char **argv){
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_up==up0+3);
+    CHECK(n_up==up0+5);
     /* 9. a pass that resumes a suspended render pass is left alone */
     VkRenderingInfo ri;memset(&ri,0,sizeof(ri));ri.sType=VK_STRUCTURE_TYPE_RENDERING_INFO;ri.flags=VK_RENDERING_RESUMING_BIT;
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;begin(cb,&ri);
     CHECK(n_up==up0);
     ri.flags=0;begin(cb,&ri);
-    CHECK(n_up==up0+3);
+    CHECK(n_up==up0+5);
     /* 10. a destroyed pool buffer takes its ranges along */
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     dbuf(dev,PB,NULL);
