@@ -211,3 +211,14 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Mirror: an upload read from the pool buffer (P53) no longer re-marks every range and its own rows for the next pass. 104 copied about
   450 MiB/s, mostly those same rows. Test expectations follow `mc7_tm_pool_upload_on()`, and CI also runs `MC7_TM_POOL_UPLOAD=0`.
 - Menu stretch: still not done. The game draws the menus 16:9 inside the 20:9 picture (P52 never matched).
+
+## 118.40.106 — ADPF profile for Sparking! ZERO and Hogwarts Legacy
+- 105 test: FC fine. P54 put back fs d8abc4ba1b10aa6e once, but the host's SRC1 red line still appears later, so another pipeline does not
+  fit the pattern; not chased because the user is happy with FC. Hogwarts is GPU-bound (busy 20–25 ms, 30–46 fps). Sparking! ZERO stalls
+  for 1–2.5 s at scene changes: the replay thread spent 2.5 s making 3 new images "with their first content" (4488x4488 BC3 images over
+  storage the GPU writes, then P42). Not solved.
+- Both games took the balanced fallback (`P25 compatibility fallback`, host: "GPU clock floor through ADPF: off"), while FC runs with ADPF
+  work reports, the GPU floor and replay nice -8.
+- P55: on 0.1.11, DB (010035F022078000) and Hogwarts (0100F7E00C70E000) get FC's frame_work block plus floor=1/ADPF, set with overwrite
+  because an earlier fallback call may already have forced them off. `MC7_ADPF_TITLES=0` turns it off. Not verified on a device.
+- Sparking! ZERO's white screens in the video have the loading spinner showing: probably its loading screen; not confirmed.
