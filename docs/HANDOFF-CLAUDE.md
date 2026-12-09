@@ -181,3 +181,6 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 
 ## 118.40.101
 - User: 99 "piorou tudo, desfaz". 101 is 98's code exactly (P52 routed by default again), only the version changed; 100 (P48 count-only diagnostic) cancelled and not shipped.
+
+## 118.40.102
+- 101 (= 98) plus the P48 count-only diagnostic (from the cancelled 100), at most 4096 scans: "P48 diagnostic: destroyed view still in N pool slot(s)". No visual change intended.
