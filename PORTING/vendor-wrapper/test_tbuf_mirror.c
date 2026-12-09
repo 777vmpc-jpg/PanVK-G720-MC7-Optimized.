@@ -251,9 +251,13 @@ int main(int argc,char **argv){
     int whole=0;
     for(int q=up0;q<n_up&&q<1024;q++)if(up_log[q].img==I2&&up_log[q].r[0].bufferOffset==G&&up_log[q].r[0].imageExtent.height==4)whole=1;
     CHECK(whole);
-    /* 9c. an image of that shape whose upload is not what guest memory holds there is not that storage */
+    /* 9c. an image of that shape whose upload is not what guest memory holds there: the one known storage is taken for now (the upload may be
+     *     older than the pool), and let go when three uploads in a row disagree */
     VkImage I3;CHECK(cimg(dev,&ci,NULL,&I3)==VK_SUCCESS);
     fill(scr+0x100,IMG_SZ,77);
+    up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I3)->base==pool+G&&mc7_tm_img_find((uint64_t)(uintptr_t)I3)->weak);
+    up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up(cb,SC,I3,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I3)->base==NULL);
     /* 9d. an upload with nothing in it says nothing: not that storage yet; the next one, with the data, is */
@@ -270,6 +274,8 @@ int main(int argc,char **argv){
     up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I5)->base==pool+G);
     fill(scr+0x100,IMG_SZ,78);
+    up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I5)->base==pool+G);         /* two disagreeing uploads: still taken */
     up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I5)->base==NULL&&mc7_tm_img_find((uint64_t)(uintptr_t)I5)->nr==0);
     dimg(dev,I5,NULL);
@@ -377,10 +383,12 @@ int main(int argc,char **argv){
     for(unsigned k=0;k<(unsigned)(IMG_SZ/0x400);k++)if(k!=36)fill(scr+0x100+(size_t)k*0x400,0x400,900+k);   /* old bytes everywhere but one 1 KiB piece */
     up(cb,SC,O,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)O)->base==pool+G);
-    /* 14e. ...but not when nothing in it is what memory holds there */
+    /* 14e. nothing in it is what memory holds there: still taken (the one storage of the shape), and let go when three uploads say so */
     VkImage P;CHECK(cimg(dev,&ci,NULL,&P)==VK_SUCCESS);
     for(unsigned k=0;k<(unsigned)(IMG_SZ/0x400);k++)fill(scr+0x100+(size_t)k*0x400,0x400,1900+k);
     up(cb,SC,P,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)P)->base==pool+G&&mc7_tm_img_find((uint64_t)(uintptr_t)P)->weak);
+    up(cb,SC,P,VK_IMAGE_LAYOUT_GENERAL,1,&host);up(cb,SC,P,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)P)->base==NULL);
     dimg(dev,N,NULL);dimg(dev,O,NULL);dimg(dev,P,NULL);
     /* 14f. one copy alone, found by one way only (its bytes are in the upload; memory holds nothing there yet and the rest of the upload is empty):

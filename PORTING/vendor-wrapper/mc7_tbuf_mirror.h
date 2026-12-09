@@ -51,7 +51,7 @@ struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; uint8_t once; };
 struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
-    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak;
+    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad;
     unsigned nr, next, nsp; uint64_t spio[4], spn[4]; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
 };
 /* storages found for an image that was destroyed: the host makes the image of a texture again when it is drawn after a while, over the same storage */
@@ -530,7 +530,20 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         if(m>bestm){bestm=m;best=*kn;tie=0;}
         else if(m&&m==bestm)tie=1;
     }
-    if(!bestm||tie)return 0;
+    if(tie)return 0;
+    if(!bestm){            /* the upload may hold older bytes than the pool (the host's parts are several frames behind the GPU): the one storage
+                            * of that shape is still the one; it is taken for now and checked at the next uploads (let go only after three that disagree) */
+        const struct mc7_tm_known *one=NULL;unsigned cnt=0;
+        for(unsigned k=0;k<mc7_tm_nkn;k++){
+            const struct mc7_tm_known *kn=&mc7_tm_kn[k];
+            if(kn->rows!=im->rows||kn->bpt!=im->bpt)continue;
+            if(!one||one->base!=kn->base)cnt++;
+            one=kn;
+        }
+        if(cnt!=1)return 0;
+        im->base=one->base;im->sbuf=one->buf;im->soff=one->soff;im->sn=one->sn;im->weak=1;im->weakbad=0;
+        return 1;
+    }
     im->base=best.base;im->sbuf=best.buf;im->soff=best.soff;im->sn=best.sn;
     return 1;
 }
@@ -773,10 +786,11 @@ static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t 
     }
     if(m){im->weak=0;return;}
     if(np<2)return;
+    if(++im->weakbad<3)return;
     static atomic_uint nlog;
     if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<8)
-        LOGI("P47 mirror: image 16384x%u was taken for storage %p before its upload said anything; now it says otherwise: let go",im->rows,(const void *)im->base);
-    im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->weak=0;im->cand=NULL;
+        LOGI("P47 mirror: image 16384x%u was taken for storage %p before its upload said anything; now it says otherwise three times: let go",im->rows,(const void *)im->base);
+    im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->weak=0;im->weakbad=0;im->cand=NULL;
 }
 /* The host's own upload of rows into an image of 16384-texel rows: learn where the image is, and mark the mirrored ranges again,
  * since this upload may hold older bytes than the GPU copies wrote. */
