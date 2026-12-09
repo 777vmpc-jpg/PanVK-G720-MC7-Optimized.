@@ -222,3 +222,15 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - P55: on 0.1.11, DB (010035F022078000) and Hogwarts (0100F7E00C70E000) get FC's frame_work block plus floor=1/ADPF, set with overwrite
   because an earlier fallback call may already have forced them off. `MC7_ADPF_TITLES=0` turns it off. Not verified on a device.
 - Sparking! ZERO's white screens in the video have the loading spinner showing: probably its loading screen; not confirmed.
+
+## 118.40.107 — P56: scoped P42 barriers (after MaliPeanutGPT's DM_VK_MALI_BAR_OPT)
+- MaliPeanutGPT research for Hogwarts and Sparking! ZERO: their dm/games profiles are byte-identical to Peanuts 0.1.11. Hogwarts only gets
+  Dynamic Rendering (`DM_VK_CLASSIC_RP=0`, already set by mc7_peanut_gpt.h) and their ZeroFG x2 frame generation (host-only). Their
+  documented native Hogwarts figure is 35.7 fps; ours was 39–48 in 106. Sparking! ZERO is "Untested" there. Their other Mali host paths
+  (BAR_OPT, TBDR_OPT, staging and readback opts) are active only in their staging mode, which our placed maps avoid.
+- 105 and 106 DB logs: exactly two "bc alias sync (full)" copies (1122x1122 R32G32B32A32_UINT -> 4488x4488 BC3), both handled by P42.
+  Each run then has one GPU part of about 4.1 s and a 2 s fence timeout.
+- P56: P42 stage 2 MiB -> 8 MiB (10 parts -> 3). Its scratch-reuse barrier changes from ALL_COMMANDS to TRANSFER|COMPUTE. Its decoder
+  calls run with `p56_own_src`, which scopes bc_copy_batch's source barrier to TRANSFER (plus COMPUTE when the scratch was used).
+- The host's own barrier before its copy still orders the game's writes. `MC7_P42_FAST=0` restores 106.
+- Not verified on a device; it is not proven that P42 causes the 4 s.

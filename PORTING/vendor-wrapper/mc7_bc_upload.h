@@ -1093,6 +1093,10 @@ static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
     if(n<=16)LOGE("R42 BC upload rejected fmt=%d result=%d",fmt,r);
 }
+/* P56: set by P42 (mc7_etc_copy_guard.h) around its own decodes: the
+ * source buffer is P42's private stage, written only by its readback (a
+ * transfer), so the source dependency needs no drain of all commands. */
+static _Thread_local bool p56_own_src;
 static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
     if(!c||c->overflow||!n||n>256){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
@@ -1163,8 +1167,14 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
     VkPipelineStageFlags dst=VK_PIPELINE_STAGE_TRANSFER_BIT;
     if(t->used)dst|=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,dst,
-        0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
+    VkPipelineStageFlags src_stage=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT;
+    if(p56_own_src){
+        /* P56: the stage's readback and this scratch's earlier copies and
+         * decodes are the only producers; scope the barrier to them. */
+        src_stage=VK_PIPELINE_STAGE_TRANSFER_BIT|(t->used?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:0);
+        mb.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    }
+    bar(cb,src_stage,dst,0,1,&mb,t->used?1:0,t->used?&reuse:NULL,0,NULL);
     t->used=true;
     /* pc/decoded already hold offsets for compressed mode. Merge only
      * adjacent source AND scratch ranges, never copy across padding.

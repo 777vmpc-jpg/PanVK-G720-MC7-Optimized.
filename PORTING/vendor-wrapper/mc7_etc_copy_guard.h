@@ -119,6 +119,25 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
  * blue noise and yellow squares. The blocks are read back into scratch and
  * go through the same GPU decoder as a buffer upload. */
 static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts;
+/* P56 (118.40.107): DRAGON BALL Sparking! ZERO's 4488x4488 virtual texture
+ * went through P42 in ten 2 MiB parts, each behind a drain of all commands,
+ * and its decoder's source barriers drained all commands again (about 4 s
+ * of GPU time once per session in 105 and 106). After MaliPeanutGPT's
+ * scoped transfer barriers (DM_VK_MALI_BAR_OPT): an 8 MiB stage (three
+ * parts) and barriers scoped to the transfers and decodes that touch the
+ * private scratch. The host's own barrier before its copy still orders the
+ * game's writes. MC7_P42_FAST=0 restores the 106 recording. */
+static bool p56_p42_fast(void){
+    static atomic_int on=-1;
+    int o=atomic_load(&on);
+    if(o<0){
+        const char *e=getenv("MC7_P42_FAST");
+        o=!e||strcmp(e,"0");
+        atomic_store(&on,o);
+        LOGI("P56 P42 scoped barriers and 8 MiB stage: %s (MC7_P42_FAST=0 off)",o?"on":"off");
+    }
+    return o!=0;
+}
 static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
     VkFormat etc=VK_FORMAT_UNDEFINED,fmt=bc_find_image_pair(dst,&etc);
     if(!panvk_format_is_bc(fmt)||etc!=VK_FORMAT_UNDEFINED)return false;
@@ -131,7 +150,8 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
     struct bc_device *d=c->decoder;if(!d)c->decoder=d=bc_init(c->dev);
     if(!rb||!d||!d->bar){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return true;}
     pthread_mutex_lock(&r47_image_mu);struct bc_image di=r32_copy_image_info(c->dev,dst);pthread_mutex_unlock(&r47_image_mu);
-    const uint64_t blk=panvk_bc_block_size(fmt),stage=2ull<<20;
+    const bool fast=p56_p42_fast();
+    const uint64_t blk=panvk_bc_block_size(fmt),stage=fast?BC_MAX_BYTES:2ull<<20;
     struct bc_temp *t=NULL;
     VkResult r=bc_temp_alloc(c,d,stage,&t);
     if(r){bc_record_error(c,r,fmt);return true;}
@@ -155,7 +175,10 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
                 VkBufferMemoryBarrier b={.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,
                     .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
                     .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
-                d->bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&b,0,NULL);
+                /* P56: only transfers (readback, the decoder's copy) and the
+                 * decoder's compute touch this scratch: no drain of all commands */
+                d->bar(cb,fast?VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&b,0,NULL);
             }
             VkBufferImageCopy in={.bufferOffset=0,
                 .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,g->srcSubresource.mipLevel,g->srcSubresource.baseArrayLayer+(layers>1?l:0),1},
@@ -170,7 +193,9 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
             VkBufferImageCopy out={.bufferOffset=0,.bufferRowLength=bw*4,.bufferImageHeight=h*4,
                 .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,mip,g->dstSubresource.baseArrayLayer+(layers>1?l:0),1},
                 .imageOffset={(int32_t)dx,(int32_t)dy,g->dstOffset.z+(int32_t)z},.imageExtent={(uint32_t)tw,(uint32_t)th,1}};
+            p56_own_src=fast;
             bc_copy(cb,t->buf,dst,dl,1,&out);
+            p56_own_src=false;
             parts++;
         }
     }
