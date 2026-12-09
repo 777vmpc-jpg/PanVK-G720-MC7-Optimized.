@@ -113,8 +113,7 @@ static int mc7_tm_on(void){
     if(s>=0)return s;
     const char *e=getenv("MC7_TBUF_MIRROR");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    (void)nx_compat_mode();   /* decides p1_mc7_host (the Mali fork's hosts) from the process name */
-    s=e?strcmp(e,"0")!=0:(p1_title("/0100C49025D3E000")&&!p1_mc7_host);
+    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&p1_title("/0100C49025D3E000"));   /* nx_compat_mode: Peanuts Native, not the Mali fork's hosts */
     atomic_store(&mc7_tm_state,s);
     LOGI("P47 buffer-texture mirror: %s (GPU copies into the crowd's buffer textures are copied into their row images before the next render pass; MC7_TBUF_MIRROR=0/1)",s?"on":"off");
     return s;
@@ -424,7 +423,9 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
         pthread_mutex_lock(&mc7_tm_mu);
         struct mc7_tm_img *im=mc7_tm_img_find(ih);
         if(im){
-            atomic_fetch_add_explicit(&mc7_tm_st_uploads,1,memory_order_relaxed);
+            unsigned long long nup=atomic_fetch_add_explicit(&mc7_tm_st_uploads,1,memory_order_relaxed)+1;
+            if(nup<=4)LOGI("P47 mirror: host upload into image 16384x%u: %u region(s), first at row %d with %u rows, row length %u, buffer %s",im->rows,n,r[0].imageOffset.y,
+                           r[0].imageExtent.height,r[0].bufferRowLength,mc7_tm_ptr(bh,r[0].bufferOffset,1,NULL)?"readable":"has no CPU mapping");
             im->layout=l;im->aspect=r[0].imageSubresource.aspectMask;
             if(!im->base&&mc7_tm_nrecent){
                 if(im->skip)im->skip--;
