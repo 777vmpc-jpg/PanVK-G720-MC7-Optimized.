@@ -91,7 +91,10 @@ static VKAPI_ATTR void VKAPI_CALL p48_update_sets(VkDevice dev,uint32_t n,const 
 /* vkDestroyImageView (reached after MC7_DEFER_DESTROY's hold): slots that still name the view get the zero view first. */
 static VKAPI_ATTR void VKAPI_CALL p48_destroy_view(VkDevice dev,VkImageView v,const VkAllocationCallbacks *a){
     const uintptr_t set=atomic_load(&p40_bl_set_h),zv=atomic_load(&p40_bl_zero_view);
-    if(v&&set&&zv&&p48_on()){
+    static atomic_int dz=-1;int z=atomic_load(&dz);
+    if(z<0){const char *e=getenv("MC7_BINDLESS_DEAD_ZERO");z=e&&!strcmp(e,"1");atomic_store(&dz,z);}
+    /* 118.40.94: off by default (the zero texture turned the crowd's cards black); the evictions behind it are now avoided (P49) */
+    if(z&&v&&set&&zv&&p48_on()){
         uint64_t key=(uint64_t)(uintptr_t)v;
         pthread_mutex_lock(&p48_mu);
         if(p48_bloom[p48_h(key)]){

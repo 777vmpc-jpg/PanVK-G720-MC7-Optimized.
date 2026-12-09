@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.93-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.94-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3804,6 +3804,17 @@ static void mc7_performance_defaults(void)
             /* Budget cache eviction on the replay thread; keep the host's
              * eviction target and lifetime checks, no forced texture scaling. */
             setenv("DM_VK_PRUNE_MS",(critical||fc_memory)?"3":p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"1":"2",0);
+            /* 118.40.94: FC 27's crowd reads textures only through the pool tables, and on this
+             * device the host's pool-read feedback reports nothing, so those textures counted as
+             * unused and were evicted after 9 frames (110 prunes in a match); the crowd then read a
+             * dead or zero slot. A fixed image cache limit keeps them; MC7_IMG_LIMIT_MB=<MiB> sets it,
+             * 0 leaves the host's own limit. */
+            if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
+                const char *il=getenv("MC7_IMG_LIMIT_MB");
+                if(!il||!*il)il="1600";
+                if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
+                LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
+            }
             setenv("DM_VK_TEX_MEMO","1",0);
             setenv("DM_VK_IMGMEM","1",0);
             LOGI("R118 memory profile: startup MemAvailable=%u MiB constrained=%d upload=%s prune=%s",
