@@ -88,6 +88,40 @@ static uint32_t *dual_words(const uint32_t *w,size_t n,size_t *on){
 done:
     free(loc);free(ptr);free(vec);free(var);free(flt);return res;
 }
+/* The native host records actual missing NVN dual-source keys here.
+ * Accept only complete hexadecimal keys; a captured list overrides the
+ * speculative candidate scan. Never modify the capture or source pack. */
+static unsigned requested_keys(const char *dir,uint64_t keys[50]){
+    char path[1200],line[256];
+    int z=snprintf(path,sizeof(path),"%s/mc7-fc-dual-want.tsv",dir);
+    if(z<=0||(size_t)z>=sizeof(path))return 0;
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return 0;
+    struct stat st;
+    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size>65536){close(fd);return 0;}
+    FILE *fp=fdopen(fd,"r");
+    if(!fp){close(fd);return 0;}
+    unsigned count=0;
+    while(count<50&&fgets(line,sizeof(line),fp)){
+        const char *p=line;
+        while(*p==' '||*p=='\t')p++;
+        uint64_t k=0;unsigned n=0;
+        for(;n<16&&p[n];n++){
+            unsigned c=(unsigned char)p[n],v;
+            if(c>='0'&&c<='9')v=c-'0';
+            else if(c>='a'&&c<='f')v=c-'a'+10;
+            else if(c>='A'&&c<='F')v=c-'A'+10;
+            else break;
+            k=(k<<4)|v;
+        }
+        if(n!=16||!k||(p[16]&&p[16]!='\t'&&p[16]!=' '&&p[16]!='\r'&&p[16]!='\n'))continue;
+        bool seen=false;
+        for(unsigned i=0;i<count;i++)if(keys[i]==k)seen=true;
+        if(!seen)keys[count++]=k;
+    }
+    fclose(fp);
+    return count;
+}
 struct patch { unsigned char *p;size_t size,pad; };
 int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t cap){
     int fd=-1,out=-1,result=-1;unsigned char *b=MAP_FAILED,*prefix=NULL,*mods=NULL;
@@ -99,7 +133,11 @@ int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t c
     if(b==MAP_FAILED||!header_ok(b,n)||u32(b+88)!=9153)goto done;
     uint64_t hash=14695981039346656037ull;
     for(size_t i=0;i<n;i++){hash^=b[i];hash*=1099511628211ull;}
-    int len=snprintf(dst,cap,"%s/mc7-fc27-dual-v2-%016llx.lib",dir,(unsigned long long)hash);
+    uint64_t keys[50];
+    unsigned requested=requested_keys(dir,keys);
+    for(unsigned i=0;i<requested;i++)
+        for(unsigned j=0;j<8;j++){hash^=(keys[i]>>(8*j))&255u;hash*=1099511628211ull;}
+    int len=snprintf(dst,cap,"%s/mc7-fc27-dual-v3-%016llx.lib",dir,(unsigned long long)hash);
     if(len<=0||(size_t)len>=cap)goto done;
     uint32_t ne=u32(b+72),eo=u32(b+76),nm=u32(b+88),mo=u32(b+92),bo=u32(b+96);
     size_t blob=n-bo,tail=blob;
@@ -142,6 +180,11 @@ int mc7_fc_build_dual_library(const char *src,const char *dir,char *dst,size_t c
         put32(d+20,next);
         memcpy(mods+(size_t)next*16,m,(size_t)count*16);
         next+=count;prior+=count;
+        if(requested){
+            bool wanted=false;
+            for(unsigned j=0;j<requested;j++)if(keys[j]==u64(e)){wanted=true;break;}
+            if(!wanted)continue;
+        }
         if(e[16]!=4||e[38]!=3||hasdual||m[12]!=0||m[13]!=1||added>=50||count==255)continue;
         uint32_t raw=u32(m+4),stored=u32(m+8);
         uint64_t off=u32(m)|((uint64_t)m[14]<<32)|((uint64_t)m[15]<<40);
