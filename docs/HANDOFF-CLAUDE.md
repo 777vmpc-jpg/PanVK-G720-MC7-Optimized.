@@ -166,3 +166,6 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 
 ## 118.40.97
 - 96 test "tudo bugado": DM_RES_SCALE=0.75 broke shaders that fetch by pixel (res scale lines) with GPU fence timeouts; DM_VK_EAGER_TEX=1 gave 60 ms texture prepare a frame and 1950 MiB images (fps 0.7-48). Both now off by default (MC7_FC_RES_SCALE=<f>, MC7_EAGER_TEX=1 opt in). Behaviour back to 95 (20:9 camera, 94 cache limit).
+
+## 118.40.98
+- P52 (mc7_menu_fill.h): with the 20:9 camera FC 27 keeps its menus in the middle 16:9 of the frame (side bars). vkCmdSetViewport/vkCmdSetScissor rectangles that are centred, full height, 16/9-over-shape wide in a 16:9 frame are widened to the frame. FC only, needs DM_VK_PICTURE_ASPECT wider than 16:9; MC7_FC_MENU_FILL=0 off. Logs "P52 menu fill: N viewports widened". Unverified that the game uses viewports for its pillarbox.

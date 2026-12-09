@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.97-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.98-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2025,6 +2025,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_bindless_fill.h"
 #include "mc7_push_emu.h"
 #include "mc7_bindless_guard.h"
+#include "mc7_menu_fill.h"
 static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescriptorSetAllocateInfo *ai,VkDescriptorSet *out){
     VkResult r=r60_alloc_desc(dev,ai,out);
     uintptr_t bl=atomic_load(&p40_bl_layout);
@@ -2934,6 +2935,10 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             atomic_store(&r48_other_descriptor_api,true);
 #undef MC7_PREFIX
         BC_RECORD(vkCmdPushConstants,bc_push,bc_native_push)
+        if(real){   /* P52 (118.40.98): mc7_menu_fill.h */
+            BC_RECORD(vkCmdSetViewport,p52_set_viewport,p52_native_vp)
+            BC_RECORD(vkCmdSetScissor,p52_set_scissor,p52_native_sc)
+        }
         if(real){   /* P41 (118.40.75): mc7_serial.h */
             BC_RECORD(vkCmdDispatch,mc7_sd_dispatch,mc7_sd_native_dispatch)
             BC_RECORD(vkCmdDispatchIndirect,mc7_sd_indirect,mc7_sd_native_indirect)
