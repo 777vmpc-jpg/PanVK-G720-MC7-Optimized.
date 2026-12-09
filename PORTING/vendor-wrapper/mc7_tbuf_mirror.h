@@ -229,7 +229,7 @@ static unsigned mc7_tm_probes_spread_d(const uint8_t *p,uint64_t n,unsigned part
     }
     return np;
 }
-static unsigned mc7_tm_probes_spread(const uint8_t *p,uint64_t n,unsigned parts,uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE]){
+static inline unsigned mc7_tm_probes_spread(const uint8_t *p,uint64_t n,unsigned parts,uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE]){
     return mc7_tm_probes_spread_d(p,n,parts,poff,pr,6);
 }
 /* A GPU copy of 16 KiB or more, remembered with 64-byte probes of its source. Caller holds mc7_tm_mu. */
