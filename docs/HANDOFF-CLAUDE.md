@@ -10,6 +10,7 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - Commits sem linhas de coautoria de IA.
 - Não reconstruir patches privados de terceiros (faux123).
 - Testar **uma opção por vez**, sempre do mesmo ponto do jogo, e pedir: vídeo + `.7z` do log do Peanuts + `mc7_display_...txt`.
+- **Pedido do usuário (12-09, vale sempre):** a próxima build já sai com uma alteração **completa** (várias correções plausíveis juntas, não uma de cada vez); não mandar textos longos nem avisos, só analisar, executar e entregar o link do run com o essencial (o que mudou numa linha, o que enviar de volta, "não testado em aparelho").
 - Conferir na **primeira linha** do `mc7_display_...txt` a versão do driver. O usuário várias vezes testou com a versão antiga (118.40.56) sem perceber.
 
 ## Aparelho e jogos
@@ -123,6 +124,11 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - **Bordas nos menus/intro do FC:** essas cenas acabam na borda 16:9 (sala, logo); comprimidas sobra vazio nas laterais. No FC os gêmeos só são usados durante partida: o VS da torcida (`e38404aa6d2bcaa9`) desenhado nos últimos 10 s (`MC7_UW_GATE=0` usa sempre). Fora da partida a imagem fica só esticada.
 - **Marcador demorando:** o gêmeo é compilado numa thread ao lado do pipeline (menos espera para o draw); nas threads "vk-prewarm" continua em sequência para não disputar CPU no carregamento.
 - Torcida piscando continua sem causa no driver (acontece também no Peanuts original).
+
+### 118.40.85 (torcida do FC 27 no Peanuts Native)
+- Log do host (12-09, 0.1.11, driver 118.40.84): as imagens da torcida são `texture serial 4274 16384x34 format 0x2e` e `4426 16384x14`; o jogo escreve o storage delas com **cópias de buffer na GPU** (`a GPU write into its storage (copy 0x410c902800+0x29a00) is done, re-uploaded`), um anel de slots. O host só reenvia as linhas depois que a cópia termina (`vka_tex_prepare`, caminho tardio); entre a cópia e os draws do mesmo quadro nada atualiza a imagem, então a torcida usa dados de vários quadros atrás, com idade que varia com o atraso do replay. A cópia na GPU do host (`vka_tbuf.c`, `tbuf_img_ask`) só vale para stores em storage texel buffer (`DM_VK_TBUF_GW=1`), nunca para cópias; o MaliPeanutGPT (`mali_staging`) tem outro modelo de memória. Mesma causa da branch `fc27-crowd-host-copy-audit` (patch de host, exige APK).
+- **P47 `mc7_tbuf_mirror.h`** (padrão ligado no FC 27 do Peanuts Native; `MC7_TBUF_MIRROR=0/1`): guarda onde a CPU enxerga memórias e buffers (mapeamento placed da ponte e `vkMapMemory` do host); descobre qual memória cada imagem de linhas de 16384 texels mostra (sondas de 64 bytes da origem de uma cópia de 16 KiB ou mais, achadas uma vez só no upload do host; duas cópias diferentes precisam dar o mesmo endereço); a partir daí copia toda cópia de GPU para o storage também para as linhas da imagem, do buffer do pool (bytes da GPU, na ordem da GPU), antes do próximo render pass, e de novo depois de cada upload do host (que pode ter bytes mais velhos). Sem mapeamento CPU (shadow do fork Mali) fica inerte.
+- No log do driver: `P47 buffer-texture mirror: on`, `P47 mirror: GPU copy of N bytes: destination guest memory ...` (6 primeiras), `P47 mirror: image 16384xN ... is guest memory 0x...` (aprendeu), `P47 mirror: refresh K: ...` e um resumo a cada 6000 passes (copias vistas, imagens mapeadas, refreshes, buscas sem resposta). Se o resumo mostrar 0 imagens mapeadas, a linha anterior diz por quê (destino sem mapeamento CPU, buffer de upload sem mapeamento, nenhuma cópia lembrada no upload).
 
 ## Código do Peanuts (para consulta)
 - Fork com o código-fonte: branch `peanut-mali-mc7` em `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (é o Peanuts 0.1.11 do upstream com nossos diagnósticos). Arquivos úteis em `dm/gfx/vk_android/`: `vka_shader.c` (plano de subgrupos), `vka_spvpatch.c`, `vka_dev.c` (leitura das propriedades), `vka_tbuf.c`, `vka_draw.c`, `vka_tex.c`.

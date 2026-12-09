@@ -1,0 +1,253 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Test of mc7_tbuf_mirror.h (118.40.85): GPU copies into the storage of a 16384-texel-row image are copied into the image
+ * before the next render pass, once the storage's address is known (two different copies found in the host's upload).
+ * usage: test-tbuf-mirror <expected state 0/1>   (the state is decided once per process: run once per environment) */
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+static int g_logs,g_on_logs,g_learned_logs;
+static void test_log(const char *fmt,...) __attribute__((format(printf,1,2)));
+static void test_log(const char *fmt,...){
+    char b[768];
+    va_list ap;va_start(ap,fmt);vsnprintf(b,sizeof(b),fmt,ap);va_end(ap);
+    g_logs++;
+    if(strstr(b,"mirror: on")||strstr(b,"mirror: off"))g_on_logs++;
+    if(strstr(b,"is guest memory"))g_learned_logs++;
+    puts(b);
+}
+#define LOGI(...) test_log(__VA_ARGS__)
+#include "mc7_p1_host.h"
+static PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *lit){(void)dev;(void)lit;return NULL;}
+static bool nx_compat_mode(void){return true;}
+#include "mc7_tbuf_mirror.h"
+#define CHECK(c) do{if(!(c)){printf("%s:%d: %s\n",__FILE__,__LINE__,#c);return 1;}}while(0)
+/* ---- the vendor's side: what the wrappers call ---- */
+static int n_up,n_bar,n_cbuf,n_begin;
+static struct{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[3];} up_log[64];
+static uint64_t g_next=0x1000;
+static VkResult f_alloc(VkDevice d,const VkMemoryAllocateInfo *ai,const VkAllocationCallbacks *a,VkDeviceMemory *out){
+    (void)d;(void)ai;(void)a;g_next+=0x100;*out=(VkDeviceMemory)(uintptr_t)g_next;return VK_SUCCESS;
+}
+static void f_free(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks *a){(void)d;(void)m;(void)a;}
+static void *g_map_ptr;
+static VkResult f_map(VkDevice d,VkDeviceMemory m,VkDeviceSize o,VkDeviceSize s,VkMemoryMapFlags f,void **pp){
+    (void)d;(void)m;(void)o;(void)s;(void)f;*pp=g_map_ptr;return VK_SUCCESS;
+}
+static VkResult f_map2(VkDevice d,const VkMemoryMapInfoKHR *i,void **pp){(void)d;(void)i;*pp=g_map_ptr;return VK_SUCCESS;}
+static void f_unmap(VkDevice d,VkDeviceMemory m){(void)d;(void)m;}
+static VkResult f_unmap2(VkDevice d,const VkMemoryUnmapInfoKHR *i){(void)d;(void)i;return VK_SUCCESS;}
+static VkResult f_bind(VkDevice d,VkBuffer b,VkDeviceMemory m,VkDeviceSize o){(void)d;(void)b;(void)m;(void)o;return VK_SUCCESS;}
+static VkResult f_bind2(VkDevice d,uint32_t n,const VkBindBufferMemoryInfo *bi){(void)d;(void)n;(void)bi;return VK_SUCCESS;}
+static VkResult f_cimg(VkDevice d,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
+    (void)d;(void)ci;(void)a;g_next+=0x100;*out=(VkImage)(uintptr_t)g_next;return VK_SUCCESS;
+}
+static void f_dimg(VkDevice d,VkImage i,const VkAllocationCallbacks *a){(void)d;(void)i;(void)a;}
+static void f_dbuf(VkDevice d,VkBuffer b,const VkAllocationCallbacks *a){(void)d;(void)b;(void)a;}
+static void f_cbuf(VkCommandBuffer cb,VkBuffer s,VkBuffer d,uint32_t n,const VkBufferCopy *r){(void)cb;(void)s;(void)d;(void)n;(void)r;n_cbuf++;}
+static void f_cbuf2(VkCommandBuffer cb,const VkCopyBufferInfo2 *i){(void)cb;(void)i;n_cbuf++;}
+static void f_up(VkCommandBuffer cb,VkBuffer b,VkImage im,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
+    (void)cb;
+    if(n_up<64){up_log[n_up].buf=b;up_log[n_up].img=im;up_log[n_up].layout=l;up_log[n_up].n=n;memcpy(up_log[n_up].r,r,n*sizeof(*r));}
+    n_up++;
+}
+static void f_bar(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags d,VkDependencyFlags f,uint32_t nm,const VkMemoryBarrier *m,
+                  uint32_t nb,const VkBufferMemoryBarrier *b,uint32_t ni,const VkImageMemoryBarrier *i){
+    (void)cb;(void)s;(void)d;(void)f;(void)nm;(void)m;(void)nb;(void)b;(void)ni;(void)i;n_bar++;
+}
+static void f_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){(void)cb;(void)ri;n_begin++;}
+static void f_rp(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,VkSubpassContents c){(void)cb;(void)bi;(void)c;n_begin++;}
+/* ---- helpers ---- */
+static void *wrap(const char *name,void *f){return (void *)mc7_tm_wrap(name,(PFN_vkVoidFunction)f);}
+static void fill(uint8_t *p,size_t n,uint32_t seed){
+    uint32_t x=seed*2654435761u+1;
+    for(size_t i=0;i+4<=n;i+=4){x^=x<<13;x^=x>>17;x^=x<<5;memcpy(p+i,&x,4);}
+}
+/* every region of regions(boff, io, n) puts buffer byte (boff + k) at image byte (io + k), and together they cover n bytes (clamped) */
+static int check_regions(uint64_t boff,uint64_t io,uint64_t n,uint32_t bpt,uint32_t rows,unsigned want_regions){
+    VkBufferImageCopy r[3];
+    unsigned c=mc7_tm_regions(r,boff,io,n,bpt,rows,VK_IMAGE_ASPECT_COLOR_BIT);
+    const uint64_t pitch=(uint64_t)MC7_TM_ROW*bpt,total=pitch*rows;
+    uint64_t want=n>total-io?total-io:n;
+    if(want_regions&&c!=want_regions){printf("regions: %u, wanted %u (io %llu n %llu)\n",c,want_regions,(unsigned long long)io,(unsigned long long)n);return 0;}
+    for(unsigned i=0;i<c;i++){
+        if(r[i].bufferRowLength!=MC7_TM_ROW||r[i].bufferImageHeight!=0||r[i].imageExtent.depth!=1)return 0;
+        for(uint32_t y=0;y<r[i].imageExtent.height;y++)
+            for(uint32_t x=0;x<r[i].imageExtent.width;x++){
+                uint64_t ib=((uint64_t)(r[i].imageOffset.y+y)*MC7_TM_ROW+(uint64_t)(r[i].imageOffset.x+x))*bpt;
+                uint64_t bb=r[i].bufferOffset+((uint64_t)y*MC7_TM_ROW+x)*bpt;
+                if(ib-io!=bb-boff)return 0;
+                if(x>64&&x+64<r[i].imageExtent.width)x=r[i].imageExtent.width-65;   /* skip the middle of a long row: the mapping is linear */
+            }
+    }
+    /* bytes covered, counted by extents */
+    uint64_t cov=0;
+    for(unsigned i=0;i<c;i++)cov+=(uint64_t)r[i].imageExtent.width*r[i].imageExtent.height*bpt;
+    return cov==want;
+}
+int main(int argc,char **argv){
+    if(argc<2)return 2;
+    int want_on=atoi(argv[1]);
+    CHECK(mc7_tm_on()==want_on);
+    CHECK(g_on_logs==1);
+    static const char *const names[]={"vkAllocateMemory","vkFreeMemory","vkMapMemory","vkMapMemory2","vkMapMemory2KHR","vkUnmapMemory","vkUnmapMemory2",
+        "vkUnmapMemory2KHR","vkBindBufferMemory","vkBindBufferMemory2","vkBindBufferMemory2KHR","vkCreateImage","vkDestroyImage","vkDestroyBuffer",
+        "vkCmdCopyBuffer","vkCmdCopyBuffer2","vkCmdCopyBuffer2KHR","vkCmdCopyBufferToImage","vkCmdBeginRendering","vkCmdBeginRenderingKHR",
+        "vkCmdBeginRenderPass","vkCmdBeginRenderPass2","vkCmdBeginRenderPass2KHR"};
+    PFN_vkVoidFunction dummy=(PFN_vkVoidFunction)f_free;
+    for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+        PFN_vkVoidFunction r=mc7_tm_wrap(names[i],dummy);
+        if(want_on?r==dummy:r!=dummy){printf("%s: wrapped=%d with state %d\n",names[i],r!=dummy,want_on);return 1;}
+    }
+    CHECK(mc7_tm_wrap("vkCmdPipelineBarrier",dummy)==dummy);
+    CHECK(mc7_tm_wrap("vkCmdDraw",dummy)==dummy);
+    if(!want_on){puts("buffer-texture mirror (off): PASS");return 0;}
+
+    /* the region list: every byte range of an image of 16384-texel rows, several texel sizes */
+    CHECK(check_regions(0x24000,0x4000,0x10000,4,4,2));          /* from the middle of row 0 into row 1 */
+    CHECK(check_regions(0x8000,0x20000,0x8000,4,4,1));           /* inside row 2 */
+    CHECK(check_regions(0,0,0x40000,4,4,1));                     /* all four rows */
+    CHECK(check_regions(0x100,0x10000,0x30000,4,4,1));           /* rows 1..3 exactly */
+    CHECK(check_regions(0x100,0x1000,0x38000,4,4,3));            /* partial first row, full rows, partial last row */
+    CHECK(check_regions(0x40,0x30,0x20,4,4,1));                  /* a few texels */
+    CHECK(check_regions(0x40,0x38000,0x10000,4,4,0));            /* runs past the image: clamped */
+    CHECK(check_regions(0x100,0x1000,0x90000,8,34,0));           /* 8-byte texels */
+    CHECK(check_regions(0x100,0x2000,0x30000,16,14,0));          /* 16-byte texels */
+    VkBufferImageCopy none[3];
+    CHECK(mc7_tm_regions(none,0x102,0,0x100,4,4,0)==0);           /* a buffer offset that is not a texel multiple */
+    CHECK(mc7_tm_regions(none,0x100,0x2,0x100,4,4,0)==0);         /* an image offset that is not */
+    CHECK(mc7_tm_regions(none,0x100,0x40000,0x100,4,4,0)==0);     /* past the image */
+    CHECK(mc7_tm_regions(none,0x100,0,0x100,4,0,0)==0);
+
+    /* the vendor's side */
+    wrap("vkAllocateMemory",f_alloc);wrap("vkFreeMemory",f_free);
+    PFN_vkMapMemory map=(PFN_vkMapMemory)wrap("vkMapMemory",f_map);
+    PFN_vkMapMemory2KHR map2=(PFN_vkMapMemory2KHR)wrap("vkMapMemory2KHR",f_map2);
+    wrap("vkMapMemory2",f_map2);wrap("vkUnmapMemory",f_unmap);wrap("vkUnmapMemory2",f_unmap2);wrap("vkUnmapMemory2KHR",f_unmap2);
+    PFN_vkBindBufferMemory bind=(PFN_vkBindBufferMemory)wrap("vkBindBufferMemory",f_bind);
+    wrap("vkBindBufferMemory2",f_bind2);wrap("vkBindBufferMemory2KHR",f_bind2);
+    PFN_vkAllocateMemory alloc=(PFN_vkAllocateMemory)wrap("vkAllocateMemory",f_alloc);
+    PFN_vkCreateImage cimg=(PFN_vkCreateImage)wrap("vkCreateImage",f_cimg);
+    PFN_vkDestroyBuffer dbuf=(PFN_vkDestroyBuffer)wrap("vkDestroyBuffer",f_dbuf);
+    PFN_vkDestroyImage dimg=(PFN_vkDestroyImage)wrap("vkDestroyImage",f_dimg);
+    PFN_vkCmdCopyBuffer cbuf=(PFN_vkCmdCopyBuffer)wrap("vkCmdCopyBuffer",f_cbuf);
+    wrap("vkCmdCopyBuffer2",f_cbuf2);wrap("vkCmdCopyBuffer2KHR",f_cbuf2);
+    PFN_vkCmdCopyBufferToImage up=(PFN_vkCmdCopyBufferToImage)wrap("vkCmdCopyBufferToImage",f_up);
+    wrap("vkCmdPipelineBarrier",f_bar);
+    PFN_vkCmdBeginRenderPass rp=(PFN_vkCmdBeginRenderPass)wrap("vkCmdBeginRenderPass",f_rp);
+    PFN_vkCmdBeginRendering begin=(PFN_vkCmdBeginRendering)wrap("vkCmdBeginRendering",f_begin);
+    wrap("vkCmdBeginRenderPass2",f_rp);wrap("vkCmdBeginRenderPass2KHR",f_rp);wrap("vkCmdBeginRenderingKHR",f_begin);
+    VkDevice dev=(VkDevice)(uintptr_t)0x77;VkCommandBuffer cb=(VkCommandBuffer)(uintptr_t)0x88;
+    enum{POOL_SZ=0x200000,SCR_SZ=0x200000};
+    uint8_t *pool=aligned_alloc(4096,POOL_SZ),*scr=aligned_alloc(4096,SCR_SZ);
+    CHECK(pool&&scr);
+    memset(pool,0,POOL_SZ);memset(scr,0,SCR_SZ);
+    VkMemoryAllocateInfo ai={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,NULL,POOL_SZ,0};
+    VkDeviceMemory pm,sm;
+    CHECK(alloc(dev,&ai,NULL,&pm)==VK_SUCCESS);
+    ai.allocationSize=SCR_SZ;
+    CHECK(alloc(dev,&ai,NULL,&sm)==VK_SUCCESS);
+    VkMemoryMapInfoKHR mi={VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR,NULL,VK_MEMORY_MAP_PLACED_BIT_EXT,pm,0,POOL_SZ};
+    void *pp=NULL;
+    g_map_ptr=pool;CHECK(map2(dev,&mi,&pp)==VK_SUCCESS&&pp==pool);          /* a placed pool: the guest's memory */
+    g_map_ptr=scr;CHECK(map(dev,sm,0,VK_WHOLE_SIZE,0,&pp)==VK_SUCCESS&&pp==scr);   /* the host's scratch */
+    VkBuffer PB=(VkBuffer)(uintptr_t)0x5001,STG=(VkBuffer)(uintptr_t)0x5002,SC=(VkBuffer)(uintptr_t)0x5003,OTHER=(VkBuffer)(uintptr_t)0x5004;
+    CHECK(bind(dev,PB,pm,0)==VK_SUCCESS);CHECK(bind(dev,STG,pm,0x180000)==VK_SUCCESS);CHECK(bind(dev,SC,sm,0)==VK_SUCCESS);CHECK(bind(dev,OTHER,pm,0x1c0000)==VK_SUCCESS);
+    VkImageCreateInfo ci;memset(&ci,0,sizeof(ci));ci.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.imageType=VK_IMAGE_TYPE_2D;ci.format=VK_FORMAT_R32_SFLOAT;ci.extent=(VkExtent3D){MC7_TM_ROW,4,1};ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
+    VkImage I,small,wide;
+    CHECK(cimg(dev,&ci,NULL,&I)==VK_SUCCESS);
+    VkImageCreateInfo cs=ci;cs.extent.width=1024;CHECK(cimg(dev,&cs,NULL,&small)==VK_SUCCESS);   /* not 16384 wide: not tracked */
+    VkImageCreateInfo cw=ci;cw.format=VK_FORMAT_D32_SFLOAT;CHECK(cimg(dev,&cw,NULL,&wide)==VK_SUCCESS);   /* a format with no texel size here */
+    CHECK(mc7_tm_nimg==1);
+    const uint64_t G=0x20000,IMG_SZ=(uint64_t)MC7_TM_ROW*4*4;   /* the image's storage: pool[G, G + 256 KiB) */
+    VkBufferImageCopy host={0x100,MC7_TM_ROW,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{MC7_TM_ROW,4,1}};
+    /* 1. a GPU copy before the storage is known: remembered; the host's upload does not show it twice: no answer, one candidate */
+    fill(pool+0x180000,0x10000,1);
+    VkBufferCopy c1={0,0x24000,0x10000};
+    cbuf(cb,STG,PB,1,&c1);memcpy(pool+0x24000,pool+0x180000,0x10000);
+    CHECK(n_cbuf==1&&mc7_tm_nrecent==1);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(n_up==1&&mc7_tm_imgs[0].base==NULL&&mc7_tm_imgs[0].cand==pool+G);
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);CHECK(n_up==1&&n_bar==0);       /* nothing mirrored yet */
+    /* 2. the same copy again does not confirm itself */
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_imgs[0].base==NULL);
+    /* 3. a second, different copy gives the same address: learned, both copies' ranges are noted */
+    fill(pool+0x180000+0x20000,0x8000,2);
+    VkBufferCopy c2={0x20000,0x40000,0x8000};
+    cbuf(cb,STG,PB,1,&c2);memcpy(pool+0x40000,pool+0x180000+0x20000,0x8000);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1);
+    CHECK(mc7_tm_imgs[0].nr==2);
+    /* 4. the next render pass begins: both ranges, from the pool buffer, between two barriers */
+    int up0=n_up,bar0=n_bar,begin0=n_begin;
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_begin==begin0+1&&n_bar==bar0+2&&n_up==up0+2);
+    CHECK(up_log[up0].buf==PB&&up_log[up0].n==2&&up_log[up0].r[0].bufferOffset==0x24000&&up_log[up0].r[0].imageOffset.x==4096&&
+          up_log[up0].r[0].imageOffset.y==0&&up_log[up0].r[0].imageExtent.width==12288&&up_log[up0].r[1].imageOffset.x==0&&
+          up_log[up0].r[1].imageOffset.y==1&&up_log[up0].r[1].imageExtent.width==4096&&up_log[up0].r[1].bufferOffset==0x24000+49152);
+    CHECK(up_log[up0+1].buf==PB&&up_log[up0+1].n==1&&up_log[up0+1].r[0].bufferOffset==0x40000&&up_log[up0+1].r[0].imageOffset.y==2&&
+          up_log[up0+1].r[0].imageExtent.width==8192);
+    CHECK(up_log[up0].img==I&&up_log[up0].layout==VK_IMAGE_LAYOUT_GENERAL);
+    /* 5. clean again: another pass copies nothing */
+    up0=n_up;bar0=n_bar;
+    begin(cb,NULL);
+    CHECK(n_up==up0&&n_bar==bar0);
+    /* 6. a new GPU copy into the storage: that range only */
+    VkBufferCopy c3={0x20000,0x60000-0x8000,0x4000};
+    cbuf(cb,STG,PB,1,&c3);
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up==up0+1&&n_bar==bar0+2&&up_log[up0].r[0].bufferOffset==0x60000-0x8000&&up_log[up0].r[0].imageOffset.y==3&&up_log[up0].r[0].imageOffset.x==8192&&
+          up_log[up0].r[0].imageExtent.width==4096);
+    /* 7. a GPU copy that lands outside the storage, and one into scratch: nothing */
+    up0=n_up;
+    VkBufferCopy c4={0,0x100000,0x1000};cbuf(cb,STG,PB,1,&c4);
+    VkBufferCopy c5={0,0x20000,0x1000};cbuf(cb,STG,OTHER,1,&c5);   /* a pool buffer bound elsewhere: pool[0x1c0000 + 0x20000] is outside */
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up==up0);
+    /* 8. the host uploads the rows again (its bytes may be older): every range again */
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    up0=n_up;
+    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up==up0+3);
+    /* 9. a pass that resumes a suspended render pass is left alone */
+    VkRenderingInfo ri;memset(&ri,0,sizeof(ri));ri.sType=VK_STRUCTURE_TYPE_RENDERING_INFO;ri.flags=VK_RENDERING_RESUMING_BIT;
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    up0=n_up;begin(cb,&ri);
+    CHECK(n_up==up0);
+    ri.flags=0;begin(cb,&ri);
+    CHECK(n_up==up0+3);
+    /* 10. a destroyed pool buffer takes its ranges along */
+    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    dbuf(dev,PB,NULL);
+    up0=n_up;rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(n_up==up0&&mc7_tm_imgs[0].nr==0);
+    /* 11. a destroyed image is forgotten */
+    dimg(dev,I,NULL);
+    CHECK(mc7_tm_nimg==0);
+    /* 12. a copy whose data is twice in the host's upload says nothing about where the image is */
+    mc7_tm_nrecent=0;
+    VkImage J;CHECK(cimg(dev,&ci,NULL,&J)==VK_SUCCESS);
+    VkBuffer PB2=(VkBuffer)(uintptr_t)0x5005;CHECK(bind(dev,PB2,pm,0)==VK_SUCCESS);
+    fill(pool+0x180000,0x10000,7);
+    for(int k=0;k<2;k++){
+        VkBufferCopy cc={0,0x24000+(uint64_t)k*0x1000,0x10000};
+        cbuf(cb,STG,PB2,1,&cc);
+        memcpy(pool+0x24000+(size_t)k*0x1000,pool+0x180000,0x10000);   /* the copy lands */
+        memcpy(scr+0x100,pool+G,IMG_SZ);                                /* the host's upload holds it at its place ... */
+        memcpy(scr+0x100+0x30000,pool+0x180000,0x10000);                /* ... and the same bytes a second time, in row 3 */
+        up(cb,SC,J,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    }
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)J)->base==NULL);
+    free(pool);free(scr);
+    CHECK(g_logs<40);
+    puts("buffer-texture mirror: PASS");
+    return 0;
+}
