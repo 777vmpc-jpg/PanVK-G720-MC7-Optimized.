@@ -6,11 +6,20 @@
 #pragma once
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdbool.h>
 #define MC7_FC_CAMERA_MARKER "FC27_NATIVE_CAMERA"
 #define MC7_FC_CAMERA_BUILD "464512b32a94dd3b6517a5b5d711d0d0"
 static const char mc7_fc_camera_plan[]="464512b32a94dd3b6517a5b5d711d0d0,ratio_fmov,m0x9969014,2a7340bd;464512b32a94dd3b6517a5b5d711d0d0,ratio_movz,m0x9969028,28c79152;464512b32a94dd3b6517a5b5d711d0d0,ratio_movk,m0x996902c,68fca772;464512b32a94dd3b6517a5b5d711d0d0,ratio_movz,m0x9969044,28c79152;464512b32a94dd3b6517a5b5d711d0d0,ratio_movk,m0x9969048,68fca772";
+/* 118.40.95: the one package also selects the plan from the game's own build
+ * line (PN_BUILD_ID, part of the readiness environment): only FC 27's main
+ * build 464512b32a94dd3b6517a5b5d711d0d0, whose rows the plan holds. */
+static inline bool mc7_fc_camera_build(void){
+    const char *b=getenv("PN_BUILD_ID");
+    return b&&strlen(b)>=32&&!strncasecmp(b,"464512b32a94dd3b6517a5b5d711d0d0",32);
+}
 static inline bool mc7_fc_camera_selected(void){
+    if(mc7_fc_camera_build())return true;
     const char *p=getenv("DM_VK_DRIVER");
     if(!p)return false;
     /* DriverZip.safe caps the installed folder at 64 characters.
