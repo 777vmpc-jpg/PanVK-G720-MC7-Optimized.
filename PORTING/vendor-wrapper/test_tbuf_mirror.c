@@ -171,18 +171,18 @@ int main(int argc,char **argv){
     CHECK(mc7_tm_nimg==1);
     const uint64_t G=0x20000,IMG_SZ=(uint64_t)MC7_TM_ROW*4*4;   /* the image's storage: pool[G, G + 256 KiB) */
     VkBufferImageCopy host={0x100,MC7_TM_ROW,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{MC7_TM_ROW,4,1}};
-    /* 1. a GPU copy before the storage is known: remembered; the host's upload shows it: one answer, not enough yet */
+    /* 1. a GPU copy before the storage is known: remembered; the host's upload shows it (the copy's probes are in the upload, the upload's probes
+     *    are in memory around the copy's destination): the two ways name the same place, the storage is known at once, the copy's range is noted */
     fill(pool+0x180000,0x10000,1);
     VkBufferCopy c1={0,0x24000,0x10000};
     cbuf(cb,STG,PB,1,&c1);memcpy(pool+0x24000,pool+0x180000,0x10000);
     CHECK(n_cbuf==1&&mc7_tm_nrecent==1);
     memcpy(scr+0x100,pool+G,IMG_SZ);
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(n_up==1&&mc7_tm_imgs[0].base==NULL&&mc7_tm_imgs[0].cand==pool+G);
-    rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);CHECK(n_up==1&&n_bar==0);       /* nothing mirrored yet */
-    /* 2. the same answer from the next upload: learned, the copy's range is noted */
+    CHECK(n_up==1&&mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==2);       /* the copy's range, and the whole storage once */
+    /* 2. the host uploads again: nothing changes in what is known */
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==2);       /* the copy's range, and the whole storage once */
+    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==2);
     CHECK(mc7_tm_imgs[0].sbuf==(uint64_t)(uintptr_t)PB&&mc7_tm_imgs[0].soff==G&&mc7_tm_imgs[0].sn==IMG_SZ&&mc7_tm_nkn==1);
     /* 3. a second GPU copy into the storage is noted at once */
     fill(pool+0x180000+0x20000,0x8000,2);
@@ -318,6 +318,77 @@ int main(int argc,char **argv){
         up(cb,SC,L,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     }
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)L)->base==pool+G);
+    /* 14b. the host's upload holds what the GPU copied some frames ago: the copy that says where the image is is not among the newest ones.
+     *      Twenty newer copies of other places (nothing to do with the image) come after it: found all the same, from the copy's source */
+    dimg(dev,L,NULL);
+    mc7_tm_nrecent=0;
+    VkImage M;CHECK(cimg(dev,&ci,NULL,&M)==VK_SUCCESS);
+    fill(pool+G,IMG_SZ,61);
+    fill(pool+0x180000,0x10000,62);
+    memcpy(pool+G+0x4000,pool+0x180000,0x10000);                              /* the old copy: its bytes are in the storage, and its source holds them */
+    {
+        VkBufferCopy cc={0,G+0x4000,0x10000};
+        cbuf(cb,STG,PB2,1,&cc);
+        for(int k=0;k<20;k++){
+            fill(pool+0x190000+(size_t)k*0x1000,0x4000,100+(uint32_t)k);       /* newer copies: sources and destinations that are not in the upload */
+            VkBufferCopy cn={0x10000+(uint64_t)k*0x1000,0x1b0000+(uint64_t)k*0x4000,0x4000};
+            cbuf(cb,STG,PB2,1,&cn);
+        }
+    }
+    CHECK(mc7_tm_nrecent>=21);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    fill(scr+0x100+0x80000/8,0x2000,7);                                       /* (the upload is not exactly memory in one place: a probe of the pool scan mismatches) */
+    memcpy(scr+0x100+0x4000,pool+0x180000,0x10000);
+    up(cb,SC,M,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    up(cb,SC,M,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)M)->base==pool+G);
+    /* 14c. two copies at different places that both are in the upload agree on one address: learned at the first upload */
+    dimg(dev,M,NULL);
+    mc7_tm_nrecent=0;mc7_tm_nkn=0;
+    VkImage N;CHECK(cimg(dev,&ci,NULL,&N)==VK_SUCCESS);
+    fill(pool+G,IMG_SZ,71);
+    fill(pool+0x180000,0x20000,72);
+    {
+        for(int k=0;k<2;k++){
+            VkBufferCopy cc={(uint64_t)k*0x8000,G+0x2000+(uint64_t)k*0x20000,0x8000};
+            cbuf(cb,STG,PB2,1,&cc);
+            memcpy(pool+G+0x2000+(size_t)k*0x20000,pool+0x180000+(size_t)k*0x8000,0x8000);
+        }
+    }
+    memset(scr+0x100,0,IMG_SZ);
+    for(int k=0;k<2;k++)memcpy(scr+0x100+0x2000+(size_t)k*0x20000,pool+0x180000+(size_t)k*0x8000,0x8000);   /* only the two copies' bytes are in the upload */
+    mc7_tm_img_find((uint64_t)(uintptr_t)N)->skip=0;
+    up(cb,SC,N,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)N)->base==pool+G);
+    /* 14d. a remade image of a known shape whose first upload holds one probe of what memory holds and old bytes elsewhere: adopted at once */
+    VkImage O;CHECK(cimg(dev,&ci,NULL,&O)==VK_SUCCESS);
+    CHECK(mc7_tm_nkn==1);
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    for(unsigned k=0;k<(unsigned)(IMG_SZ/0x400);k++)if(k!=36)fill(scr+0x100+(size_t)k*0x400,0x400,900+k);   /* old bytes everywhere but one 1 KiB piece */
+    up(cb,SC,O,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)O)->base==pool+G);
+    /* 14e. ...but not when nothing in it is what memory holds there */
+    VkImage P;CHECK(cimg(dev,&ci,NULL,&P)==VK_SUCCESS);
+    for(unsigned k=0;k<(unsigned)(IMG_SZ/0x400);k++)fill(scr+0x100+(size_t)k*0x400,0x400,1900+k);
+    up(cb,SC,P,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)P)->base==NULL);
+    dimg(dev,N,NULL);dimg(dev,O,NULL);dimg(dev,P,NULL);
+    /* 14f. one copy alone, found by one way only (its bytes are in the upload; memory holds nothing there yet and the rest of the upload is empty):
+     *      not settled at the first upload, settled when a second one says the same */
+    mc7_tm_nrecent=0;mc7_tm_nkn=0;
+    VkImage Q;CHECK(cimg(dev,&ci,NULL,&Q)==VK_SUCCESS);
+    memset(pool+G,0,IMG_SZ);
+    fill(pool+0x180000,0x10000,81);
+    {
+        VkBufferCopy cq={0,G+0x4000,0x10000};
+        cbuf(cb,STG,PB2,1,&cq);
+    }
+    memset(scr+0x100,0,IMG_SZ);memcpy(scr+0x100+0x4000,pool+0x180000,0x10000);
+    up(cb,SC,Q,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)Q)->base==NULL&&mc7_tm_img_find((uint64_t)(uintptr_t)Q)->cand==pool+G);
+    up(cb,SC,Q,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)Q)->base==pool+G);
+    dimg(dev,Q,NULL);
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     memset(pool,0,0x10000);
@@ -334,7 +405,7 @@ int main(int argc,char **argv){
     memset(pool,0,0x40000);
     CHECK(mc7_tm_probes_spread(pool,0x40000,6,po,pr)==0);
     free(pool);free(scr);
-    CHECK(g_logs<40);
+    CHECK(g_logs<90);
     puts("buffer-texture mirror: PASS");
     return 0;
 }
