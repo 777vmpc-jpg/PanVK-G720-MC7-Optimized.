@@ -44,15 +44,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=8, MC7_TM_RECENT=64,
-       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=64, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=12, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=24<<20, MC7_TM_KNOWN=16 };
+enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=24, MC7_TM_RECENT=64,
+       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=96, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=12, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=24<<20, MC7_TM_KNOWN=16 };
 struct mc7_tm_mem { uint64_t h; uint8_t *p; uint64_t size; int placed; };
 struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; uint8_t once; };
 struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
     uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak;
-    unsigned nr, next; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
+    unsigned nr, next, nsp; uint64_t spio[4], spn[4]; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
 };
 /* storages found for an image that was destroyed: the host makes the image of a texture again when it is drawn after a while, over the same storage */
 struct mc7_tm_known { const uint8_t *base; uint64_t buf, soff, sn; uint32_t rows, bpt; };
@@ -468,6 +468,20 @@ static void mc7_tm_known_add(const struct mc7_tm_img *im){
 static void mc7_tm_known_drop(unsigned k){
     memmove(&mc7_tm_kn[k],&mc7_tm_kn[k+1],(mc7_tm_nkn-k-1)*sizeof(mc7_tm_kn[0]));mc7_tm_nkn--;
 }
+/* The rows the host just uploaded are put back from the pool buffer before the next pass: its upload holds the CPU's older bytes, and a
+ * range of the table may be gone (the game's ring is longer than the table) or may not have been written by a GPU copy at all. */
+static void mc7_tm_span(struct mc7_tm_img *im,uint32_t row0,uint32_t rows){
+    if(!im->base||!im->sbuf||!im->sn||!rows)return;
+    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,io=(uint64_t)row0*pitch;
+    uint64_t n=(uint64_t)rows*pitch;
+    if(io>=im->sn)return;
+    if(n>im->sn-io)n=im->sn-io;
+    for(unsigned k=0;k<im->nsp;k++)if(im->spio[k]==io&&im->spn[k]==n)goto mark;
+    if(im->nsp==4){im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;}      /* too many pieces waiting: the whole storage */
+    else{im->spio[im->nsp]=io;im->spn[im->nsp]=n;im->nsp++;}
+mark:
+    atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);
+}
 /* The whole storage once, from the pool buffer: the host's first upload of a new image holds the CPU's bytes and its overlays, not the GPU's. */
 static void mc7_tm_full(struct mc7_tm_img *im){
     if(!im->base||!im->sbuf||!im->sn)return;
@@ -808,6 +822,10 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                 if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows)&&scr)mc7_tm_check_weak(im,scr,(uint64_t)rows*MC7_TM_ROW*im->bpt,(uint64_t)row0*MC7_TM_ROW*im->bpt);
             }
             if(im->base)for(unsigned k=0;k<im->nr;k++){im->pending[k]=1;atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);}
+            for(uint32_t k=0;k<n&&im->base&&im->sbuf;k++){          /* the rows it uploaded: from the pool buffer again */
+                const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
+                if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))mc7_tm_span(im,row0,rows);
+            }
         }
         pthread_mutex_unlock(&mc7_tm_mu);
     }
@@ -862,6 +880,16 @@ static void mc7_tm_replay(VkCommandBuffer cb){
                 im->r[k]=im->r[im->nr-1];im->pending[k]=im->pending[im->nr-1];im->nr--;
                 if(im->next>=im->nr)im->next=0;
             }else{im->pending[k]=0;k++;}
+        }
+    }
+    for(unsigned i=0;i<mc7_tm_nimg&&!left;i++){
+        struct mc7_tm_img *im=&mc7_tm_imgs[i];
+        for(unsigned k=0;k<im->nsp;){
+            if(nj==MC7_TM_JOBS){left=1;break;}
+            struct job *j=&jobs[nj];
+            j->n=im->base&&im->sbuf?mc7_tm_regions(j->r,im->soff+im->spio[k],im->spio[k],im->spn[k],im->bpt,im->rows,im->aspect):0;
+            if(j->n){j->buf=(VkBuffer)(uintptr_t)im->sbuf;j->img=(VkImage)(uintptr_t)im->h;j->layout=im->layout;bytes+=im->spn[k];nj++;}
+            im->spio[k]=im->spio[im->nsp-1];im->spn[k]=im->spn[im->nsp-1];im->nsp--;
         }
     }
     atomic_store_explicit(&mc7_tm_dirty,left,memory_order_release);
