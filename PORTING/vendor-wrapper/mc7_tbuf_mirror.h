@@ -21,11 +21,13 @@
  * What this does, with Vulkan calls the host already makes:
  *   - keeps, for memory and buffers, where the CPU sees them (the placed
  *     mapping the bridge made, or the host's own vkMapMemory);
- *   - finds, for each 16384-wide image, which guest memory it shows: after a
- *     GPU copy of 4 KiB or more, the host's next upload of the rows contains
- *     that copy's bytes; two 64-byte probes of the copy's source, found once
- *     in the upload at the same distance from each other, and the same
- *     answer from two different copies, give the storage's address;
+ *   - finds, for each 16384-wide image, which guest memory it shows, from
+ *     the host's uploads of its rows and the GPU copies of 16 KiB or more
+ *     seen before: 64-byte probes of a copy's source, or of what landed at
+ *     its destination, found once in the upload at the same distance from
+ *     each other; or probes of the upload found in guest memory at 256-byte
+ *     steps around the copies' destinations. The same answer at two uploads
+ *     gives the storage's address (an answer that fits two places gives none);
  *   - from then on every GPU copy into that storage is also copied into the
  *     image's rows, from the pool buffer the host copied into (the GPU's own
  *     bytes, in GPU order), before the next render pass begins; so is every
@@ -34,7 +36,7 @@
  * Nothing is written for memory the bridge cannot see through a CPU mapping
  * (the Mali fork's shadow buffers): the mirror is then inert.
  *
- * Default: on for FC 27 (MC7_TBUF_MIRROR=0 off, =1 on for any title). */
+ * Default: on for FC 27 on Peanuts Native (MC7_TBUF_MIRROR=0 off, =1 on for any title). */
 #pragma once
 #include <pthread.h>
 #include <stdatomic.h>
@@ -43,13 +45,13 @@
 #include <string.h>
 
 enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=8, MC7_TM_RECENT=64,
-       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=64, MC7_TM_TRY=12, MC7_TM_MIN=16384 };
+       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=64, MC7_TM_TRY=12, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=24, MC7_TM_ALIGN=256 };
 struct mc7_tm_mem { uint64_t h; uint8_t *p; uint64_t size; int placed; };
 struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; };
 struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
-    uint32_t bpt, rows, tries, skip; uint64_t cand_seq; const uint8_t *base, *cand;
+    uint32_t bpt, rows, tries, skip, upl, cand_upl; const uint8_t *base, *cand;
     unsigned nr, next; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
 };
 struct mc7_tm_copy {
@@ -88,7 +90,7 @@ static unsigned mc7_tm_nrecent;
 static pthread_mutex_t mc7_tm_mu=PTHREAD_MUTEX_INITIALIZER;
 static atomic_int mc7_tm_state=-1,mc7_tm_dirty;
 static atomic_ullong mc7_tm_st_copies,mc7_tm_st_passes,mc7_tm_st_replays,mc7_tm_st_kib,mc7_tm_st_tries,mc7_tm_st_fail,mc7_tm_st_learned,mc7_tm_st_uploads,
-    mc7_tm_st_big,mc7_tm_st_nomap,mc7_tm_st_noscr;
+    mc7_tm_st_big,mc7_tm_st_nomap,mc7_tm_st_noscr,mc7_tm_st_search;
 static VkDevice mc7_tm_dev;
 static PFN_vkAllocateMemory mc7_tm_n_alloc;
 static PFN_vkFreeMemory mc7_tm_n_free;
@@ -195,22 +197,44 @@ static int64_t mc7_tm_find(const uint8_t *hay,uint64_t hn,const uint8_t *needle,
     }
     return first;
 }
+/* Up to `parts` 64-byte windows of [p, p + n) that can tell one place from another, near k/(parts+1) of it: their offsets and bytes. */
+static unsigned mc7_tm_probes(const uint8_t *p,uint64_t n,unsigned parts,uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE]){
+    unsigned np=0;
+    if(!p||n<MC7_TM_PROBE*4||parts>MC7_TM_NPROBE)return 0;
+    for(unsigned k=0;k<parts;k++){
+        uint64_t o=(n/(parts+1)*(k+1))&~(uint64_t)3;
+        for(unsigned t=0;t<8&&o+MC7_TM_PROBE<=n;t++,o+=MC7_TM_PROBE){
+            if(!mc7_tm_probe_ok(p+o))continue;
+            if(np&&poff[np-1]==(uint32_t)o)break;
+            memcpy(pr[np],p+o,MC7_TM_PROBE);poff[np]=(uint32_t)o;np++;
+            break;
+        }
+    }
+    return np;
+}
+/* The same for an upload's rows, where the data may sit anywhere in a storage whose rest is zeros: every 1 KiB is looked at, and the
+ * windows taken are spread over the stretch where there are any. */
+static unsigned mc7_tm_probes_spread(const uint8_t *p,uint64_t n,unsigned parts,uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE]){
+    enum { STEP=1024, MAXW=4096 };
+    static __thread uint32_t w[MAXW];
+    unsigned nw=0,np=0;
+    if(!p||n<MC7_TM_PROBE*4||parts>MC7_TM_NPROBE)return 0;
+    for(uint64_t o=0;o+MC7_TM_PROBE<=n&&nw<MAXW;o+=STEP)if(mc7_tm_probe_ok(p+o))w[nw++]=(uint32_t)o;
+    if(nw<2)return 0;
+    for(unsigned k=0;k<parts;k++){
+        unsigned i=(unsigned)((uint64_t)(nw-1)*k/(parts>1?parts-1:1));
+        if(np&&poff[np-1]==w[i])continue;
+        memcpy(pr[np],p+w[i],MC7_TM_PROBE);poff[np]=w[i];np++;
+    }
+    return np;
+}
 /* A GPU copy of 16 KiB or more, remembered with 64-byte probes of its source. Caller holds mc7_tm_mu. */
 static void mc7_tm_remember(uint64_t dbuf,uint64_t doff,const uint8_t *d,const uint8_t *s,uint64_t n){
     struct mc7_tm_copy *c=&mc7_tm_recent[mc7_tm_nrecent%MC7_TM_RECENT];
     mc7_tm_nrecent++;
     memset(c,0,sizeof(*c));
     c->d=d;c->dbuf=dbuf;c->doff=doff;c->n=n;c->seq=mc7_tm_nrecent;
-    if(!s||n<MC7_TM_PROBE*4)return;
-    static const unsigned frac[MC7_TM_PROBES]={1,4,7};   /* eighths of the copy */
-    for(unsigned k=0;k<MC7_TM_PROBES;k++){
-        uint64_t o=(n/8*frac[k])&~(uint64_t)3;
-        for(unsigned t=0;t<8&&o+MC7_TM_PROBE<=n;t++,o+=MC7_TM_PROBE){
-            if(!mc7_tm_probe_ok(s+o))continue;
-            memcpy(c->probe[c->np],s+o,MC7_TM_PROBE);c->poff[c->np]=(uint32_t)o;c->np++;
-            break;
-        }
-    }
+    c->np=mc7_tm_probes(s,n,MC7_TM_PROBES,c->poff,c->probe);
 }
 /* Adds (or marks again) the part of a GPU copy that lands in a mapped image. Caller holds mc7_tm_mu. */
 static void mc7_tm_range(struct mc7_tm_img *im,uint64_t dbuf,uint64_t doff,const uint8_t *d,uint64_t n){
@@ -231,32 +255,109 @@ static void mc7_tm_range(struct mc7_tm_img *im,uint64_t dbuf,uint64_t doff,const
     im->pending[k]=1;
     atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);
 }
-/* The host uploaded rows of image `im` from `scr` (rows [row0, row0 + rows)): look for where the remembered GPU copies are in
- * them. Two different copies must give the same storage address before it is used.
- * 1 = the storage is known now, 0 = searched and not known yet, -1 = no remembered copy to search with. Caller holds mc7_tm_mu. */
-static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,uint32_t rows){
-    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,hn=pitch*rows,io0=pitch*row0;
-    unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT,tried=0;
-    for(unsigned a=0;a<have&&tried<MC7_TM_TRY;a++){
-        const struct mc7_tm_copy *c=&mc7_tm_recent[(mc7_tm_nrecent-1-a)%MC7_TM_RECENT];
-        if(c->np<2||!c->d)continue;
-        tried++;
+/* Where an image's storage is if `n` bytes at `d` (a GPU copy's destination, inside it) show up in its upload as the probes say. */
+static const uint8_t *mc7_tm_from_probes(const uint8_t *scr,uint64_t hn,uint64_t io0,const uint8_t *d,uint64_t n,uint64_t total,
+                                         const uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE],unsigned np){
+    if(np<2||!d)return NULL;
+    for(unsigned a=0;a<np&&a<2;a++){      /* a probe that is in the upload twice cannot anchor: the next one may */
         int u0=0;
-        int64_t f0=mc7_tm_find(scr,hn,c->probe[0],&u0);
+        int64_t f0=mc7_tm_find(scr,hn,pr[a],&u0);
         if(f0<0||!u0)continue;
-        /* the other probes sit at the same distance from the first one in the upload */
-        int ok=1;
-        for(unsigned k=1;k<c->np&&ok;k++){
-            int64_t at=f0+(int64_t)c->poff[k]-(int64_t)c->poff[0];
-            if(at<0||(uint64_t)at+MC7_TM_PROBE>hn||memcmp(scr+at,c->probe[k],MC7_TM_PROBE))ok=0;
+        unsigned k=0;
+        for(;k<np;k++){                    /* the other probes sit at the same distance from the anchor in the upload */
+            if(k==a)continue;
+            int64_t at=f0+(int64_t)poff[k]-(int64_t)poff[a];
+            if(at<0||(uint64_t)at+MC7_TM_PROBE>hn||memcmp(scr+at,pr[k],MC7_TM_PROBE))break;
         }
-        if(!ok)continue;
-        uintptr_t d=(uintptr_t)c->d,bi=d+c->poff[0]-(uintptr_t)(io0+(uint64_t)f0);
-        if(bi>d||d+c->n>bi+(uintptr_t)(pitch*im->rows))continue;   /* the copy must lie inside the image */
-        const uint8_t *base=(const uint8_t *)bi;
-        if(im->cand==base&&im->cand_seq!=c->seq){im->base=base;im->cand=NULL;return 1;}
-        if(im->cand!=base){im->cand=base;im->cand_seq=c->seq;}   /* the first answer: another copy must give the same */
+        if(k<np)continue;
+        uintptr_t di=(uintptr_t)d,bi=di+poff[a]-(uintptr_t)(io0+(uint64_t)f0);
+        if(bi>di||di+n>bi+(uintptr_t)total)continue;   /* the copy must lie inside the image */
+        return (const uint8_t *)bi;
     }
+    return NULL;
+}
+/* The other way round: probes of the upload looked for in guest memory around the GPU copies' destinations, at 256-byte steps
+ * (storage starts are aligned): the one address where at least two of them are, or NULL (none, or more than one). */
+static const uint8_t *mc7_tm_from_pool(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits){
+    uint32_t soff[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
+    unsigned np=mc7_tm_probes_spread(scr,hn,MC7_TM_NPROBE,soff,pr);
+    unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT,done=0;
+    uintptr_t seen[MC7_TM_WINDOWS];unsigned ns=0;
+    const uint8_t *found=NULL;
+    if(np<2)return NULL;
+    for(unsigned a=0;a<have&&done<MC7_TM_WINDOWS;a++){
+        const struct mc7_tm_copy *c=&mc7_tm_recent[(mc7_tm_nrecent-1-a)%MC7_TM_RECENT];
+        if(!c->d)continue;
+        unsigned i=0;
+        for(;i<ns;i++)if(seen[i]==(uintptr_t)c->d)break;
+        if(i<ns)continue;
+        seen[ns++]=(uintptr_t)c->d;done++;
+        struct mc7_tm_buf *bf=mc7_tm_buf_find(c->dbuf);
+        struct mc7_tm_mem *mm=bf?mc7_tm_mem_find(bf->mem):NULL;
+        if(!mm||!mm->p)continue;
+        uintptr_t mlo=(uintptr_t)mm->p,mhi=mlo+(uintptr_t)mm->size,d=(uintptr_t)c->d;
+        uintptr_t gmin=d+c->n>total?d+c->n-(uintptr_t)total:0;           /* the copy lies inside the image: storage start in [gmin, d] */
+        if(gmin<mlo)gmin=mlo;
+        gmin=(gmin+MC7_TM_ALIGN-1)&~(uintptr_t)(MC7_TM_ALIGN-1);
+        if(d<gmin)continue;
+        (*windows)++;
+        for(uintptr_t g=gmin;g<=d;g+=MC7_TM_ALIGN){
+            unsigned m=0;
+            for(unsigned k=0;k<np&&m+(np-k)>=2;k++){
+                uintptr_t at=g+io0+soff[k];
+                if(at<mlo||at+MC7_TM_PROBE>mhi)continue;
+                uint32_t v,w0;memcpy(&v,(const void *)at,4);memcpy(&w0,pr[k],4);
+                if(v==w0&&!memcmp((const void *)at,pr[k],MC7_TM_PROBE))m++;
+            }
+            if(m<2)continue;
+            (*hits)++;
+            if(found&&found!=(const uint8_t *)g)return NULL;               /* two storages that fit: no answer */
+            found=(const uint8_t *)g;
+        }
+    }
+    return found;
+}
+/* One more answer for where image `im` is: a second, from another upload of its rows, makes it known. */
+static int mc7_tm_answer(struct mc7_tm_img *im,const uint8_t *base){
+    if(im->cand==base&&im->cand_upl!=im->upl){im->base=base;im->cand=NULL;return 1;}
+    if(im->cand!=base){im->cand=base;im->cand_upl=im->upl;}
+    return 0;
+}
+/* The host uploaded rows of image `im` from `scr` (rows [row0, row0 + rows)): where is its storage? Three ways, from the remembered
+ * GPU copies: their source's probes in the upload; their destination's probes (what landed) in the upload; the upload's probes in
+ * guest memory around their destinations. 1 = known now, 0 = searched and not known yet, -1 = no remembered copy. Caller holds mc7_tm_mu. */
+static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,uint32_t rows){
+    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,hn=pitch*rows,io0=pitch*row0,total=pitch*im->rows;
+    unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT;
+    unsigned tried=0,s1=0,s2=0,windows=0,hits=0;
+    const uint8_t *got=NULL;
+    for(unsigned a=0;a<have&&tried<MC7_TM_TRY&&!got;a++){
+        const struct mc7_tm_copy *c=&mc7_tm_recent[(mc7_tm_nrecent-1-a)%MC7_TM_RECENT];
+        if(!c->d)continue;
+        tried++;
+        if(c->np>=2){
+            const uint8_t *b=mc7_tm_from_probes(scr,hn,io0,c->d,c->n,total,c->poff,(uint8_t (*)[MC7_TM_PROBE])c->probe,c->np);
+            if(b){s1++;if(mc7_tm_answer(im,b))got=b;}
+        }
+        if(got)break;
+        int placed=0;
+        const uint8_t *dn=mc7_tm_ptr(c->dbuf,c->doff,c->n,&placed);   /* what landed there, as the CPU sees it now */
+        uint32_t poff[MC7_TM_PROBES];uint8_t pr[MC7_TM_PROBES][MC7_TM_PROBE];
+        unsigned np=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,poff,pr):0;
+        if(np>=2){
+            const uint8_t *b=mc7_tm_from_probes(scr,hn,io0,c->d,c->n,total,poff,pr,np);
+            if(b){s2++;if(mc7_tm_answer(im,b))got=b;}
+        }
+    }
+    if(!got){
+        const uint8_t *b=tried?mc7_tm_from_pool(scr,hn,io0,total,&windows,&hits):NULL;
+        if(b&&mc7_tm_answer(im,b))got=b;
+        else if(b)hits=1;
+    }
+    unsigned long long q=atomic_fetch_add_explicit(&mc7_tm_st_search,1,memory_order_relaxed)+1;
+    if(tried&&q<=6)LOGI("P47 mirror: search %llu for image 16384x%u (%u of its rows uploaded): %u remembered copies looked at, %u answers from a copy's source, %u from what landed, %u guest-memory windows with %u fitting addresses%s",
+                        q,im->rows,rows,tried,s1,s2,windows,hits,got?" -> storage found":"");
+    if(got)return 1;
     return tried?0:-1;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_alloc(VkDevice dev,const VkMemoryAllocateInfo *ai,const VkAllocationCallbacks *a,VkDeviceMemory *out){
@@ -426,7 +527,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
             unsigned long long nup=atomic_fetch_add_explicit(&mc7_tm_st_uploads,1,memory_order_relaxed)+1;
             if(nup<=4)LOGI("P47 mirror: host upload into image 16384x%u: %u region(s), first at row %d with %u rows, row length %u, buffer %s",im->rows,n,r[0].imageOffset.y,
                            r[0].imageExtent.height,r[0].bufferRowLength,mc7_tm_ptr(bh,r[0].bufferOffset,1,NULL)?"readable":"has no CPU mapping");
-            im->layout=l;im->aspect=r[0].imageSubresource.aspectMask;
+            im->layout=l;im->aspect=r[0].imageSubresource.aspectMask;im->upl++;
             if(!im->base&&mc7_tm_nrecent){
                 if(im->skip)im->skip--;
                 else{
@@ -453,9 +554,9 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                     }
                     if(searched&&!im->base){
                         unsigned long long t=atomic_fetch_add(&mc7_tm_st_tries,1)+1;
-                        if(im->cand)im->skip=0;                       /* one copy has answered: ask again at the next upload */
-                        else{im->tries++;im->skip=im->tries<8?(1u<<im->tries)-1:127;atomic_fetch_add(&mc7_tm_st_fail,1);}
-                        if(t<=3)LOGI("P47 mirror: image 16384x%u: where it is is not settled (%s; unanswered searches %u)",im->rows,im->cand?"one GPU copy gave an address, a second must agree":"no remembered GPU copy is in the host's upload",im->tries);
+                        if(im->cand)im->skip=0;                       /* one search has answered: ask again at the next upload */
+                        else{im->tries++;im->skip=im->tries<3?(1u<<im->tries)-1:7;atomic_fetch_add(&mc7_tm_st_fail,1);}
+                        if(t<=3)LOGI("P47 mirror: image 16384x%u: where it is is not settled (%s; unanswered searches %u)",im->rows,im->cand?"one search gave an address, a second must agree":"no search gave an address",im->tries);
                     }
                 }
             }

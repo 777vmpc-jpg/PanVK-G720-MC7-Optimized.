@@ -166,7 +166,7 @@ int main(int argc,char **argv){
     CHECK(mc7_tm_nimg==1);
     const uint64_t G=0x20000,IMG_SZ=(uint64_t)MC7_TM_ROW*4*4;   /* the image's storage: pool[G, G + 256 KiB) */
     VkBufferImageCopy host={0x100,MC7_TM_ROW,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{MC7_TM_ROW,4,1}};
-    /* 1. a GPU copy before the storage is known: remembered; the host's upload does not show it twice: no answer, one candidate */
+    /* 1. a GPU copy before the storage is known: remembered; the host's upload shows it: one answer, not enough yet */
     fill(pool+0x180000,0x10000,1);
     VkBufferCopy c1={0,0x24000,0x10000};
     cbuf(cb,STG,PB,1,&c1);memcpy(pool+0x24000,pool+0x180000,0x10000);
@@ -175,16 +175,13 @@ int main(int argc,char **argv){
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(n_up==1&&mc7_tm_imgs[0].base==NULL&&mc7_tm_imgs[0].cand==pool+G);
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);CHECK(n_up==1&&n_bar==0);       /* nothing mirrored yet */
-    /* 2. the same copy again does not confirm itself */
+    /* 2. the same answer from the next upload: learned, the copy's range is noted */
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_imgs[0].base==NULL);
-    /* 3. a second, different copy gives the same address: learned, both copies' ranges are noted */
+    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1&&mc7_tm_imgs[0].nr==1);
+    /* 3. a second GPU copy into the storage is noted at once */
     fill(pool+0x180000+0x20000,0x8000,2);
     VkBufferCopy c2={0x20000,0x40000,0x8000};
     cbuf(cb,STG,PB,1,&c2);memcpy(pool+0x40000,pool+0x180000+0x20000,0x8000);
-    memcpy(scr+0x100,pool+G,IMG_SZ);
-    up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_imgs[0].base==pool+G&&g_learned_logs==1);
     CHECK(mc7_tm_imgs[0].nr==2);
     /* 4. the next render pass begins: both ranges, from the pool buffer, between two barriers */
     int up0=n_up,bar0=n_bar,begin0=n_begin;
@@ -232,20 +229,66 @@ int main(int argc,char **argv){
     /* 11. a destroyed image is forgotten */
     dimg(dev,I,NULL);
     CHECK(mc7_tm_nimg==0);
-    /* 12. a copy whose data is twice in the host's upload says nothing about where the image is */
+    /* 12. data that repeats says nothing about where the image is: four equal rows, a copy whose bytes are in every one of them */
     mc7_tm_nrecent=0;
     VkImage J;CHECK(cimg(dev,&ci,NULL,&J)==VK_SUCCESS);
     VkBuffer PB2=(VkBuffer)(uintptr_t)0x5005;CHECK(bind(dev,PB2,pm,0)==VK_SUCCESS);
-    fill(pool+0x180000,0x10000,7);
-    for(int k=0;k<2;k++){
-        VkBufferCopy cc={0,0x24000+(uint64_t)k*0x1000,0x10000};
+    fill(pool+G,0x10000,7);
+    for(int r=1;r<4;r++)memcpy(pool+G+(size_t)r*0x10000,pool+G,0x10000);   /* the storage: one row four times */
+    fill(pool+0x180000,0x8000,9);
+    memcpy(pool+0x180000,pool+G+0x2000,0x8000);                              /* the copy's bytes are part of the row */
+    for(int k=0;k<4;k++){
+        VkBufferCopy cc={0,0x22000+(uint64_t)k*0x10000,0x8000};
         cbuf(cb,STG,PB2,1,&cc);
-        memcpy(pool+0x24000+(size_t)k*0x1000,pool+0x180000,0x10000);   /* the copy lands */
-        memcpy(scr+0x100,pool+G,IMG_SZ);                                /* the host's upload holds it at its place ... */
-        memcpy(scr+0x100+0x30000,pool+0x180000,0x10000);                /* ... and the same bytes a second time, in row 3 */
+        memcpy(scr+0x100,pool+G,IMG_SZ);
         up(cb,SC,J,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     }
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)J)->base==NULL);
+    dimg(dev,J,NULL);
+    /* 13. the source of the copies says nothing true (it is written by the GPU, the CPU sees old bytes), what landed does: found from the
+     *     destination's probes at the second upload */
+    mc7_tm_nrecent=0;
+    VkImage K;CHECK(cimg(dev,&ci,NULL,&K)==VK_SUCCESS);
+    fill(pool+G,IMG_SZ,21);
+    fill(pool+0x180000,0x10000,22);                                           /* what the CPU sees in the source: not what the copy wrote */
+    for(int k=0;k<2;k++){
+        VkBufferCopy cc={0,0x24000+(uint64_t)k*0x10000,0x10000};
+        cbuf(cb,STG,PB2,1,&cc);
+        fill(pool+0x24000+(size_t)k*0x10000,0x10000,30+(uint32_t)k);          /* the copy lands */
+        memcpy(scr+0x100,pool+G,IMG_SZ);
+        up(cb,SC,K,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    }
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)K)->base==pool+G);
+    dimg(dev,K,NULL);
+    /* 14. only the guest memory around the copies tells: the upload holds the copy's bytes still pending (not in memory yet), the source says
+     *     nothing true, but the rest of the image is what memory holds: found by looking for the upload's own probes in guest memory */
+    mc7_tm_nrecent=0;
+    VkImage L;CHECK(cimg(dev,&ci,NULL,&L)==VK_SUCCESS);
+    memset(pool+G,0,IMG_SZ);fill(pool+G,0x18000,41);                         /* data in the first 96 KiB of the storage, zeros after it */
+    fill(pool+0x180000,0x8000,42);                                            /* a source that is not what was copied */
+    for(int k=0;k<2;k++){
+        VkBufferCopy cc={0,0x24000+(uint64_t)k*0x8000,0x4000};
+        cbuf(cb,STG,PB2,1,&cc);                                               /* a 16 KiB copy: remembered */
+        memcpy(scr+0x100,pool+G,IMG_SZ);
+        fill(scr+0x100+(0x24000-G)+(size_t)k*0x8000,0x4000,50+(uint32_t)k);   /* the host's overlay of the pending copy: neither memory nor the source */
+        up(cb,SC,L,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    }
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)L)->base==pool+G);
+    /* 15. probes: none in constant data, several in random data, never the same place twice */
+    uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
+    memset(pool,0,0x10000);
+    CHECK(mc7_tm_probes(pool,0x10000,3,po,pr)==0);
+    fill(pool,0x10000,3);
+    unsigned np=mc7_tm_probes(pool,0x10000,6,po,pr);
+    CHECK(np==6);
+    for(unsigned i=1;i<np;i++)CHECK(po[i]>po[i-1]&&!memcmp(pr[i],pool+po[i],MC7_TM_PROBE));
+    CHECK(mc7_tm_probes(pool,100,3,po,pr)==0);
+    memset(pool,0,0x40000);fill(pool+0x8000,0x6000,5);                      /* data only in 24 KiB, far from the start */
+    np=mc7_tm_probes_spread(pool,0x40000,6,po,pr);
+    CHECK(np==6&&po[0]>=0x8000&&po[np-1]<0xe000);
+    for(unsigned i=0;i<np;i++)CHECK(!memcmp(pr[i],pool+po[i],MC7_TM_PROBE));
+    memset(pool,0,0x40000);
+    CHECK(mc7_tm_probes_spread(pool,0x40000,6,po,pr)==0);
     free(pool);free(scr);
     CHECK(g_logs<40);
     puts("buffer-texture mirror: PASS");
