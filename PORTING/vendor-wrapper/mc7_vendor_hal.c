@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.95-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.96-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3760,7 +3760,9 @@ static void mc7_performance_defaults(void)
             LOGI("R118 texture ordering: scoped=%s eager=%s strict=%d",
                 getenv("DM_VK_BAR_SCOPED")?getenv("DM_VK_BAR_SCOPED"):"host",
                 getenv("DM_VK_POOL_EAGER"),strict_tex);
-            setenv("DM_VK_EAGER_TEX","0",0);
+            /* 118.40.96: FC 27 keeps P50's DM_VK_EAGER_TEX=1 (set below); 95's
+             * default here came first and kept it 0. */
+            if(!p1_title("/0100C49025D3E000"))setenv("DM_VK_EAGER_TEX","0",0);
             setenv("DM_VK_DRV_STAMP","1",0);
             /* Coarsen dirty tracking before the mapping count reaches its
              * previous 30-46% peaks. Still track and upload every dirty block.
@@ -4045,6 +4047,18 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
+        /* 118.40.96: the 20:9 camera draws more of the stadium (GPU p90 22-30 ms
+         * in 95's match against 15-17 in 94). Render targets at 0.75 with the
+         * launcher's upscaler bring the GPU back under a 60 fps frame. Set at
+         * readiness: the host reads it once at start. MC7_FC_RES_SCALE=<f>
+         * picks another factor, 1 keeps full size; the launcher's own
+         * Resolution scale (DM_RES_SCALE) wins. */
+        if(mc7_fc_camera_plan_active()&&!getenv("DM_RES_SCALE")){
+            const char *rs=getenv("MC7_FC_RES_SCALE");
+            if(!rs||!*rs)rs="0.75";
+            if(strcmp(rs,"1"))setenv("DM_RES_SCALE",rs,1);
+        }
+        LOGI("P51 FC 27 20:9 render scale DM_RES_SCALE=%s (MC7_FC_RES_SCALE=1 full size)",getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"1");
     }
     LOGI("Vendor HAL R118-P40 MAX Hybrid; NXNative compatibility=%d Mali fork native dispatch=%d",nx_compat_mode(),p30_mali_process);
     return 0;

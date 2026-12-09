@@ -159,3 +159,7 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 ## 118.40.95
 - FC 27 native 20:9 camera now selected in the single package from PN_BUILD_ID (main build 464512b32a94dd3b6517a5b5d711d0d0, readiness env); MC7_FC_NATIVE_CAMERA=0 off.
 - P50: host pool-read report patches no module of this pack (no "modules report" line), so pool-only crowd textures got no image until a draw bound them; FC sets DM_VK_EAGER_TEX=1 (MC7_EAGER_TEX=0 off). Watch RAM (startup MemAvailable ~2.7 GiB).
+
+## 118.40.96
+- 95 test: camera plan applied (aspect plan 5 words, 2.2222), but P50 never took effect (stock default set DM_VK_EAGER_TEX=0 first; env showed 0) and the 20:9 picture raised GPU p90 to 22-30 ms (fps 41-58). Fixed: EAGER_TEX=1 is no longer overwritten for FC; P51 sets DM_RES_SCALE=0.75 at readiness when the camera plan is active (MC7_FC_RES_SCALE=1 off, launcher value wins).
+- Menus: the game draws its menu in the middle 16:9 of the 20:9 picture (black side bars). Not fixable from the driver; 16:9 + Stretch fills menus but loses the wide camera.
