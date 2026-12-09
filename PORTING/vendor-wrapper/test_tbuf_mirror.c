@@ -259,10 +259,19 @@ int main(int argc,char **argv){
     VkImage I4;CHECK(cimg(dev,&ci,NULL,&I4)==VK_SUCCESS);
     memset(scr+0x100,0,IMG_SZ);
     up(cb,SC,I4,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==NULL);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==pool+G&&mc7_tm_img_find((uint64_t)(uintptr_t)I4)->weak);   /* the one storage of that shape, for now */
     memcpy(scr+0x100,pool+G,IMG_SZ);
     up(cb,SC,I4,VK_IMAGE_LAYOUT_GENERAL,1,&host);
-    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==pool+G);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I4)->base==pool+G&&!mc7_tm_img_find((uint64_t)(uintptr_t)I4)->weak);  /* checked */
+    /* 9e. taken for now on an empty upload, then an upload that is not what memory holds there: let go */
+    VkImage I5;CHECK(cimg(dev,&ci,NULL,&I5)==VK_SUCCESS);
+    memset(scr+0x100,0,IMG_SZ);
+    up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I5)->base==pool+G);
+    fill(scr+0x100,IMG_SZ,78);
+    up(cb,SC,I5,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)I5)->base==NULL&&mc7_tm_img_find((uint64_t)(uintptr_t)I5)->nr==0);
+    dimg(dev,I5,NULL);
     dimg(dev,I2,NULL);dimg(dev,I3,NULL);dimg(dev,I4,NULL);
     CHECK(mc7_tm_nimg==1);
     /* 10. a destroyed pool buffer takes its ranges along */
@@ -389,6 +398,25 @@ int main(int argc,char **argv){
     up(cb,SC,Q,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)Q)->base==pool+G);
     dimg(dev,Q,NULL);
+    /* 14g. an image of few distinct values (indices 0..3) written by small GPU copies (4 KiB): no probe of 6 different words anywhere, so
+     *      the guest-memory scan takes probes of 3 and wants 4 of them to agree, around the small copies' destinations */
+    mc7_tm_nrecent=0;mc7_tm_nkn=0;mc7_tm_ndst=0;
+    VkImage R;CHECK(cimg(dev,&ci,NULL,&R)==VK_SUCCESS);
+    {
+        uint32_t x=12345;
+        for(uint64_t i=0;i<IMG_SZ;i+=4){x=x*1103515245u+12345u;uint32_t v=(x>>16)&3u;memcpy(pool+G+i,&v,4);}
+        memcpy(pool+0x180000,pool+G+0x8000,0x1000);
+        VkBufferCopy cs={0,G+0x8000,0x1000};
+        cbuf(cb,STG,PB2,1,&cs);
+        CHECK(mc7_tm_ndst==1&&mc7_tm_nrecent==0);
+    }
+    memcpy(scr+0x100,pool+G,IMG_SZ);
+    mc7_tm_img_find((uint64_t)(uintptr_t)R)->skip=0;
+    up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)R)->cand==pool+G);
+    up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+    CHECK(mc7_tm_img_find((uint64_t)(uintptr_t)R)->base==pool+G);
+    dimg(dev,R,NULL);
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     memset(pool,0,0x10000);
