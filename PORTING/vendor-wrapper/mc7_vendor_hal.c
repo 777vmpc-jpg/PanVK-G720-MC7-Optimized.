@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.100-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.101-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2935,10 +2935,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             atomic_store(&r48_other_descriptor_api,true);
 #undef MC7_PREFIX
         BC_RECORD(vkCmdPushConstants,bc_push,bc_native_push)
-        /* P52 (118.40.98): mc7_menu_fill.h. 118.40.99: routed only with
-         * MC7_FC_MENU_FILL=1; 98 widened no viewport (the game pillarboxes its
-         * menus some other way) and showed a black row across the picture. */
-        if(real&&getenv("MC7_FC_MENU_FILL")&&!strcmp(getenv("MC7_FC_MENU_FILL"),"1")){
+        if(real){   /* P52 (118.40.98): mc7_menu_fill.h */
             BC_RECORD(vkCmdSetViewport,p52_set_viewport,p52_native_vp)
             BC_RECORD(vkCmdSetScissor,p52_set_scissor,p52_native_sc)
         }

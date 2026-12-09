@@ -178,3 +178,6 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 - User: the black row appears when the phone is rotated (swapchain recreated; host present), not P52.
 - 98 crowd: P47 maps x34/x14/x16(8B); x4 16B image (2745 host uploads, CPU-side) never mapped but gets no GPU copies in the host log. No prunes. Web search: nothing on FC crowd flicker on Mali/Eden/Native.
 - P48 now counts, with the zero texture off, destroyed views still named by pool slots ("P48 diagnostic: destroyed view still in N pool slot(s)"), to test whether the leftover crowd flicker/colours are reads of such slots. Diagnostic only.
+
+## 118.40.101
+- User: 99 "piorou tudo, desfaz". 101 is 98's code exactly (P52 routed by default again), only the version changed; 100 (P48 count-only diagnostic) cancelled and not shipped.
