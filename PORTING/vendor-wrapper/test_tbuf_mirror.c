@@ -163,6 +163,7 @@ int main(int argc,char **argv){
     CHECK(cimg(dev,&ci,NULL,&I)==VK_SUCCESS);
     VkImageCreateInfo cs=ci;cs.extent.width=1024;CHECK(cimg(dev,&cs,NULL,&small)==VK_SUCCESS);   /* not 16384 wide: not tracked */
     VkImageCreateInfo cw=ci;cw.format=VK_FORMAT_D32_SFLOAT;CHECK(cimg(dev,&cw,NULL,&wide)==VK_SUCCESS);   /* a format with no texel size here */
+    VkImageCreateInfo cb2=ci;cb2.extent.height=2048;CHECK(cimg(dev,&cb2,NULL,&wide)==VK_SUCCESS);   /* 128 MiB of rows: not tracked */
     CHECK(mc7_tm_nimg==1);
     const uint64_t G=0x20000,IMG_SZ=(uint64_t)MC7_TM_ROW*4*4;   /* the image's storage: pool[G, G + 256 KiB) */
     VkBufferImageCopy host={0x100,MC7_TM_ROW,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{MC7_TM_ROW,4,1}};

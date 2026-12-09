@@ -45,7 +45,7 @@
 #include <string.h>
 
 enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=8, MC7_TM_RECENT=64,
-       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=64, MC7_TM_TRY=12, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=24, MC7_TM_ALIGN=256 };
+       MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=64, MC7_TM_TRY=8, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=24, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=8<<20 };
 struct mc7_tm_mem { uint64_t h; uint8_t *p; uint64_t size; int placed; };
 struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; };
@@ -439,7 +439,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_cimg(VkDevice dev,const VkImageCrea
     if(r==VK_SUCCESS&&ci&&out&&*out&&ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.width==MC7_TM_ROW&&ci->extent.height>=1&&
        ci->mipLevels==1&&ci->arrayLayers==1&&ci->samples==VK_SAMPLE_COUNT_1_BIT){
         uint32_t bpt=mc7_tm_bpt(ci->format);
-        if(bpt){
+        if(bpt&&(uint64_t)ci->extent.height*MC7_TM_ROW*bpt<=MC7_TM_MAXBYTES){   /* the searches read the whole image: not the big ones */
             pthread_mutex_lock(&mc7_tm_mu);
             mc7_tm_dev=dev;
             if(mc7_tm_nimg<MC7_TM_IMGS){
@@ -555,7 +555,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                     if(searched&&!im->base){
                         unsigned long long t=atomic_fetch_add(&mc7_tm_st_tries,1)+1;
                         if(im->cand)im->skip=0;                       /* one search has answered: ask again at the next upload */
-                        else{im->tries++;im->skip=im->tries<3?(1u<<im->tries)-1:7;atomic_fetch_add(&mc7_tm_st_fail,1);}
+                        else{im->tries++;im->skip=im->tries>=48?0x7fffffffu:im->tries<3?(1u<<im->tries)-1:7;atomic_fetch_add(&mc7_tm_st_fail,1);}   /* 48 searches without an answer: no more */
                         if(t<=3)LOGI("P47 mirror: image 16384x%u: where it is is not settled (%s; unanswered searches %u)",im->rows,im->cand?"one search gave an address, a second must agree":"no search gave an address",im->tries);
                     }
                 }
