@@ -234,3 +234,17 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
   calls run with `p56_own_src`, which scopes bc_copy_batch's source barrier to TRANSFER (plus COMPUTE when the scratch was used).
 - The host's own barrier before its copy still orders the game's writes. `MC7_P42_FAST=0` restores 106.
 - Not verified on a device; it is not proven that P42 causes the 4 s.
+
+## 118.40.108 — P57: timing of the driver's image, memory and upload calls (diagnostic)
+- 107 results:
+  - Sparking! ZERO: the 4 s GPU part and the 2 s fence timeout are gone (P56; P42 now 3 parts a copy). Battle runs 33–43 fps: replay CPU
+    26–29 ms a frame (draws 8 + other records 15) and GPU 19–21 ms.
+  - Sparking! ZERO's stalls of 0.4–2.4 s are the replay thread's CPU (2433 ms of 2465) making 1–3 new images. Two of them are the
+    4488x4488 BC3 virtual-texture pages (82.3 MiB each, recreated after "TextureInitialize on a live texture").
+  - FC 27: 57–60 fps, apart from one heavy scene at 22–24 fps (GPU p50 23 ms, ~1100 draws). Its long frames come with major page faults
+    (up to 15,382 in one 359 ms frame; 1.26 M in the session; MemAvailable about 627 MiB) and new images (one took 470 ms).
+  - FC thermal: status 0, headroom 0.39 -> 0.58, so the phone is not throttling.
+- P57 wraps vkCreateImage, vkDestroyImage, vkGetImageMemoryRequirements(2), vkCreateImageView, vkAllocateMemory, vkFreeMemory,
+  vkMapMemory2, vkCmdCopyBufferToImage, vkCmdCopyImage and vkUpdateDescriptorSets. It logs every call of 20 ms or more ("P57 slow driver
+  call", first 400) and a 30 s summary of calls and time per entry point. No behaviour change. `MC7_SLOW_LOG=0` turns it off.
+- Not verified on a device.

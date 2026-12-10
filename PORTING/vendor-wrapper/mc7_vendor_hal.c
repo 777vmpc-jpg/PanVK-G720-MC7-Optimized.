@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.107-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.108-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2896,6 +2896,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
 
 #include "mc7_p40_texel_auto.h"
 
+#include "mc7_slow_calls.h"
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
@@ -2952,19 +2953,19 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkResetDescriptorPool,r60_reset_desc_pool);
         BC_ROUTE(vkDestroyDescriptorPool,r60_destroy_desc_pool);
         BC_ROUTE(vkDestroyDescriptorSetLayout,r60_destroy_desc_layout);
-        BC_ROUTE(vkCreateImage,bc_create_image);
-        BC_ROUTE(vkDestroyImage,bc_destroy_image);
-        BC_ROUTE(vkGetImageMemoryRequirements,mc7_img_req);
+        BC_ROUTE(vkCreateImage,p57_create_image);
+        BC_ROUTE(vkDestroyImage,p57_destroy_image);
+        BC_ROUTE(vkGetImageMemoryRequirements,p57_img_req);
         BC_ROUTE(vkCreateBufferView,mc7_bview_log);
         BC_ROUTE(vkBindBufferMemory,mc7_lg_bind1);
         BC_ROUTE(vkBindBufferMemory2,mc7_lg_bind2);
         BC_ROUTE(vkBindBufferMemory2KHR,mc7_lg_bind2);
         BC_ROUTE(vkDestroyBufferView,mc7_tw_destroy_view);
-        BC_ROUTE(vkUpdateDescriptorSets,p48_update_sets);
+        BC_ROUTE(vkUpdateDescriptorSets,p57_update_sets);
         BC_ROUTE(vkDestroyImageView,p48_destroy_view);
-        BC_ROUTE(vkGetImageMemoryRequirements2,mc7_img_req2);
-        BC_ROUTE(vkGetImageMemoryRequirements2KHR,mc7_img_req2);
-        BC_ROUTE(vkCreateImageView,bc_create_view);
+        BC_ROUTE(vkGetImageMemoryRequirements2,p57_img_req2);
+        BC_ROUTE(vkGetImageMemoryRequirements2KHR,p57_img_req2);
+        BC_ROUTE(vkCreateImageView,p57_create_view);
         BC_ROUTE(vkAllocateCommandBuffers,bc_alloc_cmd);
         BC_ROUTE(vkFreeCommandBuffers,bc_free_cmd);
         BC_ROUTE(vkBeginCommandBuffer,p48_begin);
@@ -2999,9 +3000,9 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             BC_RECORD(vkCmdDispatchBase,mc7_sd_base,mc7_sd_native_base)
             if(!strcmp(name,"vkCmdDispatchBaseKHR")){atomic_store(&mc7_sd_native_base,(PFN_vkCmdDispatchBase)real);return (PFN_vkVoidFunction)mc7_sd_base;}
         }
-        BC_RECORD(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
+        BC_RECORD(vkCmdCopyBufferToImage,p57_copy_b2i,bc_native_copy)
         BC_RECORD(vkCmdCopyImageToBuffer,r32_readback,r32_native_readback)
-        BC_RECORD(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)
+        BC_RECORD(vkCmdCopyImage,p57_copy_i2i,r32_native_copy_image)
         BC_RECORD(vkCmdBlitImage,r32_blit,r32_native_blit)
         BC_RECORD(vkCmdClearColorImage,r32_clear,r32_native_clear)
         if(!strcmp(name,"vkCmdCopyBufferToImage2")||!strcmp(name,"vkCmdCopyBufferToImage2KHR")){
@@ -3018,13 +3019,13 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if (!strcmp(name, "vkCreateBuffer")) return (PFN_vkVoidFunction)bridge_create_buffer;
     if (!strcmp(name, "vkGetBufferMemoryRequirements")) return (PFN_vkVoidFunction)bridge_buffer_req;
     if (!strcmp(name, "vkDestroyBuffer")) return (PFN_vkVoidFunction)bridge_destroy_buffer;
-    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)bridge_allocate;
+    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)p57_allocate;
     if(nx_compat_mode()&&(!strcmp(name,"vkGetBufferDeviceAddress")||!strcmp(name,"vkGetBufferDeviceAddressKHR")))return (PFN_vkVoidFunction)bridge_bda;
-    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)bridge_free;
+    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)p57_free;
     if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)bridge_destroy_device;
     if (!strcmp(name, "vkUnmapMemory")) return (PFN_vkVoidFunction)bridge_unmap;
     if (!strcmp(name, "vkMapMemory2KHR") || !strcmp(name, "vkMapMemory2"))
-        return (PFN_vkVoidFunction)bridge_map2;
+        return (PFN_vkVoidFunction)p57_map2;
     if (!strcmp(name, "vkUnmapMemory2KHR") || !strcmp(name, "vkUnmapMemory2"))
         return (PFN_vkVoidFunction)bridge_unmap2;
     return real;
