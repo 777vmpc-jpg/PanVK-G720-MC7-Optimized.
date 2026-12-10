@@ -6,14 +6,19 @@ on:
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
+# contents: write only for the last step (a prerelease of this private
+# repository when the artifact storage is full); the checkout does not keep
+# the token, and only that step is given it.
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
@@ -393,10 +398,31 @@ jobs:
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - uses: actions/upload-artifact@v4
+      - id: upload
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.115-NC3-L1
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
+      # With the account's artifact storage full, GitHub refuses
+      # every upload for days ("Artifact storage quota has been hit"). The
+      # same zip (libvulkan_mc7_vendor.so + meta.json) then goes to a
+      # prerelease of this private repository; release files are not
+      # artifact storage.
+      - name: Publish the driver as a prerelease when the artifact storage is full
+        if: steps.upload.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          archive=$(ls dist/MC7-Mali-Vendor-Bridge-*.zip)
+          test "$(printf '%s\n' $archive | wc -l)" = 1
+          ver=$(python3 -c 'import json; print(json.load(open("dist/package/meta.json"))["packageVersion"])')
+          tag="mc7-${ver}-run${GITHUB_RUN_ID}"
+          gh release create "$tag" "$archive" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "MC7 Mali Vendor Bridge $ver" \
+            --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (the artifact storage was full)."
+          echo "Driver: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"

@@ -414,3 +414,10 @@ on Mali, loop guard).
 - Logs: "P63 texture probe done: ETC2/EAC on, runtime modes 0x1ff", "P63 ETC decode blit RGB8=.. BC1=.. RGBA8=..",
   "P64 shader loop guard: on, 100000 passes", "P64 loop guard: N modules, X of Y loops bounded", any
   "P64 loop guard: module ... left as it was" (validator message) or "refused by the driver".
+- Delivery: run 48648078154 passed all 38 build and test steps, but the artifact upload was refused ("Artifact
+  storage quota has been hit", private repo; the quota counts storage accumulated over the billing month, and
+  community reports say deleting artifacts does not clear it for days, raising the Actions budget does). The
+  workflow now publishes the same zip as a prerelease (tag mc7-<version>-run<run id>) when the upload fails
+  (contents: write; the checkout keeps no credentials; only that step gets the token). Old artifacts of other
+  workflows (Faux123 RC4, peanut-mali apk, MLNative, PanVK test, ...: 154, 3.7 GB, 90-day retention) are kept
+  until the user says; driver artifacts expire after 14 days.
