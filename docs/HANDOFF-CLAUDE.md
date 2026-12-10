@@ -248,3 +248,31 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
   vkMapMemory2, vkCmdCopyBufferToImage, vkCmdCopyImage and vkUpdateDescriptorSets. It logs every call of 20 ms or more ("P57 slow driver
   call", first 400) and a 30 s summary of calls and time per entry point. No behaviour change. `MC7_SLOW_LOG=0` turns it off.
 - Not verified on a device.
+
+## 118.40.109
+
+108 results (P57): no driver entry point is slow enough for the stalls. The only
+slow calls are the first BC vkCreateImage (~345 ms, decoder init, once) and a
+few 64 MiB vkAllocateMemory (20-74 ms). Big stalls are the host's replay thread:
+- Sparking! ZERO frame 1560: 2.5 s of replay CPU for 4 new images (two 4488x4488
+  RVT pages over GPU-written 1122x1122 storage, 82 MiB each); frame 1029 2.2 s.
+- FC 27 frame 1247: 167 first uploads, 30.2 MB in 585 ms (~52 MB/s).
+- Hogwarts: 1333 images, 2.9 s at load; frame 537 111 images 366 ms.
+
+Cause found: the host's guest memory type is type 0 (0x7, device-local,
+host-visible, coherent, NOT cached; host log "guest memory type 0 (0x7)"). The
+host wants DL|HV|HC|HOST_CACHED and falls back. Mali only has 0xB cached
+(non-coherent), as MaliPeanutGPT's docs also note for G925. So every CPU read of
+guest pools (deswizzle uploads, gw_content, scans) is uncached. MaliPeanutGPT
+measured 10x on gw_sync/gw_up with cached memory, but only in its staging mode
+(explicit flush/invalidate). Faking COHERENT on 0xB would corrupt data; not done.
+
+- P58: DM_VK_UPLOAD_MT=5 (host max 6) and DM_VK_UPLOAD_MT_MIN=128 KiB for FC 27,
+  Sparking! ZERO and Hogwarts on 0.1.11 (FC had 2 helpers from 1 MiB). Uncached
+  reads are latency-bound, so more threads read more at once. Batch/in-flight
+  staging sizes unchanged. MC7_UPLOAD_WIDE=0 off; MC7_UPLOAD_MT / _MIN override.
+- P57: vkBindImageMemory / vkBindImageMemory2(KHR) now timed too.
+
+Next: check "texture uploads ... MB / ms" in the long frames, plus any P57
+bind slow lines. If DB's RVT stall stays, the time is host code (gw_content,
+tracking) over uncached memory.

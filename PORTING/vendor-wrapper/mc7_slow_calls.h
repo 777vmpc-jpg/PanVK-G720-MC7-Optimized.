@@ -11,10 +11,10 @@
 #include <stdarg.h>
 
 enum { P57_CREATE_IMAGE, P57_DESTROY_IMAGE, P57_IMG_REQ, P57_CREATE_VIEW, P57_ALLOC, P57_FREE, P57_MAP2,
-       P57_COPY_B2I, P57_COPY_I2I, P57_UPDATE_SETS, P57_N };
+       P57_COPY_B2I, P57_COPY_I2I, P57_UPDATE_SETS, P57_BIND_IMAGE, P57_N };
 static const char *const p57_names[P57_N]={"vkCreateImage","vkDestroyImage","vkGetImageMemoryRequirements",
     "vkCreateImageView","vkAllocateMemory","vkFreeMemory","vkMapMemory2","vkCmdCopyBufferToImage","vkCmdCopyImage",
-    "vkUpdateDescriptorSets"};
+    "vkUpdateDescriptorSets","vkBindImageMemory"};
 static atomic_uint_fast64_t p57_calls[P57_N],p57_us[P57_N],p57_slow[P57_N],p57_max[P57_N];
 static atomic_uint_fast64_t p57_last_summary,p57_logged;
 
@@ -130,4 +130,24 @@ static VKAPI_ATTR void VKAPI_CALL p57_update_sets(VkDevice dev,uint32_t n,const 
     uint64_t t0=p57_start();
     p48_update_sets(dev,n,w,m,c);
     if(t0)p57_end(P57_UPDATE_SETS,t0,"%u writes, %u copies",n,m);
+}
+/* 118.40.109: image binds (the vendor's own entry points until now), the
+ * last driver call on the host's new-image path that P57 did not time. */
+static _Atomic(PFN_vkBindImageMemory) p57_native_bind_image;
+static _Atomic(PFN_vkBindImageMemory2) p57_native_bind_image2;
+static VKAPI_ATTR VkResult VKAPI_CALL p57_bind_image(VkDevice dev,VkImage img,VkDeviceMemory mem,VkDeviceSize off){
+    PFN_vkBindImageMemory fn=atomic_load_explicit(&p57_native_bind_image,memory_order_acquire);
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    uint64_t t0=p57_start();
+    VkResult r=fn(dev,img,mem,off);
+    if(t0)p57_end(P57_BIND_IMAGE,t0,"offset %llu result %d",(unsigned long long)off,(int)r);
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p57_bind_image2(VkDevice dev,uint32_t n,const VkBindImageMemoryInfo *bi){
+    PFN_vkBindImageMemory2 fn=atomic_load_explicit(&p57_native_bind_image2,memory_order_acquire);
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    uint64_t t0=p57_start();
+    VkResult r=fn(dev,n,bi);
+    if(t0)p57_end(P57_BIND_IMAGE,t0,"%u binds (2) result %d",n,(int)r);
+    return r;
 }
