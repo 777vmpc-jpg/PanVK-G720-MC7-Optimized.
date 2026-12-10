@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.109-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.110-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3579,6 +3579,35 @@ static void p39_fc_defaults_fallback(void){
     }
     pthread_mutex_unlock(&perf_mu);
 }
+/* P58 (118.40.109): the guest's pools are placed in memory type 0
+ * (0x7: device-local, host-visible, coherent, not cached), the only
+ * coherent host-visible type this Mali has, so the host's texture
+ * uploads read guest storage uncached: FC 27's 108 log has 167 first
+ * uploads, 30.2 MB in 585 ms (about 52 MB/s) in one frame, and the
+ * loading frames of all three titles spend seconds on the replay thread.
+ * Uncached reads are bound by the loads one core keeps in flight, so
+ * more deswizzle helpers read more at once: five helpers (the host
+ * allows six) and the parallel path from 128 KiB. Batch and in-flight
+ * staging sizes, which hold memory, are unchanged. FC 27, Sparking!
+ * ZERO and Hogwarts Legacy on 0.1.11; MC7_UPLOAD_WIDE=0 off, explicit
+ * MC7_UPLOAD_MT / MC7_UPLOAD_MT_MIN values win. 118.40.110: also on the
+ * compatibility fallback, where Sparking! ZERO and Hogwarts Legacy end
+ * (109 had it on for FC 27 only). */
+static void p58_wide_upload(const char *build){
+    {
+        const char *wide=getenv("MC7_UPLOAD_WIDE");
+        bool p58=nx_compat_mode()&&p1_is_0111(build)&&(!wide||strcmp(wide,"0"))&&
+            (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+        if(p58){
+            const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
+            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:"5",1);
+            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:"131072",1);
+        }
+        LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
+            p58?"on":"off",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",
+            getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
+    }
+}
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -3633,6 +3662,7 @@ static void mc7_performance_defaults(void)
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
+            p58_wide_upload(build);
             perf_applied=true;
         }
         goto done;
@@ -4078,31 +4108,7 @@ static void mc7_performance_defaults(void)
         build&&*build?"matched":"not exported");
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
     if(p1_new_host(build))LOGI("R118-P40 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
-    /* P58 (118.40.109): the guest's pools are placed in memory type 0
-     * (0x7: device-local, host-visible, coherent, not cached), the only
-     * coherent host-visible type this Mali has, so the host's texture
-     * uploads read guest storage uncached: FC 27's 108 log has 167 first
-     * uploads, 30.2 MB in 585 ms (about 52 MB/s) in one frame, and the
-     * loading frames of all three titles spend seconds on the replay thread.
-     * Uncached reads are bound by the loads one core keeps in flight, so
-     * more deswizzle helpers read more at once: five helpers (the host
-     * allows six) and the parallel path from 128 KiB. Batch and in-flight
-     * staging sizes, which hold memory, are unchanged. FC 27, Sparking!
-     * ZERO and Hogwarts Legacy on 0.1.11; MC7_UPLOAD_WIDE=0 off, explicit
-     * MC7_UPLOAD_MT / MC7_UPLOAD_MT_MIN values win. */
-    {
-        const char *wide=getenv("MC7_UPLOAD_WIDE");
-        bool p58=nx_compat_mode()&&p1_is_0111(build)&&(!wide||strcmp(wide,"0"))&&
-            (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
-        if(p58){
-            const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
-            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:"5",1);
-            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:"131072",1);
-        }
-        LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
-            p58?"on":"off",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",
-            getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
-    }
+    p58_wide_upload(build);
     perf_applied=true;
     mc7_env_snapshot_log();
 done:

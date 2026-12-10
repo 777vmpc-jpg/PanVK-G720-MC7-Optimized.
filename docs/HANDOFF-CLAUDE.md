@@ -276,3 +276,23 @@ measured 10x on gw_sync/gw_up with cached memory, but only in its staging mode
 Next: check "texture uploads ... MB / ms" in the long frames, plus any P57
 bind slow lines. If DB's RVT stall stays, the time is host code (gw_content,
 tracking) over uncached memory.
+
+## 118.40.110
+
+109 results:
+- FC 27: P58 on; first uploads much faster (12 MB / 1.2 ms, 5.3 MB / 4 ms).
+  Menu 60 fps; a ~15 s window at ~32 fps (974 draws, GPU 18.5 ms, texture
+  prepare 8.4 + other records 14.4 ms; major faults up to 2083 in a frame).
+  Images grew to 1270 MiB (P49 limit 1600) -> RAM pressure. P52 menu fill
+  matched nothing again.
+- Sparking! ZERO and Hogwarts: P58 never ran. p1_new_host() is TOTK/FC only,
+  so both take the P25 compatibility fallback, which ends before P58.
+  (The host already defaults to VB/DYN filters, DRV_MEMO, VIN_SKIP etc.)
+- DB battle ~40 fps: replay CPU ~23 ms/frame (draws 7, other records 13; sets
+  writes 4-5 us a draw), GPU 18-20 ms. Driver update-sets ~0.6 ms a frame.
+- DB RVT re-init (TextureInitialize on a live texture) still 2.5 s for three
+  images and 1.3 s for twelve; uploads 22 ms; driver calls fast (bind 0.0 ms
+  max). Host CPU reading GPU-written storage uncached (gw_content).
+- vkBindImageMemory: 5964 calls 3.3 ms; never slow.
+
+Change: P58 moved into p58_wide_upload(), also called on the fallback path.
