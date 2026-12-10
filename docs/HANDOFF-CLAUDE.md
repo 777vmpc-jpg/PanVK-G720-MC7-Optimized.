@@ -310,3 +310,27 @@ FC heavy scenes 18-23 ms.
   attachments and shader keys, dispatches by compute shader: the bridge's BC
   decoder / P42 appear there). MC7_GPU_PROF=0 off, =<n> interval.
 - Plan for 112: act on the costliest passes/dispatches in the driver.
+
+## 118.40.112
+
+111 results (P59 GPU profile):
+- Hogwarts: 16-26 ms GPU a frame; two passes on c0:122 d:129 at 1280x720
+  (316 draws) 5.2 + 3.9 ms, depth prepass ~1M vertices 2.2 ms. Game content.
+- DB battle 15-20 ms, FC 8-10 ms (heavy 19 ms). The bridge's compute (BC
+  decode, P42) is < 0.2 ms a frame: not the GPU cost.
+- Host pool-read feedback: Hogwarts reports modules; DB and FC (NVN2) none, as
+  the translator traced their handles (no pool reads to patch).
+- User screenshot: DB World Tournament stands without crowd.
+
+Change (P60): DB had neither bindless fill nor P48 guard: p40_bl_on() was
+Hogwarts/FC only, and the host's bindless layout was found only in the push
+emulation's vkCreateDescriptorSetLayout hook (FC/Hogwarts only). Now
+p40_bl_on() includes Sparking! ZERO on 0.1.11, and p60_create_dsl sits over
+vkCreateDescriptorSetLayout where the push emulation does not (passthrough +
+p40_bl_note). MC7_BINDLESS_FILL=0 / MC7_BINDLESS_GUARD=0 off.
+Expect in DB's driver log: "P40 bindless fill: on", "host tables found",
+"P48 bindless guard: on".
+
+FC menu stretch: the stretched menus were the 16:9 picture + Stretch (before
+the native 20:9 camera, 95); camera plan and full-width menus exclude each
+other (the game pillarboxes its UI). MC7_FC_NATIVE_CAMERA=0 = old behaviour.

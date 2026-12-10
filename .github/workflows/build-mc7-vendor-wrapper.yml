@@ -327,9 +327,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.111 (MaliPeanutGPT + G720 MC7 8GB v7)",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.112 (MaliPeanutGPT + G720 MC7 8GB v7)",
                       description="Vendor-native Vulkan bridge for Mali-G720 MC7 (8GB RAM) on Peanuts Native 0.1.11 and MaliPeanutGPT. The v6 defaults (DM_VK_TBUF_GW=0, DM_VK_CLASSIC_RP=1, narrow integer RT, ultrawide off) plus a P46 line in the driver log with the MC7_ and DM_VK_ switches in use. MC7_TBUF_REFRESH is ignored unless MC7_TBUF_REFRESH_FORCE=1: it re-copied recycled scratch memory over FC27's crowd. P47 (FC 27): the GPU buffer copies that write the crowd's buffer textures are also copied into the host's row images before each render pass; the storage is found from the host's own uploads and guest memory, for images of up to 24 MiB of rows (the crowd's main image is 8.5 MiB); fills and inline updates into it are mirrored too; an image the host makes again over a storage found before is followed from its first upload (one matching probe is enough), with the whole storage copied into it once; every remembered GPU copy is looked for in the host's upload in one pass (the upload is several frames behind the newest copies); the log says per image whether it is mapped; an image uploaded in parts takes the one known storage of its shape at once and checks it at the first part with data; images of few distinct values (indices) are found from smaller GPU writes too after every upload of the host into a followed image the rows it uploaded are copied back from the GPU's own bytes before the next pass, and the table holds 24 GPU copies per image instead of 8 (the game's ring is longer), so a stale upload no longer leaves the crowd thin in alternate frames a remade image takes the one known storage of its shape at its first upload even when the host's older bytes disagree, and lets it go only after three disagreeing uploads, so the crowd is not thin for the frames before it is found (MC7_TBUF_MIRROR=0 turns it off).",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.111-NC3-L1",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.112-NC3-L1",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -341,14 +341,14 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.111-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.112-NC3-L1.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.111-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.112-NC3-L1
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.111-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.112-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2929,6 +2929,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             if(!strcmp(name,"vkCreatePipelineLayout"))return (PFN_vkVoidFunction)p40e_create_pl;
             if(!strcmp(name,"vkDestroyPipelineLayout"))return (PFN_vkVoidFunction)p40e_destroy_pl;
         }
+        if(!p40_push_emu()&&!strcmp(name,"vkCreateDescriptorSetLayout"))return (PFN_vkVoidFunction)p60_create_dsl;   /* P60 */
         if(!strcmp(name,"vkCmdPushDescriptorSetKHR")||!strcmp(name,"vkCmdPushDescriptorSet")){
             if(!r58_push_requested())return NULL;
             atomic_store(&r58_native_push_desc,(PFN_vkCmdPushDescriptorSetKHR)real);

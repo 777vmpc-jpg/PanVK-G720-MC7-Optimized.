@@ -30,7 +30,12 @@ static int p40_bl_on(void){
     const char *e=getenv("MC7_BINDLESS_FILL");
     if(!e&&!getenv("DM_TEMP"))return 0;
     /* 118.40.93: FC 27 too (its crowd flickered where a pool slot held a stale or unwritten descriptor) */
-    o=e?strcmp(e,"0")!=0:(p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||p1_title("/0100C49025D3E000"));
+    /* 118.40.112 (P60): Sparking! ZERO too. Its 111 screenshot has the World
+     * Tournament stands without their crowd; without these two it had no
+     * bindless fill and no guard, the FC 27 crowd's old fault (slots holding
+     * an unwritten or destroyed view: no nullDescriptor on this Mali). */
+    o=e?strcmp(e,"0")!=0:(p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||p1_title("/0100C49025D3E000")||
+        (p1_is_0111(getenv("DM_BUILD_COMMIT"))&&p1_title("/010035F022078000")));
     atomic_store(&on,o);
     LOGI("P40 bindless fill: %s (MC7_BINDLESS_FILL=0/1)",o?"on":"off");
     return o;
@@ -49,6 +54,17 @@ static void p40_bl_note(const VkDescriptorSetLayoutCreateInfo *ci,VkDescriptorSe
     for(int i=0;i<3;i++){p40_bl_count[i]=cnt[i];p40_bl_type[i]=ty[i];}
     atomic_store(&p40_bl_layout,(uintptr_t)l);
     LOGI("P40 bindless fill: host tables found (%u textures, %u samplers, %u images)",cnt[0],cnt[1],cnt[2]);
+}
+/* P60 (118.40.112): where the push-descriptor emulation (mc7_push_emu.h, FC 27
+ * and Hogwarts) does not sit over vkCreateDescriptorSetLayout, this does, so
+ * the host's bindless layout is found there too (Sparking! ZERO). */
+static VKAPI_ATTR VkResult VKAPI_CALL p60_create_dsl(VkDevice dev,const VkDescriptorSetLayoutCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkDescriptorSetLayout *out){
+    PFN_vkCreateDescriptorSetLayout fn=(PFN_vkCreateDescriptorSetLayout)r56_cached_proc(dev,"vkCreateDescriptorSetLayout");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=fn(dev,ci,a,out);
+    if(r==VK_SUCCESS&&ci&&out)p40_bl_note(ci,*out);
+    return r;
 }
 static bool p40_bl_memtype(VkDevice dev,uint32_t bits,uint32_t *out){
     bool ok=false;
