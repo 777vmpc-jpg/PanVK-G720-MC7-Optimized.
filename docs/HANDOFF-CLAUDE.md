@@ -334,3 +334,16 @@ Expect in DB's driver log: "P40 bindless fill: on", "host tables found",
 FC menu stretch: the stretched menus were the 16:9 picture + Stretch (before
 the native 20:9 camera, 95); camera plan and full-width menus exclude each
 other (the game pillarboxes its UI). MC7_FC_NATIVE_CAMERA=0 = old behaviour.
+
+## 118.40.113 — P61 FC menu fill (native 20:9 camera kept)
+- User: fill the FC menus "de qualquer forma". The frame stays 16:9 (host widens it to 20:9); the game keeps
+  menus/title/HUD in the middle 80 %.
+- P61 (`mc7_uw.h`, the P42 machinery in a second mode, FC 27 only, when the camera plan is active):
+  vertex shaders with a constant w (2D with attributes) and projected shaders at vertices with w = 1
+  (vertex-pulled UI, orthographic menu layers) get gl_Position.x *= 1.25 (picture aspect / 16:9) from the
+  centre; projected 3D (w != 1) untouched; edge vertices (|x| >= 0.999 w) stay. No fragment-shader 1/k pass.
+- Twins bound only on frame-sized 16:9 targets (widest seen, 3 %) and while no match is on screen (crowd VS
+  e38404aa6d2bcaa9 not drawn for 5 s), so the match HUD/markers keep the game's place.
+- MC7_FC_UI_FILL=0 off. Logs "P61 FC menu fill ... on", "P61 menu fill: frame WxH", "P61 menu fill: N pipelines
+  with a twin". test_uw.c: MC7_TEST_FILL=1 run in CI.
+- Cost: every patched pipeline is made twice (as P42 did). Not verified on a device.

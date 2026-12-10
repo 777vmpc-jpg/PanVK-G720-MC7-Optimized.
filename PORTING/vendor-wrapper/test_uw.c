@@ -6,7 +6,8 @@
  *   argv 6 -> 7  2D with attributes: class 2 when MC7_UW_UI=1, left as it is when 0
  *   argv 8 -> 9  a fragment shader taking NDC x from gl_FragCoord.x into a
  *                matrix (SSA form): that value times 1/k (SpecId 19780)
- * Run with MC7_UW=1 and MC7_UW_UI=0 or 1. */
+ * Run with MC7_UW=1 and MC7_UW_UI=0 or 1, or MC7_TEST_FILL=1 (P61: 2D always,
+ * a projected shader widened only where w = 1). */
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -35,7 +36,15 @@ static int run(const char *in,const char *out){
 }
 int main(int argc,char **argv){
     if(argc<10)return 2;
-    const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
+    /* MC7_TEST_FILL=1: the P61 menu fill (FC 27 with its native camera plan) */
+    if(getenv("MC7_TEST_FILL")&&!strcmp(getenv("MC7_TEST_FILL"),"1")){
+        setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
+        setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);setenv("DM_VK_PICTURE_ASPECT","20:9",1);
+        if(mc7_uw_fill_on()<=0||mc7_uw_on()>0){printf("FAIL: fill mode not selected\n");return 1;}
+        printf("fill mode, k %.4f\n",mc7_uw_k());
+        if(mc7_uw_k()<1.24f||mc7_uw_k()>1.26f){printf("FAIL\n");return 1;}
+    }
+    const char *e=getenv("MC7_UW_UI");bool ui=(e&&strcmp(e,"0")!=0)||mc7_uw_fill_on()>0;
     int a=run(argv[1],argv[2]),b=run(argv[3],NULL),c=run(argv[4],argv[5]),d=run(argv[6],argv[7]);
     printf("3D with attributes %d, full-screen %d, 3D pulled %d, 2D %d (2D layers %s)\n",a,b,c,d,ui?"on":"off");
     if(a!=1||b!=0||c!=1||d!=(ui?2:0)){printf("FAIL\n");return 1;}

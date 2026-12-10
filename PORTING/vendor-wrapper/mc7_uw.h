@@ -56,6 +56,33 @@ static int mc7_uw_on(void){
     LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=1 enables)",v?"on":"off");
     return v;
 }
+/* P61 (118.40.113): FC 27 menus over the whole picture with the native
+ * 20:9 camera. The game draws its 16:9 frame with the 20:9 view and keeps
+ * its menus, title screen and HUD in the middle 16:9 of it (80 % wide); the
+ * host widens the frame to the screen. Here the 2D layers only (vertex
+ * shaders with a constant w, and projected ones at vertices whose w is 1:
+ * menus, panels, the title screen) are widened from the centre by
+ * k = picture aspect / (16 / 9) = 1.25, so that middle area reaches the
+ * frame's sides; projected 3D (w not 1) keeps the native camera, and a
+ * vertex on or past a side edge stays (full-screen quads). Twins are bound
+ * only on frame-sized 16:9 targets (the largest seen, within 3 %) and while
+ * no match is on screen (the crowd not drawn for 5 s): the match HUD and its
+ * markers keep the game's own place. MC7_FC_UI_FILL=0 off. */
+static int mc7_uw_fill_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    if(!nx_compat_mode())return 0;
+    v=0;
+    if(p1_title("/0100C49025D3E000")&&(mc7_fc_camera_selected()||mc7_fc_camera_plan_active())){
+        const char *e=getenv("MC7_FC_UI_FILL");
+        v=mc7_fc_camera_plan_active()&&!(e&&!strcmp(e,"0"));
+        LOGI("P61 FC menu fill (2D layers widened to the 20:9 picture outside matches): %s (MC7_FC_UI_FILL=0 off)",v?"on":"off");
+    }
+    atomic_store(&on,v);
+    return v;
+}
+/* either use of the twins: the P42 squeeze or the P61 menu fill */
+static int mc7_uw_active(void){return mc7_uw_on()>0||mc7_uw_fill_on()>0;}
 /* the 2D layers too (see above): FC 27 by default */
 static int mc7_uw_ui_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
@@ -80,6 +107,11 @@ static float mc7_uw_k(void){
     float k;memcpy(&k,&b,4);return k;
 }
 static float mc7_uw_k_calc(void){
+    if(mc7_uw_fill_on()>0){   /* P61: widen the middle 16:9 to the picture */
+        const char *pa=getenv("DM_VK_PICTURE_ASPECT");int pw=0,ph=0;float k=1.25f;
+        if(pa&&sscanf(pa,"%d:%d",&pw,&ph)==2&&pw>0&&ph>0)k=((float)pw/(float)ph)/(16.0f/9.0f);
+        return k>1.01f&&k<2.5f?k:1.0f;
+    }
     float a=0.0f;
     const char *e=getenv("MC7_UW_ASPECT");int w=0,h=0;
     if(e&&sscanf(e,"%d:%d",&w,&h)==2&&w>0&&h>0)a=(float)w/(float)h;
@@ -235,12 +267,14 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     }
     if(!entry_fn||!first_fn||!first_decl||!t_float||!t_v4||spec_used||odd||!stores)goto done;
     if((!pos_var&&!block_var)||(pos_var&&(!var_ptr[pos_var]||ptr_sc[var_ptr[pos_var]]!=3||ptr_pointee[var_ptr[pos_var]]!=t_v4)))goto done;
-    int kind=w_calc?1:inputs&&mc7_uw_ui_on()>0?2:0;
+    const bool fill=mc7_uw_fill_on()>0;
+    int kind=w_calc?1:inputs&&(fill||mc7_uw_ui_on()>0)?2:0;
     /* 118.40.81: a projected shader without vertex attributes pulls its
      * vertices from buffers: FC 27's UI (menus, the scene composited into
      * them, the player marker). Its edges stay for any w: 118.40.80 kept
      * them only for w = 1 and the menus kept bars at the sides. */
     bool edge_any=kind==2||(kind==1&&!inputs);
+    if(fill)edge_any=kind==2;   /* P61: a projected shader widens only vertices with w = 1 */
     if(!kind)goto done;
     uint32_t next=bound;
     uint32_t k=next++,p_out_v4=0,c_member=0,new_int=0,c_edge=0,new_bool=0,c_one=0,c_eps=0;
@@ -295,6 +329,11 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
                     { uint32_t o[4]={t_float,d,wc,c_one};mc7_uw_ins(&v,131,o,4); }                       /* OpFSub */
                     { uint32_t o[4]={t_float,dd,d,d};mc7_uw_ins(&v,133,o,4); }
                     { uint32_t o[4]={t_bool,flat,dd,c_eps};mc7_uw_ins(&v,184,o,4); }                     /* OpFOrdLessThan */
+                    if(fill){   /* P61: kept on an edge or when projected (w not 1) */
+                        uint32_t proj=next++;
+                        { uint32_t o[3]={t_bool,proj,flat};mc7_uw_ins(&v,168,o,3); }                     /* OpLogicalNot */
+                        { uint32_t o[4]={t_bool,keep,edge,proj};mc7_uw_ins(&v,166,o,4); }                /* OpLogicalOr */
+                    } else
                     { uint32_t o[4]={t_bool,keep,edge,flat};mc7_uw_ins(&v,167,o,4); }                    /* OpLogicalAnd */
                 }
                 { uint32_t o[5]={t_float,xn,keep,x,xs};mc7_uw_ins(&v,169,o,5); }                          /* OpSelect */
@@ -551,6 +590,7 @@ static pthread_mutex_t mc7_uw_gate_mu=PTHREAD_MUTEX_INITIALIZER;
 static int mc7_uw_gate_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
+    if(mc7_uw_fill_on()>0){atomic_store(&on,1);return 1;}   /* P61: matches tracked, twins bound outside them */
     if(mc7_uw_on()<=0)return 0;
     const char *e=getenv("MC7_UW_GATE");
     v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
@@ -578,12 +618,13 @@ static void mc7_uw_gate_seen(VkPipeline p){
     unsigned n=atomic_load_explicit(&mc7_uw_gate_n,memory_order_relaxed);if(n>64)n=64;
     for(unsigned i=0;i<n;i++)if(atomic_load_explicit(&mc7_uw_gate_pipes[i],memory_order_relaxed)==p){
         int64_t now=mc7_uw_now(),old=atomic_exchange(&mc7_uw_gate_ns,now);
-        if(now-old>10000000000ll)LOGI("P42 ultrawide: a match is on screen, twins bound");
+        if(now-old>10000000000ll)LOGI(mc7_uw_fill_on()>0?"P61 menu fill: a match is on screen, the game's own HUD place kept":"P42 ultrawide: a match is on screen, twins bound");
         break;}
 }
 static bool mc7_uw_gate_open(void){
     if(mc7_uw_gate_on()<=0)return true;
     int64_t last=atomic_load_explicit(&mc7_uw_gate_ns,memory_order_relaxed);
+    if(mc7_uw_fill_on()>0)return !last||mc7_uw_now()-last>=5000000000ll;   /* P61: no crowd for 5 s */
     return last&&mc7_uw_now()-last<10000000000ll;
 }
 /* the stage's specialization with one constant added into the caller's storage; false if it cannot be */
@@ -624,7 +665,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     PFN_vkCreateGraphicsPipelines next=atomic_load(&mc7_uw_pipes_next);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
-    if(!ci||!n||n>16||!out||mc7_uw_on()<=0)return next(dev,cache,n,ci,a,out);
+    if(!ci||!n||n>16||!out||!mc7_uw_active())return next(dev,cache,n,ci,a,out);
     /* 118.40.80: every pipeline whose vertex shader carries the constant is
      * made as asked (k = 1: shadow maps, reflections, atlases, cube maps)
      * and once more with k, bound only while the viewport is screen-shaped.
@@ -683,8 +724,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         if(!out[i]||!mc7_uw_pair_put(out[i],v)){PFN_vkDestroyPipeline d=(PFN_vkDestroyPipeline)vendor_device_proc(dev,"vkDestroyPipeline");if(d)d(dev,v,a);continue;}
         if(gate[i])mc7_uw_gate_pipe(v);
         uint64_t q=atomic_fetch_add_explicit(&twins,1,memory_order_relaxed)+1;
-        if(q==1||q==10||q==100||q==1000||q==5000)LOGI("P42 ultrawide: %llu pipelines with a squeezed twin for screen-shaped viewports (k %.4f), %llu twins failed, %llu shadow-map pipelines left as drawn",
-            (unsigned long long)q,k,(unsigned long long)atomic_load(&failed),(unsigned long long)atomic_load(&shadow));
+        if(q==1||q==10||q==100||q==1000||q==5000)LOGI("%s: %llu pipelines with a twin for screen-shaped viewports (k %.4f), %llu twins failed, %llu shadow-map pipelines left as drawn",
+            mc7_uw_fill_on()>0?"P61 menu fill":"P42 ultrawide",(unsigned long long)q,k,(unsigned long long)atomic_load(&failed),(unsigned long long)atomic_load(&shadow));
     }
     return r;
 }
@@ -714,6 +755,17 @@ static bool mc7_uw_shape(float w,float h){
     float a=w/h;
     return a>1.7244f&&a<1.8311f;
 }
+/* P61: the widest 16:9 target seen (the frame); smaller ones (the UI's own
+ * offscreen layers, bloom chains) are left as drawn */
+static atomic_uint mc7_uw_frame_w;
+static bool mc7_uw_frame_sized(float w,float h){
+    if(!mc7_uw_shape(w,h))return false;
+    if(mc7_uw_fill_on()<=0)return true;
+    unsigned x=(unsigned)fabsf(w),m=atomic_load_explicit(&mc7_uw_frame_w,memory_order_relaxed);
+    while(x>m&&!atomic_compare_exchange_weak(&mc7_uw_frame_w,&m,x)){}
+    if(x>m){m=x;LOGI("P61 menu fill: frame %ux%u",x,(unsigned)fabsf(h));}
+    return (float)x>=0.97f*(float)m;
+}
 static bool mc7_uw_screen(const struct mc7_uw_cbs *s){
     return s->rendering&&s->gate&&(s->vp_set?s->vp:s->area);
 }
@@ -737,7 +789,7 @@ static void mc7_uw_begin_common(VkCommandBuffer cb,const VkRenderingInfo *ri){
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
     s->rendering=true;   /* (the viewport is dynamic state: it carries over) */
     s->gate=mc7_uw_gate_open();
-    s->area=ri&&ri->layerCount<=1&&!ri->viewMask&&mc7_uw_shape((float)ri->renderArea.extent.width,(float)ri->renderArea.extent.height);
+    s->area=ri&&ri->layerCount<=1&&!ri->viewMask&&mc7_uw_frame_sized((float)ri->renderArea.extent.width,(float)ri->renderArea.extent.height);
     mc7_uw_settle(cb,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){
@@ -764,7 +816,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_endkhr(VkCommandBuffer cb){
 static void mc7_uw_viewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport *v){
     if(first!=0||!n||!v)return;
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
-    s->vp_set=true;s->vp=mc7_uw_shape(v[0].width,v[0].height);
+    s->vp_set=true;s->vp=mc7_uw_frame_sized(v[0].width,v[0].height);
     mc7_uw_settle(cb,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_set_vp(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport *v){
@@ -805,7 +857,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_swapchain(VkDevice dev,const VkSwap
 }
 /* The device functions above, in front of what the bridge returns. */
 static PFN_vkVoidFunction mc7_uw_route(const char *name,PFN_vkVoidFunction f){
-    if(!f||!name||mc7_uw_on()<=0)return f;
+    if(!f||!name||!mc7_uw_active())return f;
 #define UWR(n,slot,T,fn) if(!strcmp(name,n)){atomic_store(&slot,(T)f);return (PFN_vkVoidFunction)fn;}
     UWR("vkCreateGraphicsPipelines",mc7_uw_pipes_next,PFN_vkCreateGraphicsPipelines,mc7_uw_pipelines)
     UWR("vkCreateSwapchainKHR",mc7_uw_swap_next,PFN_vkCreateSwapchainKHR,mc7_uw_swapchain)
