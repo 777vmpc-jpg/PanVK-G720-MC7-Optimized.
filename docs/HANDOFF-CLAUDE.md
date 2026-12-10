@@ -380,3 +380,37 @@ Change (P62, `mc7_fc_bg_fill.h`, FC 27 only, with the camera plan active):
   2D / pulled (w = 2, 1, 0.37) / flipped viewport boxes at +-0.8 grow from 128 to 160 of 160 columns;
   +-0.5 panels, +-0.81, y +-0.9, 3D with attributes and full-frame quads unchanged. Not verified on a device.
 - Next: DB 4 s GPU part (which submission, which pipeline) and host first-content stalls.
+
+## 118.40.115 — P63 BC textures as ETC2/EAC on the GPU (Android 17, BC7), P64 shader loop guard
+User: "RGBA8 precisamos remover, pesa muito" (decoded BC textures), and what to take from TOTKDroid (BC→ASTC/ETC2
+on Mali, loop guard).
+- Why: until 114 the GPU texture self-test ran on SDK 37 only with MC7_ETC_PROBE=1, so on Android 17 no BC texture
+  ever became ETC2/EAC: every BC texture was held decoded as RGBA8 (FC 27: 1.2-1.3 GB).
+- P63 (`mc7_vendor_hal.c`, `mc7_etc_probe.h`, `mc7_bc_upload.h`, `mc7_etc_copy_guard.h`, `mc7_tex_probe_guard.h`,
+  FC 27 / TOTK / Hogwarts / Sparking! ZERO on 0.1.11, `p63_etc_title_host`):
+  - the self-test runs on Android 17 for these titles, with a crash marker in the app cache (a crash inside it:
+    the next run keeps the BC decoder; MC7_ETC_PROBE=1 forces, 0 never);
+  - GPU transcoder `mc7_bc_etc2_linear.comp` now also takes BC7 (decoder from Granite's tables, MIT), BC1 without
+    alpha (ETC2 RGB8), BC2 (ETC2 RGBA8) and signed BC4/BC5 (EAC R11/RG11 SNORM). BC6H stays decoded (RGBA16F).
+    One call site per encoder (runtime SPIR-V 106 KB, was 144 KB in 114 and 209 KB with BC7 inlined twice);
+  - runtime probe per mode (bits in r42_etc_runtime_modes): modes 0-7 with the fixed blocks, BC7 (mode 8) with 16
+    blocks chosen free of rounding ties, so a GPU that fuses or rounds differently does not fail it; a mode that
+    fails keeps the BC decoder for that mode only;
+  - a transfer the ETC copy cannot take is skipped on its own instead of failing the whole command buffer
+    (MC7_ETC_STRICT=1: old behaviour); P42 integer→BC copies also go into ETC images; decode blits for the other
+    P63 titles (`p63_blit_device`, RGB8 blit mode added).
+- P64 (`mc7_loop_guard.h`, hook in `r63_create_shader` after clip-emu, before DenormPreserve): every structured
+  loop gets its own Function counter, reset on each entry edge; an existing exit branch that dominates the back
+  edge (back edge, header, or first dominating break) also leaves once the counter reaches the cap. Dominators and
+  natural loops from the CFG (spirv-opt puts merge blocks before continue blocks). No block/edge/phi added. Unroll
+  loops and loops left only by return are left. Result validated (`mc7_spv_validate`, universal 1.6, block layout
+  skipped); invalid or refused by the driver: original kept. MC7_LOOP_GUARD=0 off, 1 every title, N cap.
+  Default cap 100000 (TOTKDroid's) for the P63 titles. Aim: DB/FC 4 s GPU parts if they are runaway loops.
+- Checks (CI): test_bc7_etc.py (BC7 decode = Pillow on 2563 blocks, PSNR floors), test_etc_lvp.py on lavapipe
+  (production runtime SPIR-V = C reference for modes 0-8, rounding ties apart), test_loop_guard.c (raw and -O:
+  every loop but unroll guarded, spirv-val, lavapipe: runaway loops stop at the cap, nested 300x400 and others
+  exact), the transcoder guarded (39 of 39 loops) gives the same blocks. Locally also 101 modules / 1116 loops
+  (1113 guarded, the 3 others unroll) all valid. Not verified on a device.
+- Logs: "P63 texture probe done: ETC2/EAC on, runtime modes 0x1ff", "P63 ETC decode blit RGB8=.. BC1=.. RGBA8=..",
+  "P64 shader loop guard: on, 100000 passes", "P64 loop guard: N modules, X of Y loops bounded", any
+  "P64 loop guard: module ... left as it was" (validator message) or "refused by the driver".

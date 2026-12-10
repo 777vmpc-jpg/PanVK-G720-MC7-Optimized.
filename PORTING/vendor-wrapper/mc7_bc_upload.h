@@ -155,20 +155,27 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     return (VkFormat)fmt;
 }
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
-/* Same-size compressed alternatives, not an ASTC encoder. Only unsigned
- * BC3/4/5 are enabled in this experiment. Existing BC1 is unchanged. */
+/* Same-size compressed alternatives, not an ASTC encoder. P63
+ * (118.40.115): every BC format but BC6H (HDR) has its ETC2/EAC twin, BC7
+ * (mode 8) included, so no BC texture is held as 4-byte RGBA8 texels when
+ * its mode passed the GPU probe. Modes are the transcoder's XC_* values. */
 static unsigned r42_etc_mode(VkFormat fmt){
     switch(fmt){
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK:case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return 0;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return 1;
+    case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC2_SRGB_BLOCK:return 2;
     case VK_FORMAT_BC3_UNORM_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return 3;
     case VK_FORMAT_BC4_UNORM_BLOCK:return 4;
+    case VK_FORMAT_BC4_SNORM_BLOCK:return 5;
     case VK_FORMAT_BC5_UNORM_BLOCK:return 6;
+    case VK_FORMAT_BC5_SNORM_BLOCK:return 7;
+    case VK_FORMAT_BC7_UNORM_BLOCK:case VK_FORMAT_BC7_SRGB_BLOCK:return 8;
     default:return 32;
     }
 }
 static bool r42_runtime_mode(VkDevice dev,VkFormat fmt){
     unsigned m=r42_etc_mode(fmt);
-    return m<8&&atomic_load(&r35_etc_inplace_device)==dev&&
+    return m<9&&atomic_load(&r35_etc_inplace_device)==dev&&
         (atomic_load(&r42_etc_runtime_modes)&(1u<<m));
 }
 static bool r44_is_astc(VkFormat fmt){
@@ -213,12 +220,18 @@ static bool r44_decode_mode(VkDevice dev){
 }
 static VkFormat r32_etc_format(VkFormat fmt){
     switch(fmt){
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK;
-    case VK_FORMAT_BC3_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
-    case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+    case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC7_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+    case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:
+    case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
     case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_EAC_R11_UNORM_BLOCK;
+    case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_EAC_R11_SNORM_BLOCK;
     case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_EAC_R11G11_UNORM_BLOCK;
+    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_EAC_R11G11_SNORM_BLOCK;
     default:return VK_FORMAT_UNDEFINED;
     }
 }
@@ -491,10 +504,15 @@ static bool bc_etc_caps_query(struct bc_device *d,VkPhysicalDevice pd,VkFormat f
     r69_caps_memo[slot].caps=e;
     pthread_mutex_unlock(&bc_mu);return true;
 }
+/* Decode-blit capability bit of the UNORM ETC2 format a BC format is held
+ * in (P63: BC1 RGB, BC2 and BC7 as well as FC 27's BC1 and BC3). */
 static unsigned p40_fc_etc_blit_mode(VkFormat format){
-    if(format==VK_FORMAT_BC1_RGBA_UNORM_BLOCK)return 1u<<1;
-    if(format==VK_FORMAT_BC3_UNORM_BLOCK)return 1u<<3;
-    return 0;
+    switch(r32_etc_format(format)){
+    case VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK:return 1u<<0;
+    case VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK:return 1u<<1;
+    case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK:return 1u<<3;
+    default:return 0;
+    }
 }
 static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci,unsigned blit_modes){
     const uint32_t w=ci->extent.width,h=ci->extent.height,levels=ci->mipLevels;

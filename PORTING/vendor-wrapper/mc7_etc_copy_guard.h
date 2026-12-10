@@ -9,19 +9,32 @@ static _Atomic(PFN_vkCmdCopyBufferToImage2) r32_native_upload2;
 static _Atomic(PFN_vkCmdCopyImageToBuffer2) r32_native_readback2;
 static _Atomic(PFN_vkCmdCopyImage2) r32_native_copy_image2;
 static _Atomic(PFN_vkCmdBlitImage2) r32_native_blit2;
+/* P63 (118.40.115): a transfer the ETC2/EAC copy of a BC texture cannot
+ * take is left out on its own. Until 114 it failed the whole command
+ * buffer (vkEndCommandBuffer error): NXNative 0.1.11 then drops that part
+ * of the frame and its fence never comes. MC7_ETC_STRICT=1 restores it. */
+static bool p63_etc_strict(void){
+    static atomic_int on=-1;
+    int o=atomic_load_explicit(&on,memory_order_relaxed);
+    if(o<0){const char *e=getenv("MC7_ETC_STRICT");o=e&&!strcmp(e,"1");atomic_store(&on,o);}
+    return o!=0;
+}
 static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage dst){
     uint64_t n=atomic_fetch_add(&r32_etc_rejected,1)+1;
-    if(n<=32)LOGE("R42 ETC incompatible %s src=%p dst=%p rejected=%llu",op,
-      (void *)(uintptr_t)src,(void *)(uintptr_t)dst,(unsigned long long)n);
     VkFormat fmt=dst?bc_find_image(dst):VK_FORMAT_UNDEFINED;
     if(!fmt&&src)fmt=bc_find_image(src);
-    bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);
+    const bool strict=p63_etc_strict();
+    if(n<=32||!(n&1023u))LOGE("R42 ETC incompatible %s src=%p dst=%p fmt=%d rejected=%llu: %s",op,
+      (void *)(uintptr_t)src,(void *)(uintptr_t)dst,fmt,(unsigned long long)n,
+      strict?"command buffer failed":"this transfer skipped");
+    if(strict)bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);
     return n;
 }
 static VkFormat r32_etc_copy_format(VkFormat format){
     /* Image copies transfer encoded blocks, so the sRGB twin has the
      * same bytes and block extent as the corresponding UNORM format. */
     switch(format){
+    case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
     case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
     case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
     default:return format;
@@ -61,7 +74,8 @@ static bool p40_fc_decode_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,
        (sl!=VK_IMAGE_LAYOUT_GENERAL&&sl!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)||
        (dl!=VK_IMAGE_LAYOUT_GENERAL&&dl!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))return false;
     const struct bc_cmd *cmd=bc_find_cmd(cb);
-    if(!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)!=cmd->dev)return false;
+    if(!cmd||(atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)!=cmd->dev&&
+              atomic_load_explicit(&p63_blit_device,memory_order_acquire)!=cmd->dev))return false;
     pthread_mutex_lock(&r47_image_mu);
     struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
     pthread_mutex_unlock(&r47_image_mu);
@@ -91,7 +105,8 @@ static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImag
     VkImageLayout sl,VkImageLayout dl,uint32_t count,const VkImageCopy *first){
     uint64_t rejected=r32_reject(cb,op,src,dst);
     const struct bc_cmd *cmd=bc_find_cmd(cb);
-    if(rejected>256||!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)!=cmd->dev)return;
+    if(rejected>256||!cmd||(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)!=cmd->dev&&
+                            atomic_load_explicit(&p63_blit_device,memory_order_relaxed)!=cmd->dev))return;
     pthread_mutex_lock(&r47_image_mu);
     struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
     pthread_mutex_unlock(&r47_image_mu);
@@ -118,7 +133,7 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
  * so the plain image copy wrote raw block bits into it: black ground with
  * blue noise and yellow squares. The blocks are read back into scratch and
  * go through the same GPU decoder as a buffer upload. */
-static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts;
+static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts,p63_bcimg_etc;
 /* P56 (118.40.107): DRAGON BALL Sparking! ZERO's 4488x4488 virtual texture
  * went through P42 in ten 2 MiB parts, each behind a drain of all commands,
  * and its decoder's source barriers drained all commands again (about 4 s
@@ -139,8 +154,11 @@ static bool p56_p42_fast(void){
     return o!=0;
 }
 static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
+    /* P63 (118.40.115): into an ETC2/EAC (or ASTC) texture too. The blocks
+     * read back are guest BC blocks either way; bc_copy then transcodes
+     * them on the GPU exactly as for a buffer upload into that texture. */
     VkFormat etc=VK_FORMAT_UNDEFINED,fmt=bc_find_image_pair(dst,&etc);
-    if(!panvk_format_is_bc(fmt)||etc!=VK_FORMAT_UNDEFINED)return false;
+    if(!panvk_format_is_bc(fmt))return false;
     if(panvk_format_is_bc(bc_find_image(src))||r32_image_etc(src)!=VK_FORMAT_UNDEFINED)return false;
     struct bc_cmd *c=bc_find_cmd(cb);
     if(!c||!n||!regions)return false;
@@ -202,8 +220,9 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
     t->next=c->temps;c->temps=t;
     uint64_t k=atomic_fetch_add_explicit(&mc7_bcimg_copies,1,memory_order_relaxed)+1;
     uint64_t pt=atomic_fetch_add_explicit(&mc7_bcimg_parts,parts,memory_order_relaxed)+parts;
-    if(k<=4||!(k&255u))LOGI("P42 integer image into a BC texture decoded on the GPU: %llu copies, %llu parts (fmt %d, last %u regions)",
-        (unsigned long long)k,(unsigned long long)pt,fmt,n);
+    uint64_t ke=etc?atomic_fetch_add_explicit(&p63_bcimg_etc,1,memory_order_relaxed)+1:atomic_load_explicit(&p63_bcimg_etc,memory_order_relaxed);
+    if(k<=4||!(k&255u))LOGI("P42 integer image into a BC texture decoded on the GPU: %llu copies (%llu into ETC2/EAC), %llu parts (fmt %d, last %u regions)",
+        (unsigned long long)k,(unsigned long long)ke,(unsigned long long)pt,fmt,n);
     return true;
 }
 static VKAPI_ATTR void VKAPI_CALL r32_copy_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){

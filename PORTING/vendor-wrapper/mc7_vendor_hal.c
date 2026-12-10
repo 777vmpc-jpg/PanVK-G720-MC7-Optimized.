@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.114-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.115-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -440,6 +440,7 @@ struct tracked_device {
     uint32_t probe_family;
     bool probe_etc_pending;
     bool probe_fc_blit;
+    bool probe_p63_blit,probe_forced;
     VkQueue probe_queue;
     pthread_t probe_queue_thread;
     uint64_t allocation_calls;
@@ -515,6 +516,9 @@ static atomic_bool p40_fc_replay_affinity;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) p40_fc_etc_device;
 static atomic_uint p40_fc_etc_blit_modes;
+/* P63: the decode blits (ETC image into a decoded copy of the same BC
+ * texture) for the other P63 titles, without FC 27's traced shape rules. */
+static _Atomic(VkDevice) p63_blit_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
@@ -832,7 +836,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool fc_title=p1_title("/0100C49025D3E000");
     bool fc_etc=p40_fc_etc_host(host_build);
     bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
-        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"));
+        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"))||p63_etc_title_host(host_build);
     bool etc_requested=etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);
     if(fc_title&&!fc_etc&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
@@ -1074,13 +1078,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(robust)LOGI("R118 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
     bool single_queue=info->queueCreateInfoCount==1&&info->pQueueCreateInfos[0].queueCount==1&&info->pQueueCreateInfos[0].flags==0;
     if(single_queue)d->probe_family=info->pQueueCreateInfos[0].queueFamilyIndex;
-    /* Android 17 can require loader-owned dispatch data for handles used by
-     * the GPU diagnostic. Keep the validated BC decoder as the default there. */
+    /* P63 (118.40.115): the GPU texture self-test also runs on Android 17
+     * for the P63 titles (until 114 only with MC7_ETC_PROBE=1 there, so no
+     * BC texture ever became ETC2/EAC on SDK 37: FC 27 held 1.2-1.3 GB of
+     * RGBA8-decoded textures). It uses only native entry points and its own
+     * command buffer on the host's queue, before the host submits anything.
+     * A marker in the app cache covers a crash inside it: the next run keeps
+     * the BC decoder (MC7_ETC_PROBE=1 runs it anyway, 0 never). */
     const char *etc=getenv("MC7_ETC_PROBE");
     int sdk=android_get_device_api_level();
+    bool p63_title=p63_etc_title_host(host_build);
     d->probe_etc_pending=robust&&single_queue&&etc_host&&
-        (sdk>=37?(etc&&!strcmp(etc,"1")):(etc?strcmp(etc,"0")!=0:(d->etc_enabled||d->astc_enabled)));
+        (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)));
+    d->probe_forced=etc&&!strcmp(etc,"1");
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
+    d->probe_p63_blit=!fc_etc&&p63_title&&d->etc_enabled;
     for(const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             d->bc_enabled=((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
@@ -1111,6 +1123,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
     VkDevice fc_etc_dev=dev;
     atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
+    VkDevice p63_dev=dev;
+    atomic_compare_exchange_strong(&p63_blit_device,&p63_dev,VK_NULL_HANDLE);
     if(atomic_load(&r32_etc_passed_device)==dev)atomic_store(&r32_etc_passed_device,VK_NULL_HANDLE);
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
@@ -2120,6 +2134,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_etc_probe.h"
+#include "mc7_tex_probe_guard.h"
+#include "mc7_loop_guard.h"
 #include "mc7_shader_cache.h"
 
 /* The loader can still be attaching dispatch state while this callback
@@ -2158,7 +2174,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory;
     uint32_t family=0;
-    bool fc_blit=false;
+    bool fc_blit=false,p63_blit=false,forced=false;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
@@ -2169,18 +2185,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
         memory=d->memory;
         family=d->probe_family;
         fc_blit=d->probe_fc_blit;
+        p63_blit=d->probe_p63_blit;
+        forced=d->probe_forced;
     }
     pthread_mutex_unlock(&memory_lock);
     if(!queue)return result;
 
-    LOGI("P40 startup: running texture probe after host queue acquisition");
+    int mark_dir=p63_app_cache_dir();
+    if(!p63_probe_begin_at(mark_dir,forced)){
+        LOGI("P63 texture probe skipped: an earlier run stopped inside it, BC decoder kept (MC7_ETC_PROBE=1 retries)");
+        close(mark_dir);
+        return result;
+    }
+    LOGI("P40 startup: running texture probe after host queue acquisition (crash marker %s)",mark_dir>=0?"on":"unavailable");
     r31_probe_etc(dev,pd,queue,family,&memory);
-    if(fc_blit&&atomic_load(&r32_etc_passed_device)==dev){
+    p63_probe_end_at(mark_dir);
+    if(mark_dir>=0)close(mark_dir);
+    if((fc_blit||p63_blit)&&atomic_load(&r32_etc_passed_device)==dev){
         unsigned modes=p40_fc_etc_blit_caps(dev,pd,family);
         atomic_store_explicit(&p40_fc_etc_blit_modes,modes,memory_order_relaxed);
-        atomic_store(&p40_fc_etc_device,dev);
-        LOGI("P40 FC ETC decode blit BC1=%d BC3=%d",!!(modes&(1u<<1)),!!(modes&(1u<<3)));
+        atomic_store(fc_blit?&p40_fc_etc_device:&p63_blit_device,dev);
+        LOGI("P%d ETC decode blit RGB8=%d BC1=%d RGBA8=%d",fc_blit?40:63,!!(modes&(1u<<0)),!!(modes&(1u<<1)),!!(modes&(1u<<3)));
     }
+    LOGI("P63 texture probe done: ETC2/EAC %s, runtime modes 0x%x",
+        atomic_load(&r32_etc_passed_device)==dev?"on":"off",atomic_load(&r42_etc_runtime_modes));
     return result;
 }
 
@@ -2212,6 +2240,52 @@ static bool r63_opt_enabled(void){
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out);
+/* P64 (118.40.115): every shader loop bounded (mc7_loop_guard.h), as
+ * TOTKDroid does on Mali: a loop that never ends holds the GPU until the
+ * kernel driver ends the job (Sparking! ZERO's 4 s stops). Passes per loop
+ * entry before the loop is left; 0 off. MC7_LOOP_GUARD=0 off, 1 on with the
+ * default cap (every title), N cap N (at least 1024). Default 100000
+ * (TOTKDroid's) for the P63 titles on 0.1.11. Decided once the title is
+ * known. */
+extern int mc7_spv_validate(const uint32_t *words,size_t n,char *msg,size_t msg_size);
+static atomic_uint p64_cap_state=UINT_MAX;
+static unsigned p64_loop_cap(void){
+    unsigned c=atomic_load(&p64_cap_state);
+    if(c!=UINT_MAX)return c;
+    const char *e=getenv("MC7_LOOP_GUARD");
+    if(!nx_compat_mode()||(!e&&!getenv("DM_TEMP")))return 0;
+    if(e){
+        char *end=NULL;unsigned long v=strtoul(e,&end,10);
+        if(!end||end==e||*end)v=0;
+        c=v==0?0:v==1?100000u:v<1024?1024u:v>0x7fffffffu?0x7fffffffu:(unsigned)v;
+    }else c=p63_etc_title_host(getenv("DM_BUILD_COMMIT"))?100000u:0;
+    atomic_store(&p64_cap_state,c);
+    LOGI("P64 shader loop guard: %s, %u passes per loop entry (MC7_LOOP_GUARD=0 off, 1 on, N cap)",c?"on":"off",c);
+    return c;
+}
+static atomic_uint p64_mods,p64_loops,p64_guarded,p64_left,p64_refused;
+/* malloc'd guarded copy of a module, or NULL (no loop to guard, or the
+ * result not valid SPIR-V: the module stays as it was) */
+static uint32_t *p64_guard_module(const uint32_t *w,size_t nw,unsigned cap,uint64_t h,size_t *out_n){
+    struct mc7_lg_stats st;
+    uint32_t *g=mc7_lg_apply(w,nw,cap,out_n,&st);
+    if(!st.loops){free(g);return NULL;}
+    unsigned loops=atomic_fetch_add(&p64_loops,st.loops)+st.loops;
+    unsigned left=atomic_fetch_add(&p64_left,st.skipped)+st.skipped;
+    if(!g)return NULL;
+    char msg[192];
+    if(mc7_spv_validate(g,*out_n,msg,sizeof msg)!=1){
+        unsigned k=atomic_fetch_add(&p64_refused,1)+1;
+        if(k<=8||!(k&63u))LOGI("P64 loop guard: module %016llx left as it was (%u refused): %s",(unsigned long long)h,k,msg);
+        free(g);*out_n=0;return NULL;
+    }
+    unsigned k=atomic_fetch_add(&p64_mods,1)+1;
+    unsigned gd=atomic_fetch_add(&p64_guarded,st.guarded)+st.guarded;
+    if(k<=8||!(k&63u))
+        LOGI("P64 loop guard: %u modules, %u of %u loops bounded, %u left (last %016llx: %u back edge, %u header, %u break, %u unroll)",
+             k,gd,loops,left,(unsigned long long)h,st.by_back_edge,st.by_header,st.by_break,st.unroll);
+    return g;
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2321,6 +2395,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             static atomic_uint cek;unsigned k=atomic_fetch_add(&cek,1)+1;
             if(k<=16||!(k&63u))LOGI("MaliPeanutGPT ClipDistance[0] VS lowering: %u modules (last %016llx)",k,(unsigned long long)h);}
     }
+    /* P64 (118.40.115): loops bounded, on top of every pass above */
+    uint32_t *lg=NULL;const VkShaderModuleCreateInfo *pre_lg=ci;VkShaderModuleCreateInfo lgm;
+    const unsigned lg_cap=p64_loop_cap();
+    if(lg_cap&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t ln=0;lg=p64_guard_module(ci->pCode,ci->codeSize/4,lg_cap,h,&ln);
+        if(lg){lgm=*ci;lgm.pCode=lg;lgm.codeSize=ln*4;ci=&lgm;}
+    }
     uint32_t *dn=NULL;size_t dn_n=0;VkShaderModuleCreateInfo dm;const VkShaderModuleCreateInfo *use=ci;
     if(mc7_dn_on()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
@@ -2333,11 +2414,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
+    if(lg&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P64 loop guard: module %016llx refused by the driver (%d), original kept",(unsigned long long)h,r);
+        ci=pre_lg;r=r63_create_shader_inner(dev,ci,a,out);}
     if(ce&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ce;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42/P62 vertex pass: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls);
+    if(uw&&r==VK_SUCCESS&&out&&(ci==&uwm||(ci==&lgm&&pre_lg==&uwm)))mc7_uw_remember(*out,uw_cls);
     if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
@@ -2347,7 +2430,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
-    free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
+    free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);

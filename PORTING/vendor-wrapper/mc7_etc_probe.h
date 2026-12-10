@@ -17,12 +17,14 @@ static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t f
     if(count>256||family>=count)return 0;
     queue_props(pd,&count,queues);
     if(family>=count||!(queues[family].queueFlags&VK_QUEUE_GRAPHICS_BIT))return 0;
-    VkFormatProperties rgba={0},bc1={0},bc3={0};
+    VkFormatProperties rgba={0},rgb={0},bc1={0},bc3={0};
     format_props(pd,VK_FORMAT_R8G8B8A8_UNORM,&rgba);
     if(!(rgba.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT))return 0;
+    format_props(pd,VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,&rgb);
     format_props(pd,VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,&bc1);
     format_props(pd,VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,&bc3);
-    return (bc1.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<1:0u)|
+    return (rgb.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<0:0u)|
+        (bc1.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<1:0u)|
         (bc3.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT?1u<<3:0u);
 }
 struct r31_etc_push {
@@ -96,7 +98,9 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
       !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
         LOGI("R42 ETC probe skipped: missing native entry points");return;
     }
-    enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=8*STRIDE,TOTAL=2*HALF };
+    /* P63: nine STRIDE regions per half, the ninth for BC7 (mode 8), which
+     * only the runtime stage below tests: its failure turns off BC7 alone. */
+    enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=9*STRIDE,TOTAL=2*HALF };
     VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory mem=VK_NULL_HANDLE;
     VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
     VkDescriptorSet ds=VK_NULL_HANDLE;VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;
@@ -202,10 +206,10 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             VkResult ir=VK_SUCCESS;
             unsigned passed=0;
             memset(ptr,0xcd,TOTAL);
-            for(unsigned m=0;m<8;m++){
+            for(unsigned m=0;m<9;m++){
                 unsigned nw=(m==0||m==1||m==4||m==5)?2:4;
                 uint32_t *input=(uint32_t *)((char *)ptr+m*STRIDE);
-                for(unsigned j=0;j<BLOCKS;j++)memcpy(input+j*nw,r31_etc_input[m][j&1],nw*4);
+                for(unsigned j=0;j<BLOCKS;j++)memcpy(input+j*nw,m==8?r31_bc7_input[j&15]:r31_etc_input[m][j&1],nw*4);
             }
             VkShaderModuleCreateInfo rm={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_etc_runtime_spv),.pCode=mc7_etc_runtime_spv};
             if((ir=sm(dev,&rm,NULL,&runtime_shader)))goto inplace_done;
@@ -215,7 +219,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             bar(rt,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
             bind(rt,VK_PIPELINE_BIND_POINT_COMPUTE,runtime_pipeline);
             sets(rt,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
-            for(unsigned m=0;m<8;m++){
+            for(unsigned m=0;m<9;m++){
                 uint32_t block=(m==0||m==1||m==4||m==5)?8:16,offset=m*STRIDE;
                 struct r31_etc_push inplace={.src={offset,0},.dst={offset,0},
                     .src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,.dst_row_B=SIDE*block,.dst_slice_B=BLOCKS*block,
@@ -228,10 +232,10 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             VkSubmitInfo isub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&rt};
             if((ir=submit(q,1,&isub,VK_NULL_HANDLE))||(ir=idle(q)))goto inplace_done;
             atomic_thread_fence(memory_order_seq_cst);
-            for(unsigned m=0;m<8;m++){
+            for(unsigned m=0;m<9;m++){
                 unsigned nw=(m==0||m==1||m==4||m==5)?2:4,bad=0,guard=0;
                 const uint32_t *out=(const uint32_t *)((const char *)ptr+m*STRIDE);
-                for(unsigned j=0;j<BLOCKS;j++)if(memcmp(out+j*nw,r31_etc_expected[m][j&1],nw*4))bad++;
+                for(unsigned j=0;j<BLOCKS;j++)if(memcmp(out+j*nw,m==8?r31_bc7_expected[j&15]:r31_etc_expected[m][j&1],nw*4))bad++;
                 for(unsigned j=BLOCKS*nw;j<STRIDE/4;j++)if(out[j]!=0xcdcdcdcdu)guard++;
                 if(!bad&&!guard)passed|=1u<<m;
                 LOGI("R42 ETC runtime probe mode=%u blocks=%u mismatches=%u guard=%u",m,BLOCKS,bad,guard);

@@ -78,6 +78,7 @@ layout(push_constant) uniform Registers
 #define XC_BC4_S    5
 #define XC_BC5_U    6
 #define XC_BC5_S    7
+#define XC_BC7      8   /* P63: BC7 UNORM/sRGB -> ETC2 RGBA8 (EAC alpha) */
 
 /* PANVK_BC_LM_OPTS bits (default 0x30000). */
 #define OPT_PLANAR 0x10000u /* try the ETC2 planar mode */
@@ -746,47 +747,267 @@ bc_decode_rgtc(uint a0w, uint a1w, bool snorm, int kind)
    }
 }
 
+/* ---- BC7 (BPTC UNORM) -> ETC2 RGBA8, P63 (118.40.115) ----
+ * The partition and anchor tables and the interpolation weights are the
+ * BC7 format's, here as in Hans-Kristian Arntzen's Granite decoder (MIT,
+ * the BC7 decode shader of the GPU decoder). Exact BC7 decode into g_px
+ * (RGB; PX_GRP: not the first subset, or the endpoint-1 half of a one-subset
+ * block, seeding the H mode) and g_v (alpha 0..255), then EAC alpha and
+ * ETC2 colour exactly as for BC3. */
+CARR(uint, BC7_P2, 64)
+   0xccccu, 0x8888u, 0xeeeeu, 0xecc8u, 0xc880u, 0xfeecu, 0xfec8u, 0xec80u,
+   0xc800u, 0xffecu, 0xfe80u, 0xe800u, 0xffe8u, 0xff00u, 0xfff0u, 0xf000u,
+   0xf710u, 0x008eu, 0x7100u, 0x08ceu, 0x008cu, 0x7310u, 0x3100u, 0x8cceu,
+   0x088cu, 0x3110u, 0x6666u, 0x366cu, 0x17e8u, 0x0ff0u, 0x718eu, 0x399cu,
+   0xaaaau, 0xf0f0u, 0x5a5au, 0x33ccu, 0x3c3cu, 0x55aau, 0x9696u, 0xa55au,
+   0x73ceu, 0x13c8u, 0x324cu, 0x3bdcu, 0x6996u, 0xc33cu, 0x9966u, 0x0660u,
+   0x0272u, 0x04e4u, 0x4e40u, 0x2720u, 0xc936u, 0x936cu, 0x39c6u, 0x639cu,
+   0x9336u, 0x9cc6u, 0x817eu, 0xe718u, 0xccf0u, 0x0fccu, 0x7744u, 0xee22u
+CEND
+CARR(uint, BC7_P3, 64)
+   0xaa685050u, 0x6a5a5040u, 0x5a5a4200u, 0x5450a0a8u, 0xa5a50000u, 0xa0a05050u, 0x5555a0a0u, 0x5a5a5050u,
+   0xaa550000u, 0xaa555500u, 0xaaaa5500u, 0x90909090u, 0x94949494u, 0xa4a4a4a4u, 0xa9a59450u, 0x2a0a4250u,
+   0xa5945040u, 0x0a425054u, 0xa5a5a500u, 0x55a0a0a0u, 0xa8a85454u, 0x6a6a4040u, 0xa4a45000u, 0x1a1a0500u,
+   0x0050a4a4u, 0xaaa59090u, 0x14696914u, 0x69691400u, 0xa08585a0u, 0xaa821414u, 0x50a4a450u, 0x6a5a0200u,
+   0xa9a58000u, 0x5090a0a8u, 0xa8a09050u, 0x24242424u, 0x00aa5500u, 0x24924924u, 0x24499224u, 0x50a50a50u,
+   0x500aa550u, 0xaaaa4444u, 0x66660000u, 0xa5a0a5a0u, 0x50a050a0u, 0x69286928u, 0x44aaaa44u, 0x66666600u,
+   0xaa444444u, 0x54a854a8u, 0x95809580u, 0x96969600u, 0xa85454a8u, 0x80959580u, 0xaa141414u, 0x96960000u,
+   0xaaaa1414u, 0xa05050a0u, 0xa0a5a5a0u, 0x96000000u, 0x40804080u, 0xa9a8a9a8u, 0xaaaaaa44u, 0x2a4a5254u
+CEND
+CARR(int, BC7_A2, 64)
+   15, 15, 15, 15, 15, 15, 15, 15,
+   15, 15, 15, 15, 15, 15, 15, 15,
+   15, 2, 8, 2, 2, 8, 8, 15,
+   2, 8, 2, 2, 8, 8, 2, 2,
+   15, 15, 6, 8, 2, 8, 15, 15,
+   2, 8, 2, 2, 2, 15, 15, 6,
+   6, 2, 6, 8, 15, 15, 2, 2,
+   15, 15, 15, 15, 15, 2, 2, 15
+CEND
+CARR(int, BC7_A3A, 64)
+   3, 3, 15, 15, 8, 3, 15, 15,
+   8, 8, 6, 6, 6, 5, 3, 3,
+   3, 3, 8, 15, 3, 3, 6, 10,
+   5, 8, 8, 6, 8, 5, 15, 15,
+   8, 15, 3, 5, 6, 10, 8, 15,
+   15, 3, 15, 5, 15, 15, 15, 15,
+   3, 15, 5, 5, 5, 8, 5, 10,
+   5, 10, 8, 13, 15, 12, 3, 3
+CEND
+CARR(int, BC7_A3B, 64)
+   15, 8, 8, 3, 15, 15, 3, 8,
+   15, 15, 15, 15, 15, 15, 15, 8,
+   15, 8, 15, 3, 15, 8, 15, 8,
+   3, 15, 6, 10, 15, 15, 10, 8,
+   15, 3, 15, 10, 10, 8, 9, 10,
+   6, 15, 8, 15, 3, 6, 6, 8,
+   15, 3, 15, 15, 15, 15, 15, 15,
+   15, 15, 15, 15, 3, 15, 15, 8
+CEND
+CARR(int, BC7_NS, 8) 3, 2, 3, 2, 1, 1, 1, 2 CEND
+CARR(int, BC7_PB, 8) 4, 6, 6, 6, 0, 0, 0, 6 CEND
+CARR(int, BC7_RB, 8) 0, 0, 0, 0, 2, 2, 0, 0 CEND
+CARR(int, BC7_ISB, 8) 0, 0, 0, 0, 1, 0, 0, 0 CEND
+CARR(int, BC7_CB, 8) 4, 6, 5, 7, 5, 7, 7, 5 CEND
+CARR(int, BC7_AB, 8) 0, 0, 0, 0, 6, 8, 7, 5 CEND
+CARR(int, BC7_EPB, 8) 1, 0, 0, 1, 0, 0, 1, 1 CEND
+CARR(int, BC7_SPB, 8) 0, 1, 0, 0, 0, 0, 0, 0 CEND
+CARR(int, BC7_IB, 8) 3, 3, 2, 2, 2, 2, 4, 2 CEND
+CARR(int, BC7_IB2, 8) 0, 0, 0, 0, 3, 2, 0, 0 CEND
+CARR(int, BC7_W2, 4) 0, 21, 43, 64 CEND
+CARR(int, BC7_W3, 8) 0, 9, 18, 27, 37, 46, 55, 64 CEND
+CARR(int, BC7_W4, 16) 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 CEND
+
+GLOBAL uint g_bw[4];
+GLOBAL int g_ep[24];   /* up to 6 endpoints, RGBA */
+GLOBAL int g_i1[16];
+GLOBAL int g_i2[16];
+GLOBAL int g_bpos;
+
+int
+bc7_take(int n)
+{
+   if (n <= 0)
+      return 0;
+   int pos = g_bpos;
+   int wi = pos >> 5, sh = pos & 31;
+   uint v = g_bw[wi] >> U(sh);
+   if (sh + n > 32)
+      v |= g_bw[min(wi + 1, 3)] << U(32 - sh);
+   g_bpos = pos + n;
+   return I(v & ((1u << U(n)) - 1u));
+}
+
+int
+bc7_weight(int bits, int idx)
+{
+   return bits == 2 ? BC7_W2[idx & 3] : (bits == 3 ? BC7_W3[idx & 7] : BC7_W4[idx & 15]);
+}
+
+int
+bc7_expand(int v, int bits)
+{
+   int x = v << (8 - bits);
+   return x | (x >> bits);
+}
+
+int
+bc7_subset(int ns, uint pmap, int p)
+{
+   if (ns == 1)
+      return 0;
+   if (ns == 2)
+      return I((pmap >> U(p)) & 1u);
+   return I((pmap >> U(2 * p)) & 3u);
+}
+
+void
+bc7_decode(uint w0, uint w1, uint w2, uint w3)
+{
+   g_bw[0] = w0;
+   g_bw[1] = w1;
+   g_bw[2] = w2;
+   g_bw[3] = w3;
+   int mode = 0;
+   while (mode < 8 && ((w0 >> U(mode)) & 1u) == 0u)
+      mode++;
+   if (mode == 8) {   /* reserved: transparent black */
+      for (int p = 0; p < 16; p++) {
+         g_px[p] = 0;
+         g_v[p] = 0;
+      }
+      return;
+   }
+   int ns = BC7_NS[mode], cb = BC7_CB[mode], ab = BC7_AB[mode];
+   int ib = BC7_IB[mode], ib2 = BC7_IB2[mode];
+   int epb = BC7_EPB[mode], spb = BC7_SPB[mode];
+   g_bpos = mode + 1;
+   int part = bc7_take(BC7_PB[mode]);
+   int rot = bc7_take(BC7_RB[mode]);
+   int isb = bc7_take(BC7_ISB[mode]);
+   int ne = 2 * ns;
+   for (int c = 0; c < 3; c++)
+      for (int e = 0; e < ne; e++)
+         g_ep[e * 4 + c] = bc7_take(cb);
+   for (int e = 0; e < ne; e++)
+      g_ep[e * 4 + 3] = ab > 0 ? bc7_take(ab) : 255;
+   int sp_bit = 0;
+   for (int e = 0; e < ne; e++) {
+      int pb = -1;
+      if (epb != 0) {
+         pb = bc7_take(1);
+      } else if (spb != 0) {
+         if ((e & 1) == 0)
+            sp_bit = bc7_take(1);
+         pb = sp_bit;
+      }
+      for (int c = 0; c < 4; c++) {
+         if (c == 3 && ab == 0)
+            continue;
+         int bits = c < 3 ? cb : ab;
+         int v = g_ep[e * 4 + c];
+         if (pb >= 0) {
+            v = (v << 1) | pb;
+            bits++;
+         }
+         g_ep[e * 4 + c] = bc7_expand(v, bits);
+      }
+   }
+   uint pmap = 0u;
+   int a1 = 0, a2 = 0;
+   if (ns == 2) {
+      pmap = BC7_P2[part];
+      a1 = BC7_A2[part];
+   } else if (ns == 3) {
+      pmap = BC7_P3[part];
+      a1 = BC7_A3A[part];
+      a2 = BC7_A3B[part];
+   }
+   for (int p = 0; p < 16; p++) {
+      int s = bc7_subset(ns, pmap, p);
+      bool anchor = p == 0 || (s == 1 && p == a1) || (s == 2 && p == a2);
+      g_i1[p] = bc7_take(anchor ? ib - 1 : ib);
+   }
+   for (int p = 0; p < 16; p++)
+      g_i2[p] = ib2 > 0 ? bc7_take(p == 0 ? ib2 - 1 : ib2) : 0;
+   for (int p = 0; p < 16; p++) {
+      int s = bc7_subset(ns, pmap, p);
+      int cbits = ib, abits = ib, ci = g_i1[p], ai = g_i1[p];
+      if (ib2 > 0) {
+         if (isb != 0) {
+            cbits = ib2;
+            ci = g_i2[p];
+         } else {
+            abits = ib2;
+            ai = g_i2[p];
+         }
+      }
+      int cw = bc7_weight(cbits, ci), aw = bc7_weight(abits, ai);
+      int e0 = 8 * s, e1 = 8 * s + 4;
+      int r = (g_ep[e0] * (64 - cw) + g_ep[e1] * cw + 32) >> 6;
+      int g = (g_ep[e0 + 1] * (64 - cw) + g_ep[e1 + 1] * cw + 32) >> 6;
+      int b = (g_ep[e0 + 2] * (64 - cw) + g_ep[e1 + 2] * cw + 32) >> 6;
+      int a = (g_ep[e0 + 3] * (64 - aw) + g_ep[e1 + 3] * aw + 32) >> 6;
+      int t = a;
+      if (rot == 1) {
+         a = r;
+         r = t;
+      } else if (rot == 2) {
+         a = g;
+         g = t;
+      } else if (rot == 3) {
+         a = b;
+         b = t;
+      }
+      bool grp = ns > 1 ? s != 0 : cw >= 32;
+      g_px[p] = r | (g << 8) | (b << 16) | (grp ? PX_GRP : 0);
+      g_v[p] = a;
+   }
+}
+
 /* Transcode one BC block (w[0..3]) for 'mode'. Returns the ETC2/EAC words
- * through g_out[]. */
+ * through g_out[].
+ * P63 (118.40.115): decode first, then one call site per encoder. The
+ * runtime build inlines every call (spirv-opt -O), so each extra call site
+ * was a whole extra copy of the encoder; with BC7 that grew the binary from
+ * 144 to 209 KB. Same results, bit for bit, for modes 0-7. */
 GLOBAL uint g_out[4];
 
 void
 transcode_block(uint mode, uint w0, uint w1, uint w2, uint w3, uint opts)
 {
-   if (mode == U(XC_BC1_RGB) || mode == U(XC_BC1_RGBA)) {
-      bc_decode_color(w0, w1, false);
-      etc2_encode_rgb(mode == U(XC_BC1_RGBA), opts);
-      g_out[0] = g_w0;
-      g_out[1] = g_w1;
-   } else if (mode == U(XC_BC2) || mode == U(XC_BC3)) {
-      if (mode == U(XC_BC2)) {
-         for (int p = 0; p < 16; p++) {
-            uint word = p < 8 ? w0 : w1;
-            g_v[p] = I((word >> U(4 * (p & 7))) & 15u) * 17;
-         }
-      } else {
-         bc_decode_rgtc(w0, w1, false, 0);
+   bool bc1 = mode == U(XC_BC1_RGB) || mode == U(XC_BC1_RGBA);
+   bool rgtc = mode >= U(XC_BC4_U) && mode <= U(XC_BC5_S);
+   bool snorm = mode == U(XC_BC4_S) || mode == U(XC_BC5_S);
+   int kind = rgtc ? (snorm ? 2 : 1) : 0;
+   /* EAC blocks: BC1 none, BC5 two (R, G), the rest one (alpha or R). */
+   int neac = bc1 ? 0 : (mode == U(XC_BC5_U) || mode == U(XC_BC5_S) ? 2 : 1);
+
+   if (mode == U(XC_BC2)) {
+      for (int p = 0; p < 16; p++) {
+         uint word = p < 8 ? w0 : w1;
+         g_v[p] = I((word >> U(4 * (p & 7))) & 15u) * 17;
       }
-      eac_encode(0, opts);
-      g_out[0] = g_w0;
-      g_out[1] = g_w1;
-      bc_decode_color(w2, w3, true);
-      etc2_encode_rgb(false, opts);
-      g_out[2] = g_w0;
-      g_out[3] = g_w1;
-   } else {
-      bool snorm = mode == U(XC_BC4_S) || mode == U(XC_BC5_S);
-      int kind = snorm ? 2 : 1;
-      bc_decode_rgtc(w0, w1, snorm, kind);
+   } else if (mode == U(XC_BC7)) {
+      bc7_decode(w0, w1, w2, w3);
+   } else if (!bc1) {
+      bc_decode_rgtc(w0, w1, snorm, kind);   /* BC3 alpha, BC4/5 red */
+   }
+   for (int k = 0; k < neac; k++) {
+      if (k == 1)
+         bc_decode_rgtc(w2, w3, snorm, kind);   /* BC5 green */
       eac_encode(kind, opts);
-      g_out[0] = g_w0;
-      g_out[1] = g_w1;
-      if (mode >= U(XC_BC5_U)) {
-         bc_decode_rgtc(w2, w3, snorm, kind);
-         eac_encode(kind, opts);
-         g_out[2] = g_w0;
-         g_out[3] = g_w1;
-      }
+      g_out[2 * k] = g_w0;
+      g_out[2 * k + 1] = g_w1;
+   }
+   if (!rgtc) {
+      if (bc1)
+         bc_decode_color(w0, w1, false);
+      else if (mode != U(XC_BC7))
+         bc_decode_color(w2, w3, true);   /* BC2/3 colour, four colours */
+      etc2_encode_rgb(mode == U(XC_BC1_RGBA), opts);
+      g_out[bc1 ? 0 : 2] = g_w0;
+      g_out[bc1 ? 1 : 3] = g_w1;
    }
 }
 

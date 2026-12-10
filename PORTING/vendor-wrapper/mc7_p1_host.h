@@ -37,6 +37,12 @@ static inline bool p40_hogwarts_host(const char *build){
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
 }
+/* P63 (118.40.115): titles whose BC textures go to ETC2/EAC on the GPU
+ * on 0.1.11, Android 17 included: FC 27, TOTK, Hogwarts Legacy and
+ * DRAGON BALL Sparking! ZERO. */
+static inline bool p63_etc_title_host(const char *build){
+    return p40_frame_host(build)||(p1_is_0111(build)&&p1_title("/010035F022078000"));
+}
 
 /* Native push is an explicit experiment, never a feature fabrication. */
 static inline bool p5_push_allowed(const char *build,const char *opt){
