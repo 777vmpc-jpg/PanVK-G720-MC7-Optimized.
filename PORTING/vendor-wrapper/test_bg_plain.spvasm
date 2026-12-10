@@ -1,0 +1,25 @@
+; P62 test: a 2D vertex shader with a plain BuiltIn Position variable (no gl_PerVertex block)
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Vertex %main "main" %a %pos
+               OpDecorate %a Location 0
+               OpDecorate %pos BuiltIn Position
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+  %ptr_in_v4 = OpTypePointer Input %v4float
+ %ptr_out_v4 = OpTypePointer Output %v4float
+          %a = OpVariable %ptr_in_v4 Input
+        %pos = OpVariable %ptr_out_v4 Output
+     %float0 = OpConstant %float 0
+     %float1 = OpConstant %float 1
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+         %av = OpLoad %v4float %a
+         %ax = OpCompositeExtract %float %av 0
+         %ay = OpCompositeExtract %float %av 1
+          %p = OpCompositeConstruct %v4float %ax %ay %float0 %float1
+               OpStore %pos %p
+               OpReturn
+               OpFunctionEnd

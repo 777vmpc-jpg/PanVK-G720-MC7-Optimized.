@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.113-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.114-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -676,6 +676,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
+#include "mc7_fc_bg_fill.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 static bool p40_fbl_emu(void){
@@ -2298,13 +2299,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* P42 (118.40.78): ultrawide test, vertex shaders squeezed by a
      * specialization constant the pipeline sets (mc7_uw.h) */
     uint32_t *uw=NULL;const VkShaderModuleCreateInfo *pre_uw=ci;VkShaderModuleCreateInfo uwm;int uw_cls=0;
-    if(mc7_uw_active()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+    if(mc7_uw_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t un=0;uw=mc7_uw_vs(ci->pCode,ci->codeSize/4,&un,&uw_cls);
-        /* 118.40.82: fragment shaders that rebuild a position from the pixel (squeeze only, not the P61 fill) */
-        if(!uw&&mc7_uw_on()>0){unsigned nc=0;uw=mc7_uw_fs(ci->pCode,ci->codeSize/4,&un,&nc);
+        /* 118.40.82: fragment shaders that rebuild a position from the pixel */
+        if(!uw){unsigned nc=0;uw=mc7_uw_fs(ci->pCode,ci->codeSize/4,&un,&nc);
             if(uw){uw_cls=3;static atomic_uint fsn;unsigned q=atomic_fetch_add(&fsn,1)+1;
                 if(q<=16||!(q&63u))LOGI("P42 ultrawide: %u fragment shaders take the pixel's x back by 1/k on squeezed passes (last %016llx, %u values)",q,(unsigned long long)h,nc);}}
         if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
+    }
+    /* P62 (118.40.114): FC 27's 16:9 pictures fitted in its 20:9 frame drawn
+     * to the frame's sides (mc7_fc_bg_fill.h); baked into the module, so it
+     * has no twin (uw_cls stays 0). The crowd's shader is left as drawn. */
+    if(!uw&&h!=0xe38404aa6d2bcaa9ull&&mc7_bg_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+        size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);
+        if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);}
     }
     uint32_t *ce=NULL;const VkShaderModuleCreateInfo *pre_ce=ci;VkShaderModuleCreateInfo cem;
     if(mc7_clip_emu_enabled()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
@@ -2327,10 +2335,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     if(ce&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ce;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42 ultrawide test: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42/P62 vertex pass: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r==VK_SUCCESS&&out&&ci==&uwm)mc7_uw_remember(*out,uw_cls);
-    if(r==VK_SUCCESS&&out&&mc7_uw_active())mc7_uw_gate_module(*out,h);
+    if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);

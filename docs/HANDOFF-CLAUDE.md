@@ -347,3 +347,36 @@ other (the game pillarboxes its UI). MC7_FC_NATIVE_CAMERA=0 = old behaviour.
 - MC7_FC_UI_FILL=0 off. Logs "P61 FC menu fill ... on", "P61 menu fill: frame WxH", "P61 menu fill: N pipelines
   with a twin". test_uw.c: MC7_TEST_FILL=1 run in CI.
 - Cost: every patched pipeline is made twice (as P42 did). Not verified on a device.
+
+## 118.40.114 — P62 FC background fill (P61 removed)
+113 results:
+- P61 never switched on: `mc7_uw_fill_on()` cached "off" before DM_TEMP existed (readiness/probe device).
+  Its premise was also wrong: under the native 20:9 plan the UI text and panels already span the 20:9 width.
+  What stays pillarboxed are the 16:9 pictures (menu backgrounds, the scene composited into menus, title,
+  movies), drawn as a box at x = +-0.8 w, full height. P61 and its test are removed (`mc7_uw.h`, `test_uw.c`
+  back to 112; the P42 hook again gated by `mc7_uw_on()` only).
+- DB (log of a 75 s session): startup frame 9.9 s (GPU fences 3.7 s, 2370 new images 2.7 s); battle start
+  frames at 1.2 s and 2.5 s = host replay CPU on "new images ... with their first content": the BC3 4488x4488
+  RVT textures made over 1122x1122 RGBA32UI storage (GPU-written, host "bc alias sync"), about 38 MB of
+  uncached guest storage read on the CPU (host vka_tex.c storage_mode scans a compressed texture's storage).
+  Frames 1502-1503: one GPU part of 4.08 s ("fence not reached after 2.0 s", not the 6 s hang). Seen in
+  105/106/108/113 (4.05-4.13 s), not in 107/109/111, and in FC 27 too (96: 4.7 s, after the game's GPU
+  breadcrumbs report): not DB content alone. No gate in either log. Cause unknown.
+  Steady battle ~35 fps: replay recording 14.6-16.1 ms a frame (CPU 12.7; descriptor writes 5.7 us of a
+  10.4 us draw), GPU 7.8 ms; the replay already runs on the fast cores (host mask f0); the driver's own
+  vkUpdateDescriptorSets is ~2 ms a second.
+- FC 111 driver log: etc_uploads=0 (the BC->ETC2 path is unused).
+
+Change (P62, `mc7_fc_bg_fill.h`, FC 27 only, with the camera plan active):
+- Vertex shaders, before each OpReturn of the entry point: a vertex at |x| in [0.797, 0.803] w and |y| in
+  [0.997, 1.003] w (w > 0) goes to x = +-w. The 16:9 picture box then covers the 20:9 frame; everything
+  else (UI at other places, edge vertices, w <= 0) is untouched. Works for 2D with attributes, 2D without
+  and vertex-pulled projected shaders; shaders with both a computed w and inputs (3D meshes, shadows) and
+  the crowd VS e38404aa6d2bcaa9 are skipped. Position as a plain variable or a gl_PerVertex member.
+- Gate: PN_BUILD_ID (or title) of FC 27 and `mc7_fc_camera_plan_active()`; an undecided state is not cached.
+  MC7_FC_BG_FILL=0 off. Logs "P62 FC 27 background fill ...: on" and "P62 background fill: N vertex shaders
+  (pulled projected, 2D with attributes, 2D without; last <hash>)". A refused module keeps the original.
+- Checks: test_bg_fill.c (classes, gate, spirv-val of all outputs) and test_bg_lvp.c, drawn on lavapipe:
+  2D / pulled (w = 2, 1, 0.37) / flipped viewport boxes at +-0.8 grow from 128 to 160 of 160 columns;
+  +-0.5 panels, +-0.81, y +-0.9, 3D with attributes and full-frame quads unchanged. Not verified on a device.
+- Next: DB 4 s GPU part (which submission, which pipeline) and host first-content stalls.
