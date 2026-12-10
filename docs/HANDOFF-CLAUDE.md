@@ -296,3 +296,17 @@ tracking) over uncached memory.
 - vkBindImageMemory: 5964 calls 3.3 ms; never slow.
 
 Change: P58 moved into p58_wide_upload(), also called on the fallback path.
+
+## 118.40.111
+
+User: the driver must take over everything. Explained: host CPU code (replay,
+gw_content over uncached guest memory) is out of the driver's reach; the GPU is
+the driver's. Hogwarts GPU busy 20-21 ms p50 / 37 p90, DB battle 18-20 ms,
+FC heavy scenes 18-23 ms.
+
+- P59: DM_VK_GPUPROF=900 (host step profiler, one frame in 900) forced for
+  FC 27, Sparking! ZERO and Hogwarts on 0.1.11, both perf paths (reviewed and
+  fallback). Output: "gpu prof:" lines in the host log (top 16 steps with pass
+  attachments and shader keys, dispatches by compute shader: the bridge's BC
+  decoder / P42 appear there). MC7_GPU_PROF=0 off, =<n> interval.
+- Plan for 112: act on the costliest passes/dispatches in the driver.

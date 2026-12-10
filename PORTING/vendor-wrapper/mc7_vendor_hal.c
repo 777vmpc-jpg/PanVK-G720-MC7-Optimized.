@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.110-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.111-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3608,6 +3608,22 @@ static void p58_wide_upload(const char *build){
             getenv("DM_VK_UPLOAD_MT_MIN")?getenv("DM_VK_UPLOAD_MT_MIN"):"host");
     }
 }
+/* P59 (118.40.111): GPU time by pass. Hogwarts Legacy is GPU-bound (busy
+ * 20-21 ms p50, 37 ms p90 in 109), Sparking! ZERO's battles 18-20 ms and
+ * FC 27's heavy scenes 18-23 ms. The host's step profiler (DM_VK_GPUPROF=n:
+ * one frame in n gets a timestamp after each full barrier) lists the costliest
+ * passes with their attachments and shaders, and the dispatches by compute
+ * shader, the bridge's BC decoder and P42 copies among them. One frame in 900
+ * (15-25 s); that frame waits for its timestamps. Three titles on 0.1.11;
+ * MC7_GPU_PROF=0 off, MC7_GPU_PROF=<n> another interval. */
+static void p59_gpu_prof(const char *build){
+    const char *o=getenv("MC7_GPU_PROF");
+    bool on=nx_compat_mode()&&p1_is_0111(build)&&(!o||strcmp(o,"0"))&&
+        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    if(on)setenv("DM_VK_GPUPROF",o&&*o&&atoi(o)>0?o:"900",0);
+    LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=0 off)",on?"on":"off",
+        getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
+}
 static void mc7_performance_defaults(void)
 {
     if(!nx_compat_mode())return;
@@ -3663,6 +3679,7 @@ static void mc7_performance_defaults(void)
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
             p58_wide_upload(build);
+            p59_gpu_prof(build);
             perf_applied=true;
         }
         goto done;
@@ -4109,6 +4126,7 @@ static void mc7_performance_defaults(void)
     if(p1_new_host(build))LOGI("P14 CSF state audit enabled; compute elision requested=%s (TOTK conventional primary only; default on for TOTK)",getenv("MC7_CSF_COMPUTE_ELIDE")?getenv("MC7_CSF_COMPUTE_ELIDE"):(p1_title("/0100F2C0115B6000")?"1":"0"));
     if(p1_new_host(build))LOGI("R118-P40 MAX Hybrid Mesa CSF: xxHash four-way shader RAM cache, stable disk cache, native extensions, automatic TOTK soft texture default");
     p58_wide_upload(build);
+    p59_gpu_prof(build);
     perf_applied=true;
     mc7_env_snapshot_log();
 done:
