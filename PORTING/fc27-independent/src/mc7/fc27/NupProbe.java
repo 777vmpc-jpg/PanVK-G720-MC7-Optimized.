@@ -111,7 +111,8 @@ public final class NupProbe {
     private static ByteBuffer read(FileChannel ch, long pos, int n) throws IOException {
         ByteBuffer b = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN);
         fill(ch, pos, b);
-        return b.flip();
+        b.flip();
+        return b;
     }
 
     private static void fill(FileChannel ch, long pos, ByteBuffer b) throws IOException {
