@@ -1,4 +1,4 @@
-# malisx2 0.7.0-pm1: experimental placed memory for G720
+# malisx2 0.7.0-pm2: experimental placed memory for G720
 
 Base: bmdhacks/malisx2 `7ff78affed53397fa66ff4599735129cad2083b7`, matching
 the supplied `malisx2-0.7.0-7ff78affed.zip`. Mesa remains at its upstream pin
@@ -32,6 +32,13 @@ pages, unchanged GPU address, rejected SAME_VA/unaligned/overflow/double maps,
 and allocation/map/reserve/unmap/query failures. These are CPU/kernel-interface
 tests, not Mali GPU execution tests. The Android build retains libpoly
 geometry/tessellation support and all architectures in the base driver.
+
+pm2: pm1's probe failed on an MT6899 phone (G720 MC7, Android 17): the
+readiness report showed neither extension and no reason. A failed probe now
+says which step failed (FIXABLE allocation, CPU map at the GPU VA,
+reserve-unmap, MEM_QUERY, remap or data check) with its errno, in the log
+line and at the end of driverInfo (`pm-probe-fail(...)`), which the readiness
+report prints as `driver.info`.
 
 Device test: import the experimental ZIP into Peanuts Native 0.2.0 and select
 it explicitly. Look for `malisx2 placed memory: kernel probe passed` and the

@@ -139,12 +139,12 @@ jobs:
           import json, zipfile
           from pathlib import Path
           p=Path('dist/package')
-          meta=dict(schemaVersion=1,name='malisx2 0.7.0-pm1 G720 placed-memory test',description='Experimental whole-allocation placed mapping and reserve-unmap on G620/G720 CSF kbase. Enabled only after the kernel memory probe passes. Based on 7ff78affed53. GPU gameplay compatibility and performance are not validated.',author='malisx2 / MC7 experimental patch',packageVersion='0.7.0-pm1',vendor='malisx2',driverVersion='44.1.0',minApi=29,libraryName='libvulkan_malisx2.so')
+          meta=dict(schemaVersion=1,name='malisx2 0.7.0-pm2 G720 placed-memory test',description='Experimental whole-allocation placed mapping and reserve-unmap on G620/G720 CSF kbase. Enabled only after the kernel memory probe passes. Based on 7ff78affed53. GPU gameplay compatibility and performance are not validated.',author='malisx2 / MC7 experimental patch',packageVersion='0.7.0-pm2',vendor='malisx2',driverVersion='44.1.0',minApi=29,libraryName='libvulkan_malisx2.so')
           (p/'meta.json').write_text(json.dumps(meta,indent=2)+'\n')
           (p/'LICENSE.txt').write_text(Path('malisx2/LICENSE').read_text()+'\nMesa licensing:\n'+Path('malisx2/mesa/docs/license.rst').read_text())
-          with zipfile.ZipFile('dist/malisx2-0.7.0-pm1-g720-test.zip','w',zipfile.ZIP_DEFLATED) as z:
+          with zipfile.ZipFile('dist/malisx2-0.7.0-pm2-g720-test.zip','w',zipfile.ZIP_DEFLATED) as z:
               for f in sorted(p.iterdir()): z.write(f,f.name)
-          with zipfile.ZipFile('dist/malisx2-0.7.0-pm1-g720-test.zip') as z:
+          with zipfile.ZipFile('dist/malisx2-0.7.0-pm2-g720-test.zip') as z:
               assert z.testzip() is None
               assert json.loads(z.read('meta.json'))['libraryName'] in z.namelist()
           PY
@@ -154,4 +154,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
-          gh release create "malisx2-pm1-run$GITHUB_RUN_ID" dist/malisx2-0.7.0-pm1-g720-test.zip dist/SHA256SUMS PORTING/malisx2/placed-memory.patch --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'malisx2 0.7.0-pm1 G720 placed-memory test' --notes "Experimental placed-memory build. CPU tests and ARM64 compilation passed; G720 gameplay validation is pending. Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh release create "malisx2-pm2-run$GITHUB_RUN_ID" dist/malisx2-0.7.0-pm2-g720-test.zip dist/SHA256SUMS PORTING/malisx2/placed-memory.patch --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'malisx2 0.7.0-pm2 G720 placed-memory test' --notes "Experimental placed-memory build. CPU tests and ARM64 compilation passed; G720 gameplay validation is pending. Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

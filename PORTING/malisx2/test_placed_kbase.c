@@ -64,6 +64,22 @@ int main(void) {
    fail_reserve=true; assert(!mali_kbase_probe_placed(&kb,flags)); fail_reserve=false;
    fail_query=true; assert(!mali_kbase_probe_placed(&kb,flags)); fail_query=false;
    assert(allocs==frees);
+   /* The reason a failed probe gives (log line and driverInfo). */
+   char why[128];
+   assert(mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)) && !strcmp(why,"ok"));
+   fail_alloc=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)));
+   assert(strstr(why,"FIXABLE alloc")); fail_alloc=false;
+   fail_map=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)));
+   assert(strstr(why,"CPU map of GPU VA 0x100000") && strstr(why,"errno 12")); fail_map=false;
+   force_same=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)));
+   assert(strstr(why,"came back SAME_VA")); force_same=false;
+   frees++;   /* a SAME_VA region is freed by its munmap alone, no MEM_FREE */
+   fail_reserve=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)));
+   assert(strstr(why,"reserve-unmap") && strstr(why,"errno 12")); fail_reserve=false;
+   fail_query=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,sizeof(why)));
+   assert(strstr(why,"MEM_QUERY after reserve")); fail_query=false;
+   fail_alloc=true; assert(!mali_kbase_probe_placed_why(&kb,flags,why,4) && strlen(why)==3); fail_alloc=false;   /* cut, terminated */
+   assert(allocs==frees);
    kb.frontend=MALI_KBASE_FRONTEND_JM;
    assert(!mali_kbase_probe_placed(&kb,flags)); kb.frontend=MALI_KBASE_FRONTEND_CSF;
    backend.mmap_at=NULL; assert(!mali_kbase_probe_placed(&kb,flags)); backend.mmap_at=fake_at;
