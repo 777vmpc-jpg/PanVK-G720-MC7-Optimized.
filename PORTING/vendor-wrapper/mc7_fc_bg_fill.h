@@ -34,7 +34,10 @@ static int mc7_bg_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
-    const bool fc=mc7_fc_camera_build()||p1_title("/0100C49025D3E000");
+    /* 118.40.116: the 20:9 geometry fill stays 0.1.11-only; on the updated
+     * host (recognized for safe opts) the title is treated as "not FC" so
+     * the fill reports off, until the FC camera is confirmed good there. */
+    const bool fc=(mc7_fc_camera_build()||p1_title("/0100C49025D3E000"))&&p1_is_0111(getenv("DM_BUILD_COMMIT"));
     const char *t=getenv("DM_TEMP");
     if(fc&&mc7_fc_camera_plan_active()){const char *e=getenv("MC7_FC_BG_FILL");v=!(e&&!strcmp(e,"0"));}
     else if(t&&*t)v=0;     /* the title is known: not FC 27 with its camera plan */

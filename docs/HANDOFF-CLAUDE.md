@@ -421,3 +421,28 @@ on Mali, loop guard).
   (contents: write; the checkout keeps no credentials; only that step gets the token). Old artifacts of other
   workflows (Faux123 RC4, peanut-mali apk, MLNative, PanVK test, ...: 154, 3.7 GB, 90-day retention) are kept
   until the user says; driver artifacts expire after 14 days.
+
+## 118.40.116 — reconhecer o Peanuts Native atualizado (host 24f42e1b109d) para as otimizações seguras
+Contexto: o usuário atualizou o Peanuts Native; os logs da 115 mostram o host `24f42e1b109d` (não mais
+`663e598b3c93`/0.1.11). Nele a 115 ficou ruim: as otimizações pesadas corretamente desligaram (P25 fallback,
+"no version-specific optimizations"), mas os hacks de câmera/aspecto 20:9 do FC 27 dispararam mesmo assim
+(gated por processo/título, não por host) → geometria distorcida. Escolha do usuário: ligar as otimizações
+**seguras** no host novo e manter a câmera/aspecto 20:9 do FC **só no 0.1.11** até confirmar no host novo.
+- `mc7_p1_host.h`: `p1_is_0111(build)` segue significando **exatamente** a família 0.1.11 (`663e598b3c93` ou
+  o processo MC7). Novo `p1_host_recognized(build)` = `p1_is_0111(build) || build=="24f42e1b109d"`. Para somar o
+  próximo host (quando houver log), basta acrescentar o id aqui.
+- Gates repontados de `p1_is_0111` → `p1_host_recognized` (otimizações seguras passam a valer no host novo):
+  `p40_fc_etc_host`, `p40_totk_upload_host`, `p40_hogwarts_host` (→ `p40_frame_host`, ETC2/EAC P63), cláusula DB
+  de `p63_etc_title_host`, `p1_new_host` (→ `p1_reviewed_host`: otimizador de shader R63, caminho P25 afinado em
+  vez de fallback), e a cláusula DB de `p40_bl_on` (bindless). O perfil pesado de memória do FC (`p38_fc_defaults`,
+  bloco `exact = reviewed && p1_is_0111`) continua travado em 0.1.11.
+- Câmera/aspecto 20:9 do FC seguem **só 0.1.11**: `mc7_bg_on` (P62) e `p52_on` (P52) ganharam
+  `&& p1_is_0111(getenv("DM_BUILD_COMMIT"))`; no host novo a flag `fc` fica falsa e o fill reporta "off".
+  `mc7_fc_camera_prepare` pula o plano quando `DM_BUILD_COMMIT=="24f42e1b109d"` (strcmp direto — seguro quanto a
+  timing: em 0.1.11 ou antes do build ser conhecido, `DM_BUILD_COMMIT` está ausente ou `663e598b3c93` e o plano
+  segue como antes). Observação: no host novo o fill não move geometria; se o host ainda forçar 20:9 sem os fills,
+  o FC fica no máximo com barras (pillarbox), não distorcido. Remover esses gates 0.1.11-only quando o FC for
+  confirmado bom no host novo.
+- Checagem local (`clang -fsyntax-only -ferror-limit=0`, mesmos stubs): 62 erros, conjunto **idêntico** ao da 115
+  (Android/panvk stubs), **nenhum** nos headers alterados. Validação real é no CI (`-Wall -Wextra -Werror`).
+  Não testado em aparelho.

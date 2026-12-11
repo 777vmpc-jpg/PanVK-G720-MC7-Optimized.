@@ -29,7 +29,8 @@ static int p52_on(void){
     s=0;
     const char *e=getenv("MC7_FC_MENU_FILL"),*pa=getenv("DM_VK_PICTURE_ASPECT");
     int aw=0,ah=0;
-    if(!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000")&&pa&&sscanf(pa,"%d:%d",&aw,&ah)==2&&aw>0&&ah>0){
+    /* 118.40.116: 0.1.11-only, like the P62 fill; off on the updated host. */
+    if(!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"))&&pa&&sscanf(pa,"%d:%d",&aw,&ah)==2&&aw>0&&ah>0){
         const double shape=(double)aw/ah;
         if(shape>16.0/9.0+0.05&&shape<4.0){atomic_store(&p52_frac,(float)((16.0/9.0)/shape));s=1;}
     }

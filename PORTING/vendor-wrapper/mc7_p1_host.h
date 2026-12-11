@@ -12,13 +12,22 @@ static bool p1_mc7_host;
 static inline bool p1_is_0111(const char *build){
     return (build&&!strcmp(build,"663e598b3c93"))||p1_mc7_host;
 }
+/* 118.40.116: the updated Peanuts Native, host revision 24f42e1b109d (seen
+ * in the 115 logs). It is recognized for the SAFE optimizations only
+ * (ETC2/EAC, loop guard, shader optimizer, bindless). The FC 27 camera and
+ * 20:9 aspect geometry (P62 background fill, P52 menu fill, camera plan)
+ * stay strictly p1_is_0111 (0.1.11 family) until confirmed good here. Add
+ * the next revision id to this list once its log is reviewed. */
+static inline bool p1_host_recognized(const char *build){
+    return p1_is_0111(build)||(build&&!strcmp(build,"24f42e1b109d"));
+}
 static inline bool p1_title(const char *id){
     const char *temp=getenv("DM_TEMP");
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
 static inline bool p1_new_host(const char *build){
-    return (build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_is_0111(build))&&
+    return (build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
 }
 static inline bool p1_reviewed_host(const char *build){
@@ -26,13 +35,13 @@ static inline bool p1_reviewed_host(const char *build){
 }
 
 static inline bool p40_fc_etc_host(const char *build){
-    return p1_is_0111(build)&&p1_title("/0100C49025D3E000");
+    return p1_host_recognized(build)&&p1_title("/0100C49025D3E000");
 }
 static inline bool p40_totk_upload_host(const char *build){
-    return p1_is_0111(build)&&p1_title("/0100F2C0115B6000");
+    return p1_host_recognized(build)&&p1_title("/0100F2C0115B6000");
 }
 static inline bool p40_hogwarts_host(const char *build){
-    return p1_is_0111(build)&&p1_title("/0100F7E00C70E000");
+    return p1_host_recognized(build)&&p1_title("/0100F7E00C70E000");
 }
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
@@ -41,7 +50,7 @@ static inline bool p40_frame_host(const char *build){
  * on 0.1.11, Android 17 included: FC 27, TOTK, Hogwarts Legacy and
  * DRAGON BALL Sparking! ZERO. */
 static inline bool p63_etc_title_host(const char *build){
-    return p40_frame_host(build)||(p1_is_0111(build)&&p1_title("/010035F022078000"));
+    return p40_frame_host(build)||(p1_host_recognized(build)&&p1_title("/010035F022078000"));
 }
 
 /* Native push is an explicit experiment, never a feature fabrication. */
