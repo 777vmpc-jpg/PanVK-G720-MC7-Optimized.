@@ -1,0 +1,75 @@
+name: FC 27 Peanuts host ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/fc27-peanuts-arm64-host]
+    paths:
+      - .github/workflows/build-fc27-peanuts-arm64-host.yml
+permissions:
+  contents: write
+jobs:
+  android-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      UPSTREAM: 24f42e1b109dde7fd6c86c4fa5b66fec12379739
+      TITLE: 0100C49025D3E000
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools ndk;28.2.13676358"
+      - name: Fetch the exact Peanuts release and verify the FC 27 profile
+        run: |
+          set -euxo pipefail
+          git init peanuts
+          git -C peanuts fetch --depth=1 https://github.com/igawa6/peanuts-native.git "$UPSTREAM"
+          git -C peanuts checkout --detach FETCH_HEAD
+          test "$(git -C peanuts rev-parse HEAD)" = "$UPSTREAM"
+          profile="peanuts/dm/games/$TITLE/game.tsv"
+          grep -q $'^title_id\t0100C49025D3E000$' "$profile"
+          grep -q $'^build\tv655360\t1.8f.2caf\tmain=731ae9fe' "$profile"
+      - name: Compile FC 27 Android ARM64 host from open source
+        run: |
+          set -euxo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S peanuts/android/host -B "$RUNNER_TEMP/fc27-arm64" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_STL=c++_static -DNX_GAMES="$TITLE" -DNX_LSFG=OFF
+          cmake --build "$RUNNER_TEMP/fc27-arm64" --target "nxhost_$TITLE" --parallel 4
+      - name: Verify and package the exact ARM64 library
+        run: |
+          set -euxo pipefail
+          ndkbin="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p dist/files
+          so="libnxhost_$TITLE.so"
+          "$ndkbin/llvm-strip" --strip-unneeded -o "dist/files/$so" "$RUNNER_TEMP/fc27-arm64/$so"
+          LC_ALL=C "$ndkbin/llvm-readelf" -h -d "dist/files/$so" | tee dist/files/ELF.txt
+          grep -Eq 'Class:[[:space:]]+ELF64' dist/files/ELF.txt
+          grep -Eq 'Machine:[[:space:]]+AArch64' dist/files/ELF.txt
+          grep -Eq 'Type:[[:space:]]+DYN' dist/files/ELF.txt
+          cp peanuts/LICENSE dist/files/LICENSE.txt
+          cp peanuts/android/NOTICE.md dist/files/NOTICE.md
+          cp peanuts/dm/gfx/vk_android/lsfg/COPYING dist/files/COPYING-GPL-3.0.txt
+          cat > dist/files/README.txt <<EOF
+          FC 27 Android ARM64 compatibility host, built from Peanuts Native 0.2.0-1.
+          Complete corresponding upstream source: https://github.com/igawa6/peanuts-native/tree/$UPSTREAM
+          Target: $TITLE; Android API 33; arm64-v8a. LSFG was not included.
+          This is an integration library, not a Vulkan driver, APK, port of the Windows EXE,
+          or executable copy of the game. No EA game files, shaders, keys or ROM were used.
+          Playing still needs a compatible Peanuts launcher and separate game files and prepared pack.
+          The library architecture was checked; no on-device test was performed in this workflow.
+          EOF
+          (cd dist/files && zip -9 ../fc27-peanuts-host-arm64.zip "$so" README.txt ELF.txt LICENSE.txt NOTICE.md COPYING-GPL-3.0.txt)
+          unzip -t dist/fc27-peanuts-host-arm64.zip
+          (cd dist && sha256sum fc27-peanuts-host-arm64.zip > SHA256SUMS)
+      - name: Publish the integration ZIP in private Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          gh release create "fc27-peanuts-host-arm64-run$GITHUB_RUN_ID" dist/fc27-peanuts-host-arm64.zip dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "FC 27 Peanuts ARM64 host (integration only)" \
+            --notes "Open-source Peanuts host only; no game, APK, EA files or driver ZIP. Source: https://github.com/igawa6/peanuts-native/tree/$UPSTREAM"
