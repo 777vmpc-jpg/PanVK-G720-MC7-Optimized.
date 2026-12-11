@@ -9,6 +9,11 @@
  * as 0.1.11 (663e598b3c93) for every reviewed-host gate. Set by the bridge
  * from the process name. */
 static bool p1_mc7_host;
+/* Exact upstream release only; forks and future builds need their own review. */
+static inline bool p1_is_020(const char *build){
+    return !p1_mc7_host&&build&&(!strcmp(build,"24f42e1b109d")||
+        !strcmp(build,"24f42e1b109dde7fd6c86c4fa5b66fec12379739"));
+}
 static inline bool p1_is_0111(const char *build){
     return (build&&!strcmp(build,"663e598b3c93"))||p1_mc7_host;
 }
@@ -80,3 +85,4 @@ static inline bool p30_mali_reviewed(const char *build){
                   !strncmp(build,"08647d5c",8)||!strncmp(build,"ac0804e0",8)||
                   !strncmp(build,"d62c93af",8));
 }
+

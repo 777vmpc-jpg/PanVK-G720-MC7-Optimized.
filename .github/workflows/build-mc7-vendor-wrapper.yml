@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [p40-82-nc3-light-atomic]
+    branches: [p40-82-nc3-light-atomic, codex/peanuts-020-g720-policy]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -297,6 +297,11 @@ jobs:
           env MC7_TBUF_REFRESH=2 MC7_TBUF_REFRESH_FORCE=1 /tmp/test-tbuf-refresh 2 0
           env MC7_TBUF_REFRESH=1 MC7_TBUF_REFRESH_FORCE=1 /tmp/test-tbuf-refresh 1 0
           env MC7_TBUF_REFRESH=0 MC7_TBUF_REFRESH_FORCE=1 /tmp/test-tbuf-refresh 0 0
+      - name: Test Peanuts 0.2.0 host policy
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_peanuts_020.c -o /tmp/test-peanuts-020
+          /tmp/test-peanuts-020
       - name: Test the buffer-texture mirror (P47)
         run: |
           set -euxo pipefail
@@ -306,6 +311,10 @@ jobs:
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 /tmp/test-tbuf-mirror 0
           env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1
+          env -u MC7_TBUF_MIRROR DM_BUILD_COMMIT=24f42e1b109d DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 0
+          env -u MC7_TBUF_MIRROR DM_BUILD_COMMIT=24f42e1b109dde7fd6c86c4fa5b66fec12379739 DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 0
+          env MC7_TBUF_MIRROR=1 DM_BUILD_COMMIT=24f42e1b109d DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
+          env -u MC7_TBUF_MIRROR DM_BUILD_COMMIT=663e598b3c93 DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -379,9 +388,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.115 (MaliPeanutGPT + G720 MC7 8GB v7)",
-                      description="Vendor-native Vulkan bridge for Mali-G720 MC7 (8GB RAM) on Peanuts Native 0.1.11 and MaliPeanutGPT. The v6 defaults (DM_VK_TBUF_GW=0, DM_VK_CLASSIC_RP=1, narrow integer RT, ultrawide off) plus a P46 line in the driver log with the MC7_ and DM_VK_ switches in use. MC7_TBUF_REFRESH is ignored unless MC7_TBUF_REFRESH_FORCE=1: it re-copied recycled scratch memory over FC27's crowd. P47 (FC 27): the GPU buffer copies that write the crowd's buffer textures are also copied into the host's row images before each render pass; the storage is found from the host's own uploads and guest memory, for images of up to 24 MiB of rows (the crowd's main image is 8.5 MiB); fills and inline updates into it are mirrored too; an image the host makes again over a storage found before is followed from its first upload (one matching probe is enough), with the whole storage copied into it once; every remembered GPU copy is looked for in the host's upload in one pass (the upload is several frames behind the newest copies); the log says per image whether it is mapped; an image uploaded in parts takes the one known storage of its shape at once and checks it at the first part with data; images of few distinct values (indices) are found from smaller GPU writes too after every upload of the host into a followed image the rows it uploaded are copied back from the GPU's own bytes before the next pass, and the table holds 24 GPU copies per image instead of 8 (the game's ring is longer), so a stale upload no longer leaves the crowd thin in alternate frames a remade image takes the one known storage of its shape at its first upload even when the host's older bytes disagree, and lets it go only after three disagreeing uploads, so the crowd is not thin for the frames before it is found (MC7_TBUF_MIRROR=0 turns it off).",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.115-NC3-L1",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.116 (Peanuts 0.2.0 G720 MC7 test)",
+                      description="Experimental Peanuts Native v0.2.0-1 compatibility build for Mali-G720 MC7. Preserves native power, texture and memory policy instead of forcing the 0.1.11 defaults or disabling GPU work hints as an unknown host. Avoids the legacy FC27 buffer-texture mirror on the exact 0.2.0 release; MC7_TBUF_MIRROR=1 restores it for comparison. Native feature checks and older host gates remain. Device FPS, thermals and visual validation pending.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.116-PN020-test",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -393,7 +402,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.115-NC3-L1.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.116-PN020-test.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -402,7 +411,7 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.115-NC3-L1
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.116-PN020-test
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -426,3 +435,4 @@ jobs:
             --title "MC7 Mali Vendor Bridge $ver" \
             --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (the artifact storage was full)."
           echo "Driver: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+
