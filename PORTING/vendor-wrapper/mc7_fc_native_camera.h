@@ -46,7 +46,12 @@ static inline bool mc7_fc_camera_enabled(void){
 }
 static inline bool mc7_fc_camera_plan_active(void){
     const char *p=getenv("DM_ASPECT_PLAN");
-    return p&&strcmp(p,mc7_fc_camera_plan)==0;
+    if(!p||!*p)return false;
+    if(!strcmp(p,mc7_fc_camera_plan))return true;
+    /* P67 (118.40.121, mc7_fc_camera_scan.h): the same rows found for
+     * another main build, kept beside the plan at readiness */
+    const char *s=getenv("MC7_FC_CAMERA_ROWS");
+    return s&&*s&&!strcmp(p,s);
 }
 /* Return states: 0 not selected, 1 prepared, 2 explicit plan kept,
  * -1 late (no attempt to patch already sealed code), -2 conflicting aspect,

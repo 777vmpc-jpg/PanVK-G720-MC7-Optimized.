@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.120-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.121-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -663,10 +663,29 @@ static bool p40_vtx_spoof(void){
  * 118.40.35 scan found fragment 56aa7ed34e604447 writing NaN on this
  * compiler. MC7_NAN_GUARD=0 turns it off. */
 static bool p40_nan_guard_on(void){
-    /* 118.40.36 left the shadows as they were at 33-40 fps: opt-in now. */
+    /* 118.40.36 left the shadows as they were at 33-40 fps: opt-in now.
+     * 118.40.121: on by default for FC 27 on the 0.1.11 family (0.1.11,
+     * 2.0). Its field light still flickered a little with P40's bit tests
+     * and P66: those keep the NaN rules, they do not stop a NaN made on this
+     * GPU from reaching the light and exposure targets (MaliPeanutGPT's scan:
+     * fragment b8e5d704c13cb6e0 wrote its 256x1 target all NaN in bursts).
+     * A NaN component written by a fragment shader becomes 0; the test runs
+     * under P66's SignedZeroInfNanPreserve, so it is not folded away.
+     * Decided once the title is known; MC7_NAN_GUARD=0 off, 1 also Hogwarts. */
+    static atomic_int st=-1;
+    int s=atomic_load(&st);
+    if(s>=0)return s;
+    if(!nx_compat_mode())return false;
     const char *o=getenv("MC7_NAN_GUARD");
-    if(!o||strcmp(o,"1"))return false;
-    return nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    if(!getenv("DM_TEMP"))return false;   /* the title is not known yet */
+    const char *host=getenv("DM_BUILD_COMMIT");
+    const bool fc=p1_title("/0100C49025D3E000")&&p1_is_0111(host);
+    const int v=o?strcmp(o,"0")!=0&&(fc||p40_hogwarts_host(host)):fc;
+    int u=-1;
+    if(atomic_compare_exchange_strong(&st,&u,v)&&(fc||o))
+        LOGI("P40 NaN guard on fragment outputs (a NaN component written becomes 0): %s (%s; MC7_NAN_GUARD=0/1)",
+             v?"on":"off",o?"MC7_NAN_GUARD":"FC 27 default on the 0.1.11 family");
+    return atomic_load(&st);
 }
 #include "mc7_shader_io.h"
 #include "mc7_draw_diag.h"
@@ -681,6 +700,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
+#include "mc7_fc_camera_scan.h"
 /* 118.40.118: P42's match gate also opens while P47 refreshes the crowd's rows
  * (the pack Peanuts Native 2.0 made has another crowd shader hash). */
 static unsigned long long p65_crowd_refreshes(void){
@@ -4341,9 +4361,33 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
                    cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":"environment failure",
                    getenv("DM_OPMODE")?getenv("DM_OPMODE"):"unset");
     }
-    if(nx_compat_mode()&&mc7_fc_camera_selected()){
-        int camera=mc7_fc_camera_prepare();
-        LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
+    /* P67 (118.40.121): the 114 camera on FC 27's other main builds
+     * (mc7_fc_camera_scan.h), at the same readiness point as its rows. */
+    bool fc_camera=false;
+    if(nx_compat_mode()&&!mc7_fc_camera_selected()){
+        static atomic_int p67_once;
+        struct mc7_fcs_report rep={0};
+        /* once, at the first open that names the game's build */
+        const char *pb=getenv("PN_BUILD_ID");
+        const int st=pb&&strlen(pb)>=32&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
+        static const char *const why[]={"the camera code found and its rows set","",
+            "a DM_ASPECT_PLAN already there kept","started too late (the modules may be loaded)",
+            "another picture shape asked (DM_VK_PICTURE_ASPECT)","environment failure","no pack folder found (MC7_FC_PACK=<dir> names it)",
+            "the pack is of another build","the camera code is not in this build","the camera code is in more than one place",
+            "the pack's main could not be read"};
+        if(st==1)
+            LOGI("P67 FC 27 camera of 114 on main build %.8s: found at main+0x%llx (%s; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs; %.0f ms over %llu MiB): 20:9 picture with the game's own 3D view, the players' shadows as on 114; DM_ASPECT_PLAN set (host log: \"main: aspect plan: 5 words\"; MC7_FC_NATIVE_CAMERA=0 off)",
+                 rep.build,rep.at_bytes,rep.level==1?"the 464512b3 words":"their shape, other registers",rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+        else if(st&&st>=-8&&(st!=-4&&st!=-5?true:mc7_fc27_build()))
+            LOGI("P67 FC 27 camera of 114 on main build %.8s: %s (status %d; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs, %.0f ms over %llu MiB); the picture stays as the launcher sets it, P42 stays off (MC7_UW=1 squeezes)",
+                 rep.build[0]?rep.build:getenv("PN_BUILD_ID")?getenv("PN_BUILD_ID"):"?",why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+        fc_camera=st==1;
+    }
+    if(nx_compat_mode()&&(fc_camera||mc7_fc_camera_selected())){
+        if(!fc_camera){
+            int camera=mc7_fc_camera_prepare();
+            LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());
+        }
         /* 118.40.96: the 20:9 camera draws more of the stadium (GPU p90 22-30 ms
          * in 95's match against 15-17 in 94). Render targets at 0.75 with the
          * launcher's upscaler bring the GPU back under a 60 fps frame. Set at

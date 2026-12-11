@@ -586,3 +586,40 @@ carregamento e cenas; dá para recompilar o jogo para a minha GPU em APK?".
   no meio de instrução e magic errado; também com ASan/UBSan) + spirv-val; o passo P66 do CI rodado como está no
   workflow; `test_tbuf_mirror` nas 5 variantes do CI (e com ASan); `test_p1_host`; syntax-check do HAL com o mesmo
   conjunto de erros da 117. Não testado em aparelho.
+
+## 118.40.121 — FC 27: câmera 20:9 da 114 na versão nova do jogo (P67), filtro de NaN na luz
+Retorno da 120 (12-11 10:42, host 2.0, FC update 655360, main 731ae9fe): "ativar o ultra wide do driver e deixar
+ativado; a iluminação ainda buga um pouco; a sombra do jogador tá bugada; não mexa na sombra: a da build 114".
+- O ultra wide da 114 era a câmera nativa: as 5 palavras do plano de aspecto do main 464512b3
+  (`mc7_fc_native_camera.h`; o host escreve no main antes de selar). O jogo calcula a própria vista 3D para 20:9 e
+  toda passada concorda, sombras dos jogadores inclusive (confirmado pelo usuário na 114 e no AUDIT NC1). O update 655360
+  mudou o código de lugar e o host só aplica linhas do build que roda: na 120 o host disse "the profile's aspect rows are
+  for another game version; 16:9 kept" e o quadro 16:9 foi esticado. O P42 (compressão por shader) segue desligado.
+- **P67 (`mc7_fc_camera_scan.h`):** no open da readiness (antes do host carregar os módulos, onde as linhas da 464512b3
+  já eram postas), para um PN_BUILD_ID que não seja 464512b3: acha a pasta do pack (`MC7_FC_PACK`, ou
+  `Android/data/<pacote>/files/packs/0100C49025D3E000` com pacote/usuário tirados do `DM_VK_DRIVER`), confere que o
+  `# BUILD_ID` do `main.fixups.tsv` é o build que vai rodar e lê o `main.patched.bin` uma vez, em pedaços de 4 MiB, só
+  até o `# TEXT_END` (no arquivo o texto fica no mesmo offset do módulo: `map_image` copia o arquivo na base). Procura
+  o mesmo trecho: em +0 a instrução que deixa a razão num registrador float (LDR St,[Xn,#imm] ou FDIV Sd: ratio_fmov),
+  em +0x14/+0x18 e +0x30/+0x34 o float 16/9 montado (MOVZ Wd,#0x8e39 e MOVK Wd,#0x3fe3,LSL #16 no mesmo registrador:
+  ratio_movz/ratio_movk). Primeiro as palavras da 464512b3, depois a mesma forma com outros registradores; só aceita um
+  lugar único. Põe `DM_ASPECT_PLAN` com as palavras lidas do próprio arquivo (o host confere cada uma de novo antes de
+  escrever), `DM_VK_PICTURE_ASPECT=20:9` (se não houver), `MC7_FC_CAMERA_ROWS` (o mesmo plano, para
+  `mc7_fc_camera_plan_active`: P42 fica fora, P62 fundo e P52 como na 114), `MC7_UW=0` e `DM_VK_STRETCH=0` sem
+  sobrescrever o que o launcher deu. Não achou/mais de um/pack de outro build/tarde: nada muda (sombra intacta) e o log
+  diz o motivo. `MC7_FC_NATIVE_CAMERA=0` desliga. No log só offset e contagens, nenhum código do jogo.
+- **Luz (P40 NaN guard, `mc7_nan_guard.h`):** ligado por padrão no FC 27 da família (0.1.11/2.0): componente NaN escrito
+  por fragment shader vira 0. O P40 bits e o P66 mantêm as regras de NaN, mas não impedem um NaN feito na GPU de chegar
+  aos alvos de luz/exposição (alvos 256x1 RGBA32F). Roda depois do P66 no mesmo módulo, então o OpIsNan não é dobrado.
+  A decisão espera o `DM_TEMP` (título conhecido). `MC7_NAN_GUARD=0` desliga; `1` liga também no Hogwarts. Na 120 o
+  otimizador R63 não aceitou nenhum módulo do FC, então pular o R63 nos módulos guardados não perde nada.
+- A primeira partida da 121 recompila os shaders (o SPIR-V muda).
+- Logs: driver `P67 FC 27 camera of 114 on main build 731ae9fe: found at main+0x... (...; N ms over M MiB)` (ou o motivo),
+  `P40 NaN guard on fragment outputs ...: on (FC 27 default on the 0.1.11 family ...)`, `P40 NaN guard: N fragment
+  modules`, `P62 FC 27 background fill ...: on`; host `main: aspect plan: 5 words for the 2.2222 picture`.
+- Checagem local: `test_fc_camera_scan` (464512b3 refaz o plano exato; lugar cruzando o pedaço de 4 MiB; forma com
+  FDIV/LDR/registradores X; 464512b3 vence forma; dois lugares, nenhum, par quebrado, depois do TEXT_END; BUILD_ID
+  maiúsculo, outro build, sem main, DM_TEMP, 21:9, desligado, 464512b3, sem pack); as linhas geradas passaram no
+  `asp_plan_parse`/`asp_plan_apply` do próprio host (local, sem commit: FMOV #2.25 e as metades do float 20/9);
+  `test_nan_chain` (P66 e depois o guard: spirv-val), `test_nan_guard`, `test_fc_native_camera`, `test_p1_host`;
+  syntax-check do HAL com o mesmo conjunto de erros da 120. Não testado em aparelho.
