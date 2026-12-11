@@ -65,7 +65,7 @@ jobs:
           cat > meson.build <<'EOF'
           project('indexed-rust-source', 'rust')
           subdir('inputs')
-          exe = executable('indexed-check', structured_sources(files('main.rs'), {'': [generated[0]]}))
+          exe = executable('indexed-check', structured_sources(files('main.rs') + [generated[0]]))
           test('generated module was compiled', exe)
           EOF
           cat > inputs/meson.build <<'EOF'
