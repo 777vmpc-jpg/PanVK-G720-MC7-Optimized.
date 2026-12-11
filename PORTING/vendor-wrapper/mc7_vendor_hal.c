@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.124-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2184,6 +2184,52 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
     return r;
 }
 #include "mc7_etc_copy_guard.h"
+/* P72 (118.40.124): FC 27's 16:9 box made by a copy or a blit into the frame
+ * (a centred, full-height region 80 % of a 16:9 image wide, as P52 matches
+ * viewports): drawn over the whole width instead (a copy becomes a blit).
+ * Colour only; MC7_FC_MENU_FILL=0 off with P52. */
+static atomic_ullong p72_hits;
+static void p72_note(const char *what,double fw,double h){
+    unsigned long long k=atomic_fetch_add(&p72_hits,1)+1;
+    if(k<=4||!(k&255u))LOGI("P72 menu fill: %llu %s into the 16:9 box widened (frame %.0fx%.0f)",k,what,fw,h);
+}
+static bool p72_copy(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *g){
+    if(!g||n!=1||!p52_on())return false;
+    const VkImageCopy *c=g;
+    if(c->srcSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||c->dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+       c->extent.depth!=1||c->dstOffset.y!=0||c->dstOffset.z!=0||c->srcOffset.z!=0)return false;
+    double fw;
+    if(!p52_match(c->dstOffset.x,c->extent.width,c->extent.height,&fw)){
+        p72_rect("copy",c->dstOffset.x,c->dstOffset.y,c->extent.width,c->extent.height,c->srcOffset.x,c->srcOffset.y);return false;}
+    PFN_vkCmdBlitImage b=atomic_load(&r32_native_blit);
+    if(!b)return false;
+    VkImageBlit r={c->srcSubresource,{{c->srcOffset.x,c->srcOffset.y,0},{c->srcOffset.x+(int32_t)c->extent.width,c->srcOffset.y+(int32_t)c->extent.height,1}},
+                   c->dstSubresource,{{0,0,0},{(int32_t)(fw+0.5),(int32_t)c->extent.height,1}}};
+    b(cb,src,sl,dst,dl,1,&r,VK_FILTER_LINEAR);
+    p72_note("copies",fw,c->extent.height);
+    return true;
+}
+static bool p72_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageBlit *g,VkFilter f){
+    if(!g||!n||n>8||!p52_on())return false;
+    VkImageBlit t[8];bool changed=false;double fw=0,h=0;
+    for(uint32_t i=0;i<n;i++){
+        t[i]=g[i];
+        if(g[i].dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT)continue;
+        int32_t x0=g[i].dstOffsets[0].x,x1=g[i].dstOffsets[1].x,y0=g[i].dstOffsets[0].y,y1=g[i].dstOffsets[1].y;
+        const bool flip=x1<x0;int32_t lo=flip?x1:x0,hi=flip?x0:x1,top=y0<y1?y0:y1;
+        double w=hi-lo,hh=y1>y0?y1-y0:y0-y1;
+        if(top!=0||!p52_match(lo,w,hh,&fw)){p72_rect("blit",lo,top,w,hh,
+            g[i].srcOffsets[1].x-g[i].srcOffsets[0].x,g[i].srcOffsets[1].y-g[i].srcOffsets[0].y);continue;}
+        const int32_t full=(int32_t)(fw+0.5);
+        t[i].dstOffsets[0].x=flip?full:0;t[i].dstOffsets[1].x=flip?0:full;changed=true;h=hh;
+    }
+    if(!changed)return false;
+    PFN_vkCmdBlitImage b=atomic_load(&r32_native_blit);
+    if(!b)return false;
+    b(cb,src,sl,dst,dl,n,t,f);
+    p72_note("blits",fw,h);
+    return true;
+}
 #include "mc7_etc_probe.h"
 #include "mc7_tex_probe_guard.h"
 #include "mc7_loop_guard.h"

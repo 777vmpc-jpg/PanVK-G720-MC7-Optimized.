@@ -231,10 +231,12 @@ static VKAPI_ATTR void VKAPI_CALL r32_copy_image(VkCommandBuffer cb,VkImage src,
         if(!p40_fc_decode_blit(cb,src,sl,dst,dl,n,regions))r32_reject_copy(cb,"copy image",src,dst,sl,dl,n,regions);
         return;
     }
+    if(p72_copy(cb,src,sl,dst,dl,n,regions))return;   /* P72: FC 27's 16:9 box widened */
     PFN_vkCmdCopyImage fn=atomic_load(&r32_native_copy_image);if(fn)fn(cb,src,sl,dst,dl,n,regions);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageBlit *regions,VkFilter filter){
     if(r32_image_etc(src)||r32_image_etc(dst)){r32_reject(cb,"blit",src,dst);return;}
+    if(p72_blit(cb,src,sl,dst,dl,n,regions,filter))return;   /* P72 */
     PFN_vkCmdBlitImage fn=atomic_load(&r32_native_blit);if(fn)fn(cb,src,sl,dst,dl,n,regions,filter);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_clear(VkCommandBuffer cb,VkImage img,VkImageLayout layout,const VkClearColorValue *color,uint32_t n,const VkImageSubresourceRange *ranges){
