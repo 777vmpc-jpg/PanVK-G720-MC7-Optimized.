@@ -21,10 +21,11 @@ Leia este arquivo inteiro antes de responder. Ele resume uma conversa longa que 
 
 ## Repositório e build
 - Repo: `777vmpc-jpg/PanVK-G720-MC7-Optimized.` (o nome termina com ponto; para clonar: `https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized..git`).
-- Branch de trabalho: **`p40-push-emulation`**.
+- Branch de trabalho: **`p40-99-nc3l1-v6-crowd-guard`** (antes `p40-push-emulation`).
 - Código do driver: `PORTING/vendor-wrapper/` (principal: `mc7_vendor_hal.c`; módulos `mc7_*.h`).
 - Workflow: `.github/workflows/build-mc7-vendor-wrapper.yml`. O build é disparado manualmente:
-  `gh workflow run build-mc7-vendor-wrapper.yml --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --ref p40-push-emulation`
+  `gh workflow run build-mc7-vendor-wrapper.yml --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --ref p40-99-nc3l1-v6-crowd-guard`
+  (cota de artefatos cheia: o zip sai como prerelease `mc7-<versão>-run<id>`).
   Ver status: `gh run list --repo "777vmpc-jpg/PanVK-G720-MC7-Optimized." --limit 3`
 - A cada build, subir a versão em **três lugares**: string do cabeçalho em `mc7_vendor_hal.c` (`"... 118.40.NN | native ID9 bridge"`) e `packageVersion` + nomes do zip/artefato no workflow. Um `sed -i 's/118\.40\.NN/118.40.MM/g'` nos dois arquivos resolve.
 - O build usa `-Wall -Wextra -Werror`: variável não usada quebra o build.
@@ -479,3 +480,44 @@ não é o stretch em si); (b) o ETC2/EAC ligado no host novo junto com o decode 
   (`MC7_FC_SRC1_RESTORE=0`, `MC7_DUAL_SPV=0`, `MC7_BINDLESS_FILL=0`, um por vez).
 - Checagem local: `test_p1_host`, `test_fc_native_camera` passam; `test_bg_fill`/`test_bg_lvp` compilam com `-Werror`;
   `clang -fsyntax-only` do HAL: 62 erros, conjunto idêntico ao da 115. Não testado em aparelho.
+
+## 118.40.118 — FC 27 no 2.0: modo portátil, ETC2 de volta, NaN da iluminação, ultra wide pelo driver
+Retorno da 117 ("só piorou, continuo piscando, ultra wide não funcionou, deixar o ETC2"). Causas achadas nos logs
+de 116/117 (host 24f42e1b109d, FC update 655360, main build `731ae9feaa0c8856657f5123951cf2d2`):
+- **Modo docked:** todo log 0.1.11 (e o 2.0 com o pack antigo) tem `[nxlaunch] env DM_OPMODE=0` e o jogo desenha
+  1280x720. O pack que o 2.0 fez para o update 655360 não traz essa linha: o host usa o op_mode do perfil (docked),
+  alvos 1920x1080. GPU p50/p90 das linhas `[longframe]`: 0.1.11/113 17,3/24,3 ms; 116 21,5/35,9; 117 24,7/41,6.
+- **Memória:** 117 (ETC2 off) chegou a 1,6 GiB de imagens, o cache fixo de 1600 MiB (P49) entrou em descarte de imagens
+  usadas a cada 2 quadros (36 prunes) e 2,75 M faltas de página maiores, quadros de 1–2,7 s (116: 679 k). O
+  `summary.txt` do 116 mostra o jogo morto pelo low-memory killer (PSS 4835 MB, RSS 2776 MB).
+- **Ultra wide:** o plano da câmera 20:9 só tem linhas para 464512b3; no build novo o host diz "the profile's aspect
+  rows are for another game version; 16:9 kept" e estica. O host aborta se uma linha do plano não bater
+  (`aspect_plan.h`), então nada de plano adivinhado.
+- **P42 nunca ligava os gêmeos desde a 84:** `mc7_peanut_gpt.h` põe `DM_VK_CLASSIC_RP=1` no FC e o P42 só via
+  `vkCmdBeginRendering`.
+- MaliPeanutGPT: o pisca de luz do FC27 sumiu com `DM_VK_TBUF_GW=0` (já é nosso padrão); o scan de NaN deles viu o
+  fragment `b8e5d704c13cb6e0` gravar um alvo 256x1 RGBA16F todo NaN em rajadas.
+Mudanças:
+- **P65 (`mc7_fc_console.h`):** na abertura de readiness do HAL, `PN_BUILD_ID` de FC 27 (464512b3 ou 731ae9fe) e
+  nenhum `DM_OPMODE` do launcher → `DM_OPMODE=0` (portátil, 720p do próprio jogo, como no 0.1.11; não é escala de
+  render). O host lê uma vez (`hle_oe.c dm_opmode`). `MC7_FC_DOCKED=1` mantém docked; modo do launcher é respeitado.
+  Log: `P65 FC 27 console mode at readiness: ...`. Teste em `test_fc_native_camera.c`.
+- **P63 ETC2/EAC na família** (0.1.11 + 2.0) de novo: `p63_etc_title_host` usa `p1_is_0111`; `test_p1_host.c` atualizado.
+- **NaN bit tests** (`mc7_nan_bits.h`) ligados por padrão no FC 27 da família (`MC7_NAN_BITS=0` desliga): o Vulkan deixa
+  o compilador assumir sem NaN/Inf sem float controls, e o tradutor reproduz as regras do Switch com OpIsNan/OpIsInf.
+- **P59** (perfil de GPU 1 quadro em 900) desligado por padrão; `MC7_GPU_PROF=<n>` liga.
+- **P42 ultra wide** ligado por padrão no FC 27 da família quando não há plano de câmera e `DM_VK_STRETCH=1`
+  (`mc7_uw_fc_default`); a decisão espera `DM_TEMP` (o device da readiness não decide). Ganchos de render pass clássico
+  (`vkCmdBeginRenderPass/2/2KHR`, `vkCmdEndRenderPass/2/2KHR`). O portão "só em partida" abre também quando o P47
+  atualiza as linhas da torcida (`p65_crowd_refreshes` → `mc7_uw_crowd_count`), porque o hash do VS da torcida
+  (`e38404aa6d2bcaa9`) é do pack antigo. Menus seguem esticados (tela cheia). O filtro de mapa de sombra (profundidade
+  D16, 118.40.81) lia `VkPipelineRenderingCreateInfo`, que pipeline de render pass clássico não usa: agora
+  `vkCreateRenderPass/2/2KHR` guardam por pass os subpasses com D16 (`vkDestroyRenderPass` esquece) e esses pipelines
+  ficam sem gêmeo (na 80 as sombras do chão saíram do lugar). `test_uw.c` cobre a tabela.
+- Primeira partida depois da atualização recompila pipelines (NaN bits + gêmeos do P42).
+Logs a conferir: `P65 ... handheld`, host `WindowInitialize ... 1280x720`, `P40 startup: running texture probe`/ETC,
+`P40 NaN bit tests: on`, `P42 ultrawide ...: on (FC 27 default ...)`, `P42 ultrawide: a match is on screen (crowd rows
+refreshed)`, `P59 GPU time by pass: off`.
+- Checagem local: `test_p1_host`, `test_fc_native_camera` (P65 incluído) passam; passo P42 do CI (`test_uw` + spirv-val)
+  passa (também com ASan/UBSan); `test_bg_fill`/`test_bg_lvp` compilam com `-Werror`; `clang -fsyntax-only` do HAL: 62 erros, conjunto idêntico
+  ao da 117. Não testado em aparelho.

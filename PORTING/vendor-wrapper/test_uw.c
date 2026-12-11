@@ -6,6 +6,8 @@
  *   argv 6 -> 7  2D with attributes: class 2 when MC7_UW_UI=1, left as it is when 0
  *   argv 8 -> 9  a fragment shader taking NDC x from gl_FragCoord.x into a
  *                matrix (SSA form): that value times 1/k (SpecId 19780)
+ * and (118.40.118) the classic render passes whose subpasses draw into
+ * 16-bit depth (shadow maps, never squeezed), kept until destroyed.
  * Run with MC7_UW=1 and MC7_UW_UI=0 or 1. */
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -24,6 +26,49 @@ static uint32_t *load(const char *p,size_t *n){
     fseek(f,0,SEEK_END);long b=ftell(f);fseek(f,0,SEEK_SET);
     uint32_t *w=malloc((size_t)b);if(!w||fread(w,1,(size_t)b,f)!=(size_t)b){fclose(f);free(w);return NULL;}
     fclose(f);*n=(size_t)b/4;return w;
+}
+static uintptr_t next_rp=0x10000;
+static unsigned destroyed;
+static VKAPI_ATTR VkResult VKAPI_CALL fake_crp(VkDevice d,const VkRenderPassCreateInfo *ci,const VkAllocationCallbacks *a,VkRenderPass *rp){
+    (void)d;(void)ci;(void)a;*rp=(VkRenderPass)(next_rp+=0x40);return VK_SUCCESS;}
+static VKAPI_ATTR VkResult VKAPI_CALL fake_crp2(VkDevice d,const VkRenderPassCreateInfo2 *ci,const VkAllocationCallbacks *a,VkRenderPass *rp){
+    (void)d;(void)ci;(void)a;*rp=(VkRenderPass)(next_rp+=0x40);return VK_SUCCESS;}
+static VKAPI_ATTR void VKAPI_CALL fake_drp(VkDevice d,VkRenderPass rp,const VkAllocationCallbacks *a){(void)d;(void)rp;(void)a;destroyed++;}
+static int render_passes(void){
+    PFN_vkCreateRenderPass crp=(PFN_vkCreateRenderPass)mc7_uw_route("vkCreateRenderPass",(PFN_vkVoidFunction)fake_crp);
+    PFN_vkCreateRenderPass2 crp2=(PFN_vkCreateRenderPass2)mc7_uw_route("vkCreateRenderPass2KHR",(PFN_vkVoidFunction)fake_crp2);
+    PFN_vkDestroyRenderPass drp=(PFN_vkDestroyRenderPass)mc7_uw_route("vkDestroyRenderPass",(PFN_vkVoidFunction)fake_drp);
+    if(crp==fake_crp||crp2==fake_crp2||drp==fake_drp){printf("render pass hooks not routed\n");return 1;}
+    VkAttachmentDescription at[3]={{.format=VK_FORMAT_R8G8B8A8_UNORM},{.format=VK_FORMAT_D16_UNORM},{.format=VK_FORMAT_D24_UNORM_S8_UINT}};
+    VkAttachmentReference c0={0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},d16={1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},
+        d24={2,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},none={VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_UNDEFINED};
+    VkSubpassDescription sp[4]={{.colorAttachmentCount=1,.pColorAttachments=&c0,.pDepthStencilAttachment=&d24},
+        {.pDepthStencilAttachment=&d16},{.colorAttachmentCount=1,.pColorAttachments=&c0},{.pDepthStencilAttachment=&none}};
+    VkRenderPassCreateInfo ci={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,.attachmentCount=3,.pAttachments=at,.subpassCount=4,.pSubpasses=sp};
+    VkRenderPass mixed=VK_NULL_HANDLE,scene=VK_NULL_HANDLE,shadow2=VK_NULL_HANDLE;
+    if(crp(NULL,&ci,NULL,&mixed)!=VK_SUCCESS)return 1;
+    ci.subpassCount=1;   /* the scene alone: 24-bit depth */
+    if(crp(NULL,&ci,NULL,&scene)!=VK_SUCCESS)return 1;
+    VkAttachmentDescription2 at2={.sType=VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2,.format=VK_FORMAT_D16_UNORM_S8_UINT};
+    VkAttachmentReference2 r2={.sType=VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2,.attachment=0,.layout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription2 sp2={.sType=VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2,.pDepthStencilAttachment=&r2};
+    VkRenderPassCreateInfo2 ci2={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2,.attachmentCount=1,.pAttachments=&at2,.subpassCount=1,.pSubpasses=&sp2};
+    if(crp2(NULL,&ci2,NULL,&shadow2)!=VK_SUCCESS)return 1;
+    bool ok=!mc7_uw_rp_d16(mixed,0)&&mc7_uw_rp_d16(mixed,1)&&!mc7_uw_rp_d16(mixed,2)&&!mc7_uw_rp_d16(mixed,3)&&
+        !mc7_uw_rp_d16(scene,0)&&mc7_uw_rp_d16(shadow2,0)&&!mc7_uw_rp_d16(VK_NULL_HANDLE,0);
+    /* many shadow passes, every other one destroyed: the rest still found */
+    enum { N=2000 };
+    static VkRenderPass many[N];
+    ci.subpassCount=2;
+    for(unsigned i=0;i<N;i++)if(crp(NULL,&ci,NULL,&many[i])!=VK_SUCCESS)return 1;
+    for(unsigned i=0;i<N;i+=2)drp(NULL,many[i],NULL);
+    for(unsigned i=0;i<N;i++)ok=ok&&mc7_uw_rp_d16(many[i],1)==(bool)(i&1u)&&!mc7_uw_rp_d16(many[i],0);
+    drp(NULL,mixed,NULL);drp(NULL,shadow2,NULL);
+    ok=ok&&!mc7_uw_rp_d16(mixed,1)&&!mc7_uw_rp_d16(shadow2,0)&&destroyed==N/2+2;
+    for(unsigned i=1;i<N;i+=2)drp(NULL,many[i],NULL);
+    ok=ok&&mc7_uw_rpn==0;
+    printf("classic render passes: 16-bit depth subpasses kept until destroyed: %s\n",ok?"yes":"no");
+    return ok?0:1;
 }
 /* the class the pass gives (0 = left as it is); the module written to out if any */
 static int run(const char *in,const char *out){
@@ -44,6 +89,7 @@ int main(int argc,char **argv){
      printf("fragment shader: %u values taken back by 1/k\n",cnt);
      if(!o||cnt!=1){printf("FAIL\n");return 1;}
      FILE *f=fopen(argv[9],"wb");if(!f||fwrite(o,4,on,f)!=on)return 2;fclose(f);free(o);free(w);}
+    if(render_passes()){printf("FAIL\n");return 1;}
     printf("PASS\n");
     (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;
     return 0;

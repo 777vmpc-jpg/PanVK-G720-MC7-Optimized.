@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.117-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.118-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -680,6 +680,12 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
+/* 118.40.118: P42's match gate also opens while P47 refreshes the crowd's rows
+ * (the pack Peanuts Native 2.0 made has another crowd shader hash). */
+static unsigned long long p65_crowd_refreshes(void){
+    return atomic_load_explicit(&mc7_tm_st_replays,memory_order_relaxed);
+}
+__attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd_count=p65_crowd_refreshes; }
 #include "mc7_fc_bg_fill.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -2295,15 +2301,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
-     * (MC7_NAN_BITS=1). Decided once the title is known. */
+     * (MC7_NAN_BITS=1). Decided once the title is known.
+     * 118.40.118: on by default for FC 27 on the 0.1.11 family (0.1.11, 2.0).
+     * The translator keeps the Switch's NaN rules with OpIsNan / OpIsInf, and
+     * Vulkan lets a compiler assume no NaN or Inf without float controls, so
+     * the vendor compiler may fold those tests to false; a NaN that gets past
+     * them reaches the exposure and lighting (field light flickering on 2.0;
+     * MaliPeanutGPT's scan saw FC 27 fragment b8e5d704c13cb6e0 write a 256x1
+     * RGBA16F target all NaN in bursts). */
     static atomic_int nb_on=-1;
     int on=atomic_load(&nb_on);
     if(on<0&&nx_compat_mode()){
         const char *e=getenv("MC7_NAN_BITS");
         if(e||getenv("DM_TEMP")){
-            on=e?strcmp(e,"0")!=0:0;   /* 118.40.52: opt-in; it did not fix Hogwarts' shadows */
+            on=e?strcmp(e,"0")!=0:   /* 118.40.52: opt-in; it did not fix Hogwarts' shadows */
+                p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"));
             atomic_store(&nb_on,on);
-            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; MC7_NAN_BITS=0/1)",on?"on":"off");
+            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 default on the 0.1.11 family; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
     }
     uint32_t *nb=NULL;
@@ -3707,13 +3721,15 @@ static void p58_wide_upload(const char *build){
  * passes with their attachments and shaders, and the dispatches by compute
  * shader, the bridge's BC decoder and P42 copies among them. One frame in 900
  * (15-25 s); that frame waits for its timestamps. Three titles on 0.1.11;
- * MC7_GPU_PROF=0 off, MC7_GPU_PROF=<n> another interval. */
+ * MC7_GPU_PROF=0 off, MC7_GPU_PROF=<n> another interval.
+ * 118.40.118: off unless asked (MC7_GPU_PROF=<n>): the profiled frame is a
+ * hitch every 15 s, and the profile has been read (112). */
 static void p59_gpu_prof(const char *build){
     const char *o=getenv("MC7_GPU_PROF");
-    bool on=nx_compat_mode()&&p1_is_0111(build)&&(!o||strcmp(o,"0"))&&
+    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
         (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
-    if(on)setenv("DM_VK_GPUPROF",o&&*o&&atoi(o)>0?o:"900",0);
-    LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=0 off)",on?"on":"off",
+    if(on)setenv("DM_VK_GPUPROF",o,0);
+    LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
 }
 static void mc7_performance_defaults(void)
@@ -4264,6 +4280,13 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    /* P65 (118.40.118): FC 27 in handheld mode, as 0.1.11 started it (mc7_fc_console.h). */
+    if(nx_compat_mode()){
+        int cm=mc7_fc_console_prepare();
+        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked; MC7_FC_DOCKED=1 keeps docked)",
+                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":"environment failure",
+                   getenv("DM_OPMODE")?getenv("DM_OPMODE"):"unset");
+    }
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());

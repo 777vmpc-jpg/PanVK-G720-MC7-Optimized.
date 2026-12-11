@@ -69,8 +69,8 @@ int main(void){
     assert(p40_hogwarts_host("89abcdef0123")&&!p40_fc_etc_host("89abcdef0123"));
     p1_mc7_host=false;
     /* 118.40.117: Peanuts Native 0.2.0 (24f42e1b109d) takes the 0.1.11 profile
-     * (family gates on), but ETC2/EAC (P63) stays on the exact 0.1.11 and the
-     * loop guard (P64) follows the family. */
+     * (family gates on); the loop guard (P64) follows the family.
+     * 118.40.118: ETC2/EAC (P63) follows the family too. */
     {
         const char *h20="24f42e1b109d",*h0111="663e598b3c93",*other="89abcdef0123";
         static const char *const titles[]={"/data/game/0100C49025D3E000","/data/game/0100F2C0115B6000",
@@ -80,8 +80,7 @@ int main(void){
         assert(p1_is_0111_exact(h0111)&&!p1_is_0111_exact(h20)&&!p1_is_0111_exact(NULL));
         for(unsigned i=0;i<4;i++){
             assert(!setenv("DM_TEMP",titles[i],1));
-            assert(p63_etc_title_host(h0111));            /* ETC2/EAC: 0.1.11 only */
-            assert(!p63_etc_title_host(h20));
+            assert(p63_etc_title_host(h0111)&&p63_etc_title_host(h20));   /* ETC2/EAC: the family */
             assert(!p63_etc_title_host(other)&&!p63_etc_title_host(NULL));
             assert(p64_guard_title_host(h0111)&&p64_guard_title_host(h20));   /* loop guard: the family */
             assert(!p64_guard_title_host(other)&&!p64_guard_title_host(NULL));
@@ -98,7 +97,7 @@ int main(void){
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
         assert(p63_etc_title_host(NULL)&&p63_etc_title_host(other)&&p64_guard_title_host(other));
         p1_mc7_host=false;
-        puts("118.40.117 host 2.0 profile: family gates on, ETC2/EAC exact 0.1.11 only, loop guard on the family: PASS");
+        puts("118.40.118 host 2.0 profile: family gates on, ETC2/EAC and loop guard on the family: PASS");
     }
     return 0;
 }

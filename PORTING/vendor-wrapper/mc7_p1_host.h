@@ -55,16 +55,17 @@ static inline bool p40_hogwarts_host(const char *build){
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
 }
-/* P63 (118.40.115): titles whose BC textures go to ETC2/EAC on the GPU on
- * the exact 0.1.11, Android 17 included: FC 27, TOTK, Hogwarts Legacy and
- * DRAGON BALL Sparking! ZERO. 118.40.117: not on 2.0 (the 116 log on 2.0 had
- * the FPS dropping and the field lighting flickering with it on). */
+/* P63 (118.40.115): titles whose BC textures go to ETC2/EAC on the GPU,
+ * Android 17 included: FC 27, TOTK, Hogwarts Legacy and DRAGON BALL Sparking!
+ * ZERO. 118.40.117 kept it to the exact 0.1.11; 118.40.118: the family again
+ * (0.1.11 and 2.0). 117 on 2.0 without it: 1.6 GiB of images, 2.75 M major
+ * faults and frames of 1-2.7 s, against 679 k with it in 116. */
 static inline bool p63_etc_title_host(const char *build){
-    return p1_is_0111_exact(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
+    return p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
         p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
 }
 /* P64 (118.40.117): the shader loop guard follows the 0.1.11 profile family
- * (0.1.11 and 2.0), on its own gate so ETC2 above can stay on 0.1.11 only. */
+ * (0.1.11 and 2.0), on its own gate (ETC2 above has one too). */
 static inline bool p64_guard_title_host(const char *build){
     return p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
         p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));

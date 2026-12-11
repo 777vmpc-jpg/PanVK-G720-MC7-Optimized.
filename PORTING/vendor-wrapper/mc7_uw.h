@@ -38,11 +38,21 @@
 #include <math.h>
 #include <sys/prctl.h>
 #include "mc7_fc_native_camera.h"
+#include "mc7_fc_console.h"
 
 enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 #ifndef MC7_UW_BUILD
 #define MC7_UW_BUILD 0
 #endif
+/* 118.40.118: FC 27 on the 0.1.11 family without the native 20:9 camera
+ * (its plan holds main build 464512b3 only; update 655360 is 731ae9fe, so
+ * the host kept 16:9 and stretched it: "aspect rows are for another game
+ * version") gets this squeeze by default, when the picture is stretched to
+ * the screen (DM_VK_STRETCH=1, the launcher's "Stretch to screen"). */
+static bool mc7_uw_fc_default(void){
+    const char *st=getenv("DM_VK_STRETCH");
+    return p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"))&&st&&!strcmp(st,"1");
+}
 static int mc7_uw_on(void){
     /* Dedicated native-camera edition never applies a second shader squeeze. */
     if(mc7_fc_camera_selected()||mc7_fc_camera_plan_active())return 0;
@@ -50,10 +60,14 @@ static int mc7_uw_on(void){
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_UW");
-    if(!e&&!getenv("DM_TEMP")&&!getenv("DM_BUILD_COMMIT"))return 0;
-    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD;
+    /* 118.40.118: without MC7_UW the default needs the title (DM_TEMP); the
+     * readiness device has none and must not decide for the game's. */
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    bool fc=!e&&mc7_uw_fc_default();
+    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD||fc;
     atomic_store(&on,v);
-    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (MC7_UW=1 enables)",v?"on":"off");
+    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (%s; MC7_UW=0/1)",v?"on":"off",
+         e?"MC7_UW":fc?"FC 27 default without the 20:9 camera plan, Stretch to screen on":"default");
     return v;
 }
 /* the 2D layers too (see above): FC 27 by default */
@@ -390,6 +404,97 @@ static VkPipeline mc7_uw_pair_take(VkPipeline p){
     }
     pthread_mutex_unlock(&mc7_uw_pmu);return r;
 }
+/* ---------- classic render passes that draw into 16-bit depth ----------
+ * 118.40.118: the shadow-map test below (118.40.81) read the depth format
+ * from VkPipelineRenderingCreateInfo, which a pipeline made for a classic
+ * render pass does not use (FC 27 runs with DM_VK_CLASSIC_RP=1 since
+ * 118.40.84). Kept here per render pass: a bit per subpass (the first 32)
+ * whose depth attachment is D16_UNORM or D16_UNORM_S8_UINT; passes without
+ * one are not stored. */
+enum { MC7_UW_RPS=4096 };
+static VkRenderPass mc7_uw_rpk[MC7_UW_RPS];
+static uint32_t mc7_uw_rpv[MC7_UW_RPS];
+static unsigned mc7_uw_rpn;
+static atomic_uint mc7_uw_rp_any;
+static pthread_mutex_t mc7_uw_rpmu=PTHREAD_MUTEX_INITIALIZER;
+static bool mc7_uw_fmt_d16(VkFormat f){return f==VK_FORMAT_D16_UNORM||f==VK_FORMAT_D16_UNORM_S8_UINT;}
+/* mask 0 forgets the pass (a handle can come back for another pass) */
+static void mc7_uw_rp_set(VkRenderPass rp,uint32_t mask){
+    if(!rp||(!mask&&!atomic_load_explicit(&mc7_uw_rp_any,memory_order_relaxed)))return;
+    pthread_mutex_lock(&mc7_uw_rpmu);
+    unsigned h=mc7_uw_hash((uint64_t)(uintptr_t)rp,MC7_UW_RPS);
+    if(mask){
+        for(unsigned i=0;i<MC7_UW_RPS;i++,h=(h+1)&(MC7_UW_RPS-1)){
+            if(mc7_uw_rpk[h]==rp){mc7_uw_rpv[h]=mask;break;}
+            if(!mc7_uw_rpk[h]){
+                if(mc7_uw_rpn>=MC7_UW_RPS*3/4)break;   /* full: that pass is drawn as before */
+                mc7_uw_rpk[h]=rp;mc7_uw_rpv[h]=mask;mc7_uw_rpn++;
+                atomic_store_explicit(&mc7_uw_rp_any,1,memory_order_relaxed);break;}
+        }
+    }else{
+        for(unsigned i=0;i<MC7_UW_RPS;i++,h=(h+1)&(MC7_UW_RPS-1)){
+            if(!mc7_uw_rpk[h])break;
+            if(mc7_uw_rpk[h]!=rp)continue;
+            unsigned j=h;mc7_uw_rpk[j]=VK_NULL_HANDLE;mc7_uw_rpv[j]=0;mc7_uw_rpn--;
+            for(unsigned s=(j+1)&(MC7_UW_RPS-1);mc7_uw_rpk[s];s=(s+1)&(MC7_UW_RPS-1)){
+                unsigned home=mc7_uw_hash((uint64_t)(uintptr_t)mc7_uw_rpk[s],MC7_UW_RPS);
+                if(((s-home)&(MC7_UW_RPS-1))>=((s-j)&(MC7_UW_RPS-1))){
+                    mc7_uw_rpk[j]=mc7_uw_rpk[s];mc7_uw_rpv[j]=mc7_uw_rpv[s];mc7_uw_rpk[s]=VK_NULL_HANDLE;mc7_uw_rpv[s]=0;j=s;}
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mc7_uw_rpmu);
+}
+static bool mc7_uw_rp_d16(VkRenderPass rp,uint32_t subpass){
+    if(!rp||subpass>=32||!atomic_load_explicit(&mc7_uw_rp_any,memory_order_relaxed))return false;
+    uint32_t m=0;
+    pthread_mutex_lock(&mc7_uw_rpmu);
+    unsigned h=mc7_uw_hash((uint64_t)(uintptr_t)rp,MC7_UW_RPS);
+    for(unsigned i=0;i<MC7_UW_RPS;i++,h=(h+1)&(MC7_UW_RPS-1)){if(!mc7_uw_rpk[h])break;if(mc7_uw_rpk[h]==rp){m=mc7_uw_rpv[h];break;}}
+    pthread_mutex_unlock(&mc7_uw_rpmu);
+    return (m>>subpass)&1u;
+}
+static _Atomic(PFN_vkCreateRenderPass) mc7_uw_crp_next;
+static _Atomic(PFN_vkCreateRenderPass2) mc7_uw_crp2_next,mc7_uw_crp2khr_next;
+static _Atomic(PFN_vkDestroyRenderPass) mc7_uw_drp_next;
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_crp(VkDevice d,const VkRenderPassCreateInfo *ci,const VkAllocationCallbacks *a,VkRenderPass *rp){
+    PFN_vkCreateRenderPass f=atomic_load(&mc7_uw_crp_next);if(!f)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=f(d,ci,a,rp);
+    if(r==VK_SUCCESS&&ci&&rp){
+        uint32_t m=0;
+        for(uint32_t s=0;s<ci->subpassCount&&s<32&&ci->pSubpasses;s++){
+            const VkAttachmentReference *ds=ci->pSubpasses[s].pDepthStencilAttachment;
+            if(ds&&ds->attachment<ci->attachmentCount&&ci->pAttachments&&mc7_uw_fmt_d16(ci->pAttachments[ds->attachment].format))m|=1u<<s;
+        }
+        mc7_uw_rp_set(*rp,m);
+    }
+    return r;
+}
+static void mc7_uw_crp2_note(const VkRenderPassCreateInfo2 *ci,VkRenderPass rp){
+    uint32_t m=0;
+    for(uint32_t s=0;s<ci->subpassCount&&s<32&&ci->pSubpasses;s++){
+        const VkAttachmentReference2 *ds=ci->pSubpasses[s].pDepthStencilAttachment;
+        if(ds&&ds->attachment<ci->attachmentCount&&ci->pAttachments&&mc7_uw_fmt_d16(ci->pAttachments[ds->attachment].format))m|=1u<<s;
+    }
+    mc7_uw_rp_set(rp,m);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_crp2(VkDevice d,const VkRenderPassCreateInfo2 *ci,const VkAllocationCallbacks *a,VkRenderPass *rp){
+    PFN_vkCreateRenderPass2 f=atomic_load(&mc7_uw_crp2_next);if(!f)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=f(d,ci,a,rp);
+    if(r==VK_SUCCESS&&ci&&rp)mc7_uw_crp2_note(ci,*rp);
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_crp2khr(VkDevice d,const VkRenderPassCreateInfo2 *ci,const VkAllocationCallbacks *a,VkRenderPass *rp){
+    PFN_vkCreateRenderPass2 f=atomic_load(&mc7_uw_crp2khr_next);if(!f)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=f(d,ci,a,rp);
+    if(r==VK_SUCCESS&&ci&&rp)mc7_uw_crp2_note(ci,*rp);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_drp(VkDevice d,VkRenderPass rp,const VkAllocationCallbacks *a){
+    mc7_uw_rp_set(rp,0);
+    PFN_vkDestroyRenderPass f=atomic_load(&mc7_uw_drp_next);if(f)f(d,rp,a);
+}
 /* ---------- pipelines ---------- */
 static _Atomic(PFN_vkCreateGraphicsPipelines) mc7_uw_pipes_next;
 /* ---------- fragment shaders that rebuild a position from the pixel ----------
@@ -581,8 +686,21 @@ static void mc7_uw_gate_seen(VkPipeline p){
         if(now-old>10000000000ll)LOGI("P42 ultrawide: a match is on screen, twins bound");
         break;}
 }
+/* 118.40.118: a second sign of a match, for packs whose crowd shader is not
+ * e38404aa6d2bcaa9 (Peanuts Native 2.0's pack for update 655360 has its own
+ * translation): the crowd's row images refreshed (P47 mirror). The includer
+ * sets the counter; none in the unit test. */
+static unsigned long long (*mc7_uw_crowd_count)(void);
+static atomic_ullong mc7_uw_crowd_last;
 static bool mc7_uw_gate_open(void){
     if(mc7_uw_gate_on()<=0)return true;
+    if(mc7_uw_crowd_count){
+        unsigned long long c=mc7_uw_crowd_count(),o=atomic_load_explicit(&mc7_uw_crowd_last,memory_order_relaxed);
+        if(c!=o&&atomic_compare_exchange_strong(&mc7_uw_crowd_last,&o,c)){
+            int64_t now=mc7_uw_now(),old=atomic_exchange(&mc7_uw_gate_ns,now);
+            if(now-old>10000000000ll)LOGI("P42 ultrawide: a match is on screen (crowd rows refreshed), twins bound");
+        }
+    }
     int64_t last=atomic_load_explicit(&mc7_uw_gate_ns,memory_order_relaxed);
     return last&&mc7_uw_now()-last<10000000000ll;
 }
@@ -654,7 +772,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         const VkPipelineRenderingCreateInfo *ri=NULL;
         for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci[i].pNext;p;p=p->pNext)
             if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)ri=(const VkPipelineRenderingCreateInfo *)p;
-        if(ri&&(ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM||ri->depthAttachmentFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
+        /* 118.40.118: a classic render pass names its depth in the pass */
+        if(ci[i].renderPass?mc7_uw_rp_d16(ci[i].renderPass,ci[i].subpass):ri&&mc7_uw_fmt_d16(ri->depthAttachmentFormat)){
             atomic_fetch_add_explicit(&shadow,1,memory_order_relaxed);continue;}
         struct mc7_uw_job *j=calloc(1,sizeof(*j));if(!j)continue;
         memcpy(j->st,ci[i].pStages,ci[i].stageCount*sizeof(VkPipelineShaderStageCreateInfo));
@@ -748,8 +867,46 @@ static VKAPI_ATTR void VKAPI_CALL mc7_uw_beginkhr(VkCommandBuffer cb,const VkRen
     PFN_vkCmdBeginRendering f=atomic_load(&mc7_uw_beginkhr_next);if(!f)return;
     f(cb,ri);mc7_uw_begin_common(cb,ri);
 }
+/* 118.40.118: classic render passes too. FC 27 runs with DM_VK_CLASSIC_RP=1
+ * since 118.40.84 (mc7_peanut_gpt.h), and with only the dynamic rendering
+ * scopes above no pass counted as rendering: no twin was ever bound. */
+static _Atomic(PFN_vkCmdBeginRenderPass) mc7_uw_rp_next;
+static _Atomic(PFN_vkCmdBeginRenderPass2) mc7_uw_rp2_next,mc7_uw_rp2khr_next;
+static _Atomic(PFN_vkCmdEndRenderPass) mc7_uw_erp_next;
+static _Atomic(PFN_vkCmdEndRenderPass2) mc7_uw_erp2_next,mc7_uw_erp2khr_next;
+static void mc7_uw_rp_common(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi){
+    struct mc7_uw_cbs *s=mc7_uw_cb(cb,true);
+    s->rendering=true;
+    s->gate=mc7_uw_gate_open();
+    s->area=bi&&mc7_uw_shape((float)bi->renderArea.extent.width,(float)bi->renderArea.extent.height);
+    mc7_uw_settle(cb,s);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_rp(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,VkSubpassContents c){
+    PFN_vkCmdBeginRenderPass f=atomic_load(&mc7_uw_rp_next);if(!f)return;
+    f(cb,bi,c);mc7_uw_rp_common(cb,bi);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_rp2(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,const VkSubpassBeginInfo *sb){
+    PFN_vkCmdBeginRenderPass2 f=atomic_load(&mc7_uw_rp2_next);if(!f)return;
+    f(cb,bi,sb);mc7_uw_rp_common(cb,bi);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_rp2khr(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,const VkSubpassBeginInfo *sb){
+    PFN_vkCmdBeginRenderPass2 f=atomic_load(&mc7_uw_rp2khr_next);if(!f)return;
+    f(cb,bi,sb);mc7_uw_rp_common(cb,bi);
+}
 static void mc7_uw_end_common(VkCommandBuffer cb){
     struct mc7_uw_cbs *s=mc7_uw_cb(cb,false);if(s)s->rendering=false;
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_erp(VkCommandBuffer cb){
+    PFN_vkCmdEndRenderPass f=atomic_load(&mc7_uw_erp_next);if(!f)return;
+    f(cb);mc7_uw_end_common(cb);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_erp2(VkCommandBuffer cb,const VkSubpassEndInfo *e){
+    PFN_vkCmdEndRenderPass2 f=atomic_load(&mc7_uw_erp2_next);if(!f)return;
+    f(cb,e);mc7_uw_end_common(cb);
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_uw_erp2khr(VkCommandBuffer cb,const VkSubpassEndInfo *e){
+    PFN_vkCmdEndRenderPass2 f=atomic_load(&mc7_uw_erp2khr_next);if(!f)return;
+    f(cb,e);mc7_uw_end_common(cb);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_uw_end(VkCommandBuffer cb){
     PFN_vkCmdEndRendering f=atomic_load(&mc7_uw_end_next);if(!f)return;
@@ -814,6 +971,16 @@ static PFN_vkVoidFunction mc7_uw_route(const char *name,PFN_vkVoidFunction f){
     UWR("vkCmdBeginRenderingKHR",mc7_uw_beginkhr_next,PFN_vkCmdBeginRendering,mc7_uw_beginkhr)
     UWR("vkCmdEndRendering",mc7_uw_end_next,PFN_vkCmdEndRendering,mc7_uw_end)
     UWR("vkCmdEndRenderingKHR",mc7_uw_endkhr_next,PFN_vkCmdEndRendering,mc7_uw_endkhr)
+    UWR("vkCreateRenderPass",mc7_uw_crp_next,PFN_vkCreateRenderPass,mc7_uw_crp)
+    UWR("vkCreateRenderPass2",mc7_uw_crp2_next,PFN_vkCreateRenderPass2,mc7_uw_crp2)
+    UWR("vkCreateRenderPass2KHR",mc7_uw_crp2khr_next,PFN_vkCreateRenderPass2,mc7_uw_crp2khr)
+    UWR("vkDestroyRenderPass",mc7_uw_drp_next,PFN_vkDestroyRenderPass,mc7_uw_drp)
+    UWR("vkCmdBeginRenderPass",mc7_uw_rp_next,PFN_vkCmdBeginRenderPass,mc7_uw_rp)
+    UWR("vkCmdBeginRenderPass2",mc7_uw_rp2_next,PFN_vkCmdBeginRenderPass2,mc7_uw_rp2)
+    UWR("vkCmdBeginRenderPass2KHR",mc7_uw_rp2khr_next,PFN_vkCmdBeginRenderPass2,mc7_uw_rp2khr)
+    UWR("vkCmdEndRenderPass",mc7_uw_erp_next,PFN_vkCmdEndRenderPass,mc7_uw_erp)
+    UWR("vkCmdEndRenderPass2",mc7_uw_erp2_next,PFN_vkCmdEndRenderPass2,mc7_uw_erp2)
+    UWR("vkCmdEndRenderPass2KHR",mc7_uw_erp2khr_next,PFN_vkCmdEndRenderPass2,mc7_uw_erp2khr)
     UWR("vkCmdSetViewport",mc7_uw_vp_next,PFN_vkCmdSetViewport,mc7_uw_set_vp)
     UWR("vkCmdSetViewportWithCount",mc7_uw_vpc_next,PFN_vkCmdSetViewportWithCount,mc7_uw_set_vpc)
     UWR("vkCmdSetViewportWithCountEXT",mc7_uw_vpcext_next,PFN_vkCmdSetViewportWithCount,mc7_uw_set_vpcext)
