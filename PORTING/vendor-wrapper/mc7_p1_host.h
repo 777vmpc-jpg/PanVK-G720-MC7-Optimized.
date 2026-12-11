@@ -9,17 +9,26 @@
  * as 0.1.11 (663e598b3c93) for every reviewed-host gate. Set by the bridge
  * from the process name. */
 static bool p1_mc7_host;
-static inline bool p1_is_0111(const char *build){
+/* The exact 0.1.11 revision (or the Peanut Mali MC7 package that counts as it). */
+static inline bool p1_is_0111_exact(const char *build){
     return (build&&!strcmp(build,"663e598b3c93"))||p1_mc7_host;
 }
-/* 118.40.116: the updated Peanuts Native, host revision 24f42e1b109d (seen
- * in the 115 logs). It is recognized for the SAFE optimizations only
- * (ETC2/EAC, loop guard, shader optimizer, bindless). The FC 27 camera and
- * 20:9 aspect geometry (P62 background fill, P52 menu fill, camera plan)
- * stay strictly p1_is_0111 (0.1.11 family) until confirmed good here. Add
- * the next revision id to this list once its log is reviewed. */
+/* 118.40.117: Peanuts Native 0.2.0 ("2.0"), host revision 24f42e1b109d (seen
+ * in the 115/116 logs). It takes the same profile as 0.1.11. Add the next
+ * revision id here once its log is reviewed. */
+static inline bool p1_host_20(const char *build){
+    return build&&!strcmp(build,"24f42e1b109d");
+}
+/* The 0.1.11 profile family: 0.1.11 and 2.0. Every gate that meant "0.1.11"
+ * (FC 27 camera/20:9 fills, frame and memory profile, upload and ADPF tuning,
+ * bindless, shader optimizer, loop guard) now holds for both. ETC2/EAC (P63)
+ * is the one exception and stays on the exact 0.1.11 (p1_is_0111_exact). */
+static inline bool p1_is_0111(const char *build){
+    return p1_is_0111_exact(build)||p1_host_20(build);
+}
+/* Same as the family; kept for the call sites added in 118.40.116. */
 static inline bool p1_host_recognized(const char *build){
-    return p1_is_0111(build)||(build&&!strcmp(build,"24f42e1b109d"));
+    return p1_is_0111(build);
 }
 static inline bool p1_title(const char *id){
     const char *temp=getenv("DM_TEMP");
@@ -46,11 +55,19 @@ static inline bool p40_hogwarts_host(const char *build){
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
 }
-/* P63 (118.40.115): titles whose BC textures go to ETC2/EAC on the GPU
- * on 0.1.11, Android 17 included: FC 27, TOTK, Hogwarts Legacy and
- * DRAGON BALL Sparking! ZERO. */
+/* P63 (118.40.115): titles whose BC textures go to ETC2/EAC on the GPU on
+ * the exact 0.1.11, Android 17 included: FC 27, TOTK, Hogwarts Legacy and
+ * DRAGON BALL Sparking! ZERO. 118.40.117: not on 2.0 (the 116 log on 2.0 had
+ * the FPS dropping and the field lighting flickering with it on). */
 static inline bool p63_etc_title_host(const char *build){
-    return p40_frame_host(build)||(p1_host_recognized(build)&&p1_title("/010035F022078000"));
+    return p1_is_0111_exact(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
+        p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
+}
+/* P64 (118.40.117): the shader loop guard follows the 0.1.11 profile family
+ * (0.1.11 and 2.0), on its own gate so ETC2 above can stay on 0.1.11 only. */
+static inline bool p64_guard_title_host(const char *build){
+    return p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
+        p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
 }
 
 /* Native push is an explicit experiment, never a feature fabrication. */

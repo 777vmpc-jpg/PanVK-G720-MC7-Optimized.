@@ -423,6 +423,7 @@ on Mali, loop guard).
   until the user says; driver artifacts expire after 14 days.
 
 ## 118.40.116 — reconhecer o Peanuts Native atualizado (host 24f42e1b109d) para as otimizações seguras
+(**Superada em parte pela 117**: os gates 0.1.11-only de câmera/P62/P52 foram removidos; ver abaixo.)
 Contexto: o usuário atualizou o Peanuts Native; os logs da 115 mostram o host `24f42e1b109d` (não mais
 `663e598b3c93`/0.1.11). Nele a 115 ficou ruim: as otimizações pesadas corretamente desligaram (P25 fallback,
 "no version-specific optimizations"), mas os hacks de câmera/aspecto 20:9 do FC 27 dispararam mesmo assim
@@ -451,3 +452,30 @@ Contexto: o usuário atualizou o Peanuts Native; os logs da 115 mostram o host `
 - Checagem local (`clang -fsyntax-only -ferror-limit=0`, mesmos stubs): 62 erros, conjunto **idêntico** ao da 115
   (Android/panvk stubs), **nenhum** nos headers alterados. Validação real é no CI (`-Wall -Wextra -Werror`).
   Não testado em aparelho.
+
+## 118.40.117 — Peanuts Native 2.0 (0.2.0, host 24f42e1b109d) recebe o perfil do 0.1.11
+Pedido do usuário: "Quero pra adicionar na versão 2.0 o que tava usando na 0.1.11". O log do 116 no host novo
+(`summary.txt` do Peanuts: `version: 0.2.0`, `commit: 24f42e1b109d`) mostrou FPS caindo, iluminação do campo
+piscando e imagem esticada. Causas apontadas: (a) a câmera/aspecto 20:9 do FC estava pulada no host novo, então o
+jogo desenhava 16:9 e o host esticava (`DM_VK_STRETCH=1` também aparece nos logs 0.1.11 com a câmera 20:9 boa, então
+não é o stretch em si); (b) o ETC2/EAC ligado no host novo junto com o decode de BC do próprio host.
+- `mc7_p1_host.h`: `p1_is_0111_exact` (663e598b3c93 ou pacote MC7) + `p1_host_20` (24f42e1b109d). **`p1_is_0111` agora é
+  a família 0.1.11 + 2.0**, então tudo que era "0.1.11" vale no 2.0: perfil FC de memória (`p38_fc_defaults` exact),
+  P58 upload largo, P59 perfil de GPU, P55 ADPF para DB/Hogwarts, etc. (todos são ajustes por variável de ambiente
+  do host, não reescrita de comandos). `p1_host_recognized` ficou como alias da família.
+- Câmera 20:9 do FC, P62 (fundo) e P52 (menu): **gates de host removidos** (arquivos de volta ao estado da 115,
+  como no 114: valem em qualquer host). Os testes (`test_bg_fill`, `test_bg_lvp`, `test_fc_native_camera`) e a
+  linha `MC7_TEST_BG=newhost` do workflow voltaram ao que eram.
+- **ETC2/EAC (P63) só no 0.1.11 exato**: `p63_etc_title_host` = `p1_is_0111_exact` + 4 títulos. No 2.0 (Android 17)
+  o probe de textura não roda e o BC segue decodificado (RGBA8, como antes da 115). Pode ser religado no 2.0 se o
+  usuário pedir.
+- **Loop guard (P64)** no 2.0: gate próprio `p64_guard_title_host` (família 0.1.11 + 2.0), usado em `p64_loop_cap`.
+- `test_p1_host.c`: asserts novos (2.0 na família, ETC2 só no exato, loop guard na família, títulos parecidos
+  `...000x` e DM_TEMP ausente fora).
+- Logs a conferir no 2.0: `FC27 native camera readiness status=1 plan=1`, `P62 ... on`, `P52 FC 27 menu fill: on
+  (picture 20:9...)`, `P25 compatibility reviewed revision=24f42e1b109d`, `P64 shader loop guard: on`, e a ausência
+  de `P40 startup: running texture probe` / `ETC decode blit` (ETC2 off). Conferir também se a iluminação do campo
+  ainda pisca: se sim, o culpado deixa de ser o ETC2 e passam a ser P54/P45 (SRC1 / dual-source) ou o bindless
+  (`MC7_FC_SRC1_RESTORE=0`, `MC7_DUAL_SPV=0`, `MC7_BINDLESS_FILL=0`, um por vez).
+- Checagem local: `test_p1_host`, `test_fc_native_camera` passam; `test_bg_fill`/`test_bg_lvp` compilam com `-Werror`;
+  `clang -fsyntax-only` do HAL: 62 erros, conjunto idêntico ao da 115. Não testado em aparelho.

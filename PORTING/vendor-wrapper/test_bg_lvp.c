@@ -109,7 +109,6 @@ static void draw(VkPipeline p,int kind,float x0,float x1,float y0,float y1,float
 int main(int argc,char **argv){
     if(argc<5)return 2;
     setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);
-    setenv("DM_BUILD_COMMIT","663e598b3c93",1);   /* 118.40.116: P62 fill is 0.1.11-only */
     if(mc7_bg_on()!=1){printf("FAIL: P62 off\n");return 1;}
     VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};
     VkInstanceCreateInfo ici={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app};

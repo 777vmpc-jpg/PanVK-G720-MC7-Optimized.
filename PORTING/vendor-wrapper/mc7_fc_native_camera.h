@@ -54,13 +54,6 @@ static inline bool mc7_fc_camera_plan_active(void){
  */
 static inline int mc7_fc_camera_prepare(void){
     if(!mc7_fc_camera_selected()||!mc7_fc_camera_enabled())return 0;
-    /* 118.40.116: the FC 27 camera/20:9 plan stays 0.1.11-only. Skip it when
-     * the host build is explicitly the updated Peanuts Native (24f42e1b109d),
-     * which is recognized for the safe optimizations but not the camera yet.
-     * A direct id match is timing-safe: on 0.1.11 or before the build is
-     * known, DM_BUILD_COMMIT is absent or 663e598b3c93, so the plan proceeds
-     * as before. Drop this check once the camera is confirmed on the new host. */
-    {const char *hb=getenv("DM_BUILD_COMMIT");if(hb&&!strcmp(hb,"24f42e1b109d"))return 0;}
     const char *temp=getenv("DM_TEMP");
     if(temp&&*temp)return -1;
     const char *old=getenv("DM_ASPECT_PLAN"),*aspect=getenv("DM_VK_PICTURE_ASPECT");

@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.116-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.117-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2258,7 +2258,7 @@ static unsigned p64_loop_cap(void){
         char *end=NULL;unsigned long v=strtoul(e,&end,10);
         if(!end||end==e||*end)v=0;
         c=v==0?0:v==1?100000u:v<1024?1024u:v>0x7fffffffu?0x7fffffffu:(unsigned)v;
-    }else c=p63_etc_title_host(getenv("DM_BUILD_COMMIT"))?100000u:0;
+    }else c=p64_guard_title_host(getenv("DM_BUILD_COMMIT"))?100000u:0;
     atomic_store(&p64_cap_state,c);
     LOGI("P64 shader loop guard: %s, %u passes per loop entry (MC7_LOOP_GUARD=0 off, 1 on, N cap)",c?"on":"off",c);
     return c;
