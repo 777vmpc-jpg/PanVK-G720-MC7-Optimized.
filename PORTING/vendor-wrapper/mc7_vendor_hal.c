@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.121-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.122-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -685,6 +685,27 @@ static bool p40_nan_guard_on(void){
     if(atomic_compare_exchange_strong(&st,&u,v)&&(fc||o))
         LOGI("P40 NaN guard on fragment outputs (a NaN component written becomes 0): %s (%s; MC7_NAN_GUARD=0/1)",
              v?"on":"off",o?"MC7_NAN_GUARD":"FC 27 default on the 0.1.11 family");
+    return atomic_load(&st);
+}
+#include "mc7_nan_hold.h"
+/* P68 (118.40.122): NaN hold for pipelines whose colour targets are 32-bit
+ * floats (mc7_nan_hold.h): FC 27's light came out brighter near the goal
+ * with the guard's NaN-to-0 in its 256x1 float targets. Their fragment
+ * module is made again for that pipeline from the module as the game made
+ * it (kept by P41's registry), with DenormPreserve and P66 as every module,
+ * and a NaN written ends the invocation: the texel keeps its last value.
+ * Wherever the guard is on (FC 27 on the 0.1.11 family); MC7_NAN_HOLD=0 off,
+ * 1 also without the guard. */
+static bool p68_hold_on(void){
+    static atomic_int st=-1;
+    int v=atomic_load(&st);
+    if(v>=0)return v;
+    if(!getenv("DM_TEMP"))return false;   /* the title is not known yet */
+    const char *e=getenv("MC7_NAN_HOLD");
+    v=e?strcmp(e,"0")!=0:p40_nan_guard_on();
+    int u=-1;
+    if(atomic_compare_exchange_strong(&st,&u,v)&&(v||e))
+        LOGI("P68 NaN hold on 32-bit float colour targets (a NaN written keeps the texel's last value): %s (MC7_NAN_HOLD=0/1)",v?"on":"off");
     return atomic_load(&st);
 }
 #include "mc7_shader_io.h"
@@ -2663,34 +2684,57 @@ static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp
     PFN_vkDestroyRenderPass fn=(PFN_vkDestroyRenderPass)r56_cached_proc(dev,"vkDestroyRenderPass");
     if(fn)fn(dev,rp,a);
 }
+/* P68: the module the game made, with DenormPreserve and P66 as in the
+ * module hook, then the NaN hold. NULL: not taken. */
+static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,unsigned *held,unsigned *sites){
+    uint32_t *dn=NULL,*nk=NULL;size_t dn_n=0,kn=0;
+    const uint32_t *cur=w;size_t cn=nw;
+    if(mc7_dn_on()&&(dn=mc7_dn_inject(cur,cn,&dn_n))){cur=dn;cn=dn_n;}
+    if(p66_on(dev)){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
+    uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
+    free(nk);free(dn);
+    return o;
+}
 /* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
  * with an 8/16-bit integer colour target are replaced by a rewritten copy
  * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
- * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). */
+ * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). 118.40.122: also the P68
+ * NaN hold, for pipelines with a 32-bit float colour target (not those with
+ * a dual-source blend, whose module P45 makes). */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    const bool hold_on=p68_hold_on();
+    uint32_t held=0;
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     uint32_t made=0;
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
-        uint32_t mask=0;
+        uint32_t mask=0;int f32=0;
         for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
-                if(r->pColorAttachmentFormats)mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
+                if(r->pColorAttachmentFormats){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
+                    f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
             }
-        if(!mask&&ci[i].renderPass)mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);
-        if(!mask)continue;
+        if(!mask&&!f32&&ci[i].renderPass){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
+        const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
+        if(!mask&&!hold)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
             if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
             size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
             if(!w)break;
-            size_t on=0;char err[96]="";uint32_t *o=mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err));
+            size_t on=0;char err[96]="";unsigned hv=0,hs=0;
+            uint32_t *o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
             free(w);
             if(!o)break;
+            if(hold){
+                static atomic_uint nlog;
+                if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
+                    LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+            }
             if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
                 memcpy(c,ci,n*sizeof(*c));}
@@ -2698,7 +2742,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             VkShaderModule nm=VK_NULL_HANDLE;
             if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
-                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;made++;
+                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;if(hold)held++;else made++;
             }
             free(o);break;
         }
@@ -2707,6 +2751,8 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
+    if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
+        if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
     return r;
 }
 /* P54 (118.40.105): the host's SRC1 blend put back. A pixel shader the pack has no dual-source module for (not in the profile's

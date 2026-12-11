@@ -623,3 +623,44 @@ ativado; a iluminação ainda buga um pouco; a sombra do jogador tá bugada; nã
   `asp_plan_parse`/`asp_plan_apply` do próprio host (local, sem commit: FMOV #2.25 e as metades do float 20/9);
   `test_nan_chain` (P66 e depois o guard: spirv-val), `test_nan_guard`, `test_fc_native_camera`, `test_p1_host`;
   syntax-check do HAL com o mesmo conjunto de erros da 120. Não testado em aparelho.
+
+## 118.40.122 — FC 27: buscas da torcida em fatias (quedas no carregamento), luz perto do gol (P68)
+Retorno da 121 (12-11 11:40, host 2.0, FC update 655360, main 731ae9fe): "resolver as quedas; perto do gol a
+iluminação fica mais clara". O P67 achou a câmera (main+0x9971034, 211 ms), o host aplicou as 5 palavras.
+- **Diagnóstico (log da 121, ~7200 quadros):** partida 57,6-59,8 fps (melhor que a 120: 5-16 quadros perdidos a cada
+  300 contra 21-62), GPU p50 ~10,5 ms. Cenas/entrada 35-47 fps: a gravação do replay do host leva 17-24 ms por quadro
+  (preparo de texturas 8-10 ms + ~1500 draws) e a GPU 17-20 ms; não é chamada do driver (P57: vkCmdCopyBufferToImage
+  ~0,15 ms/quadro, vkUpdateDescriptorSets ~0,5 ms/quadro). O preparo de texturas sobe de ~0,6 para ~8 ms quando a
+  torcida aparece (quadro ~1700) e fica: o host reenvia as imagens da torcida depois de cada escrita da GPU no
+  armazenamento (5-6 MB por quadro) lendo memória do jogo, que nesta Mali é tipo 0x7 (coerente, sem cache: a única
+  coerente visível ao host) — o host não tem chave para isso; o P58 (5 ajudantes) já está ligado. Carregamento: esperas
+  de fence de 100-215 ms do host e **as buscas do espelho da torcida (P47) do driver: 9 de 45-123 ms em ~8 s
+  (0,9 s no total)**, na thread que grava os envios do host com o lock do espelho.
+- **P47 em fatias (`mc7_tbuf_mirror.h`):** a busca lê memória sem cache (cada leitura de 4 bytes custa como um miss).
+  Agora cada busca tem prazo (`MC7_TM_SEARCH_US`, padrão 3000 µs; 0 = buscas inteiras como na 121): a passada pela
+  memória do jogo (`mc7_tm_pool_pass`) para no prazo e a próxima busca daquela imagem continua do endereço onde parou
+  (janelas ordenadas por endereço), com as sondas do seu próprio envio. A passada responde quando termina: o único
+  endereço que serviu em todas as fatias; dois diferentes encerram sem resposta, como uma busca fazia. Cada resposta
+  ainda precisa de uma segunda de outro envio (`mc7_tm_answer`). Fatia interrompida não conta como busca sem resposta
+  (skip=0). A passada pelas cópias (lê o envio inteiro) só roda se sobrar prazo, e não roda de novo para envios do
+  tamanho de um que não coube. Sondas do envio: no máximo 1024 janelas (eram 4096) e a janela é lida uma vez
+  (`mc7_tm_probe_ok_d` comparava relendo a memória). O espaçamento da 120 continua. Log: `(time budget: the
+  guest-memory pass goes on at the next search)` e `N searches stopped at their time budget`. A torcida pode levar
+  alguns segundos a mais para ser mapeada; até lá fica como sem o espelho.
+- **Luz perto do gol — P68 NaN hold (`mc7_nan_hold.h`):** o alvo 256x1 R32G32B32A32_SFLOAT (e mais três iguais) recebe
+  NaN em todos os texels em rajadas (um NaN que todos leem). Sem o guard (120) a rajada piscava a luz; com o guard da
+  121 (NaN vira 0) o alvo fica com zeros nesses quadros e a luz clareia perto do gol, onde as rajadas vêm. Para pipeline
+  cujo alvo de cor é float de 32 bits (R32/RG32/RGB32/RGBA32 SFLOAT; render pass clássico pelo registro do P41,
+  `mc7_nr_rp_f32`, ou dynamic rendering), o fragment module é refeito só para aquele pipeline a partir do módulo como o
+  jogo fez (registro do P41, sem o guard), com DenormPreserve e P66 como todo módulo, e antes de cada return do entry
+  point lê de volta toda saída float com Location que o shader grava: se algum componente é NaN a invocação termina
+  (OpKill; OpTerminateInvocation no SPIR-V 1.6). O host carrega os alvos de cor (só limpa quando o jogo limpa), então o
+  texel fica com o valor do quadro anterior. Os demais pipelines seguem com o guard da 121 (NaN vira 0). Pipelines com
+  blend dual-source ficam de fora (o P45 faz o módulo deles). `MC7_NAN_HOLD=0` desliga; `1` liga também sem o guard.
+  Log: `P68 NaN hold on 32-bit float colour targets ...: on`, `P68 NaN hold: fs=... , N float outputs checked before M
+  returns` (16 primeiros) e `P68 NaN hold: N pipelines ...`.
+- Checagem local: `test_tbuf_mirror` com as 6 variantes do CI (nova: `MC7_TM_SEARCH_US=0`) e dois casos novos (14i: 961
+  endereços em fatias de 64 — a passada continua, responde no fim e a segunda passada confirma no envio 32; 14j: dois
+  lugares em fatias diferentes nunca respondem); `test_nan_hold` (P66 e depois o hold: 2 saídas, 3 returns — um dentro
+  de laço —, gl_FragDepth e saída nunca gravada de fora; spirv-val 1.1 com OpKill e 1.3 com OpTerminateInvocation);
+  `test_nan_guard`, `test_nan_chain`; syntax-check do HAL com o mesmo conjunto de erros da 121. Não testado em aparelho.

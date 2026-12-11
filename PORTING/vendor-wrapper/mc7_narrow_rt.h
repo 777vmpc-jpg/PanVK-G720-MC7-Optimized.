@@ -170,18 +170,25 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
     }
     return mask;
 }
+/* P68 (118.40.122): 1 when a colour target is a 32-bit float (FC 27's data targets: mc7_nan_hold.h). */
+static int mc7_nr_f32(const VkFormat *f,uint32_t n){
+    for(uint32_t i=0;i<n&&i<8;i++)
+        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)return 1;
+    return 0;
+}
 /* Classic VkRenderPass support: remember narrow-RT masks per subpass so
- * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping. */
-struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; struct mc7_nr_rp *next; };
+ * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping
+ * (and, 118.40.122, whether a subpass has a 32-bit float colour target). */
+struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; uint8_t f32[8]; struct mc7_nr_rp *next; };
 static struct mc7_nr_rp *mc7_nr_rpmap[128];
 static unsigned mc7_nr_rpkey(VkRenderPass rp){return (unsigned)(((uintptr_t)rp^((uintptr_t)rp>>9))&127u);}
-static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks){
+static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks,const uint8_t *f32){
     if(!rp||!nsub)return;
     uint32_t any=0;if(nsub>8)nsub=8;
-    for(uint32_t i=0;i<nsub;i++)any|=masks[i];
+    for(uint32_t i=0;i<nsub;i++)any|=masks[i]|f32[i];
     if(!any)return;
     struct mc7_nr_rp *e=calloc(1,sizeof(*e));if(!e)return;
-    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));
+    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));memcpy(e->f32,f32,nsub);
     unsigned k=mc7_nr_rpkey(rp);
     pthread_mutex_lock(&mc7_nr_mu);
     e->next=mc7_nr_rpmap[k];mc7_nr_rpmap[k]=e;
@@ -205,9 +212,18 @@ static uint32_t mc7_nr_rp_mask(VkRenderPass rp,uint32_t subpass){
     pthread_mutex_unlock(&mc7_nr_mu);
     return m;
 }
+static int mc7_nr_rp_f32(VkRenderPass rp,uint32_t subpass){
+    if(!rp||subpass>=8)return 0;
+    int f=0;
+    pthread_mutex_lock(&mc7_nr_mu);
+    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+        if(e->rp==rp){if(subpass<e->nsub)f=e->f32[subpass];break;}
+    pthread_mutex_unlock(&mc7_nr_mu);
+    return f;
+}
 static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses||!mc7_nr_on())return;
-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;
+    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0};
     for(uint32_t s=0;s<nsub;s++){
         const VkSubpassDescription *sp=&ci->pSubpasses[s];
         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
@@ -215,13 +231,13 @@ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        masks[s]=mc7_nr_mask(fmts,nc);
+        masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);
     }
-    mc7_nr_rp_put(rp,nsub,masks);
+    mc7_nr_rp_put(rp,nsub,masks,f32);
 }
 static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses||!mc7_nr_on())return;
-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;
+    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0};
     for(uint32_t s=0;s<nsub;s++){
         const VkSubpassDescription2 *sp=&ci->pSubpasses[s];
         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
@@ -229,7 +245,7 @@ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        masks[s]=mc7_nr_mask(fmts,nc);
+        masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);
     }
-    mc7_nr_rp_put(rp,nsub,masks);
+    mc7_nr_rp_put(rp,nsub,masks,f32);
 }
