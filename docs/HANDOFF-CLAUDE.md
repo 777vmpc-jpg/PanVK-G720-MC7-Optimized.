@@ -548,3 +548,41 @@ cenas e na tela de carregamento da partida; a luz ainda pisca um pouco".
   `MC7_UW=1`, teste da decisão padrão (FC sem `MC7_UW`: off; `MC7_UW=1`: on), syntax-check do HAL com o mesmo conjunto
   de erros da 117. Não testado em aparelho.
 
+
+## 118.40.120 — FC 27: NaN preservado em todo shader (luz do campo), buscas do espelho da torcida espaçadas
+Retorno da 119 (12-11 07:13, host 2.0, FC update 655360): "ainda tá com bug de iluminação; otimizar menu, tela de
+carregamento e cenas; dá para recompilar o jogo para a minha GPU em APK?".
+- A 119 rodou como pedido: P65 portátil, ETC2 ligado, NaN bits ligados, P42 e P64 desligados. Menus 52–59 fps;
+  carregamento (f1368–f2161) 17–36 fps; partida 57–59 fps (GPU ~10,5 ms). Sem janelas pesadas de cena nessa sessão.
+- **Luz (P66, `mc7_nan_keep.h`):** o tradutor do host reproduz as regras de NaN do Maxwell com selects em isnan e com
+  NMin/NMax/NClamp (o código do host já troca FMin/FMax/FClamp no build do pack Android; no iOS ele compila com
+  matemática relaxed pelo mesmo motivo). Sem `SignedZeroInfNanPreserve`, o Vulkan deixa o compilador da Arm supor que
+  não há NaN/infinito e dobrar essas proteções; a Mali declara suporte (P41: "signed zero/inf/nan preserve 1"). Agora todo
+  módulo do FC no 0.1.11/2.0 recebe `OpExecutionMode SignedZeroInfNanPreserve 32` em cada entry point (com a capability
+  e `SPV_KHR_float_controls` quando faltam) e FMin/FMax/FClamp viram NMin/NMax/NClamp (só pesa em pack sem a troca).
+  É o último passo antes de criar o módulo; se o driver recusar, o módulo é refeito sem. NaN bits (P40) continuam.
+  `MC7_NAN_KEEP=0` desliga, `1` liga em todo título. O log conta módulos com RelaxedPrecision e com Float16 (matemática
+  de 16 bits não fica coberta).
+- **Carregamento (P47):** a busca do endereço de uma imagem da torcida olha até 36 janelas de memória do jogo (9 MiB cada
+  na 16384x34) na thread que grava os uploads do host, com o lock do espelho (as cópias do replay esperam junto). Na 119,
+  8 buscas caíram no quadro de 664 ms (f1533, 41,0–41,3 s), 4 no de 419 ms (f1535, vk-enc ocupado 357 ms) e a busca 16
+  (36 janelas) em f1585/f1586. O laço medido aqui: ~10–25 ms por busca num Xeon. Agora uma busca de 2 ms ou mais faz a
+  próxima esperar 4x o tempo dela (buscas usam no máximo 1/5 do tempo); o upload no meio passa sem busca e o seguinte
+  pergunta. Cada busca leva o tempo no log (`..., X ms`) e o resumo diz total, a maior e uploads adiados.
+  `MC7_TM_SEARCH_PACE=0` volta ao comportamento anterior. Na 119 as imagens foram achadas ~16 s antes da partida.
+- **Menus:** as travadas de 360–490 ms (f99, f214, f305, f649, f1324) são CPU do replay do host ("replay recording 367
+  (its CPU 361)") sem imagem nova, pipeline, upload nem espera; nenhuma chamada do driver de 20 ms ou mais (P57) nesses
+  quadros (o resumo do P23 só sai atrasado por elas). Fica com o host.
+- Resto do carregamento: faltas de página maiores (11352 num quadro, MemAvailable ~1 GB) e imagens novas do host;
+  vkCreateImage ~0,21 ms por chamada (3986 no carregamento, 845 ms), vkAllocateMemory ~1 ms (400, 391 ms). Boot: a
+  primeira imagem ETC leva 1030 ms (frame 18, ainda na abertura).
+- APK: não. O Peanuts já roda o código ARM64 do jogo direto na CPU e compila/guarda os shaders para a Mali; um APK
+  seria empacotar o jogo (dados da EA).
+- A primeira partida da 120 recompila os shaders (o SPIR-V muda).
+- Logs: `P66 NaN, infinity and signed zero kept in every shader ...: on (FC 27 default on the 0.1.11 family; device keeps
+  fp32 NaN when asked ...)`, `P66 NaN kept: N modules ...`, `P47 mirror: searches paced ...: on`, `P47 mirror: search N
+  ..., X ms`.
+- Checagem local: `test_nan_keep` (frag/comp em SPIR-V 1.3 e 1.6, dois entry points, depois do DenormPreserve, recortes
+  no meio de instrução e magic errado; também com ASan/UBSan) + spirv-val; o passo P66 do CI rodado como está no
+  workflow; `test_tbuf_mirror` nas 5 variantes do CI (e com ASan); `test_p1_host`; syntax-check do HAL com o mesmo
+  conjunto de erros da 117. Não testado em aparelho.

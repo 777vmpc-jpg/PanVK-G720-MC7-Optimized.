@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.119-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.120-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -676,6 +676,7 @@ static bool p40_nan_guard_on(void){
 #include "mc7_tbuf_refresh.h"
 #include "mc7_tbuf_mirror.h"
 #include "mc7_nan_bits.h"
+#include "mc7_nan_keep.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
@@ -2292,6 +2293,36 @@ static uint32_t *p64_guard_module(const uint32_t *w,size_t nw,unsigned cap,uint6
              k,gd,loops,left,(unsigned long long)h,st.by_back_edge,st.by_header,st.by_break,st.unroll);
     return g;
 }
+/* P66 (118.40.120): NaN, infinities and signed zeros kept in every shader
+ * (mc7_nan_keep.h). FC 27 by default on the 0.1.11 family (0.1.11, 2.0),
+ * when the device keeps them for 32-bit floats; MC7_NAN_KEEP=0 off, 1 on
+ * for every title. Decided once the title is known. */
+static atomic_int p66_state=-1;
+static atomic_uint p66_mods,p66_modes,p66_minmax,p66_relaxed_mods,p66_relaxed,p66_f16,p66_refused;
+static int p66_on(VkDevice dev){
+    int s=atomic_load(&p66_state);
+    if(s>=0)return s;
+    if(!nx_compat_mode())return 0;
+    const char *e=getenv("MC7_NAN_KEEP");
+    if(!e&&!getenv("DM_TEMP"))return 0;
+    const bool want=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"));
+    int keeps=-1;
+    if(want){
+        VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
+        PFN_vkGetPhysicalDeviceProperties2 fn=atomic_load(&native_props2);
+        if(!pd||!fn)return 0;                 /* asked again at the next module */
+        VkPhysicalDeviceVulkan12Properties v12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&v12};
+        fn(pd,&p2);
+        keeps=v12.shaderSignedZeroInfNanPreserveFloat32?1:0;
+    }
+    int v=want&&keeps==1,expect=-1;
+    if(!atomic_compare_exchange_strong(&p66_state,&expect,v))return atomic_load(&p66_state);
+    LOGI("P66 NaN, infinity and signed zero kept in every shader (SignedZeroInfNanPreserve 32, min / max / clamp NaN-exact): %s (%s; device %s; MC7_NAN_KEEP=0/1)",
+         v?"on":"off",e?"MC7_NAN_KEEP":want?"FC 27 default on the 0.1.11 family":"default off for this title",
+         keeps<0?"not asked":keeps?"keeps fp32 NaN when asked":"does not keep fp32 NaN");
+    return v;
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2421,7 +2452,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         dn=mc7_dn_inject(ci->pCode,ci->codeSize/4,&dn_n);
         if(dn){dm=*ci;dm.pCode=dn;dm.codeSize=dn_n*4;use=&dm;}
     }
+    /* P66 (118.40.120): last, so it covers every pass above */
+    uint32_t *nk=NULL;VkShaderModuleCreateInfo nkm;const VkShaderModuleCreateInfo *pre_nk=use;
+    if(use&&use->pCode&&use->codeSize>=20&&!(use->codeSize%4)&&p66_on(dev)){
+        struct mc7_nk_stats ks;size_t kn=0;
+        nk=mc7_nk_apply(use->pCode,use->codeSize/4,&kn,&ks);
+        if(nk){nkm=*use;nkm.pCode=nk;nkm.codeSize=kn*4;use=&nkm;
+            unsigned k=atomic_fetch_add(&p66_mods,1)+1,md=atomic_fetch_add(&p66_modes,ks.modes)+ks.modes,
+                     mm=atomic_fetch_add(&p66_minmax,ks.minmax)+ks.minmax;
+            unsigned rm=ks.relaxed?atomic_fetch_add(&p66_relaxed_mods,1)+1:atomic_load(&p66_relaxed_mods),
+                     rd=atomic_fetch_add(&p66_relaxed,ks.relaxed)+ks.relaxed,fh=ks.f16?atomic_fetch_add(&p66_f16,1)+1:atomic_load(&p66_f16);
+            if(k<=4||!(k&255u))
+                LOGI("P66 NaN kept: %u modules, %u entry points, %u min/max/clamp made NaN-exact; %u modules with RelaxedPrecision (%u decorations), %u with Float16 (last %016llx)",
+                     k,md,mm,rm,rd,fh,(unsigned long long)h);
+        }
+    }
     VkResult r=r63_create_shader_inner(dev,use,a,out);
+    if(nk){
+        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){
+            unsigned k=atomic_fetch_add(&p66_refused,1)+1;
+            if(k<=8||!(k&63u))LOGI("P66 NaN kept: module %016llx refused by the driver (%d; %u refused), made again without it",(unsigned long long)h,r,k);
+            use=pre_nk;r=r63_create_shader_inner(dev,use,a,out);
+        }
+        free(nk);nk=NULL;
+    }
     if(dn){
         static atomic_uint dnk;unsigned k=atomic_fetch_add(&dnk,1)+1;
         if(k<=4||!(k&1023u))LOGI("P41 DenormPreserve: %u modules, last result %d",k,r);
