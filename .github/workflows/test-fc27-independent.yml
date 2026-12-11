@@ -1,0 +1,28 @@
+name: Test independent FC 27 NUP probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/fc27-independent-runtime]
+    paths:
+      - PORTING/fc27-independent/**
+      - .github/workflows/test-fc27-independent.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and test with synthetic files only
+        working-directory: PORTING/fc27-independent
+        run: |
+          set -euxo pipefail
+          javac --release 17 -Xlint:all -Werror -d "$RUNNER_TEMP/fc27-probe" src/mc7/fc27/NupProbe.java tests/mc7/fc27/NupProbeTest.java
+          java -cp "$RUNNER_TEMP/fc27-probe" mc7.fc27.NupProbeTest
