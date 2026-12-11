@@ -47,30 +47,6 @@ static inline bool p52_match(double x,double w,double h,double *frame_w){
     *frame_w=fw;
     return true;
 }
-/* P72 (118.40.124): the 123 video still had the 16:9 box in FC 27's menus
- * (black from |x| = 0.8 w out) with P52 0 hits, P62 16 shaders and P69 16
- * pipelines on. Each distinct rectangle that starts right of the frame's
- * left edge and does not match (viewport, scissor, copy, blit) is logged
- * once, numbers only (first 48), so the next log says how the box is made. */
-static atomic_uint p72_seen_n;
-static _Atomic uint64_t p72_seen[48];
-static void p72_rect(const char *what,double x,double y,double w,double h,double sw,double sh){
-    if(!(x>0.5)||w<320.0||h<180.0||atomic_load_explicit(&p72_seen_n,memory_order_relaxed)>=48)return;
-    uint64_t k=((uint64_t)what[0]<<56)^((uint64_t)(uint32_t)(x*4)<<40)^((uint64_t)(uint32_t)(w*4)<<20)^(uint64_t)(uint32_t)(h*4)^((uint64_t)(uint32_t)y<<48);
-    if(!k)k=1;
-    for(unsigned i=0;i<48;i++){
-        uint64_t o=atomic_load_explicit(&p72_seen[i],memory_order_relaxed);
-        if(o==k)return;
-        if(!o){uint64_t z=0;
-            if(atomic_compare_exchange_strong(&p72_seen[i],&z,k)){
-                atomic_fetch_add(&p72_seen_n,1);
-                LOGI("P72 menu box search: %s at %.1f,%.1f size %.1fx%.1f (source %.0fx%.0f; frame if centred %.1f, 16:9 %d)",
-                     what,x,y,w,h,sw,sh,w+2.0*x,p52_abs((w+2.0*x)/(h>0?h:1)-16.0/9.0)<0.012);
-                return;}
-            if(z==k)return;
-        }
-    }
-}
 static void p52_note(atomic_ullong *n,const char *what,double fw,double h){
     const unsigned long long k=atomic_fetch_add(n,1)+1;
     if(k==1||k==100||k==10000||k==1000000)
@@ -90,7 +66,7 @@ static VKAPI_ATTR void VKAPI_CALL p52_set_viewport(VkCommandBuffer cb,uint32_t f
         if(p52_abs(top)<0.5&&p52_match(v[i].x,v[i].width,h,&fw)){
             t[i].x=0.0f;t[i].width=(float)fw;changed=true;
             p52_note(&p52_vp_hits,"viewports",fw,h);
-        }else p72_rect("viewport",v[i].x,top,v[i].width,h,0,0);
+        }
     }
     next(cb,first,n,changed?t:v);
 }
@@ -106,10 +82,8 @@ static VKAPI_ATTR void VKAPI_CALL p52_set_scissor(VkCommandBuffer cb,uint32_t fi
         if(r[i].offset.y==0&&p52_match(r[i].offset.x,r[i].extent.width,r[i].extent.height,&fw)){
             t[i].offset.x=0;t[i].extent.width=(uint32_t)(fw+0.5);changed=true;
             p52_note(&p52_sc_hits,"scissors",fw,r[i].extent.height);
-        }else p72_rect("scissor",r[i].offset.x,r[i].offset.y,r[i].extent.width,r[i].extent.height,0,0);
+        }
     }
     next(cb,first,n,changed?t:r);
 }
-static bool p72_copy(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *g);
-static bool p72_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageBlit *g,VkFilter f);
 #endif

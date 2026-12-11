@@ -705,27 +705,3 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
   também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
   quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
   Não testado em aparelho.
-
-## 118.40.124 — FC 27: caixa 16:9 do menu por cópia/blit (P72) e busca da caixa no log
-Retorno da 123 (12-11 16:53-17:00, FC 731ae9fe e DB, 7 vídeos): "DB demora muito a entrar e trava em cena; FC: menu
-ainda não cheio e a iluminação (clareia, pisca, depois a cor fica mais fraca)".
-- **Menu do FC (vídeo 16:54):** a cena do menu (sala 3D, clube) fica numa caixa reta, centrada, de 80 % da largura
-  (borda em x = ±0,80 da imagem, medida em 800x360 do vídeo), preto fora. Na 123: P52 ligado com 0 viewports/scissors,
-  P62 16 shaders e P69 16 pipelines ligados, e mesmo assim a caixa ficou: não é viewport, scissor nem canto de quad
-  no quadro 8-bit. Hipóteses que sobram: cópia/blit do 2D engine para dentro do quadro, ou a passada de composição
-  que tira a cena por UV (escala e deslocamento em constantes).
-- **P72 (`mc7_vendor_hal.c`, depois de `mc7_etc_copy_guard.h`):** `vkCmdCopyImage` (1 região, cor) ou `vkCmdBlitImage`
-  cujo destino é a caixa que o P52 reconhece (centrada, altura toda, 80 % de um quadro 16:9) vira blit para a largura
-  toda (cópia → blit LINEAR). `MC7_FC_MENU_FILL=0` desliga com o P52. Log: `P72 menu fill: N copies/blits into the
-  16:9 box widened`.
-- **Busca da caixa:** viewports, scissors, cópias e blits que começam à direita da borda esquerda (x > 0,5, pelo menos
-  320x180) e não casam são registrados uma vez cada (48 primeiros), só números: `P72 menu box search: <tipo> at x,y
-  size wxh ...`. Se nada disso aparecer com a caixa na tela, a caixa está na UV da composição.
-- **Luz (vídeo 16:55):** no jogo corrido o brilho fica estável (média 76, saturação 62-63 por 10 s); os saltos de 1
-  quadro (91 → 116 → 89) caem nos cortes de câmera / transição do replay. Sem mudança nesta build.
-- **DB (log 16:56):** quadro 3 (entrada) 14,4 s, com uma submissão de 7 draws que ficou 2,3 s na GPU e "fence 85 not
-  reached after 2.0 s"; prewarm de 463 pipelines em 13,4 s; o P71 fez o decodificador em 1046 ms antes da 1ª textura
-  BC (funcionou); P70 ligado. vkCreateImage do driver nativo ~0,26 ms por imagem (5741 em 1,47 s). A parte de 2,3 s
-  na GPU segue sem causa identificada (próximo: `MC7_GPU_PROF`).
-- Checagem local: syntax-check do HAL com o mesmo conjunto de diagnósticos da 123 (stubs), 0 avisos. Não testado em
-  aparelho.
