@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(fc27vk LANGUAGES CXX)
+add_library(fc27vk SHARED vulkan_smoke.cpp)
+target_compile_features(fc27vk PRIVATE cxx_std_17)
+target_compile_options(fc27vk PRIVATE -Wall -Wextra -Werror -Wno-missing-field-initializers)
+target_link_libraries(fc27vk PRIVATE vulkan)

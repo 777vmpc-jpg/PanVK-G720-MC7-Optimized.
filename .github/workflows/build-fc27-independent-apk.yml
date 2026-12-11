@@ -1,0 +1,84 @@
+name: Build independent FC 27 diagnostic APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/fc27-independent-runtime]
+    paths:
+      - PORTING/fc27-independent/**
+      - .github/workflows/build-fc27-independent-apk.yml
+permissions:
+  contents: write
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
+      - name: Validate NUP and synthetic ARM64 ELF
+        working-directory: PORTING/fc27-independent
+        run: |
+          set -euxo pipefail
+          bin="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p app/build/generated/smoke-assets
+          elf=app/build/generated/smoke-assets/arm64-smoke.elf
+          "$bin/aarch64-linux-android33-clang" -nostdlib -static -Wl,-no-pie,-e,_start,--build-id=none tests/arm64-smoke.S -o "$elf"
+          "$bin/llvm-readelf" -h "$elf"
+          javac --release 17 -Xlint:all -Werror -d "$RUNNER_TEMP/fc27-tests" src/mc7/fc27/*.java tests/mc7/fc27/*.java
+          java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NupProbeTest
+          java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.Arm64SmokeTest "$elf"
+      - name: Verify real Vulkan calls with Mesa software renderer
+        working-directory: PORTING/fc27-independent
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 libvulkan-dev mesa-vulkan-drivers
+          c++ -std=c++17 -Wall -Wextra -Werror -Wno-missing-field-initializers -DFC27_VK_HOST_TEST \
+            app/src/main/cpp/vulkan_smoke.cpp -lvulkan -o "$RUNNER_TEMP/fc27-vk-test"
+          icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$icd"
+          VK_DRIVER_FILES="$icd" timeout 30 "$RUNNER_TEMP/fc27-vk-test"
+      - name: Compile and verify signed Android ARM64 APK
+        working-directory: PORTING/fc27-independent
+        run: |
+          set -euxo pipefail
+          gradle --no-daemon --console=plain :app:assembleDebug
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          apk="$GITHUB_WORKSPACE/dist/FC27-Runtime-Independente-ARM64.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/fc27-badging"
+          grep -F "package: name='dev.mc7.fc27runtime'" "$RUNNER_TEMP/fc27-badging"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/fc27-badging"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as a:
+              names = set(a.namelist())
+              assert a.testzip() is None
+              assert 'assets/arm64-smoke.elf' in names
+              assert 'lib/arm64-v8a/libfc27vk.so' in names
+              assert not any(n.lower().endswith(('.nup', '.nsp', '.xci', '.nca', '.keys')) for n in names)
+          PY
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum *.apk > SHA256SUMS)
+      - name: Publish diagnostic APK in the private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          gh release create "fc27-independent-apk-run$GITHUB_RUN_ID" dist/*.apk dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "FC 27: runtime independente — diagnóstico ARM64" \
+            --notes "No Peanuts or EA game files. Tests local NUP metadata, a synthetic ARM64 program and a Vulkan buffer write/read. Vulkan was tested on desktop Mesa software only. This APK does not run FC 27."

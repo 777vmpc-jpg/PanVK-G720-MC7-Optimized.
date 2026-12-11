@@ -1,17 +1,13 @@
-# Runtime independente para FC 27 no Android
+# FC 27: runtime independente para Android
 
-Este diretório contém só a primeira peça: leitura de metadados de um .nup local. Não contém código da EA, ROM, chaves ou código do Peanuts; não executa o jogo, não extrai arquivos e não abre pacotes criptografados.
+O APK de diagnóstico é independente do Peanuts. Ele não contém jogo, chaves, firmware ou módulos da EA e não executa o FC 27.
 
-## Validação que existe
-- Formato público a55uka/nup, SPEC.md na revisão 92089de3.
-- Cabeçalho v1, limites do índice e das tabelas, hash do índice e metadados dos pacotes (ID, versão, ExeFS/RomFS).
-- O SHA-256 verifica integridade do índice, não autoria. O leitor ainda não valida a árvore inteira nem o conteúdo apontado por ela.
-- A CI usa entradas sintéticas, sem arquivos comerciais.
+- **Selecionar .nup local:** abre o arquivo selecionado pelo usuário em modo leitura e reconhece a base/atualização do FC 27, após verificar o índice. Não extrai, copia ou tenta executar conteúdo. O arquivo precisa estar disponível por um descritor local com acesso aleatório.
+- **Testar ARM64 e Vulkan:** o interpretador de diagnóstico carrega um ELF AArch64 sintético incluído no app; testa MOVZ, ADD, um SleepThread de duração zero e o encerramento do convidado. Não dispara syscalls nativas do convidado. O resultado do programa (42) vai para uma transferência Vulkan e é lido de volta da memória do dispositivo.
+- O teste Vulkan de CI roda no renderizador Mesa por software. O resultado na Mali-G720 deve ser medido no aparelho. Nenhuma chamada gráfica NVN ou shader do jogo é executado.
 
-## Fronteiras das próximas peças
-1. Integrar o seletor de arquivos do Android (SAF) ao leitor e validar a árvore de arquivos em modo somente leitura, sem pedir acesso geral ao armazenamento.
-2. Validar o carregador ARM64 do convidado com um programa de teste próprio. A memória, as chamadas ao sistema do Switch e o carregamento de módulos são componentes separados do leitor NUP.
-3. Testar uma superfície Vulkan nativa na Mali-G720 antes de traduzir comandos. Depois comparar saídas de texturas, comandos e shaders, com testes fora do jogo, usando as APIs de gráficos do Android.
-4. Só declarar compatibilidade após um teste real, do clique no ícone a uma partida offline, com o .nup local e sem reduzir a qualidade visual.
+Compilar: confira o workflow [build-fc27-independent-apk.yml](../../.github/workflows/build-fc27-independent-apk.yml), que usa NDK r28c, JDK 17 e Gradle 8.14.3. O APK usa dev.mc7.fc27runtime e não substitui outros programas. A build de diagnóstico é assinada com a chave de debug, não com a chave de produção de outro projeto.
 
-Referências: [especificação NUP](https://github.com/a55uka/nup/blob/92089de3/SPEC.md), [seletor de arquivos no Android](https://developer.android.com/training/data-storage/shared/documents-files), [Vulkan para engines nativas no Android](https://developer.android.com/games/develop/vulkan/native-engine-support).
+Próximas lacunas: leitor completo ExeFS/RomFS, carregador NSO/NRO e relocação, serviços Switch (IPC, memória, threads, arquivos e áudio/controle), tradução de comandos NVN e shaders para Vulkan, validação em uma partida offline no aparelho. A leitura de metadata e o teste sintético não atestam essas etapas nem desempenho.
+
+Referências: [formato NUP](https://github.com/a55uka/nup/blob/92089de3/SPEC.md), [API pública de referência libnx](https://github.com/switchbrew/libnx/blob/master/nx/include/switch/kernel/svc.h), [Vulkan Android](https://developer.android.com/ndk/guides/graphics/getting-started).
