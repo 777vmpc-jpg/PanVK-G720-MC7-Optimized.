@@ -1110,8 +1110,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     devices = d;
     pthread_mutex_unlock(&memory_lock);
     /* Launcher readiness may open the HAL before the real host environment
-     * exists. Recheck on the actual robust logical-device creation. */
-    if(robust)mc7_performance_defaults();
+     * exists. The 0.2.0 policy needs no optional feature-chain changes and
+     * also applies when native creation used the original feature chain. */
+    if(robust||p1_is_020(host_build))mc7_performance_defaults();
     else p39_fc_defaults_fallback();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
