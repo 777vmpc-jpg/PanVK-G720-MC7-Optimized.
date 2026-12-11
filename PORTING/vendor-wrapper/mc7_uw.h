@@ -47,8 +47,15 @@ enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 /* 118.40.118: FC 27 on the 0.1.11 family without the native 20:9 camera
  * (its plan holds main build 464512b3 only; update 655360 is 731ae9fe, so
  * the host kept 16:9 and stretched it: "aspect rows are for another game
- * version") gets this squeeze by default, when the picture is stretched to
- * the screen (DM_VK_STRETCH=1, the launcher's "Stretch to screen"). */
+ * version") got this squeeze by default, when the picture is stretched to
+ * the screen (DM_VK_STRETCH=1, the launcher's "Stretch to screen").
+ * 118.40.119: off by default again (MC7_UW=1 turns it on). On the 118 test
+ * the players' shadows were wrong. FC 27 also works the scene target in
+ * compute shaders, in 8x8 tiles (117's GPU profile: 18952 workgroups over
+ * 1472x824); those take a pixel back to the world from where it is and get
+ * no 1/k like the fragment shaders, so in a squeezed picture their shadows
+ * and occlusion land beside the players. This function now only names the
+ * case in the log. */
 static bool mc7_uw_fc_default(void){
     const char *st=getenv("DM_VK_STRETCH");
     return p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"))&&st&&!strcmp(st,"1");
@@ -64,10 +71,10 @@ static int mc7_uw_on(void){
      * readiness device has none and must not decide for the game's. */
     if(!e&&!getenv("DM_TEMP"))return 0;
     bool fc=!e&&mc7_uw_fc_default();
-    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD||fc;
+    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD;
     atomic_store(&on,v);
     LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (%s; MC7_UW=0/1)",v?"on":"off",
-         e?"MC7_UW":fc?"FC 27 default without the 20:9 camera plan, Stretch to screen on":"default");
+         e?"MC7_UW":fc?"FC 27: off by default since 118.40.119, the squeeze moved the players' shadows":"default");
     return v;
 }
 /* the 2D layers too (see above): FC 27 by default */

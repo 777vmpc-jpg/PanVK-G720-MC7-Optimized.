@@ -65,9 +65,15 @@ static inline bool p63_etc_title_host(const char *build){
         p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
 }
 /* P64 (118.40.117): the shader loop guard follows the 0.1.11 profile family
- * (0.1.11 and 2.0), on its own gate (ETC2 above has one too). */
+ * (0.1.11 and 2.0), on its own gate (ETC2 above has one too).
+ * 118.40.119: not FC 27 by default (MC7_LOOP_GUARD=1 still guards it). It
+ * came with 115 against runaway loops FC never showed (no GPU part of
+ * seconds, no device loss up to 114), and it puts a counter and a second
+ * exit in every loop (584 in 128 modules by the 118 log), in the light,
+ * shadow and screen-space loops of the GPU-bound cutscenes too. 114, the
+ * user's reference for the players' shadows, had none. */
 static inline bool p64_guard_title_host(const char *build){
-    return p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
+    return p1_is_0111(build)&&(p1_title("/0100F2C0115B6000")||
         p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
 }
 

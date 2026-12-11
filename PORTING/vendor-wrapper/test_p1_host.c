@@ -70,7 +70,8 @@ int main(void){
     p1_mc7_host=false;
     /* 118.40.117: Peanuts Native 0.2.0 (24f42e1b109d) takes the 0.1.11 profile
      * (family gates on); the loop guard (P64) follows the family.
-     * 118.40.118: ETC2/EAC (P63) follows the family too. */
+     * 118.40.118: ETC2/EAC (P63) follows the family too.
+     * 118.40.119: the loop guard leaves FC 27 out (the others keep it). */
     {
         const char *h20="24f42e1b109d",*h0111="663e598b3c93",*other="89abcdef0123";
         static const char *const titles[]={"/data/game/0100C49025D3E000","/data/game/0100F2C0115B6000",
@@ -82,7 +83,8 @@ int main(void){
             assert(!setenv("DM_TEMP",titles[i],1));
             assert(p63_etc_title_host(h0111)&&p63_etc_title_host(h20));   /* ETC2/EAC: the family */
             assert(!p63_etc_title_host(other)&&!p63_etc_title_host(NULL));
-            assert(p64_guard_title_host(h0111)&&p64_guard_title_host(h20));   /* loop guard: the family */
+            bool fc=i==0;   /* loop guard: the family, FC 27 apart */
+            assert(p64_guard_title_host(h0111)==!fc&&p64_guard_title_host(h20)==!fc);
             assert(!p64_guard_title_host(other)&&!p64_guard_title_host(NULL));
         }
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
@@ -95,9 +97,11 @@ int main(void){
         assert(!p64_guard_title_host(h20)&&!p1_new_host(h20)&&!p1_reviewed_host(h20));
         p1_mc7_host=true;     /* the Peanut Mali MC7 package still counts as the exact 0.1.11 */
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
-        assert(p63_etc_title_host(NULL)&&p63_etc_title_host(other)&&p64_guard_title_host(other));
+        assert(p63_etc_title_host(NULL)&&p63_etc_title_host(other)&&!p64_guard_title_host(other));
+        assert(!setenv("DM_TEMP","/data/game/0100F2C0115B6000",1));
+        assert(p64_guard_title_host(NULL)&&p64_guard_title_host(other));
         p1_mc7_host=false;
-        puts("118.40.118 host 2.0 profile: family gates on, ETC2/EAC and loop guard on the family: PASS");
+        puts("118.40.119 host 2.0 profile: family gates on, ETC2/EAC on the family, loop guard on the family but FC 27: PASS");
     }
     return 0;
 }

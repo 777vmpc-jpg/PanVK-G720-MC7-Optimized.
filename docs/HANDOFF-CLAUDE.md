@@ -521,3 +521,30 @@ refreshed)`, `P59 GPU time by pass: off`.
 - Checagem local: `test_p1_host`, `test_fc_native_camera` (P65 incluído) passam; passo P42 do CI (`test_uw` + spirv-val)
   passa (também com ASan/UBSan); `test_bg_fill`/`test_bg_lvp` compilam com `-Werror`; `clang -fsyntax-only` do HAL: 62 erros, conjunto idêntico
   ao da 117. Não testado em aparelho.
+
+## 118.40.119 — FC 27: sombra dos jogadores como na 114 (sem compressão do ultra wide, sem limitador de loops)
+Retorno da 118 (12-11 06:41, host 2.0, FC update 655360): "recuperar a sombra do personagem da 114; quedas no menu, nas
+cenas e na tela de carregamento da partida; a luz ainda pisca um pouco".
+- A 118 funcionou: P65 portátil, ETC2 ligado, NaN bits (256+ módulos, 2652 testes), P42 ligou ("a match is on screen,
+  twins bound" aos 45 s). Partida a 55–58 fps (GPU p50 10,5–13 ms); janelas de mais de 500 draws a 36 fps (116: 7,7; 117: 3,1).
+- **Sombra:** a 118 foi o primeiro build desde a 83 com a compressão do P42 ativa no FC (84–117: RP clássico sem ganchos ou
+  câmera 20:9 nativa). O perfil de GPU da 117 mostra compute em blocos 8x8 sobre o alvo da cena (18952 grupos em
+  1472x824); esses shaders refazem a posição do pixel e não recebem 1/k, então na imagem comprimida sombras e oclusão saem
+  do lugar. O portão de partida abriu ainda no carregamento/cenas de entrada (torcida). **P42 desligado por padrão no FC**
+  (`MC7_UW=1` liga; ganchos de RP clássico, filtro D16 e sinal da torcida ficam para quem ligar).
+- **P64 (limitador de loops, desde a 115) fora do FC por padrão** (`MC7_LOOP_GUARD=1` liga): contador e segunda saída em
+  todo loop (584 em 128 módulos), sem nenhum caso de loop sem fim no FC até a 114. TOTK, Hogwarts e DB mantêm.
+- **Quedas (log da 118):** carregamento e cenas: primeira execução compilou 125 pipelines em segundo plano (20,6 s) e 25 no
+  caminho do quadro (1,3 s); ~80 mil faltas de página maiores entre 40 e 60 s (MemAvailable 700–960 MB); CPU dos Job do
+  jogo. Sem gêmeos do P42, os pipelines 3D compilam uma vez só. Cenas: GPU 23–32 ms; replay 17–21 ms, metade em
+  "texture prepare" do host (~10 ms; 7–9 ms já no 0.1.11). Menus: travadas de 240–370 ms com CPU e GPU quase paradas
+  (o jogo esperando; nada do driver nesses quadros).
+- Mantido: barreiras completas do FC (`DM_VK_BAR_SCOPED=0`). O padrão do host daria ~1–2 ms nas cenas (117: 2,4 ms de
+  bolhas num quadro de 36 ms), mas no Stray do MaliPeanutGPT o pisca ficou um pouco menos frequente com barreiras completas.
+- A primeira partida da 119 recompila (os shaders mudam sem P42 e P64).
+- Logs: `P42 ultrawide ...: off (FC 27: off by default since 118.40.119 ...)`, `P64 shader loop guard: off`,
+  `P40 NaN bit tests: on`, `P65 ... handheld`.
+- Checagem local: `test_p1_host` (P64 fora do FC, dentro dos outros), `test_fc_native_camera`, passo P42 do CI com
+  `MC7_UW=1`, teste da decisão padrão (FC sem `MC7_UW`: off; `MC7_UW=1`: on), syntax-check do HAL com o mesmo conjunto
+  de erros da 117. Não testado em aparelho.
+
