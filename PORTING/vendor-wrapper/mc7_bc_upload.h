@@ -541,18 +541,22 @@ static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci,unsi
  * session: 48 "R42 ETC incompatible copy image", 64x128 -> 256x512 and
  * 128x128 -> 512x512 from mip 2 down) and those mips stayed empty. For
  * those two titles a BC texture from 4x4 is held as ETC2/EAC, so the copy
- * is a block copy. MC7_ETC_SMALL=0 off (256), 1 every title. */
+ * is a block copy. MC7_ETC_SMALL=0 off (256), 1 every title.
+ * 118.40.125: off by default (MC7_ETC_SMALL=1 turns it on). The 123 DB
+ * session's boot frame (frame 3: the same 19.9 MB upload and 2357 new
+ * images as in 121) took 3249.5 ms of GPU against 553.1 ms in 121, with two
+ * "GPU stall" lines (fence not reached after 2.0 s) 121 never had: 19456
+ * ETC2/EAC uploads, one encoder pass per mip of every small texture. */
 static atomic_uint p70_min_state;
 static uint32_t p70_etc_min(void){
     unsigned m=atomic_load_explicit(&p70_min_state,memory_order_relaxed);
     if(m)return m;
     const char *e=getenv("MC7_ETC_SMALL");
-    if(!e&&!getenv("DM_TEMP"))return 256;      /* the title is not known yet: asked again */
-    const bool on=e?strcmp(e,"0")!=0:(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    const bool on=e&&strcmp(e,"0")!=0;
     m=on?4u:256u;
     unsigned u=0;
-    if(atomic_compare_exchange_strong(&p70_min_state,&u,m)&&(on||e))
-        LOGI("P70 small BC textures held as ETC2/EAC too (Unreal's mip streaming copies them into bigger ETC2 ones): from %ux%u (MC7_ETC_SMALL=0 off, 1 every title)",m,m);
+    if(atomic_compare_exchange_strong(&p70_min_state,&u,m)&&e)
+        LOGI("P70 small BC textures held as ETC2/EAC too (Unreal's mip streaming copies them into bigger ETC2 ones): from %ux%u (MC7_ETC_SMALL=1 on, 0 off; off by default)",m,m);
     return atomic_load(&p70_min_state);
 }
 static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,

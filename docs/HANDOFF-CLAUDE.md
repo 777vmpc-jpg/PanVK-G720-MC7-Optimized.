@@ -705,3 +705,21 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
   também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
   quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
   Não testado em aparelho.
+
+## 118.40.125 (NC3-L1): volta à 123, P70 desligada por padrão
+
+- **Base:** a 124 (P72, cópia/blit do menu do FC alargados) foi revertida a pedido (`git revert`): não encheu o menu e
+  o FC ficou mais lento. O código é o da 123 mais a mudança abaixo.
+- **P70 desligada por padrão (`mc7_bc_upload.h`, `p70_etc_min`):** no log do DB da 123 o quadro 3 da entrada (mesmo
+  upload de 19,9 MB e 2357 imagens novas que na 121) levou 3249,5 ms de GPU contra 553,1 ms na 121, com duas linhas
+  "GPU stall ... fence not reached after 2.0 s" que a 121 não teve: 19456 uploads ETC2/EAC, um passe do codificador
+  por mip de cada textura pequena. Agora o mínimo volta a 256 em todo título; `MC7_ETC_SMALL=1` liga (a partir de 4x4).
+  Volta também o que a P70 resolvia: as cópias do streaming do Unreal de uma textura decodificada (< 256) para uma
+  ETC2 maior são puladas ("R42 ETC incompatible copy image", 48 na sessão da 121).
+- **Visto e não mexido:** as travas longas do DB depois da entrada (ex.: quadros 9740 e 9744, 1,2 s e 2,6 s) são CPU
+  do `vk-replay` em "new images ... with their first content" do host (imagens zero-shared de 19,7 MiB, "bc alias sync"
+  1122x1122 → 4488x4488); toda chamada do driver ficou abaixo de 30 ms (P57). Validação dos placed maps: 896 mapas,
+  484 ms no total (~0,54 ms cada; sem PROCMAP_QUERY neste kernel). O P64 (loop guard) fica como está no DB.
+- **FC:** no log da 123 nenhuma chamada do driver passou de 25 ms; as travas seguem os ciclos de imagem zero-shared
+  3840x1080 do host. O brilho no replay (escanteio, gol) pula em um quadro nos cortes de câmera; causa não achada.
+- Checagem local: syntax-check do HAL com o mesmo conjunto de diagnósticos da 123, 0 avisos. Não testado em aparelho.
