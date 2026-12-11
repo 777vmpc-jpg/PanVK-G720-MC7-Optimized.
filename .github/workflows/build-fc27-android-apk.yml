@@ -1,0 +1,139 @@
+name: FC 27 dedicated Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/fc27-android-apk]
+    paths:
+      - .github/workflows/build-fc27-android-apk.yml
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UPSTREAM: 24f42e1b109dde7fd6c86c4fa5b66fec12379739
+      PACKAGE: dev.nxnative.android.fc27mc7
+      TITLE: 0100C49025D3E000
+      MSBuildEnableWorkloadResolver: "false"
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
+      - name: Fetch verified Peanuts native source
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 zsh ninja-build cmake clang
+          git init peanuts
+          git -C peanuts fetch --depth=1 https://github.com/igawa6/peanuts-native.git "$UPSTREAM"
+          git -C peanuts checkout --detach FETCH_HEAD
+          test "$(git -C peanuts rev-parse HEAD)" = "$UPSTREAM"
+          grep -q $'^title_id\t0100C49025D3E000$' "peanuts/dm/games/$TITLE/game.tsv"
+      - name: Enable direct launch of the ready FC 27 card only
+        run: |
+          set -euxo pipefail
+          mkdir -p dist
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('peanuts/android/app/src/main/java/dev/nxnative/android/MainActivity.java')
+          s = p.read_text()
+          def replace_once(before, after):
+              global s
+              if s.count(before) != 1:
+                  raise SystemExit('Unexpected launcher source at ' + before)
+              s = s.replace(before, after, 1)
+          replace_once('if (!dev.peanuts.GameReturn.back(this, getIntent())) dev.peanuts.users.WhoPlaysActivity.appOpened(this, getIntent());',
+                       'if (!dev.peanuts.GameReturn.back(this, getIntent()) && !launchDedicatedFc27(getIntent())) dev.peanuts.users.WhoPlaysActivity.appOpened(this, getIntent());')
+          replace_once('        fromIntent(i);\n        dev.peanuts.ctl.Ctl.attach(this);',
+                       '        fromIntent(i);\n        launchDedicatedFc27(i);\n        dev.peanuts.ctl.Ctl.attach(this);')
+          method = '''    // The dedicated FC 27 build keeps the normal import and preparation screens on first use.
+              // Only a home-screen icon tap may launch the saved card. Do not bypass launch() validation.
+              private boolean launchDedicatedFc27(Intent intent) {
+                  if (!"dev.nxnative.android.fc27mc7".equals(getPackageName()) || intent == null
+                          || !Intent.ACTION_MAIN.equals(intent.getAction())
+                          || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                          || intent.getData() != null || !onHome()) return false;
+                  for (Game g : Game.load(this)) {
+                      if (!"0100C49025D3E000".equalsIgnoreCase(g.titleId) || g.packDir.isEmpty()) continue;
+                      File pack = new File(g.packDir);
+                      if (!new File(pack, "pack.tsv").isFile() || Pack.libraryProblem(pack, g.titleId) != null) continue;
+                      getWindow().getDecorView().post(() -> {
+                          if (!isFinishing() && !isDestroyed()) launch(g);
+                      });
+                      return true;
+                  }
+                  return false;
+              }
+
+          '''
+          replace_once('    void launch(Game card) {', method + '    void launch(Game card) {')
+          p.write_text(s)
+          PY
+          git -C peanuts diff --check
+          git -C peanuts diff --binary > dist/fc27-launcher.patch
+          test -s dist/fc27-launcher.patch
+      - uses: actions/cache@v4
+        id: stage
+        with:
+          path: ${{ runner.temp }}/fc27-stage
+          key: fc27-pn020-24f42e1-ndk28c-net10-stage-v1
+      - name: Compile real Android importer and shader tools
+        if: steps.stage.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          zsh peanuts/peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/fc27-stage" all
+      - name: Build the FC 27-only ARM64 APK
+        run: |
+          set -euxo pipefail
+          cd peanuts/android/app
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon --console=plain \
+            -PnxApp=peanuts -PnxAppId=fc27mc7 '-PnxLabel=FC 27 (Peanuts)' \
+            -PnxVersion=0.2.0-fc27.1 -PnxGames="$TITLE" -PnxGenericHost=true \
+            -PnxLsfg=false -PnxKits=bundled -PnxPackEngine=native \
+            -PnxPackStage="$RUNNER_TEMP/fc27-stage/stage" apk
+          cp out/nxnative-android-peanuts.apk "$GITHUB_WORKSPACE/dist/FC27-Peanuts-ARM64.apk"
+      - name: Verify APK, isolated package ID and real importer
+        run: |
+          set -euxo pipefail
+          apk=dist/FC27-Peanuts-ARM64.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee dist/badging.txt
+          grep -F "package: name='$PACKAGE'" dist/badging.txt
+          grep -F "application-label:'FC 27 (Peanuts)'" dist/badging.txt
+          grep -F "native-code: 'arm64-v8a'" dist/badging.txt
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = set(z.namelist())
+              assert z.testzip() is None
+              for lib in ('libnxhost.so', 'libnxlaunch.so', 'libpython3.14.so', 'libnxpack.so', 'libdmsh_xlate.so'):
+                  assert 'lib/arm64-v8a/' + lib in names, lib
+              assert not any(n.lower().endswith(('.nup', '.nsp', '.xci', '.nca', '.keys')) for n in names)
+          PY
+          cp peanuts/LICENSE dist/LICENSE-Peanuts.txt
+          cp peanuts/android/NOTICE.md dist/NOTICE-Peanuts.md
+          cp peanuts/dm/gfx/vk_android/lsfg/COPYING dist/COPYING-GPL-3.0.txt
+          (cd dist && sha256sum FC27-Peanuts-ARM64.apk > SHA256SUMS)
+      - name: Publish signed test APK to the private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          gh release create "fc27-peanuts-apk-run$GITHUB_RUN_ID" \
+            dist/FC27-Peanuts-ARM64.apk dist/SHA256SUMS dist/fc27-launcher.patch \
+            dist/LICENSE-Peanuts.txt dist/NOTICE-Peanuts.md dist/COPYING-GPL-3.0.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title 'FC 27 (Peanuts) Android ARM64 experimental app' \
+            --notes "Separate app: $PACKAGE. Import your local FC 27 .nup and prepare once. No game data included. Device playability unverified. GPL-3.0-or-later; corresponding upstream source: https://github.com/igawa6/peanuts-native/tree/$UPSTREAM . Local modifications are in fc27-launcher.patch; build recipe: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/.github/workflows/build-fc27-android-apk.yml"
