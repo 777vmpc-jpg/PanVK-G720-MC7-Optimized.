@@ -436,13 +436,18 @@ Contexto: o usuário atualizou o Peanuts Native; os logs da 115 mostram o host `
   de `p63_etc_title_host`, `p1_new_host` (→ `p1_reviewed_host`: otimizador de shader R63, caminho P25 afinado em
   vez de fallback), e a cláusula DB de `p40_bl_on` (bindless). O perfil pesado de memória do FC (`p38_fc_defaults`,
   bloco `exact = reviewed && p1_is_0111`) continua travado em 0.1.11.
-- Câmera/aspecto 20:9 do FC seguem **só 0.1.11**: `mc7_bg_on` (P62) e `p52_on` (P52) ganharam
-  `&& p1_is_0111(getenv("DM_BUILD_COMMIT"))`; no host novo a flag `fc` fica falsa e o fill reporta "off".
-  `mc7_fc_camera_prepare` pula o plano quando `DM_BUILD_COMMIT=="24f42e1b109d"` (strcmp direto — seguro quanto a
-  timing: em 0.1.11 ou antes do build ser conhecido, `DM_BUILD_COMMIT` está ausente ou `663e598b3c93` e o plano
-  segue como antes). Observação: no host novo o fill não move geometria; se o host ainda forçar 20:9 sem os fills,
-  o FC fica no máximo com barras (pillarbox), não distorcido. Remover esses gates 0.1.11-only quando o FC for
-  confirmado bom no host novo.
+- Câmera/aspecto 20:9 do FC seguem **só 0.1.11**. Em `mc7_bg_on` (P62) e `p52_on` (P52): no host `24f42e1b109d`
+  decide **off**; na família 0.1.11 decide **on**; enquanto o build do host **ainda não é conhecido** a decisão é
+  **adiada** (pedida de novo), nunca cacheada off — isso é importante porque `DM_VK_PICTURE_ASPECT=20:9` é setado
+  pela câmera na readiness, **antes** do `DM_BUILD_COMMIT` aparecer (device create/P25); um gate simples
+  `&& p1_is_0111(...)` travaria o 0.1.11 em off na primeira chamada. `mc7_fc_camera_prepare` pula o plano quando
+  `DM_BUILD_COMMIT=="24f42e1b109d"` (strcmp direto, seguro quanto a timing: ausente ou `663e598b3c93` → segue como
+  antes). No host novo o fill não move geometria; se o host ainda forçar 20:9 sem os fills, o FC fica no máximo com
+  barras (pillarbox), não distorcido. Remover esses gates 0.1.11-only quando o FC for confirmado bom no host novo.
+- Testes atualizados (o gate novo precisava de `DM_BUILD_COMMIT` nos casos "on"): `test_bg_fill.c` seta
+  `663e598b3c93` nos modos on/off e ganhou o modo `MC7_TEST_BG=newhost` (FC + `24f42e1b109d` → fill off);
+  `test_bg_lvp.c` seta `663e598b3c93`; `test_fc_native_camera.c` valida que `prepare` pula no host novo e volta a
+  engatar em 0.1.11. Workflow: linha `MC7_TEST_BG=newhost`.
 - Checagem local (`clang -fsyntax-only -ferror-limit=0`, mesmos stubs): 62 erros, conjunto **idêntico** ao da 115
   (Android/panvk stubs), **nenhum** nos headers alterados. Validação real é no CI (`-Wall -Wextra -Werror`).
   Não testado em aparelho.

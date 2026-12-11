@@ -34,12 +34,17 @@ static int mc7_bg_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
-    /* 118.40.116: the 20:9 geometry fill stays 0.1.11-only; on the updated
-     * host (recognized for safe opts) the title is treated as "not FC" so
-     * the fill reports off, until the FC camera is confirmed good there. */
-    const bool fc=(mc7_fc_camera_build()||p1_title("/0100C49025D3E000"))&&p1_is_0111(getenv("DM_BUILD_COMMIT"));
-    const char *t=getenv("DM_TEMP");
-    if(fc&&mc7_fc_camera_plan_active()){const char *e=getenv("MC7_FC_BG_FILL");v=!(e&&!strcmp(e,"0"));}
+    const bool fc=mc7_fc_camera_build()||p1_title("/0100C49025D3E000");
+    const char *hb=getenv("DM_BUILD_COMMIT"),*t=getenv("DM_TEMP");
+    if(fc&&mc7_fc_camera_plan_active()){
+        /* 118.40.116: the 20:9 geometry fill stays 0.1.11-only. On the updated
+         * host (recognized for safe opts) it is off; on the 0.1.11 family it is
+         * on. While the host build is not yet known the decision is deferred
+         * (asked again), never cached off, so 0.1.11 is not disabled early. */
+        if(hb&&!strcmp(hb,"24f42e1b109d"))v=0;
+        else if(p1_is_0111(hb)){const char *e=getenv("MC7_FC_BG_FILL");v=!(e&&!strcmp(e,"0"));}
+        else return 0;
+    }
     else if(t&&*t)v=0;     /* the title is known: not FC 27 with its camera plan */
     else return 0;         /* not decided yet (probe device, readiness open): asked again */
     int u=-1;

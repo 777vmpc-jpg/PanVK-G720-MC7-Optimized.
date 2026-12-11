@@ -148,6 +148,7 @@ jobs:
           ! spirv-dis /tmp/bg-3d.spv | grep -q OpFNegate
           MC7_FC_BG_FILL=0 /tmp/test-bg $args
           MC7_TEST_BG=off /tmp/test-bg $args
+          MC7_TEST_BG=newhost /tmp/test-bg $args
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_bg_lvp.c -o /tmp/test-bg-lvp -l:libvulkan.so.1 -lm
           VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" /tmp/test-bg-lvp /tmp/test_uw_2d.spv /tmp/test_bg_pull.spv /tmp/test_bg_3d.spv /tmp/test_bg_frag.spv
       - name: Validate and embed ETC2/EAC GPU probe (no game image remap)

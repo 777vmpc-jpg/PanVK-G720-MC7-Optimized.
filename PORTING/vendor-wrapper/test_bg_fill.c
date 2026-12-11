@@ -37,9 +37,20 @@ static int run(const char *in,const char *out){
 }
 int main(int argc,char **argv){
     if(argc<11)return 2;
-    const char *m=getenv("MC7_TEST_BG");const bool want=!m||strcmp(m,"off")!=0;
+    const char *m=getenv("MC7_TEST_BG");
+    const bool newhost=m&&!strcmp(m,"newhost");
+    const bool want=!newhost&&(!m||strcmp(m,"off")!=0);
     unsetenv("PN_BUILD_ID");unsetenv("DM_ASPECT_PLAN");
-    if(want){
+    if(newhost){
+        /* 118.40.116: FC 27 on the updated host (24f42e1b109d): the 20:9 fill
+         * is 0.1.11-only, so it stays off and every module is left as it is. */
+        setenv("DM_TEMP","/t/0100C49025D3E000",1);
+        setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
+        setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);
+        setenv("DM_BUILD_COMMIT","24f42e1b109d",1);
+        if(mc7_bg_on()!=0){printf("FAIL: on for the updated host (fill is 0.1.11-only)\n");return 1;}
+    } else if(want){
+        setenv("DM_BUILD_COMMIT","663e598b3c93",1);   /* 0.1.11: the fill applies */
         unsetenv("DM_TEMP");
         if(mc7_bg_on()!=0){printf("FAIL: on before the title is known\n");return 1;}
         setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
@@ -49,6 +60,7 @@ int main(int argc,char **argv){
         if(mc7_bg_on()!=(off?0:1)){printf("FAIL: not decided once FC 27 and its plan are known\n");return 1;}
         if(off){printf("PASS (MC7_FC_BG_FILL=0: off)\n");return 0;}
     } else {
+        setenv("DM_BUILD_COMMIT","663e598b3c93",1);
         setenv("DM_TEMP","/t/010035F022078000",1);
         if(mc7_bg_on()!=0){printf("FAIL: on for another title\n");return 1;}
         setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);
