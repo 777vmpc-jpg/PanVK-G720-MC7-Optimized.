@@ -45,7 +45,39 @@ jobs:
           echo "$RUNNER_TEMP/host-prefix/bin" >> "$GITHUB_PATH"
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/host-prefix/lib/pkgconfig" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
-      - uses: actions/cache@v4
+      - name: Fix and test Meson 1.9.2 indexed Rust sources
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from mesonbuild.backend import ninjabackend
+          p = Path(ninjabackend.__file__)
+          src = p.read_text()
+          old = 'self._generate_copy_target(str(Path(file.subdir) / f), out)'
+          new = ('self._generate_copy_target(str(Path(file.get_subdir() '
+                 'if isinstance(file, build.CustomTargetIndex) else file.subdir) / f), out)')
+          if src.count(old) != 1:
+              raise SystemExit('Meson 1.9.2 source differs from the expected pin')
+          p.write_text(src.replace(old, new))
+          PY
+          mkdir -p "$RUNNER_TEMP/meson-rust-check/inputs"
+          cd "$RUNNER_TEMP/meson-rust-check"
+          cat > meson.build <<'EOF'
+          project('indexed-rust-source', 'rust')
+          subdir('inputs')
+          exe = executable('indexed-check', structured_sources(files('main.rs'), {'': [generated[0]]}))
+          test('generated module was compiled', exe)
+          EOF
+          cat > inputs/meson.build <<'EOF'
+          py = find_program('python3')
+          generated = custom_target('two-outputs',
+            output: ['generated.rs', 'unused.txt'],
+            command: [py, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text("pub const VALUE: u32 = 42;"); Path(sys.argv[2]).touch()', '@OUTPUT0@', '@OUTPUT1@'])
+          EOF
+          printf '%s\n' 'mod generated; fn main() { assert_eq!(generated::VALUE, 42); }' > main.rs
+          meson setup smoke-build
+          meson test -C smoke-build --print-errorlogs
+      - uses: actions/cache/restore@v4
         id: host-tools
         with:
           path: |
@@ -83,6 +115,13 @@ jobs:
           ninja -C clc-host -j4 src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2
           mkdir -p "$RUNNER_TEMP/host-prefix/bin"
           cp clc-host/src/compiler/clc/mesa_clc clc-host/src/compiler/spirv/vtn_bindgen2 "$RUNNER_TEMP/host-prefix/bin/"
+      - uses: actions/cache/save@v4
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ runner.temp }}/host-prefix
+            ~/.cargo/bin/bindgen
+          key: ${{ steps.host-tools.outputs.cache-primary-key }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
