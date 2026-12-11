@@ -128,7 +128,9 @@ static int mc7_tm_on(void){
     if(s>=0)return s;
     const char *e=getenv("MC7_TBUF_MIRROR");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&p1_title("/0100C49025D3E000"));   /* nx_compat_mode: Peanuts Native, not the Mali fork's hosts */
+    /* 0.2.0's vka_tbuf.c follows GPU writes itself. Avoid duplicate row
+     * copies and CPU storage searches; MC7_TBUF_MIRROR=1 remains an A/B override. */
+    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&!p1_is_020(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000"));
     atomic_store(&mc7_tm_state,s);
     LOGI("P47 buffer-texture mirror: %s (GPU copies into the crowd's buffer textures are copied into their row images before the next render pass; MC7_TBUF_MIRROR=0/1)",s?"on":"off");
     return s;
@@ -1025,3 +1027,4 @@ static PFN_vkVoidFunction mc7_tm_wrap(const char *name,PFN_vkVoidFunction f){
 #undef TM
     return f;
 }
+

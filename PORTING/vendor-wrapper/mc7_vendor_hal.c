@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.115-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.116-PN020-test | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1110,8 +1110,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     devices = d;
     pthread_mutex_unlock(&memory_lock);
     /* Launcher readiness may open the HAL before the real host environment
-     * exists. Recheck on the actual robust logical-device creation. */
-    if(robust)mc7_performance_defaults();
+     * exists. The 0.2.0 policy needs no optional feature-chain changes and
+     * also applies when native creation used the original feature chain. */
+    if(robust||p1_is_020(host_build))mc7_performance_defaults();
     else p39_fc_defaults_fallback();
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
@@ -3664,7 +3665,7 @@ static void p39_fc_defaults_fallback(void){
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!perf_applied&&!applied&&build&&*build&&p1_title("/0100C49025D3E000")){
         mc7_peanut_gpt_apply_defaults(false);
-        p38_fc_defaults(build,p1_reviewed_host(build));
+        if(!p1_is_020(build))p38_fc_defaults(build,p1_reviewed_host(build));
         applied=true;
         LOGI("P39 FC profile fallback: native device succeeded without optional robustness chain");
         mc7_env_snapshot_log();
@@ -3723,6 +3724,15 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!build||!*build){LOGI("P25 defaults deferred: host revision unavailable");goto done;}
+    if(p1_is_020(build)){
+        const char *temp=getenv("DM_TEMP");
+        if(!temp||temp[0]!='/')goto done;
+        mc7_peanuts_020_defaults(build);
+        LOGI("P65 Peanuts 0.2.0: native power, upload and memory policy; legacy host overrides bypassed (revision=%.64s)",build);
+        mc7_env_snapshot_log();
+        perf_applied=true;
+        goto done;
+    }
     mc7_peanut_gpt_apply_defaults(false);
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
@@ -4297,3 +4307,4 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .methods = &methods,
     },
 };
+

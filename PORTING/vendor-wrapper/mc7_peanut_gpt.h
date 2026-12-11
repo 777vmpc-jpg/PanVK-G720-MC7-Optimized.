@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mc7_p1_host.h"
+#include "mc7_peanuts_020.h"
 #include "vka_spvpatch.h"
 
 static inline unsigned mc7_total_ram_mib(void){
@@ -25,6 +26,7 @@ static inline unsigned mc7_total_ram_mib(void){
 /* Apply MaliPeanutGPT's validated Mali stock/bridge defaults (non-overriding:
  * setenv(..., ..., 0) so explicit user UI / Extra environment always wins). */
 static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
+    if(!is_mali_fork&&mc7_peanuts_020_defaults(getenv("DM_BUILD_COMMIT")))return;
     const unsigned total_mib=mc7_total_ram_mib();
     const bool fc=p1_title("/0100C49025D3E000");
     const bool botw=p1_title("/01007EF00011E000");
@@ -108,3 +110,4 @@ static inline uint32_t *mc7_clip_emu_apply(const uint32_t *code,size_t nwords,si
     char err[128];
     return vka_spv_clip_lower_vs(code,nwords,(uint32_t)loc,info.clip_active_mask,&out_mask,out_nwords,err,sizeof(err));
 }
+
