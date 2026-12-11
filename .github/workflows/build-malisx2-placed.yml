@@ -39,27 +39,19 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y ninja-build cmake pkg-config bison flex llvm-18-dev clang-18 libclang-18-dev libclang-cpp18-dev libllvmspirvlib-18-dev libdrm-dev libexpat1-dev libzstd-dev zlib1g-dev
           python3 -m venv "$RUNNER_TEMP/python"
-          "$RUNNER_TEMP/python/bin/pip" install meson==1.9.2 mako==1.3.10 PyYAML==6.0.3 packaging
+          "$RUNNER_TEMP/python/bin/pip" install meson==1.10.2 mako==1.3.10 PyYAML==6.0.3 packaging
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/host-prefix/bin" >> "$GITHUB_PATH"
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/host-prefix/lib/pkgconfig" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
-      - name: Fix and test Meson 1.9.2 indexed Rust sources
+      - name: Test Meson indexed Rust sources
+        # Meson 1.10.2: structured_sources() takes one output of a custom target
+        # (1.9.2 crashed: "'CustomTargetIndex' object has no attribute 'subdir'"),
+        # and rust.bindgen() gets --target from the cross file's rustc, so libclang
+        # finds the NDK's aarch64 headers (1.9.2: "'asm/types.h' file not found").
         run: |
           set -euxo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          from mesonbuild.backend import ninjabackend
-          p = Path(ninjabackend.__file__)
-          src = p.read_text()
-          old = 'self._generate_copy_target(str(Path(file.subdir) / f), out)'
-          new = ('self._generate_copy_target(str(Path(file.get_subdir() '
-                 'if isinstance(file, build.CustomTargetIndex) else file.subdir) / f), out)')
-          if src.count(old) != 1:
-              raise SystemExit('Meson 1.9.2 source differs from the expected pin')
-          p.write_text(src.replace(old, new))
-          PY
           mkdir -p "$RUNNER_TEMP/meson-rust-check/inputs"
           cd "$RUNNER_TEMP/meson-rust-check"
           cat > meson.build <<'EOF'
