@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.122-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -465,6 +465,8 @@ struct tracked_memory {
     struct tracked_memory *next;
 };
 static void bc_destroy_device(VkDevice dev);
+/* P71 (118.40.123): the device whose BC/ETC decoder is being made in the background */
+static _Atomic(VkDevice) p71_bg_dev;
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
@@ -1169,6 +1171,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+    for(int k=0;k<5000&&atomic_load(&p71_bg_dev)==dev;k++)usleep(1000);   /* P71: its background decoder made first */
     VkDevice fc_etc_dev=dev;
     atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
     VkDevice p63_dev=dev;
@@ -2207,6 +2210,33 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
     pthread_mutex_unlock(&memory_lock);
 }
 
+/* P71 (118.40.123): the BC/ETC decoder's compute pipelines (5 to 9, made
+ * without a cache) were made by the first compressed texture: Sparking!
+ * ZERO's first BC3 vkCreateImage took 1129.9 ms in the 121 session (its
+ * startup frame of 1.3 s). Once the texture probe has chosen the decoders,
+ * they are made on a thread of their own; the first texture finds them
+ * ready, or waits only for the rest. MC7_BC_EARLY=0 off. */
+static void *p71_bg_main(void *arg){
+    VkDevice dev=(VkDevice)arg;
+    struct timespec a,b;clock_gettime(CLOCK_MONOTONIC,&a);
+    const struct bc_device *d=bc_device_enabled(dev)?bc_init(dev):NULL;
+    clock_gettime(CLOCK_MONOTONIC,&b);
+    LOGI("P71 BC/ETC decoder made ahead of the first compressed texture: %s in %.1f ms (MC7_BC_EARLY=0 off)",
+         d?"ready":"not made",(double)(b.tv_sec-a.tv_sec)*1e3+(double)(b.tv_nsec-a.tv_nsec)/1e6);
+    atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
+    return NULL;
+}
+static void p71_bc_early(VkDevice dev){
+    const char *e=getenv("MC7_BC_EARLY");
+    if((e&&!strcmp(e,"0"))||!bc_device_enabled(dev))return;
+    VkDevice none=VK_NULL_HANDLE;
+    if(!atomic_compare_exchange_strong(&p71_bg_dev,&none,dev))return;
+    pthread_attr_t at;pthread_t t;
+    if(pthread_attr_init(&at)){atomic_store(&p71_bg_dev,VK_NULL_HANDLE);return;}
+    pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
+    if(pthread_create(&t,&at,p71_bg_main,dev))atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
+    pthread_attr_destroy(&at);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     const VkSemaphoreCreateInfo *info,const VkAllocationCallbacks *alloc,VkSemaphore *out)
 {
@@ -2257,6 +2287,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     }
     LOGI("P63 texture probe done: ETC2/EAC %s, runtime modes 0x%x",
         atomic_load(&r32_etc_passed_device)==dev?"on":"off",atomic_load(&r42_etc_runtime_modes));
+    p71_bc_early(dev);
     return result;
 }
 
@@ -2364,6 +2395,22 @@ static int p66_on(VkDevice dev){
          keeps<0?"not asked":keeps?"keeps fp32 NaN when asked":"does not keep fp32 NaN");
     return v;
 }
+/* P69 (118.40.123): the module P62 took, made again with the P69 band
+ * (mc7_fc_bg_fill.h), then the passes the module hook runs after P62: clip
+ * emulation, the loop guard, DenormPreserve and P66. NULL: not taken. */
+static uint32_t *p69_chain(VkDevice dev,uint64_t h,const uint32_t *w,size_t nw,size_t *on){
+    size_t n=0,tn=0;int cls=0;
+    uint32_t *cur=mc7_bg_vs_ex(w,nw,&n,&cls,&mc7_bg_band_p69),*t;
+    if(!cur)return NULL;
+    if(mc7_clip_emu_enabled()&&(t=mc7_clip_emu_apply(cur,n,&tn))){free(cur);cur=t;n=tn;}
+    const unsigned cap=p64_loop_cap();
+    if(cap){struct mc7_lg_stats st;if((t=mc7_lg_apply(cur,n,cap,&tn,&st))){
+        char msg[96];
+        if(st.loops&&mc7_spv_validate(t,tn,msg,sizeof msg)==1){free(cur);cur=t;n=tn;}else free(t);}}
+    if(mc7_dn_on()&&(t=mc7_dn_inject(cur,n,&tn))){free(cur);cur=t;n=tn;}
+    if(p66_on(dev)){struct mc7_nk_stats ks;if((t=mc7_nk_apply(cur,n,&tn,&ks))){free(cur);cur=t;n=tn;}}
+    (void)h;*on=n;return cur;
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2470,9 +2517,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* P62 (118.40.114): FC 27's 16:9 pictures fitted in its 20:9 frame drawn
      * to the frame's sides (mc7_fc_bg_fill.h); baked into the module, so it
      * has no twin (uw_cls stays 0). The crowd's shader is left as drawn. */
+    bool bg=false,uw_back=false;
     if(!uw&&h!=0xe38404aa6d2bcaa9ull&&mc7_bg_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);
-        if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);}
+        if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);bg=true;}
     }
     uint32_t *ce=NULL;const VkShaderModuleCreateInfo *pre_ce=ci;VkShaderModuleCreateInfo cem;
     if(mc7_clip_emu_enabled()&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
@@ -2528,7 +2576,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(ce&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ce;r=r63_create_shader_inner(dev,ci,a,out);}
     if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42/P62 vertex pass: module %016llx refused (%d), original kept",(unsigned long long)h,r);
-        ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);}
+        ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);uw_back=true;}
     if(uw&&r==VK_SUCCESS&&out&&(ci==&uwm||(ci==&lgm&&pre_lg==&uwm)))mc7_uw_remember(*out,uw_cls);
     if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
@@ -2539,6 +2587,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
+    /* P69 (118.40.123): the stretch kept for the pipelines that draw into the 8-bit frame */
+    if(bg&&!uw_back&&r==VK_SUCCESS&&out&&*out&&pre_uw&&pre_uw->pCode&&mc7_bg69_on()>0){
+        size_t pn=0;uint32_t *pw=p69_chain(dev,h,pre_uw->pCode,pre_uw->codeSize/4,&pn);
+        if(pw)mc7_bg69_put(*out,h,pw,pn);
+    }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
@@ -2546,7 +2599,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -2700,40 +2753,57 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
  * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
  * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). 118.40.122: also the P68
  * NaN hold, for pipelines with a 32-bit float colour target (not those with
- * a dual-source blend, whose module P45 makes). */
+ * a dual-source blend, whose module P45 makes). 118.40.123: also P69, the
+ * vertex module of a pipeline drawing into 8-bit UNORM / sRGB targets only. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    if(!mc7_nr_on()||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
-    const bool hold_on=p68_hold_on();
-    uint32_t held=0;
+    const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
+    if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    const bool hold_on=nr_on&&p68_hold_on();
+    uint32_t held=0,filled=0;uint64_t fill_last=0;
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     uint32_t made=0;
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
-        uint32_t mask=0;int f32=0;
+        uint32_t mask=0;int f32=0,u8=0;
         for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
-                if(r->pColorAttachmentFormats){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
-                    f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+                if(r->pColorAttachmentFormats){
+                    if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
+                        f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+                    u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
             }
-        if(!mask&&!f32&&ci[i].renderPass){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
+        if(!mask&&!f32&&!u8&&ci[i].renderPass){
+            if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
+            u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
+        }
+        /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
+         * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
+        const bool fill=fill_on&&u8&&!mask&&!f32;
         const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
-        if(!mask&&!hold)continue;
+        if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
-            if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
-            size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
-            if(!w)break;
-            size_t on=0;char err[96]="";unsigned hv=0,hs=0;
-            uint32_t *o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
-            free(w);
-            if(!o)break;
-            if(hold){
-                static atomic_uint nlog;
-                if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
-                    LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+            if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
+            size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
+            if(fill){
+                o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
+                if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
+                if(!o)break;
+            }else{
+                size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
+                if(!w)break;
+                char err[96]="";unsigned hv=0,hs=0;
+                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
+                free(w);
+                if(!o)break;
+                if(hold){
+                    static atomic_uint nlog;
+                    if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
+                        LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+                }
             }
             if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
@@ -2742,17 +2812,28 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             VkShaderModule nm=VK_NULL_HANDLE;
             if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
-                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;if(hold)held++;else made++;
+                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
+                if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
             }
             free(o);break;
         }
     }
     VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
+    if(c&&r<0&&r!=VK_ERROR_DEVICE_LOST){
+        /* 118.40.123: a pipeline the driver refused with our copy is made again as the game asked */
+        PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");
+        for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
+        LOGI("P41/P68/P69 pipeline copy refused by the driver (%d, %u pipelines), made again as asked",r,n);
+        r=p40_dual_create2(next,dev,cache,n,ci,a,out);
+        made=held=filled=0;
+    }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
     if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
         if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
+    if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
+        if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
     return r;
 }
 /* P54 (118.40.105): the host's SRC1 blend put back. A pixel shader the pack has no dual-source module for (not in the profile's

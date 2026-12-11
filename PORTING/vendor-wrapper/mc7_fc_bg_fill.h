@@ -45,10 +45,24 @@ static int mc7_bg_on(void){
     return atomic_load(&on);
 }
 static uint32_t mc7_bg_bits(float f){uint32_t b;memcpy(&b,&f,4);return b;}
+/* The corner band and what is done there. scale 0: the vertex moved to the
+ * frame's side, x = +-w (P62); scale > 0: x multiplied by it (P69). */
+struct mc7_bg_band { float xlo,xhi,ylo,yhi,scale; };
+static const struct mc7_bg_band mc7_bg_band_p62={0.797f,0.803f,0.997f,1.003f,0.0f};
+/* P69 (118.40.123): FC 27's menu pictures are not flat. The 113 screenshot
+ * (2712x1220) has the menu background's sides leaning: x = 0.793 w at the
+ * frame's top, 0.811 w at its bottom (a picture tilted in 3D, its corners
+ * beyond P62's 0.3 % band). So, for the pipelines that draw into the 8-bit
+ * frame (mc7_vendor_hal.c, p40_dual_create), a corner with |x| from 0.775 w
+ * to 0.83 w at the frame's top or bottom (|y| from 0.98 w to 1.1 w) has its
+ * x multiplied by 1.29: the whole picture, tilted or flat, covers the frame
+ * (0.775 x 1.29 = 1.0) and keeps its shape, stretched across. */
+static const struct mc7_bg_band mc7_bg_band_p69={0.775f,0.83f,0.98f,1.10f,1.29f};
 /* malloc'd module with the snap, or NULL; *cls 1 = projected, vertices pulled
  * from buffers; 2 = constant w with vertex attributes; 3 = constant w without. */
-static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
+static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls,const struct mc7_bg_band *band){
     *cls=0;
+    const bool scale=band->scale>0.0f;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
     uint32_t bound=w[3];if(!bound||bound>(1u<<22))return NULL;
     uint32_t entry_fn=0,pos_var=0,pos_struct=0,pos_member=0,block_var=0,t_float=0,t_v4=0,t_int=0,t_bool=0;
@@ -124,7 +138,7 @@ static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
         c_member=next++;
     }
     if(!t_bool)new_bool=t_bool=next++;
-    const uint32_t c_zero=next++,c_xlo=next++,c_xhi=next++,c_ylo=next++,c_yhi=next++;
+    const uint32_t c_zero=next++,c_xlo=next++,c_xhi=next++,c_ylo=next++,c_yhi=next++,c_scale=scale?next++:0;
     mc7_uw_vec v={0};
     for(size_t i=0;i<5;i++)mc7_uw_push(&v,w[i]);
     bool in_entry=false;
@@ -138,10 +152,11 @@ static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
             }
             if(new_bool){uint32_t o[1]={new_bool};mc7_uw_ins(&v,20,o,1);}                                /* OpTypeBool */
             { uint32_t o[3]={t_float,c_zero,0u};mc7_uw_ins(&v,43,o,3); }                                  /* 0.0 */
-            { uint32_t o[3]={t_float,c_xlo,mc7_bg_bits(0.797f*0.797f)};mc7_uw_ins(&v,43,o,3); }           /* |x| / w from 0.797 */
-            { uint32_t o[3]={t_float,c_xhi,mc7_bg_bits(0.803f*0.803f)};mc7_uw_ins(&v,43,o,3); }           /* to 0.803 */
-            { uint32_t o[3]={t_float,c_ylo,mc7_bg_bits(0.997f*0.997f)};mc7_uw_ins(&v,43,o,3); }           /* |y| / w from 0.997 */
-            { uint32_t o[3]={t_float,c_yhi,mc7_bg_bits(1.003f*1.003f)};mc7_uw_ins(&v,43,o,3); }           /* to 1.003 */
+            { uint32_t o[3]={t_float,c_xlo,mc7_bg_bits(band->xlo*band->xlo)};mc7_uw_ins(&v,43,o,3); }      /* |x| / w from (P62 0.797) */
+            { uint32_t o[3]={t_float,c_xhi,mc7_bg_bits(band->xhi*band->xhi)};mc7_uw_ins(&v,43,o,3); }      /* to (0.803) */
+            { uint32_t o[3]={t_float,c_ylo,mc7_bg_bits(band->ylo*band->ylo)};mc7_uw_ins(&v,43,o,3); }      /* |y| / w from (0.997) */
+            { uint32_t o[3]={t_float,c_yhi,mc7_bg_bits(band->yhi*band->yhi)};mc7_uw_ins(&v,43,o,3); }      /* to (1.003) */
+            if(scale){uint32_t o[3]={t_float,c_scale,mc7_bg_bits(band->scale)};mc7_uw_ins(&v,43,o,3);}  /* P69: the stretch */
         }
         if(op==54&&len>=3)in_entry=a[1]==entry_fn;
         if(op==253&&in_entry){                                                                          /* OpReturn */
@@ -149,7 +164,7 @@ static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
             if(block_var){ptr=next++;uint32_t o[4]={p_out_v4,ptr,block_var,c_member};mc7_uw_ins(&v,65,o,4);}
             const uint32_t p=next++,x=next++,y=next++,wc=next++,ww=next++,xx=next++,yy=next++,
                 xl=next++,xh=next++,yl=next++,yh=next++,b1=next++,b2=next++,b3=next++,b4=next++,b5=next++,
-                a1=next++,a2=next++,a3=next++,snap=next++,right=next++,nw_=next++,sx=next++,xn=next++,p2=next++;
+                a1=next++,a2=next++,a3=next++,snap=next++,right=scale?0:next++,nw_=scale?0:next++,sx=next++,xn=next++,p2=next++;
             { uint32_t o[3]={t_v4,p,ptr};mc7_uw_ins(&v,61,o,3); }                                         /* OpLoad */
             { uint32_t o[4]={t_float,x,p,0};mc7_uw_ins(&v,81,o,4); }                                      /* OpCompositeExtract */
             { uint32_t o[4]={t_float,y,p,1};mc7_uw_ins(&v,81,o,4); }
@@ -170,9 +185,12 @@ static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
             { uint32_t o[4]={t_bool,a2,b3,b4};mc7_uw_ins(&v,167,o,4); }
             { uint32_t o[4]={t_bool,a3,a1,a2};mc7_uw_ins(&v,167,o,4); }
             { uint32_t o[4]={t_bool,snap,a3,b5};mc7_uw_ins(&v,167,o,4); }
-            { uint32_t o[4]={t_bool,right,x,c_zero};mc7_uw_ins(&v,186,o,4); }
-            { uint32_t o[3]={t_float,nw_,wc};mc7_uw_ins(&v,127,o,3); }                                    /* OpFNegate */
-            { uint32_t o[5]={t_float,sx,right,wc,nw_};mc7_uw_ins(&v,169,o,5); }                           /* OpSelect: the side */
+            if(scale){uint32_t o[4]={t_float,sx,x,c_scale};mc7_uw_ins(&v,133,o,4);}                      /* P69: x stretched */
+            else{
+                { uint32_t o[4]={t_bool,right,x,c_zero};mc7_uw_ins(&v,186,o,4); }
+                { uint32_t o[3]={t_float,nw_,wc};mc7_uw_ins(&v,127,o,3); }                                /* OpFNegate */
+                { uint32_t o[5]={t_float,sx,right,wc,nw_};mc7_uw_ins(&v,169,o,5); }                       /* OpSelect: the side */
+            }
             { uint32_t o[5]={t_float,xn,snap,sx,x};mc7_uw_ins(&v,169,o,5); }
             { uint32_t o[5]={t_v4,p2,xn,p,0};mc7_uw_ins(&v,82,o,5); }                                     /* OpCompositeInsert */
             { uint32_t o[2]={ptr,p2};mc7_uw_ins(&v,62,o,2); }                                             /* OpStore */
@@ -186,6 +204,7 @@ done:
     free(loc);free(sc);free(cst);free(pc);free(vsz);free(ptr_pointee);free(ptr_sc);free(var_ptr);free(def);free(cval);free(ty);
     return out;
 }
+static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){return mc7_bg_vs_ex(w,nw,out_n,cls,&mc7_bg_band_p62);}
 /* the log of the modules that got the snap (first 16, then every 64th) */
 static void mc7_bg_note(uint64_t h,int cls){
     static atomic_uint n,by[4];
@@ -194,4 +213,59 @@ static void mc7_bg_note(uint64_t h,int cls){
     if(k<=16||!(k&63u))
         LOGI("P62 background fill: %u vertex shaders (pulled projected %u, 2D with attributes %u, 2D without %u; last %016llx)",
             k,atomic_load(&by[1]),atomic_load(&by[2]),atomic_load(&by[3]),(unsigned long long)h);
+}
+/* P69 (118.40.123): FC 27's menus and title over the whole screen, tilted
+ * pictures included. P62 stays in every module as it was; a vertex module P62
+ * took is also made with the P69 band (mc7_bg_band_p69, then the passes the
+ * module hook runs after P62) and kept here, and a pipeline whose colour
+ * targets are all 8-bit UNORM / sRGB (the frame the menus are drawn into; the
+ * 3D scene and the crowd draw into float targets) gets that copy for its one
+ * vkCreateGraphicsPipelines call. Wherever P62 is on; MC7_FC_MENU_FILL2=0 off. */
+static int mc7_bg69_on(void){
+    static atomic_int on=-1;int v=atomic_load(&on);
+    if(v>=0)return v;
+    const int bg=mc7_bg_on();
+    if(bg<=0&&!(getenv("DM_TEMP")&&*getenv("DM_TEMP")))return 0;   /* not decided yet: asked again */
+    const char *e=getenv("MC7_FC_MENU_FILL2");
+    v=bg>0&&!(e&&!strcmp(e,"0"));
+    int u=-1;
+    if(atomic_compare_exchange_strong(&on,&u,v)&&bg>0)
+        LOGI("P69 FC 27 menu fill (tilted 16:9 pictures in the 8-bit frame stretched 1.29x over it): %s (MC7_FC_MENU_FILL2=0 off)",v?"on":"off");
+    return atomic_load(&on);
+}
+struct mc7_bg69_e { VkShaderModule m; uint64_t h; uint32_t *w; size_t n; struct mc7_bg69_e *next; };
+static struct mc7_bg69_e *mc7_bg69_map[64];
+static pthread_mutex_t mc7_bg69_mu=PTHREAD_MUTEX_INITIALIZER;
+static size_t mc7_bg69_total;
+static atomic_int mc7_bg69_used;
+static atomic_uint mc7_bg69_kept;
+static unsigned mc7_bg69_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&63u);}
+/* keeps w (malloc'd) as the P69 words of module m (hash h) */
+static void mc7_bg69_put(VkShaderModule m,uint64_t h,uint32_t *w,size_t n){
+    struct mc7_bg69_e *e=malloc(sizeof(*e));
+    if(!e||!m){free(e);free(w);return;}
+    pthread_mutex_lock(&mc7_bg69_mu);
+    if(mc7_bg69_total+n*4>(32u<<20)){pthread_mutex_unlock(&mc7_bg69_mu);free(e);free(w);return;}
+    e->m=m;e->h=h;e->w=w;e->n=n;unsigned k=mc7_bg69_key(m);e->next=mc7_bg69_map[k];mc7_bg69_map[k]=e;mc7_bg69_total+=n*4;
+    pthread_mutex_unlock(&mc7_bg69_mu);
+    atomic_store(&mc7_bg69_used,1);
+    unsigned c=atomic_fetch_add(&mc7_bg69_kept,1)+1;
+    if(c<=8||!(c&63u))LOGI("P69 menu fill: %u vertex modules with the stretch kept (last %016llx)",c,(unsigned long long)h);
+}
+static void mc7_bg69_forget(VkShaderModule m){
+    if(!atomic_load(&mc7_bg69_used))return;
+    pthread_mutex_lock(&mc7_bg69_mu);
+    struct mc7_bg69_e **p=&mc7_bg69_map[mc7_bg69_key(m)];while(*p&&(*p)->m!=m)p=&(*p)->next;
+    if(*p){struct mc7_bg69_e *e=*p;*p=e->next;mc7_bg69_total-=e->n*4;free(e->w);free(e);}
+    pthread_mutex_unlock(&mc7_bg69_mu);
+}
+/* a malloc'd copy of the P69 words of module m, or NULL; *h its hash */
+static uint32_t *mc7_bg69_words(VkShaderModule m,size_t *n,uint64_t *h){
+    if(!atomic_load(&mc7_bg69_used))return NULL;
+    uint32_t *r=NULL;
+    pthread_mutex_lock(&mc7_bg69_mu);
+    for(struct mc7_bg69_e *e=mc7_bg69_map[mc7_bg69_key(m)];e;e=e->next)
+        if(e->m==m){r=malloc(e->n*4);if(r){memcpy(r,e->w,e->n*4);*n=e->n;*h=e->h;}break;}
+    pthread_mutex_unlock(&mc7_bg69_mu);
+    return r;
 }

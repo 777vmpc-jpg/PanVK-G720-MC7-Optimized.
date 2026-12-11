@@ -664,3 +664,44 @@ iluminação fica mais clara". O P67 achou a câmera (main+0x9971034, 211 ms), o
   lugares em fatias diferentes nunca respondem); `test_nan_hold` (P66 e depois o hold: 2 saídas, 3 returns — um dentro
   de laço —, gl_FragDepth e saída nunca gravada de fora; spirv-val 1.1 com OpKill e 1.3 com OpTerminateInvocation);
   `test_nan_guard`, `test_nan_chain`; syntax-check do HAL com o mesmo conjunto de erros da 121. Não testado em aparelho.
+
+## 118.40.123 — FC 27: menus e início esticados (P69); DB: mips do streaming (P70), 1ª textura BC sem trava (P71)
+Retorno da 122 (12-11 15:32, FC 731ae9fe; DB 121 de 12:18): "iluminação do FC ainda; DB fps baixo e gargalos do
+início ao fim, menus também; esticar tudo do menu e início no FC; cenas travando, carregamento péssimo no FC e no DB".
+- **Diagnóstico FC (log 122, ~240 s, sem mc7_display):** menus 55-60 fps; carregamento 18-45 fps; cenas 37-48 fps com
+  1000-1260 draws (GPU p50 ~20 ms, gravação do replay 21-22 ms, metade preparo de texturas do host); partida 47-58.
+  Pior trava: quadro ~1900 (50 s), 2,4 s com 22 pipelines novos compilados no caminho do quadro (120-200 ms cada,
+  "first met in this run"). Preparo de texturas ~9 ms/quadro do fim da carga ao fim: reenvio do host de texturas que a
+  CPU escreve (memória do jogo tipo 0x7, sem cache) — sem chave no host. Luz: sem dado novo (pedir o mc7_display da
+  123 e vídeo perto do gol).
+- **Por que o menu do FC não enchia:** a imagem de fundo do menu é um trapézio (inclinada em 3D): na captura da 113
+  (2712x1220) o lado direito vai de x = 0,793 w no topo a 0,811 w embaixo; o P62 só pega |x| = 0,8 w ± 0,3 %.
+- **P69 (`mc7_fc_bg_fill.h`, `p40_dual_create`):** `mc7_bg_vs_ex` com faixa e escala (`mc7_bg_band_p62` igual ao de
+  antes; `mc7_bg_band_p69`: |x| de 0,775 w a 0,83 w e |y| de 0,98 w a 1,10 w, x vezes 1,29). Todo módulo de vértice
+  que o P62 pegou também é refeito com a faixa do P69 + clip emu + loop guard + DenormPreserve + P66 (`p69_chain`) e
+  guardado por handle (`mc7_bg69_*`, hash conferido com `mc7_mod_hash`, esquecido no destroy). Pipeline cujos alvos de
+  cor são todos 8-bit UNORM/sRGB (o quadro onde os menus são desenhados; dynamic rendering ou render pass clássico pelo
+  registro do P41, agora com `u8` e ligado também sem narrow RT) recebe essa cópia só naquela chamada. A imagem
+  inclinada cobre o quadro e mantém a forma (esticada 1,29x); 3D com atributos, torcida (e38404aa6d2bcaa9) e alvos
+  float ficam como antes. Se o driver recusar um pipeline com cópia (P41/P68/P69), ele é refeito como pedido.
+  `MC7_FC_MENU_FILL2=0` desliga (o P62 continua). Log: `P69 FC 27 menu fill ...: on`, `P69 menu fill: N vertex modules
+  with the stretch kept`, `P69 menu fill: N pipelines into the 8-bit frame with the stretch so far`.
+- **Diagnóstico DB (log 121):** batalha 52-59 fps; cenas pesadas 34-44 fps (GPU p50 20-23 ms; gravação 21-27 ms com a
+  CPU principal a 2,0-2,3 GHz); menus 26-48 fps com 41-95 draws (latência gravação→GPU ~20 ms). Trava de ~4,4 s nos
+  quadros 17826-17828: 216 imagens novas, 3,4 s "com o primeiro conteúdo" (host). Erro: 48 "R42 ETC incompatible copy
+  image ... this transfer skipped": o Unreal refaz a textura maior e copia os mips da menor (64x128 → 256x512 e
+  128x128 → 512x512 a partir do mip 2); a menor (< 256) ficava decodificada (RGBA8) e a maior ETC2 — cópia impossível,
+  mips vazios. E o 1º vkCreateImage BC3 levou 1129,9 ms (montagem dos pipelines do decodificador BC/ETC, sem cache).
+- **P70 (`mc7_bc_upload.h`, `p70_etc_min`):** no DB e no Hogwarts toda textura BC a partir de 4x4 fica ETC2/EAC (antes
+  256): as cópias do streaming viram cópias de blocos. `MC7_ETC_SMALL=0` volta a 256, `1` liga em todo título.
+- **P71 (`p71_bc_early`):** quando o probe de texturas termina, os pipelines do decodificador BC/ETC são feitos numa
+  thread própria (o destroy do device espera ela). Log: `P71 BC/ETC decoder made ahead ...: ready in N ms`.
+  `MC7_BC_EARLY=0` desliga.
+- Relatório de prontidão "Placed memory maps FAIL": é o relatório do driver do sistema (selftest com "GPU driver:
+  system": "a placed map does not work"); com a ponte os jogos usam placed maps ("a placed map works ... used without
+  the extension").
+- Checagem local: `test_bg_fill` (P62 igual; P69 em `.p69` válido no spirv-val, OpFMul sem OpFNegate; gate e
+  registro), `test_bg_lvp` no lavapipe (trapézio da 113: original 126/128/130 colunas, P62 igual, P69 160/160/160;
+  também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
+  quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
+  Não testado em aparelho.

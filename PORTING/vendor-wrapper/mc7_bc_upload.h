@@ -533,6 +533,28 @@ static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci,unsi
         return false;
     }
 }
+/* P70 (118.40.123): the smallest BC texture held as ETC2/EAC (smaller
+ * ones are held decoded: RGBA8, RG8 or R8). 256 since NC3-L1. Unreal's mip
+ * streaming (Sparking! ZERO, Hogwarts Legacy) makes a texture again bigger
+ * and copies the old one's mips into it: a decoded source into an ETC2
+ * destination is a copy no format allows, so it was skipped (the 121 DB
+ * session: 48 "R42 ETC incompatible copy image", 64x128 -> 256x512 and
+ * 128x128 -> 512x512 from mip 2 down) and those mips stayed empty. For
+ * those two titles a BC texture from 4x4 is held as ETC2/EAC, so the copy
+ * is a block copy. MC7_ETC_SMALL=0 off (256), 1 every title. */
+static atomic_uint p70_min_state;
+static uint32_t p70_etc_min(void){
+    unsigned m=atomic_load_explicit(&p70_min_state,memory_order_relaxed);
+    if(m)return m;
+    const char *e=getenv("MC7_ETC_SMALL");
+    if(!e&&!getenv("DM_TEMP"))return 256;      /* the title is not known yet: asked again */
+    const bool on=e?strcmp(e,"0")!=0:(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    m=on?4u:256u;
+    unsigned u=0;
+    if(atomic_compare_exchange_strong(&p70_min_state,&u,m)&&(on||e))
+        LOGI("P70 small BC textures held as ETC2/EAC too (Unreal's mip streaming copies them into bigger ETC2 ones): from %ux%u (MC7_ETC_SMALL=0 off, 1 every title)",m,m);
+    return atomic_load(&p70_min_state);
+}
 static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native){
     unsigned bucket=bc_image_bucket(image);
@@ -686,9 +708,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
      * host, but incompatible raw readback/copies are explicitly rejected. */
     const char *mode=getenv("MC7_ETC_BC1");
     bool allow_src=!mode||strcmp(mode,"1")!=0;
+    const uint32_t etc_min=p70_etc_min();
     if(!etc||!decoder||!decoder->pipe[4]||!r32_etc_device(dev,&pd)||
        ci->imageType!=VK_IMAGE_TYPE_2D||ci->arrayLayers!=1||ci->extent.depth!=1||
-       ci->extent.width<256||ci->extent.height<256||
+       ci->extent.width<etc_min||ci->extent.height<etc_min||
        !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
        (!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))||
        (ci->flags&~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))etc=VK_FORMAT_UNDEFINED;
