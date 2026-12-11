@@ -1,0 +1,157 @@
+name: malisx2 G720 placed-memory experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/malisx2-placed-memory]
+    paths:
+      - .github/workflows/build-malisx2-placed.yml
+      - PORTING/malisx2/**
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch exact malisx2 and apply placed-memory patch
+        run: |
+          set -euxo pipefail
+          git init malisx2
+          git -C malisx2 fetch --depth 1 https://github.com/bmdhacks/malisx2.git 7ff78affed53397fa66ff4599735129cad2083b7
+          git -C malisx2 checkout --detach FETCH_HEAD
+          test "$(git -C malisx2 rev-parse HEAD)" = 7ff78affed53397fa66ff4599735129cad2083b7
+          git -C malisx2 apply --check ../PORTING/malisx2/placed-memory.patch
+          git -C malisx2 apply ../PORTING/malisx2/placed-memory.patch
+          git -C malisx2 diff --check
+      - name: Test placed mappings and reservation failures
+        run: |
+          set -euxo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Imalisx2/src PORTING/malisx2/test_placed_kbase.c malisx2/src/kbase/{mem,device,cache}.c -o /tmp/test-placed
+          /tmp/test-placed
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y ninja-build cmake pkg-config bison flex llvm-18-dev clang-18 libclang-18-dev libclang-cpp18-dev libllvmspirvlib-18-dev libdrm-dev libexpat1-dev libzstd-dev zlib1g-dev
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install meson==1.10.2 mako==1.3.10 PyYAML==6.0.3 packaging
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/host-prefix/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/host-prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+      - name: Test Meson indexed Rust sources
+        # Meson 1.10.2: structured_sources() takes one output of a custom target
+        # (1.9.2 crashed: "'CustomTargetIndex' object has no attribute 'subdir'"),
+        # and rust.bindgen() gets --target from the cross file's rustc, so libclang
+        # finds the NDK's aarch64 headers (1.9.2: "'asm/types.h' file not found").
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/meson-rust-check/inputs"
+          cd "$RUNNER_TEMP/meson-rust-check"
+          cat > meson.build <<'EOF'
+          project('indexed-rust-source', 'rust')
+          subdir('inputs')
+          exe = executable('indexed-check', structured_sources(files('main.rs') + [generated[0]]))
+          test('generated module was compiled', exe)
+          EOF
+          cat > inputs/meson.build <<'EOF'
+          py = find_program('python3')
+          generated = custom_target('two-outputs',
+            output: ['generated.rs', 'unused.txt'],
+            command: [py, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text("pub const VALUE: u32 = 42;"); Path(sys.argv[2]).touch()', '@OUTPUT0@', '@OUTPUT1@'])
+          EOF
+          printf '%s\n' 'mod generated; fn main() { assert_eq!(generated::VALUE, 42); }' > main.rs
+          meson setup smoke-build
+          meson test -C smoke-build --print-errorlogs
+      - uses: actions/cache/restore@v4
+        id: host-tools
+        with:
+          path: |
+            ${{ runner.temp }}/host-prefix
+            ~/.cargo/bin/bindgen
+          key: malisx2-clc-2b7d7b5-spv2025.4-llvm18-bindgen0711-v1
+      - name: Install bindgen
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        run: cargo install bindgen-cli --version 0.71.1 --locked
+      - name: Fetch pinned Mesa
+        run: |
+          set -euxo pipefail
+          git init malisx2/mesa
+          git -C malisx2/mesa fetch --depth 1 https://github.com/bmdhacks/armsx2-turnip.git 2b7d7b56958ec5d5eecf30ca49df443085645fd1
+          git -C malisx2/mesa checkout --detach FETCH_HEAD
+          test "$(git -C malisx2/mesa rev-parse HEAD)" = 2b7d7b56958ec5d5eecf30ca49df443085645fd1
+      - name: Build SPIRV-Tools for host compiler
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          git init spirv-tools
+          git -C spirv-tools fetch --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git 7f2d9ee926f98fc77a3ed1e1e0f113b8c9c49458
+          git -C spirv-tools checkout --detach FETCH_HEAD
+          git init spirv-tools/external/spirv-headers
+          git -C spirv-tools/external/spirv-headers fetch --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git 01e0577914a75a2569c846778c2f93aa8e6feddd
+          git -C spirv-tools/external/spirv-headers checkout --detach FETCH_HEAD
+          cmake -S spirv-tools -B spirv-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/host-prefix" -DCMAKE_INSTALL_LIBDIR=lib -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF
+          cmake --build spirv-build --parallel 4
+          cmake --install spirv-build
+      - name: Build Mesa OpenCL and SPIR-V generators
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          CC=clang-18 CXX=clang++-18 meson setup clc-host malisx2/mesa --buildtype=release -Dgallium-drivers=[] -Dvulkan-drivers=[] -Dplatforms=[] -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false -Dllvm=enabled -Dshared-llvm=enabled -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dbuild-tests=false
+          ninja -C clc-host -j4 src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2
+          mkdir -p "$RUNNER_TEMP/host-prefix/bin"
+          cp clc-host/src/compiler/clc/mesa_clc clc-host/src/compiler/spirv/vtn_bindgen2 "$RUNNER_TEMP/host-prefix/bin/"
+      - uses: actions/cache/save@v4
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ runner.temp }}/host-prefix
+            ~/.cargo/bin/bindgen
+          key: ${{ steps.host-tools.outputs.cache-primary-key }}
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Compile complete ARM64 driver with geometry and tessellation
+        run: |
+          set -euxo pipefail
+          sdkmanager "ndk;28.2.13676358"
+          ndk_path="$ANDROID_HOME/ndk/28.2.13676358"
+          python3 - "$ndk_path" <<'PY'
+          import sys
+          from pathlib import Path
+          Path('ndk.ini').write_text('[constants]\nndk = '+repr(sys.argv[1])+'\n')
+          PY
+          meson setup build-android malisx2 --cross-file malisx2/cross/android-aarch64.ini --cross-file ndk.ini --buildtype=release -Dpoly=enabled
+          ninja -C build-android -j4
+          mkdir -p dist/package
+          "$ndk_path/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o dist/package/libvulkan_malisx2.so build-android/src/libvulkan_malisx2.so
+          "$ndk_path/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h -d dist/package/libvulkan_malisx2.so
+      - name: Package experimental driver
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import json, zipfile
+          from pathlib import Path
+          p=Path('dist/package')
+          meta=dict(schemaVersion=1,name='malisx2 0.7.0-pm2 G720 placed-memory test',description='Experimental whole-allocation placed mapping and reserve-unmap on G620/G720 CSF kbase. Enabled only after the kernel memory probe passes. Based on 7ff78affed53. GPU gameplay compatibility and performance are not validated.',author='malisx2 / MC7 experimental patch',packageVersion='0.7.0-pm2',vendor='malisx2',driverVersion='44.1.0',minApi=29,libraryName='libvulkan_malisx2.so')
+          (p/'meta.json').write_text(json.dumps(meta,indent=2)+'\n')
+          (p/'LICENSE.txt').write_text(Path('malisx2/LICENSE').read_text()+'\nMesa licensing:\n'+Path('malisx2/mesa/docs/license.rst').read_text())
+          with zipfile.ZipFile('dist/malisx2-0.7.0-pm2-g720-test.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(p.iterdir()): z.write(f,f.name)
+          with zipfile.ZipFile('dist/malisx2-0.7.0-pm2-g720-test.zip') as z:
+              assert z.testzip() is None
+              assert json.loads(z.read('meta.json'))['libraryName'] in z.namelist()
+          PY
+          sha256sum dist/*.zip | tee dist/SHA256SUMS
+      - name: Publish test package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          gh release create "malisx2-pm2-run$GITHUB_RUN_ID" dist/malisx2-0.7.0-pm2-g720-test.zip dist/SHA256SUMS PORTING/malisx2/placed-memory.patch --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'malisx2 0.7.0-pm2 G720 placed-memory test' --notes "Experimental placed-memory build. CPU tests and ARM64 compilation passed; G720 gameplay validation is pending. Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -1,0 +1,458 @@
+diff --git a/meson.build b/meson.build
+index 21747c9..df24c11 100644
+--- a/meson.build
++++ b/meson.build
+@@ -14,7 +14,7 @@
+ project(
+   'malisx2',
+   ['c', 'cpp'],
+-  version : '0.7.0',
++  version : '0.7.0-pm2',
+   license : 'MIT',
+   meson_version : '>= 1.7.0',
+   default_options : [
+diff --git a/src/kbase/device.c b/src/kbase/device.c
+index 08c759f..1f067d5 100644
+--- a/src/kbase/device.c
++++ b/src/kbase/device.c
+@@ -79,6 +79,14 @@ os_munmap(void *priv, void *addr, size_t length)
+    return munmap(addr, length);
+ }
+ 
++static void *
++os_mmap_at(void *priv, void *addr, size_t length, int prot, int flags,
++           int fd, uint64_t offset)
++{
++   (void)priv;
++   return mmap(addr, length, prot, flags, fd, (off_t)offset);
++}
++
+ static long
+ os_page_size(void *priv)
+ {
+@@ -114,6 +122,7 @@ static const struct mali_kbase_backend os_backend = {
+    .page_size = os_page_size,
+    .poll = os_poll,
+    .read = os_read,
++   .mmap_at = os_mmap_at,
+ };
+ 
+ const struct mali_kbase_backend *
+diff --git a/src/kbase/kbase.h b/src/kbase/kbase.h
+index 561d629..7622076 100644
+--- a/src/kbase/kbase.h
++++ b/src/kbase/kbase.h
+@@ -100,6 +100,9 @@ struct mali_kbase_backend {
+     * event thread and waits poll memory on a timer. */
+    int (*poll)(void *priv, struct pollfd *fds, unsigned nfds, int timeout_ms);
+    long (*read)(void *priv, int fd, void *buf, size_t size);
++   /* Optional address/flags-aware mmap, used only by placed CPU mappings. */
++   void *(*mmap_at)(void *priv, void *addr, size_t length, int prot,
++                    int flags, int fd, uint64_t offset);
+ };
+ 
+ /* The real one: open(2), ioctl(2), mmap(2) and so on. */
+@@ -478,6 +481,15 @@ enum mali_kbase_result
+ mali_kbase_alloc(struct mali_kbase *kb, const struct mali_kbase_alloc_info *info,
+                  struct mali_kbase_bo *bo);
+ 
++/* Whole-allocation CPU maps of non-SAME_VA memory. GPU VA never changes. */
++enum mali_kbase_result mali_kbase_map_placed(struct mali_kbase *kb,
++                                           struct mali_kbase_bo *bo, void *addr);
++enum mali_kbase_result mali_kbase_unmap_placed(struct mali_kbase *kb,
++                                             struct mali_kbase_bo *bo, bool reserve);
++bool mali_kbase_probe_placed(struct mali_kbase *kb, uint64_t flags);
++bool mali_kbase_probe_placed_why(struct mali_kbase *kb, uint64_t flags, char *why,
++                                 size_t why_size);
++
+ /* Shader code: MALI_KBASE_FLAGS_PROGRAM, class PROGRAM, CPU-mapped. The
+  * kernel places it in the executable zone [2^47, 2^47 + 4 GiB). */
+ enum mali_kbase_result
+diff --git a/src/kbase/mem.c b/src/kbase/mem.c
+index 5cec18d..ea2382d 100644
+--- a/src/kbase/mem.c
++++ b/src/kbase/mem.c
+@@ -22,6 +22,11 @@
+  *   the region KERNEL_SYNC; otherwise DC CVAC / DC CIVAC from user space.
+  */
+ 
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <errno.h>
++#include <stdio.h>
+ #include <string.h>
+ #include <sys/mman.h>
+ 
+@@ -410,6 +415,136 @@ mali_kbase_unmap(struct mali_kbase *kb, struct mali_kbase_bo *bo)
+    bo->attrs &= ~MALI_KBASE_BO_CPU_MAPPED;
+ }
+ 
++enum mali_kbase_result
++mali_kbase_map_placed(struct mali_kbase *kb, struct mali_kbase_bo *bo, void *addr)
++{
++   if (!kb || !bo || !kb->backend->mmap_at || !addr || !bo->size ||
++       ((uintptr_t)addr & (KB_PAGE_SIZE - 1)) ||
++       bo->size > UINTPTR_MAX - (uintptr_t)addr ||
++       (bo->attrs & (MALI_KBASE_BO_SAME_VA | MALI_KBASE_BO_CPU_MAPPED)))
++      return MALI_KBASE_ERROR_INVALID_ARGUMENT;
++   void *p = kb->backend->mmap_at(kb->backend->priv, addr, bo->size,
++                                 cpu_prot(bo->flags), MAP_SHARED | MAP_FIXED,
++                                 kb->fd, bo->gpu_va);
++   if (p == MAP_FAILED)
++      return MALI_KBASE_ERROR_MAP_FAILED;
++   if (p != addr) {
++      kb->backend->munmap(kb->backend->priv, p, bo->size);
++      return MALI_KBASE_ERROR_MAP_FAILED;
++   }
++   bo->cpu = p;
++   bo->attrs |= MALI_KBASE_BO_CPU_MAPPED;
++   return MALI_KBASE_SUCCESS;
++}
++
++enum mali_kbase_result
++mali_kbase_unmap_placed(struct mali_kbase *kb, struct mali_kbase_bo *bo, bool reserve)
++{
++   if (!kb || !bo || (bo->attrs & MALI_KBASE_BO_SAME_VA) ||
++       !(bo->attrs & MALI_KBASE_BO_CPU_MAPPED))
++      return MALI_KBASE_ERROR_INVALID_ARGUMENT;
++   if (reserve) {
++      if (!kb->backend->mmap_at)
++         return MALI_KBASE_ERROR_INVALID_ARGUMENT;
++      void *p = kb->backend->mmap_at(kb->backend->priv, bo->cpu, bo->size,
++                                    PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
++                                    -1, 0);
++      if (p == MAP_FAILED)
++         return MALI_KBASE_ERROR_MAP_FAILED;
++      if (p != bo->cpu) {
++         kb->backend->munmap(kb->backend->priv, p, bo->size);
++         return MALI_KBASE_ERROR_MAP_FAILED;
++      }
++   } else if (kb->backend->munmap(kb->backend->priv, bo->cpu, bo->size) != 0) {
++      return MALI_KBASE_ERROR_MAP_FAILED;
++   }
++   bo->cpu = NULL;
++   bo->attrs &= ~MALI_KBASE_BO_CPU_MAPPED;
++   return MALI_KBASE_SUCCESS;
++}
++
++/* Advertise only after this kernel accepts FIXABLE allocations and an
++ * independent CPU map survives unmap/reserve/remap. No SAME_VA moves. */
++bool
++mali_kbase_probe_placed(struct mali_kbase *kb, uint64_t flags)
++{
++   return mali_kbase_probe_placed_why(kb, flags, NULL, 0);
++}
++
++/* The same probe; on failure why gets the step that failed and its errno
++ * (or what was read back), for the log and the readiness report. */
++bool
++mali_kbase_probe_placed_why(struct mali_kbase *kb, uint64_t flags, char *why, size_t why_size)
++{
++#define PROBE_WHY(...) do { if (why && why_size) snprintf(why, why_size, __VA_ARGS__); } while (0)
++   PROBE_WHY("ok");
++   if (!kb || kb->frontend != MALI_KBASE_FRONTEND_CSF || !kb->backend->mmap_at) {
++      PROBE_WHY("not a CSF kbase");
++      return false;
++   }
++   struct mali_kbase_alloc_info ai = {
++      .size = 2 * KB_PAGE_SIZE,
++      .flags = (flags & ~KB_MEM_SAME_VA) | KB_MEM_FIXABLE,
++   };
++   struct mali_kbase_bo bo;
++   enum mali_kbase_result r = mali_kbase_alloc(kb, &ai, &bo);
++   if (r != MALI_KBASE_SUCCESS) {
++      PROBE_WHY("FIXABLE alloc flags 0x%llx: %s", (unsigned long long)ai.flags,
++                mali_kbase_result_str(r));
++      return false;
++   }
++   void *at = kb->backend->mmap_at(kb->backend->priv, NULL, bo.size, PROT_NONE,
++                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++   bool ok = false;
++   if (at == MAP_FAILED) {
++      PROBE_WHY("address reservation: errno %d", errno);
++   } else if (bo.attrs & MALI_KBASE_BO_SAME_VA) {
++      PROBE_WHY("FIXABLE alloc came back SAME_VA (flags 0x%llx)", (unsigned long long)bo.flags);
++   } else {
++      const uint64_t gpu = bo.gpu_va;
++      errno = 0;
++      r = mali_kbase_map_placed(kb, &bo, at);
++      if (r != MALI_KBASE_SUCCESS) {
++         PROBE_WHY("CPU map of GPU VA 0x%llx (flags 0x%llx): %s, errno %d",
++                   (unsigned long long)gpu, (unsigned long long)bo.flags,
++                   mali_kbase_result_str(r), errno);
++      } else {
++         volatile uint32_t *p = bo.cpu;
++         uint64_t committed = 0;
++         p[0] = 0x5eed1234;
++         p[bo.size / sizeof(*p) - 1] = 0xc0ffee00;
++         if ((r = mali_kbase_bo_flush(kb, &bo, 0, bo.size)) != MALI_KBASE_SUCCESS) {
++            PROBE_WHY("flush: %s", mali_kbase_result_str(r));
++         } else if (errno = 0, (r = mali_kbase_unmap_placed(kb, &bo, true)) != MALI_KBASE_SUCCESS) {
++            PROBE_WHY("reserve-unmap: %s, errno %d", mali_kbase_result_str(r), errno);
++         } else if ((r = mali_kbase_mem_query(kb, gpu, KB_MEM_QUERY_COMMIT_SIZE, &committed)) !=
++                    MALI_KBASE_SUCCESS) {
++            PROBE_WHY("MEM_QUERY after reserve: %s", mali_kbase_result_str(r));
++         } else if (committed != bo.va_pages) {
++            PROBE_WHY("committed %llu of %llu pages after reserve", (unsigned long long)committed,
++                      (unsigned long long)bo.va_pages);
++         } else if (errno = 0, (r = mali_kbase_map_placed(kb, &bo, at)) != MALI_KBASE_SUCCESS) {
++            PROBE_WHY("CPU map again: %s, errno %d", mali_kbase_result_str(r), errno);
++         } else {
++            p = bo.cpu;
++            ok = bo.gpu_va == gpu && p[0] == 0x5eed1234 &&
++                 p[bo.size / sizeof(*p) - 1] == 0xc0ffee00;
++            if (!ok)
++               PROBE_WHY("data after remap: 0x%08x 0x%08x, GPU VA %s", (unsigned)p[0],
++                         (unsigned)p[bo.size / sizeof(*p) - 1], bo.gpu_va == gpu ? "kept" : "moved");
++         }
++      }
++   }
++#undef PROBE_WHY
++   /* Release the probe's CPU address exactly once, even after reserve. */
++   if ((bo.attrs & MALI_KBASE_BO_CPU_MAPPED) && bo.cpu)
++      mali_kbase_bo_invalidate(kb, &bo, 0, bo.size);
++   if (at != MAP_FAILED && at != bo.cpu)
++      kb->backend->munmap(kb->backend->priv, at, bo.size);
++   mali_kbase_free(kb, &bo);
++   return ok;
++}
++
+ static long
+ sticky(struct mali_kbase *kb, unsigned long request, uint64_t gpu_va)
+ {
+diff --git a/src/vk/mali_device_memory.c b/src/vk/mali_device_memory.c
+index 221637e..c87a838 100644
+--- a/src/vk/mali_device_memory.c
++++ b/src/vk/mali_device_memory.c
+@@ -5,9 +5,9 @@
+ 
+ /*
+  * VkDeviceMemory over kbase. One kernel allocation per VkDeviceMemory, with
+- * the blob's flags and memory class for each memory type. The host-visible
+- * types are SAME_VA, so their CPU mapping exists from allocation on and
+- * vkMapMemory makes no kernel call. Cache maintenance only for the
++ * the blob's flags and memory class for each memory type. By default the
++ * host-visible types are SAME_VA. With placed-memory features enabled they
++ * use FIXABLE GPU allocations and independent, on-demand CPU maps. Cache maintenance only for the
+  * CPU-cached type when the GPU is not ACE-coherent. dma-buf imports are
+  * GPU-mapped through kbase and CPU-mapped through the dma-buf fd.
+  */
+@@ -268,6 +268,9 @@ mali_AllocateMemory(VkDevice _device, const VkMemoryAllocateInfo *pAllocateInfo,
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+    mem->dmabuf_fd = -1;
+    mem->props = pdev->memory.memoryTypes[type].propertyFlags;
++   mem->placed_capable = (dev->vk.enabled_features.memoryMapPlaced ||
++                          dev->vk.enabled_features.memoryUnmapReserve) &&
++                         (mem->props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+ 
+    VkResult result;
+    if (fd_info) {
+@@ -313,7 +316,14 @@ mali_AllocateMemory(VkDevice _device, const VkMemoryAllocateInfo *pAllocateInfo,
+    } else {
+       struct mali_kbase_alloc_info ai = {.size = mem->vk.size};
+       mali_memory_type_kbase_flags(pdev, type, &ai.flags, &ai.mem_class);
++      if (mem->placed_capable)
++         ai.flags = (ai.flags & ~KB_MEM_SAME_VA) | KB_MEM_FIXABLE;
+       enum mali_kbase_result r = mali_kbase_alloc(dev->kbase, &ai, &mem->bo);
++      if (r == MALI_KBASE_SUCCESS && mem->placed_capable &&
++          (mem->bo.attrs & MALI_KBASE_BO_SAME_VA)) {
++         mali_kbase_free(dev->kbase, &mem->bo);
++         r = MALI_KBASE_ERROR_INCOMPATIBLE_KERNEL;
++      }
+       result = r == MALI_KBASE_SUCCESS ?
+                   VK_SUCCESS :
+                   vk_errorf(dev, alloc_result(r), "allocation of %llu bytes (type %u): %s",
+@@ -367,7 +377,7 @@ mali_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+          dmabuf_sync(mem, DMA_BUF_SYNC_END);
+       if (mem->dmabuf_map)
+          munmap(mem->dmabuf_map, mem->vk.size);
+-   } else if (mem->mapped_hi > mem->mapped_lo &&
++   } else if (mem->bo.cpu && mem->mapped_hi > mem->mapped_lo &&
+               (mem->props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+               !(mem->props & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+       /*
+@@ -405,13 +415,29 @@ mali_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+    if (mem->map)
+       return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "memory is already mapped");
+ 
++   const bool placed = pMemoryMapInfo->flags & VK_MEMORY_MAP_PLACED_BIT_EXT;
++   const VkMemoryMapPlacedInfoEXT *pi =
++      vk_find_struct_const(pMemoryMapInfo->pNext, MEMORY_MAP_PLACED_INFO_EXT);
++   if (pMemoryMapInfo->flags & ~VK_MEMORY_MAP_PLACED_BIT_EXT)
++      return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++   if (placed && (!dev->vk.enabled_features.memoryMapPlaced ||
++                  !mem->placed_capable || !pi || !pi->pPlacedAddress ||
++                  ((uintptr_t)pi->pPlacedAddress & (KB_PAGE_SIZE - 1)) ||
++                  mem->bo.size > UINTPTR_MAX - (uintptr_t)pi->pPlacedAddress ||
++                  pMemoryMapInfo->offset != 0 ||
++                  (pMemoryMapInfo->size != VK_WHOLE_SIZE &&
++                   pMemoryMapInfo->size != mem->vk.size)))
++      return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED,
++                       "placed maps require enabled support and an aligned whole allocation");
++
+    const uint64_t offset = pMemoryMapInfo->offset;
+    const uint64_t size = vk_device_memory_range(&mem->vk, offset, pMemoryMapInfo->size);
+    uint8_t *base;
+ 
+    if (mem->dmabuf_fd >= 0) {
+       if (!mem->dmabuf_map) {
+-         void *p = mmap(NULL, mem->vk.size, PROT_READ | PROT_WRITE, MAP_SHARED,
++         void *p = mmap(placed ? pi->pPlacedAddress : NULL, mem->vk.size,
++                        PROT_READ | PROT_WRITE, MAP_SHARED | (placed ? MAP_FIXED : 0),
+                         mem->dmabuf_fd, 0);
+          if (p == MAP_FAILED)
+             return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED,
+@@ -422,13 +448,21 @@ mali_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+       dmabuf_sync(mem, DMA_BUF_SYNC_START);
+       base = mem->dmabuf_map;
+    } else {
+-      /* SAME_VA memory: the mapping made at allocation. */
++      if (mem->placed_capable) {
++         enum mali_kbase_result r = placed ? mali_kbase_map_placed(dev->kbase, &mem->bo, pi->pPlacedAddress)
++                                           : mali_kbase_map(dev->kbase, &mem->bo);
++         if (r != MALI_KBASE_SUCCESS)
++            return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "CPU map: %s", mali_kbase_result_str(r));
++      }
++      /* Legacy SAME_VA memory keeps the mapping made at allocation. */
+       base = mem->bo.cpu;
+       if (!base)
+          return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "memory has no CPU mapping");
+    }
+ 
+    mem->map = base + offset;
++   mem->map_offset = offset;
++   mem->map_size = size;
+    if (mem->mapped_hi == mem->mapped_lo) {
+       mem->mapped_lo = offset;
+       mem->mapped_hi = offset + size;
+@@ -443,10 +477,47 @@ mali_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+ VKAPI_ATTR VkResult VKAPI_CALL
+ mali_UnmapMemory2KHR(VkDevice _device, const VkMemoryUnmapInfoKHR *pMemoryUnmapInfo)
+ {
++   VK_FROM_HANDLE(mali_device, dev, _device);
+    VK_FROM_HANDLE(mali_device_memory, mem, pMemoryUnmapInfo->memory);
+ 
+    if (!mem || !mem->map)
+       return VK_SUCCESS;
++   const bool reserve = pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT;
++   if ((pMemoryUnmapInfo->flags & ~VK_MEMORY_UNMAP_RESERVE_BIT_EXT) ||
++       (reserve && !dev->vk.enabled_features.memoryUnmapReserve))
++      return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++   if (mem->placed_capable) {
++      void *base = mem->dmabuf_fd >= 0 ? mem->dmabuf_map : mem->bo.cpu;
++      if (mem->dmabuf_fd >= 0) {
++         dmabuf_sync(mem, DMA_BUF_SYNC_END);
++         if (reserve) {
++            if (mmap(mem->dmabuf_map, mem->vk.size, PROT_NONE,
++                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
++               return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++         } else if (munmap(mem->dmabuf_map, mem->vk.size) != 0) {
++            return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++         }
++         mem->dmabuf_map = NULL;
++      } else {
++         if (!(mem->props & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) &&
++             mali_kbase_bo_invalidate(dev->kbase, &mem->bo, 0, mem->bo.size) != MALI_KBASE_SUCCESS)
++            return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++         if (mali_kbase_unmap_placed(dev->kbase, &mem->bo, reserve) != MALI_KBASE_SUCCESS)
++            return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++      }
++      if (reserve) {
++         /* Normal vkMapMemory may select a subrange. Keep only the pages
++          * covering that range reserved, not hidden prefix/suffix pages. */
++         const uint64_t lo = mem->map_offset & ~(uint64_t)(KB_PAGE_SIZE - 1);
++         const uint64_t hi = (mem->map_offset + mem->map_size + KB_PAGE_SIZE - 1) &
++                             ~(uint64_t)(KB_PAGE_SIZE - 1);
++         const uint64_t total = (mem->vk.size + KB_PAGE_SIZE - 1) & ~(uint64_t)(KB_PAGE_SIZE - 1);
++         if (lo) munmap(base, lo);
++         if (hi < total) munmap((uint8_t *)base + hi, total - hi);
++      }
++      mem->map = NULL;
++      return VK_SUCCESS;
++   }
+    /* No cache maintenance. The SAME_VA mapping stays: unmapping it
+     * would free the memory. The dma-buf mapping stays until vkFreeMemory. */
+    if (mem->dmabuf_fd >= 0)
+diff --git a/src/vk/mali_memory.h b/src/vk/mali_memory.h
+index 7cff050..1c12d3f 100644
+--- a/src/vk/mali_memory.h
++++ b/src/vk/mali_memory.h
+@@ -60,6 +60,8 @@ struct mali_device_memory {
+    /* Where the application's CPU view currently starts (vkMapMemory), NULL
+     * when not mapped. */
+    void *map;
++   bool placed_capable; /* allocation has an independent CPU mapping */
++   uint64_t map_offset, map_size; /* current range, for reserve-unmap */
+ 
+    /* The range [lo, hi) ever mapped, invalidated before the memory is
+     * freed when the type is not host-coherent. */
+diff --git a/src/vk/mali_physical_device.c b/src/vk/mali_physical_device.c
+index 0d92d8c..d467919 100644
+--- a/src/vk/mali_physical_device.c
++++ b/src/vk/mali_physical_device.c
+@@ -10,6 +10,7 @@
+ 
+ #include "mali_descriptor_set_layout.h"
+ #include "mali_image.h"
++#include "mali_memory.h"
+ #include "mali_queue.h"
+ #include "mali_vk.h"
+ #include "mali_shader.h"
+@@ -2635,6 +2636,18 @@ physical_device_create(struct mali_instance *instance, const char *path,
+       else
+          sync_files = false;
+    }
++   /* Initially scoped to v12 (G620/G720). Probe both host-visible cache
++    * policies before promising placed maps for all host-visible types. */
++   pdev->placed_memory = pdev->arch == 12 && frontend == MALI_KBASE_FRONTEND_CSF;
++   char placed_why[160] = "not a v12 CSF GPU";
++   for (unsigned t = 0; pdev->placed_memory && t < 2; t++) {
++      uint64_t flags;
++      enum mali_kbase_mem_class mem_class;
++      char why[128];
++      mali_memory_type_kbase_flags(pdev, t, &flags, &mem_class);
++      pdev->placed_memory = mali_kbase_probe_placed_why(kb, flags, why, sizeof(why));
++      snprintf(placed_why, sizeof(placed_why), "type %u: %s", t, why);
++   }
+    mali_kbase_destroy(kb);
+ 
+    /* The arch has to match the frontend the kernel speaks: CSF with v10,
+@@ -2698,8 +2711,24 @@ physical_device_create(struct mali_instance *instance, const char *path,
+    }
+    get_properties(pdev, name, &props);
+ 
+-   const struct vk_device_extension_table extensions =
++   struct vk_device_extension_table extensions =
+       device_extensions_for_arch(pdev->arch);
++   extensions.KHR_map_memory2 = pdev->placed_memory;
++   extensions.EXT_map_memory_placed = pdev->placed_memory;
++   features.memoryMapPlaced = pdev->placed_memory;
++   features.memoryMapRangePlaced = false;
++   features.memoryUnmapReserve = pdev->placed_memory;
++   props.minPlacedMemoryMapAlignment = KB_PAGE_SIZE;
++   mesa_logi("malisx2 placed memory: %s (whole allocations, reserve supported)%s%s",
++             pdev->placed_memory ? "kernel probe passed" : "not available",
++             pdev->placed_memory ? "" : ": ", pdev->placed_memory ? "" : placed_why);
++   /* A failed probe also goes into driverInfo, so a readiness report that
++    * only lists the driver's properties says which step failed. */
++   if (!pdev->placed_memory) {
++      size_t len = strlen(props.driverInfo);
++      snprintf(props.driverInfo + len, sizeof(props.driverInfo) - len, " pm-probe-fail(%s)",
++               placed_why);
++   }
+ 
+    struct vk_physical_device_dispatch_table dispatch;
+    vk_physical_device_dispatch_table_from_entrypoints(
+diff --git a/src/vk/mali_vk.h b/src/vk/mali_vk.h
+index 780e23c..1241a18 100644
+--- a/src/vk/mali_vk.h
++++ b/src/vk/mali_vk.h
+@@ -96,6 +96,7 @@ struct mali_physical_device {
+    const struct pan_model *model;
+ 
+    VkPhysicalDeviceMemoryProperties memory;
++   bool placed_memory; /* kernel-probed independent CPU maps on CSF */
+    uint64_t timestamp_hz;              /* 0: no timestamps */
+ 
+    /* VK_EXT_memory_budget's heapUsage: bytes in live VkDeviceMemory
