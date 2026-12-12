@@ -75,4 +75,13 @@ test='''    unsetenv("MC7_FC_ASYNC_GIVEBACK");
     assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
 '''
 p.write_text(replace(s,marker,test+marker))
+# Initialize the HDR test's output lengths on every branch, and reject empty
+# or incomplete SPIR-V results before passing them to the next transform.
+p=d/"test_bg_lvp.c"
+s=p.read_text()
+s=replace(s,"    size_t vn,fn,mn,bn;","    size_t vn=0,fn=0,mn=0,bn=0;")
+s=replace(s,"    unsigned checked,sites,rewrites;","    unsigned checked=0,sites=0,rewrites=0;")
+s=replace(s,"    if(!m||checked!=1)return 1;","    if(!m||mn<5||checked!=1){free(v);free(f);free(m);return 1;}")
+s=replace(s,"    if(!b||rewrites!=2)return 1;","    if(!b||bn<5||rewrites!=2){free(v);free(f);free(m);free(b);return 1;}")
+p.write_text(s)
 print("P79 source and regression tests prepared")
