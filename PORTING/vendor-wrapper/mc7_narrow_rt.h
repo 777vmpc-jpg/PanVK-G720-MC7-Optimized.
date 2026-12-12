@@ -125,7 +125,10 @@ static int mc7_nr_on(void){
     if(s>=0)return s;
     const char *e=getenv("MC7_NARROW_RT");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&p1_title("/0100C49025D3E000"));
+    /* Cherry M4B: wrap integer outputs for the reviewed 0.2.1 titles too.
+     * Do not repeat this rewrite on Cherry's own Mali host. */
+    s=e?strcmp(e,"0")!=0:(nx_compat_mode()&&
+        (p1_title("/0100C49025D3E000")||p1_021_profile(getenv("DM_BUILD_COMMIT"))));
     atomic_store(&mc7_nr_state,s);
     if(s)LOGI("P41 narrow integer RT wrapping: on (MC7_NARROW_RT=0/1; classic RP + dynamic)");
     return s;
