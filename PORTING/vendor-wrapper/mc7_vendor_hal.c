@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3974,6 +3974,7 @@ static void mc7_performance_defaults(void)
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
     if(!p1_reviewed_host(build)){
+        if(p1_021_profile(build))LOGI("N021: portable title profiles enabled; legacy command hooks disabled");
         const char *profile=getenv("MC7_POWER_PROFILE");
         if((!profile||strcmp(profile,"performance"))&&!p55){
             setenv("DM_VK_GPU_FLOOR","0",1);
