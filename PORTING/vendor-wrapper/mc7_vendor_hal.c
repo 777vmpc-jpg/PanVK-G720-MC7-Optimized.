@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-C347 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-C347-T1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -850,7 +850,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    bool astc_requested=nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
+    bool astc_requested=nx_compat_mode()&&mc7_c347_astc_host(astc_host)&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0;
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
         names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
