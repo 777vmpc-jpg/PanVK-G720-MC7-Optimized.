@@ -140,5 +140,17 @@ int main(void){
     assert(!unsetenv("DM_TEMP"));
     assert(!mc7_c347_astc_host("8d8214e74b60"));
     puts("C347-T1 ASTC host scope: PASS");
+    const char *tw_pack="4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000";
+    assert(!setenv("DM_TEMP","/t/01003D100E9C6000",1));
+    assert(!unsetenv("MC7_WITCHER_DIRECT_ENC"));
+    assert(mc7_witcher_direct_host("8d8214e74b60",tw_pack));
+    assert(!mc7_witcher_direct_host("8d8214e74b61",tw_pack));
+    assert(!mc7_witcher_direct_host("8d8214e74b60","wrong"));
+    assert(!setenv("MC7_WITCHER_DIRECT_ENC","0",1));
+    assert(!mc7_witcher_direct_host("8d8214e74b60",tw_pack));
+    assert(!unsetenv("MC7_WITCHER_DIRECT_ENC"));
+    assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
+    assert(!mc7_witcher_direct_host("8d8214e74b60",tw_pack));
+    puts("W1 exact Witcher pack scope: PASS");
     return 0;
 }
