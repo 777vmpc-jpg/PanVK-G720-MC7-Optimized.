@@ -12,7 +12,7 @@ ZSTD_DCtx* ptr(jlong p) { return reinterpret_cast<ZSTD_DCtx*>(static_cast<intptr
 extern "C" JNIEXPORT jlong JNICALL Java_mc7_fc27_ZbicStream_create(JNIEnv* env, jclass) {
     auto* ctx = ZSTD_createDCtx();
     if (!ctx) return fail(env, "Sem memória para ZBIC");
-    const auto r = ZSTD_DCtx_setParameter(ctx, ZSTD_d_windowLogMax, 27);
+    const auto r = ZSTD_DCtx_setParameter(ctx, ZSTD_d_windowLogMax, 28);
     if (ZSTD_isError(r)) {
         ZSTD_freeDCtx(ctx);
         return fail(env, ZSTD_getErrorName(r));

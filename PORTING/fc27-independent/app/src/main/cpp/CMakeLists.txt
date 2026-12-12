@@ -9,5 +9,6 @@ set(ZBIC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../build/vendor/zbic/src"
 add_library(fc27zbic SHARED zbic_jni.cpp "${ZBIC_SOURCE_DIR}/zstd.c")
 target_include_directories(fc27zbic PRIVATE "${ZBIC_SOURCE_DIR}")
 target_compile_features(fc27zbic PRIVATE cxx_std_17)
+target_compile_definitions(fc27zbic PRIVATE ZSTD_ZBIC_SUPPORT=1)
 set_target_properties(fc27zbic PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 target_link_options(fc27zbic PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/zbic_exports.map")

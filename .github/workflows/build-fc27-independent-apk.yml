@@ -50,8 +50,8 @@ jobs:
         run: |
           set -euxo pipefail
           vendor=app/build/vendor/zbic/src
-          cc -O2 -fPIC -fvisibility=hidden -I"$vendor" -c "$vendor/zstd.c" -o "$RUNNER_TEMP/zbic.o"
-          c++ -std=c++17 -Wall -Wextra -Werror -shared -fPIC \
+          cc -O2 -fPIC -fvisibility=hidden -DZSTD_ZBIC_SUPPORT=1 -I"$vendor" -c "$vendor/zstd.c" -o "$RUNNER_TEMP/zbic.o"
+          c++ -std=c++17 -Wall -Wextra -Werror -DZSTD_ZBIC_SUPPORT=1 -shared -fPIC \
             -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I"$vendor" \
             app/src/main/cpp/zbic_jni.cpp "$RUNNER_TEMP/zbic.o" -pthread -o "$RUNNER_TEMP/libfc27zbic.so"
           cc -I"$vendor" tests/zbic_fixture.c "$RUNNER_TEMP/zbic.o" -pthread -o "$RUNNER_TEMP/zbic-fixture"
