@@ -723,3 +723,10 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
 - **FC:** no log da 123 nenhuma chamada do driver passou de 25 ms; as travas seguem os ciclos de imagem zero-shared
   3840x1080 do host. O brilho no replay (escanteio, gol) pula em um quadro nos cortes de câmera; causa não achada.
 - Checagem local: syntax-check do HAL com o mesmo conjunto de diagnósticos da 123, 0 avisos. Não testado em aparelho.
+
+
+## 118.40.126 (NC3-L1): torcida da 114 sobre a 125
+
+- Repõe, byte por byte, o código e a suíte do espelho P47 de texturas de buffer da 114 (2862aa70672f96f0167292617c72f42861bc5831), removendo apenas a pausa e o fatiamento das buscas adicionados nas 120 e 122. O espelho continua ligado por padrão no FC 27, como na 114.
+- Mantém o plano de câmera nativa P67 por build ID, a seleção PS5 no host e o quadro 20:9 da 125. Mantém desligada por padrão a deformação P42 no FC 27; não muda iluminação, otimizações de outros jogos nem escala de renderização.
+- Podem voltar picos na tela de carregamento devido às buscas inteiras. Testes de CI não confirmam que a torcida deixou de piscar no POCO.

@@ -53,9 +53,6 @@ struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
     uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad;
     unsigned nr, next, nsp; uint64_t spio[4], spn[4]; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
-    /* 118.40.122: the guest-memory pass in slices (mc7_tm_pool_pass): where the next search goes on (0: a new pass), the one address that
-     * fitted so far in this pass; the size of upload whose pass over the copies did not fit in one search */
-    uintptr_t ps_at; const uint8_t *ps_found; uint64_t cs_cut;
 };
 /* storages found for an image that was destroyed: the host makes the image of a texture again when it is drawn after a while, over the same storage */
 struct mc7_tm_known { const uint8_t *base; uint64_t buf, soff, sn; uint32_t rows, bpt; };
@@ -105,10 +102,6 @@ static pthread_mutex_t mc7_tm_mu=PTHREAD_MUTEX_INITIALIZER;
 static atomic_int mc7_tm_state=-1,mc7_tm_dirty;
 static atomic_ullong mc7_tm_st_copies,mc7_tm_st_passes,mc7_tm_st_replays,mc7_tm_st_kib,mc7_tm_st_tries,mc7_tm_st_fail,mc7_tm_st_learned,mc7_tm_st_uploads,
     mc7_tm_st_big,mc7_tm_st_nomap,mc7_tm_st_noscr,mc7_tm_st_search,mc7_tm_st_known;
-/* 118.40.120: searches timed and paced (mc7_tm_up) */
-static atomic_ullong mc7_tm_st_paced,mc7_tm_search_us,mc7_tm_search_max_us,mc7_tm_search_next_us;
-/* 118.40.122: searches stopped at their time budget (the pass goes on at the next one) */
-static atomic_ullong mc7_tm_st_cut;
 static VkDevice mc7_tm_dev;
 static PFN_vkAllocateMemory mc7_tm_n_alloc;
 static PFN_vkFreeMemory mc7_tm_n_free;
@@ -201,7 +194,7 @@ static int mc7_tm_probe_ok_d(const uint8_t *p,unsigned mind){
         unsigned j=0;for(;j<i;j++)if(w[j]==w[i])break;
         if(j==i)d++;
     }
-    return d>=mind&&memcmp(w,(const uint8_t *)w+16,MC7_TM_PROBE-16)!=0;   /* (118.40.122: on the copy: the window is read once, it may be uncached) */
+    return d>=mind&&memcmp(p,p+16,MC7_TM_PROBE-16)!=0;
 }
 static int mc7_tm_probe_ok(const uint8_t *p){return mc7_tm_probe_ok_d(p,6);}
 /* Up to `parts` 64-byte windows of [p, p + n) that can tell one place from another, near k/(parts+1) of it: their offsets and bytes. */
@@ -220,14 +213,13 @@ static unsigned mc7_tm_probes(const uint8_t *p,uint64_t n,unsigned parts,uint32_
     return np;
 }
 /* The same for an upload's rows, where the data may sit anywhere in a storage whose rest is zeros: every 1 KiB is looked at, and the
- * windows taken are spread over the stretch where there are any. 118.40.122: 1024 windows at most (was 4096): the host's upload is uncached
- * memory, and a 4 MiB one cost 4096 reads of 64 bytes before each search; a window every 4 KiB of it still finds a stretch of data. */
+ * windows taken are spread over the stretch where there are any. */
 static unsigned mc7_tm_probes_spread_d(const uint8_t *p,uint64_t n,unsigned parts,uint32_t *poff,uint8_t (*pr)[MC7_TM_PROBE],unsigned mind){
-    enum { MAXW=1024 };
+    enum { MAXW=4096 };
     static __thread uint32_t w[MAXW];
     unsigned nw=0,np=0;
     if(!p||n<MC7_TM_PROBE*4||parts>MC7_TM_NPROBE)return 0;
-    uint64_t step=(n/MAXW)&~(uint64_t)63;if(step<1024)step=1024;   /* a window every 1 KiB, or fewer than 1024 of them */
+    uint64_t step=(n/MAXW)&~(uint64_t)63;if(step<1024)step=1024;   /* a window every 1 KiB, or fewer than 4096 of them */
     for(uint64_t o=0;o+MC7_TM_PROBE<=n&&nw<MAXW;o+=step)if(mc7_tm_probe_ok_d(p+o,mind))w[nw++]=(uint32_t)o;
     if(nw<2)return 0;
     for(unsigned k=0;k<parts;k++){
@@ -302,22 +294,16 @@ static int mc7_tm_verify(const uint8_t *hay,uint64_t hn,uint64_t f0,const uint32
     }
     return 1;
 }
-static uint64_t mc7_tm_now_us(void);
-/* The address most copies agree on, or NULL (none, or two that fit about as well). *bestv, *restv: the votes of the best and of the next.
- * 118.40.122: `dl` (0: none) is the search's deadline: past it the pass stops, *cut is set and nothing is answered (the host's upload is
- * uncached memory on this Mali: a pass over 4 MiB of it took 45-66 ms in the 121 log). */
+/* The address most copies agree on, or NULL (none, or two that fit about as well). *bestv, *restv: the votes of the best and of the next. */
 static const uint8_t *mc7_tm_scan_copies(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned stride,
-                                         unsigned *ncopies,unsigned *nanchors,unsigned *nsrc,unsigned *nlan,unsigned *bestv,unsigned *restv,
-                                         uint64_t dl,int *cut){
+                                         unsigned *ncopies,unsigned *nanchors,unsigned *nsrc,unsigned *nlan,unsigned *bestv,unsigned *restv){
     int16_t head[MC7_TM_HT];
     for(unsigned i=0;i<MC7_TM_HT;i++)head[i]=-1;
     const unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT;
     unsigned ncs=0,nanc=0,src=0,lan=0,nvt=0,budget=MC7_TM_VERIFY;
-    *cut=0;
     for(unsigned a=0;a<have;a++){
         const struct mc7_tm_copy *c=&mc7_tm_recent[(mc7_tm_nrecent-1-a)%MC7_TM_RECENT];
         if(!c->d)continue;
-        if(dl&&mc7_tm_now_us()>=dl){*cut=1;*ncopies=ncs;*nanchors=nanc;*nsrc=*nlan=*bestv=*restv=0;return NULL;}
         struct mc7_tm_cs *s=&mc7_tm_cs[ncs];
         const uint8_t *dn=mc7_tm_ptr(c->dbuf,c->doff,c->n,NULL);          /* what landed there, as the CPU sees it now */
         s->c=c;s->lnp=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,s->lpoff,s->lpr):0;
@@ -325,9 +311,7 @@ static const uint8_t *mc7_tm_scan_copies(const uint8_t *scr,uint64_t hn,uint64_t
         if(s->lnp>=2)for(unsigned k=0;k<s->lnp;k++)mc7_tm_anc_add(head,&nanc,ncs,k,1,s->lpr[k]);
         ncs++;
     }
-    unsigned steps=0;
     for(uint64_t p=0;nanc&&p+8<=hn&&budget;p+=stride){
-        if(dl&&!(++steps&4095u)&&mc7_tm_now_us()>=dl){*cut=1;*ncopies=ncs;*nanchors=nanc;*nsrc=src;*nlan=lan;*bestv=*restv=0;return NULL;}
         uint64_t v;memcpy(&v,scr+p,8);
         if(!v)continue;
         for(int ai=head[(unsigned)((v*0x9e3779b97f4a7c15ull)>>54)];ai>=0&&budget;ai=mc7_tm_anc[ai].next){
@@ -364,37 +348,18 @@ static const uint8_t *mc7_tm_scan_copies(const uint8_t *scr,uint64_t hn,uint64_t
     return NULL;
 }
 /* The other way round: probes of the upload looked for in guest memory around the GPU writes' destinations, at 256-byte steps
- * (storage starts are aligned): the one address where at least `need` of them are. The windows of writes that land near each other overlap:
- * they are joined first, so that no address is looked at twice. Probes need 6 different 32-bit words (an upload of few distinct values: 3,
- * and then 4 probes must agree, not 2).
- * 118.40.122: guest memory is uncached on this Mali (memory type 0x7), and one 4-byte read of it costs about as much as a cache miss: in the
- * 121 log a search over 12-36 windows took 46-123 ms, nine of them during the match's loading screen, on the thread recording the host's
- * uploads with the mirror's lock held. The pass now goes in slices: a search stops at its deadline `dl` (0: none) or after
- * mc7_tm_slice_steps addresses, and the next search of that image goes on from the address it stopped at, with its own upload's probes
- * (the windows are sorted by address, so where it stopped means the same in the next one). The pass answers when it ends: the one address
- * that fitted in all its slices; two different ones end it at once with no answer, as one search did. Each answer still needs a second
- * from another upload (mc7_tm_answer). Returns 1 (ended, *ans fits), 0 (no answer: ended without one, or no probes in this upload), 2 (stopped
- * at the deadline, goes on). Caller holds mc7_tm_mu. */
-static atomic_llong mc7_tm_slice_st=-1;
-static unsigned mc7_tm_slice_steps;           /* addresses one search looks at, at most (0: no limit; a test aid) */
-static uint64_t mc7_tm_slice_us(void){
-    long long v=atomic_load_explicit(&mc7_tm_slice_st,memory_order_relaxed);
-    if(v<0){const char *e=getenv("MC7_TM_SEARCH_US");long long x=e&&*e?strtoll(e,NULL,10):3000;
-        if(x<0)x=0;
-        if(x>1000000)x=1000000;
-        v=x;atomic_store_explicit(&mc7_tm_slice_st,v,memory_order_relaxed);
-        LOGI("P47 mirror: a search reads guest memory for %lld us at most and the next one goes on where it stopped (MC7_TM_SEARCH_US; 0: whole searches, as in 118.40.121)",v);}
-    return (uint64_t)v;
-}
-static int mc7_tm_pool_pass(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits,
-                            uint64_t dl,const uint8_t **ans){
+ * (storage starts are aligned): the one address where at least `need` of them are, or NULL (none, or more than one). The windows of
+ * writes that land near each other overlap: they are joined first, so that no address is looked at twice. `mind`: the different
+ * 32-bit words a probe must have (6; 3 for an upload of few distinct values, which then needs more probes to agree). *npo: probes. */
+static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits,
+                                         unsigned mind,unsigned need,unsigned *npo){
     uint32_t soff[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
-    unsigned need=2,np=mc7_tm_probes_spread_d(scr,hn,MC7_TM_NPROBE,soff,pr,6);
-    if(np<2){need=4;np=mc7_tm_probes_spread_d(scr,hn,MC7_TM_NPROBE,soff,pr,3);}
-    *ans=NULL;
-    if(np<need)return 0;                                  /* nothing in this upload to look with: the pass waits for another one */
-    struct mc7_tm_iv{uintptr_t lo,hi,mlo,mhi;} iv[MC7_TM_POOLWIN];unsigned niv=0;
+    const unsigned np=mc7_tm_probes_spread_d(scr,hn,MC7_TM_NPROBE,soff,pr,mind);
+    struct{uintptr_t lo,hi,mlo,mhi;} iv[MC7_TM_POOLWIN];unsigned niv=0;
     uintptr_t seen[MC7_TM_POOLWIN];unsigned ns=0;
+    const uint8_t *found=NULL;
+    *npo=np;
+    if(np<need)return NULL;
     const unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT,hd=mc7_tm_ndst<MC7_TM_DSTS?mc7_tm_ndst:MC7_TM_DSTS;
     unsigned big=0;
     for(unsigned a=0;a<have+hd&&ns<MC7_TM_POOLWIN;a++){
@@ -427,19 +392,9 @@ static int mc7_tm_pool_pass(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         if(i<niv){if(gmin<iv[i].lo)iv[i].lo=gmin;if(d>iv[i].hi)iv[i].hi=d;}
         else{iv[niv].lo=gmin;iv[niv].hi=d;iv[niv].mlo=mlo;iv[niv].mhi=mhi;niv++;}
     }
-    for(unsigned i=1;i<niv;i++){                          /* by address: where a slice stopped means the same in the next one */
-        struct mc7_tm_iv x=iv[i];unsigned j=i;
-        for(;j>0&&iv[j-1].lo>x.lo;j--)iv[j]=iv[j-1];
-        iv[j]=x;
-    }
-    unsigned steps=0;
     for(unsigned w=0;w<niv;w++){
         const uintptr_t mlo=iv[w].mlo,mhi=iv[w].mhi;
-        uintptr_t g=iv[w].lo;
-        if(im->ps_at>g){if(im->ps_at>iv[w].hi)continue;g=im->ps_at;}
-        for(;g<=iv[w].hi;g+=MC7_TM_ALIGN){
-            ++steps;
-            if((mc7_tm_slice_steps&&steps>mc7_tm_slice_steps)||(dl&&!(steps&31u)&&mc7_tm_now_us()>=dl)){im->ps_at=g;return 2;}
+        for(uintptr_t g=iv[w].lo;g<=iv[w].hi;g+=MC7_TM_ALIGN){
             unsigned m=0,q=0;
             for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
                 uintptr_t at=g+io0+soff[k];
@@ -457,12 +412,17 @@ static int mc7_tm_pool_pass(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
             }
             if(m<need)continue;
             (*hits)++;
-            if(im->ps_found&&im->ps_found!=(const uint8_t *)g){im->ps_at=0;im->ps_found=NULL;return 0;}   /* two storages fit: no answer */
-            im->ps_found=(const uint8_t *)g;
+            if(found&&found!=(const uint8_t *)g)return NULL;               /* two storages that fit: no answer */
+            found=(const uint8_t *)g;
         }
     }
-    *ans=im->ps_found;im->ps_at=0;im->ps_found=NULL;     /* the pass is over */
-    return *ans?1:0;
+    return found;
+}
+static const uint8_t *mc7_tm_from_pool(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits){
+    unsigned np=0;
+    const uint8_t *b=mc7_tm_from_pool_m(scr,hn,io0,total,windows,hits,6,2,&np);
+    if(!b&&np<2&&!*hits){*windows=0;b=mc7_tm_from_pool_m(scr,hn,io0,total,windows,hits,3,4,&np);}   /* few distinct values: more probes must agree */
+    return b;
 }
 /* One more answer for where image `im` is: a second, from another upload of its rows, makes it known. */
 static int mc7_tm_answer(struct mc7_tm_img *im,const uint8_t *base){
@@ -473,28 +433,6 @@ static int mc7_tm_answer(struct mc7_tm_img *im,const uint8_t *base){
 static uint64_t mc7_tm_now_ms(void){
     struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
     return (uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u;
-}
-static uint64_t mc7_tm_now_us(void){
-    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
-    return (uint64_t)t.tv_sec*1000000u+(uint64_t)t.tv_nsec/1000u;
-}
-/* 118.40.120: a search looks at up to 36 windows of guest memory around the GPU copies' destinations (9 MiB each for the 16384x34
- * rows), on the thread recording the host's uploads and with the mirror's lock held, so the replay's copies wait for it too. In the
- * 118.40.119 test eight came in one frame of the match loading screen (664 ms) and four in the next long one (the encoder busy 357 ms).
- * A search that took 2 ms or more now makes the next one wait four times as long (searches take a fifth of the time at most); an upload
- * in between passes without one and the next upload asks. Each search is timed. MC7_TM_SEARCH_PACE=0: one at every upload asked, as
- * before. */
-static int mc7_tm_pace_on(void){
-    static atomic_int st=-1;int v=atomic_load(&st);
-    if(v<0){const char *e=getenv("MC7_TM_SEARCH_PACE");v=!(e&&!strcmp(e,"0"));atomic_store(&st,v);
-        LOGI("P47 mirror: searches paced (after one of 2 ms or more, four times its time before the next): %s (MC7_TM_SEARCH_PACE=0 off)",v?"on":"off");}
-    return v;
-}
-static void mc7_tm_search_done(uint64_t now,uint64_t dt){
-    atomic_fetch_add_explicit(&mc7_tm_search_us,dt,memory_order_relaxed);
-    unsigned long long m=atomic_load_explicit(&mc7_tm_search_max_us,memory_order_relaxed);
-    while(dt>m&&!atomic_compare_exchange_weak_explicit(&mc7_tm_search_max_us,&m,dt,memory_order_relaxed,memory_order_relaxed)){}
-    if(dt>=2000u)atomic_store_explicit(&mc7_tm_search_next_us,now+4u*dt,memory_order_relaxed);
 }
 /* Where in a pool buffer the storage of image `im` (its address known) starts, from a GPU copy seen into it. Caller holds mc7_tm_mu. */
 static int mc7_tm_storage(struct mc7_tm_img *im){
@@ -611,10 +549,8 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
 }
 /* The host uploaded rows of image `im` from `scr` (rows [row0, row0 + rows)): where is its storage? Two ways: the upload's probes in
  * guest memory around the remembered GPU copies' destinations (the cheaper), and the copies' own probes (what they read, what landed)
- * in the upload. 1 = known now, 0 = searched and not known yet, 2 = the guest-memory pass stopped at the deadline `dl` and goes on at the
- * next search (118.40.122), -1 = no remembered copy. Caller holds mc7_tm_mu. */
-static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,uint32_t rows,uint64_t dl){
-    const uint64_t t0=mc7_tm_now_us();
+ * in the upload. 1 = known now, 0 = searched and not known yet, -1 = no remembered copy. Caller holds mc7_tm_mu. */
+static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,uint32_t rows){
     const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,hn=pitch*rows,io0=pitch*row0,total=pitch*im->rows;
     const unsigned stride=im->bpt>=16?16:im->bpt>=8?8:4;
     const unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT;
@@ -622,28 +558,20 @@ static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,u
     const uint8_t *got=NULL,*pb=NULL;
     for(unsigned a=0;a<have;a++)if(mc7_tm_recent[a].d){tried=1;break;}
     if(mc7_tm_ndst)tried=1;
-    int ps=0,ccut=0;
     if(tried){                                        /* the cheapest first: guest memory around the copies' destinations */
-        ps=mc7_tm_pool_pass(im,scr,hn,io0,total,&windows,&hits,dl,&pb);
-        if(ps!=1)pb=NULL;
+        pb=mc7_tm_from_pool(scr,hn,io0,total,&windows,&hits);
         if(pb&&mc7_tm_answer(im,pb))got=pb;
     }
-    /* then every copy's own bytes in the upload, in one pass over it: not when the time is spent, nor for an upload as big as one whose
-     * pass did not fit in a search before (it never would) */
-    if(tried&&!got&&ps!=2&&!(im->cs_cut&&hn>=im->cs_cut)&&!(dl&&mc7_tm_now_us()>=dl)){
-        const uint8_t *b=mc7_tm_scan_copies(scr,hn,io0,total,stride,&ncs,&nanc,&nsrc,&nlan,&bv,&rv,dl,&ccut);
-        if(ccut){if(!im->cs_cut||hn<im->cs_cut)im->cs_cut=hn;b=NULL;}
+    if(tried&&!got){                                  /* then every copy's own bytes in the upload, in one pass over it */
+        const uint8_t *b=mc7_tm_scan_copies(scr,hn,io0,total,stride,&ncs,&nanc,&nsrc,&nlan,&bv,&rv);
         if(b&&pb&&b!=pb){}                            /* the two ways name two places: no answer */
         else if(b&&(bv>=2||pb)){im->base=b;im->cand=NULL;got=b;}   /* two copies at different places agree, or the two ways do */
         else if(b&&mc7_tm_answer(im,b))got=b;         /* one copy: a second upload must say the same */
     }
-    if(tried&&(ps==2||ccut))atomic_fetch_add_explicit(&mc7_tm_st_cut,1,memory_order_relaxed);
     unsigned long long q=atomic_fetch_add_explicit(&mc7_tm_st_search,1,memory_order_relaxed)+1;
-    if(tried&&(q<=24||!(q&63)))LOGI("P47 mirror: search %llu for image 16384x%u (%u-byte texels, %u of its rows uploaded): %u guest-memory windows with %u fitting addresses; %u copies, %u probes, %u found from a copy's source and %u from what landed, best address %u votes, next %u, %.1f ms%s%s",
-                                    q,im->rows,im->bpt,rows,windows,hits,ncs,nanc,nsrc,nlan,bv,rv,(double)(mc7_tm_now_us()-t0)/1000.0,got?" -> storage found":"",
-                                    ps==2?" (time budget: the guest-memory pass goes on at the next search)":ccut?" (time budget: the copies' pass stopped, not again for uploads this big)":"");
+    if(tried&&(q<=24||!(q&63)))LOGI("P47 mirror: search %llu for image 16384x%u (%u-byte texels, %u of its rows uploaded): %u guest-memory windows with %u fitting addresses; %u copies, %u probes, %u found from a copy's source and %u from what landed, best address %u votes, next %u%s",
+                                    q,im->rows,im->bpt,rows,windows,hits,ncs,nanc,nsrc,nlan,bv,rv,got?" -> storage found":"");
     if(got)return 1;
-    if(tried&&ps==2)return 2;
     return tried?0:-1;
 }
 /* The part of a host upload this module can look at: whole rows of an image of 16384-texel rows, as bytes it can read. 0 = not that. */
@@ -899,28 +827,21 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                 if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows)&&scr&&mc7_tm_try_known(im,scr,(uint64_t)rows*MC7_TM_ROW*im->bpt,(uint64_t)row0*MC7_TM_ROW*im->bpt))mc7_tm_learned(im,1);
             }
             if(!im->base&&(mc7_tm_nrecent||mc7_tm_ndst)){
-                const uint64_t t0=mc7_tm_now_us();
                 if(im->skip)im->skip--;
-                else if(mc7_tm_pace_on()&&t0<atomic_load_explicit(&mc7_tm_search_next_us,memory_order_relaxed))
-                    atomic_fetch_add_explicit(&mc7_tm_st_paced,1,memory_order_relaxed);   /* the last search was long: the next upload asks */
                 else{
-                    int searched=0,going=0;
-                    const uint64_t us=mc7_tm_slice_us(),dl=us?t0+us:0;   /* 118.40.122: one deadline for the upload's regions */
-                    for(uint32_t k=0;k<n&&!im->base&&!going;k++){
+                    int searched=0;
+                    for(uint32_t k=0;k<n&&!im->base;k++){
                         const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
                         if(!mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))continue;
                         if(!scr){
                             if(atomic_fetch_add_explicit(&mc7_tm_st_noscr,1,memory_order_relaxed)<2)LOGI("P47 mirror: the host's upload buffer of image 16384x%u has no CPU mapping: the storage cannot be found",im->rows);
                             continue;
                         }
-                        int got=mc7_tm_learn(im,scr,row0,rows,dl);
+                        int got=mc7_tm_learn(im,scr,row0,rows);
                         if(got>=0)searched=1;
-                        if(got==2)going=1;
-                        if(got==1)mc7_tm_learned(im,0);
+                        if(got>0)mc7_tm_learned(im,0);
                     }
-                    if(searched){const uint64_t t1=mc7_tm_now_us();mc7_tm_search_done(t1,t1-t0);}
-                    if(going&&!im->base)im->skip=0;                   /* a pass under way: not a search without an answer, the next upload goes on */
-                    else if(searched&&!im->base){
+                    if(searched&&!im->base){
                         unsigned long long t=atomic_fetch_add(&mc7_tm_st_tries,1)+1;
                         if(im->cand)im->skip=0;                       /* one search has answered: ask again at the next upload */
                         else{im->tries++;im->skip=im->tries>=48?255:im->tries<3?(1u<<im->tries)-1:7;atomic_fetch_add(&mc7_tm_st_fail,1);}   /* after 48 searches without an answer: one in 256 uploads */
@@ -996,14 +917,10 @@ static void mc7_tm_replay(VkCommandBuffer cb){
     unsigned long long passes=atomic_fetch_add_explicit(&mc7_tm_st_passes,1,memory_order_relaxed)+1;
     if(!(passes%12000))mc7_tm_state_log();
     if(!(passes%6000))
-        LOGI("P47 mirror: %llu GPU buffer copies seen (%llu of 16 KiB or more, %llu of them with no CPU mapping), %llu row uploads of the host, %llu images mapped (%llu of them at once, from a storage found before) of %u followed now, %llu refreshes (%llu KiB), %llu searches without an answer; %llu searches took %.0f ms (longest %.1f), %llu uploads passed while paced",
+        LOGI("P47 mirror: %llu GPU buffer copies seen (%llu of 16 KiB or more, %llu of them with no CPU mapping), %llu row uploads of the host, %llu images mapped (%llu of them at once, from a storage found before) of %u followed now, %llu refreshes (%llu KiB), %llu searches without an answer",
              (unsigned long long)atomic_load(&mc7_tm_st_copies),(unsigned long long)atomic_load(&mc7_tm_st_big),(unsigned long long)atomic_load(&mc7_tm_st_nomap),
              (unsigned long long)atomic_load(&mc7_tm_st_uploads),(unsigned long long)atomic_load(&mc7_tm_st_learned),(unsigned long long)atomic_load(&mc7_tm_st_known),mc7_tm_nimg,
-             (unsigned long long)atomic_load(&mc7_tm_st_replays),(unsigned long long)atomic_load(&mc7_tm_st_kib),(unsigned long long)atomic_load(&mc7_tm_st_fail),
-             (unsigned long long)atomic_load(&mc7_tm_st_search),(double)atomic_load(&mc7_tm_search_us)/1000.0,(double)atomic_load(&mc7_tm_search_max_us)/1000.0,
-             (unsigned long long)atomic_load(&mc7_tm_st_paced));
-    if(!(passes%6000)&&atomic_load(&mc7_tm_st_cut))
-        LOGI("P47 mirror: %llu searches stopped at their time budget (%llu us; the pass went on at the next one)",(unsigned long long)atomic_load(&mc7_tm_st_cut),(unsigned long long)mc7_tm_slice_us());
+             (unsigned long long)atomic_load(&mc7_tm_st_replays),(unsigned long long)atomic_load(&mc7_tm_st_kib),(unsigned long long)atomic_load(&mc7_tm_st_fail));
     if(!atomic_load_explicit(&mc7_tm_dirty,memory_order_acquire))return;
     PFN_vkCmdCopyBufferToImage cp=mc7_tm_n_up;
     PFN_vkCmdPipelineBarrier bar=mc7_tm_n_bar;
