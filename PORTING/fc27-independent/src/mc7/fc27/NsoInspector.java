@@ -27,8 +27,12 @@ public final class NsoInspector {
         void decode(InputStream input, long stored, long decoded, java.io.OutputStream output) throws IOException;
     }
 
-    /** Reads each complete segment once, without writing a decompressed image or executing code. */
     public static String verify(InputStream input, long nsoLength, ZbicDecoder zbic) throws IOException {
+        return decode(input, nsoLength, zbic, null);
+    }
+
+    /** Image is caller-owned and must be discarded if decoding or hashing fails. */
+    static String decode(InputStream input, long nsoLength, ZbicDecoder zbic, NsoGuestImage image) throws IOException {
         byte[] h = new byte[HEADER];
         readExact(input, h, 0, HEADER);
         ByteBuffer n = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
@@ -53,6 +57,7 @@ public final class NsoInspector {
             }
         }
         require(total <= 512L * 1024 * 1024 && nsoLength <= 640L * 1024 * 1024, "NSO exceeds verification budget");
+        if (image != null) image.begin(segments, bss);
         Integer[] order = {0, 1, 2};
         Arrays.sort(order, Comparator.comparingLong(i -> segments[i].fileOffset()));
         long pos = HEADER;
@@ -64,7 +69,7 @@ public final class NsoInspector {
             require(a.fileOffset() >= pos && a.fileOffset() - pos <= MAX_SKIP,
                     "Overlapping NSO file extents or excessive padding");
             skipExact(input, a.fileOffset() - pos);
-            var sink = new SegmentDigest(a.size());
+            var sink = new SegmentDigest(a.size(), image, a.memoryOffset());
             switch (a.compression()) {
                 case "RAW": {
                     byte[] chunk = new byte[65536];
@@ -93,6 +98,7 @@ public final class NsoInspector {
                    .append('\n');
             pos = a.fileOffset() + a.stored();
         }
+        if (image != null) image.seal();
         return summary.toString();
     }
 
@@ -100,17 +106,22 @@ public final class NsoInspector {
         final MessageDigest digest;
         final long expected;
         long count;
-        SegmentDigest(long expected) {
+        final NsoGuestImage image;
+        final long guestOffset;
+        SegmentDigest(long expected, NsoGuestImage image, long guestOffset) {
             this.expected = expected;
+            this.image = image;
+            this.guestOffset = guestOffset;
             try { digest = MessageDigest.getInstance("SHA-256"); }
             catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
         }
         @Override public void write(int value) throws IOException {
             require(count < expected, "NSO output exceeds header");
-            digest.update((byte) value); ++count;
+            write(new byte[]{(byte) value}, 0, 1);
         }
         @Override public void write(byte[] b, int off, int n) throws IOException {
             require(n >= 0 && n <= expected - count, "NSO output exceeds header");
+            if (image != null) image.append(guestOffset + count, b, off, n);
             digest.update(b, off, n); count += n;
         }
     }

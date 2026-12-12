@@ -1,6 +1,11 @@
 name: Build independent FC 27 diagnostic APK
 on:
   workflow_dispatch:
+    inputs:
+      save_diagnostic:
+        type: boolean
+        default: false
+        description: Store the internal APK and matching source in CI
   push:
     branches: [codex/fc27-independent-runtime]
     paths:
@@ -44,6 +49,7 @@ jobs:
           javac --release 17 -Xlint:all -Werror -d "$RUNNER_TEMP/fc27-tests" src/mc7/fc27/*.java tests/mc7/fc27/*.java
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NupProbeTest
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NsoInspectorTest
+          java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NsoGuestImageTest
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.Arm64SmokeTest "$elf"
       - name: Decode and verify synthetic NSO with the same ZBIC JNI used on Android
         working-directory: PORTING/fc27-independent
@@ -103,6 +109,7 @@ jobs:
           git -C app/build/vendor/zbic archive HEAD | tar -x -C "$out/app/build/vendor/zbic"
           tar -czf "$GITHUB_WORKSPACE/dist/fc27-zbic-source.tar.gz" -C "$out" .
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.save_diagnostic }}
         with:
           name: fc27-zbic-ci-only
           path: dist/
