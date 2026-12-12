@@ -46,6 +46,12 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* Cherry M9C: ASTC is a lossy color texture route, not a substitute for
+ * HDR or data/normal maps. Extend existing tested driver backend to the
+ * scoped Native 0.2.1 profiles, only if explicitly selected. */
+static inline bool mc7_c347_astc_host(const char *build){
+    return (build&&!strcmp(build,"21d8242068b9"))||p1_021_profile(build);
+}
 static inline bool p1_new_host(const char *build){
     return !p1_host_021(build)&&(build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
