@@ -9,6 +9,7 @@
  * kept (copied) while it is on. */
 #include <stdlib.h>
 #include <string.h>
+#include "mc7_fc_pass.h"
 typedef struct { uint32_t *w; size_t n, cap; } mc7_nr_vec;
 static int mc7_nr_put(mc7_nr_vec *v,uint32_t x){
     if(v->n==v->cap){size_t c=v->cap?2*v->cap:4096;uint32_t *p=realloc(v->w,c*4);if(!p)return 0;v->w=p;v->cap=c;}
@@ -260,8 +261,9 @@ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
+        const int depth=sp->pDepthStencilAttachment&&sp->pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED;
+        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)(mc7_nr_f32(fmts,nc)|(mc7_fc_hold_half(fmts,sp->colorAttachmentCount,depth)?MC7_FC_HDR_HOLD:0));}
+        if(fill)u8[s]=(uint8_t)(mc7_nr_u8(fmts,nc)|(mc7_fc_hdr_pass(fmts,sp->colorAttachmentCount,depth)?MC7_FC_HDR_FILL:0));
     }
     mc7_nr_rp_put(rp,nsub,masks,f32,u8);
 }
@@ -277,8 +279,9 @@ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
+        const int depth=sp->pDepthStencilAttachment&&sp->pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED;
+        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)(mc7_nr_f32(fmts,nc)|(mc7_fc_hold_half(fmts,sp->colorAttachmentCount,depth)?MC7_FC_HDR_HOLD:0));}
+        if(fill)u8[s]=(uint8_t)(mc7_nr_u8(fmts,nc)|(mc7_fc_hdr_pass(fmts,sp->colorAttachmentCount,depth)?MC7_FC_HDR_FILL:0));
     }
     mc7_nr_rp_put(rp,nsub,masks,f32,u8);
 }

@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.129-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2760,7 +2760,9 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
     if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
     const bool hold_on=nr_on&&p68_hold_on();
-    uint32_t held=0,filled=0;uint64_t fill_last=0;
+    uint32_t held=0,filled=0,menu_hdr=0;uint64_t fill_last=0;
+    const bool fc129=p1_title("/0100C49025D3E000")&&p1_host_20(getenv("DM_BUILD_COMMIT"));
+    const char *hdr=getenv("MC7_FC_MENU_HDR");
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
@@ -2768,54 +2770,66 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
         uint32_t mask=0;int f32=0,u8=0;
-        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
+        /* A classic render pass is authoritative, even if the host leaves
+         * a dynamic-rendering struct attached on its shared pipeline path. */
+        if(ci[i].renderPass){
+            if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
+            u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
+        }else for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
                 if(r->pColorAttachmentFormats){
-                    if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
-                        f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
-                    u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+                    const VkFormat *f=r->pColorAttachmentFormats;
+                    uint32_t nc=r->colorAttachmentCount;
+                    int depth=r->depthAttachmentFormat!=VK_FORMAT_UNDEFINED||r->stencilAttachmentFormat!=VK_FORMAT_UNDEFINED;
+                    if(nr_on){mask=mc7_nr_mask(f,nc);
+                        f32=mc7_nr_f32(f,nc)|(mc7_fc_hold_half(f,nc,depth)?MC7_FC_HDR_HOLD:0);}
+                    u8=mc7_nr_u8(f,nc)|(mc7_fc_hdr_pass(f,nc,depth)?MC7_FC_HDR_FILL:0);}
+                break;
             }
-        if(!mask&&!f32&&!u8&&ci[i].renderPass){
-            if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
-            u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
-        }
-        /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
-         * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
-        const bool fill=fill_on&&u8&&!mask&&!f32;
-        const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
+        const bool simple=fc129&&((f32&MC7_FC_HDR_HOLD)||(u8&MC7_FC_HDR_FILL))&&mc7_fc_single_replace(ci+i);
+        const bool hdrfill=simple&&(u8&MC7_FC_HDR_FILL)&&!(hdr&&!strcmp(hdr,"0"));
+        const bool fill=fill_on&&!mask&&(((u8&1)&&!(f32&1))||hdrfill);
+        const bool hold=hold_on&&((f32&1)||(simple&&(f32&MC7_FC_HDR_HOLD)))&&!p40_dual_any(1,ci+i);
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
-            if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
-            size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
-            if(fill){
+            bool vertex=ci[i].pStages[k].stage==VK_SHADER_STAGE_VERTEX_BIT;
+            bool fragment=ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT;
+            if(!(vertex&&fill)&&!(fragment&&(mask||hold)))continue;
+            size_t on=0;uint32_t *o=NULL;uint64_t vh=0;bool did_hold=false,did_mask=false;
+            if(vertex){
                 o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
-                if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
-                if(!o)break;
+                if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}
             }else{
                 size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
-                if(!w)break;
-                char err[96]="";unsigned hv=0,hs=0;
-                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
-                free(w);
-                if(!o)break;
+                if(!w)continue;
+                char err[96]="";unsigned hv=0,hs=0;size_t nn=0;
+                if(mask){o=mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err));did_mask=o!=NULL;}
                 if(hold){
+                    uint32_t *nwords=p68_hold_words(dev,o?o:w,o?on:bytes/4,&nn,&hv,&hs);
+                    if(nwords){free(o);o=nwords;on=nn;did_hold=true;}
                     static atomic_uint nlog;
                     if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
-                        LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+                        LOGI("P68 exposure hold: fs=%016llx, flags=%d, mixed mask=%u, %u outputs before %u returns (%s)",
+                            (unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),f32,mask,hv,hs,did_hold?"patched":"not eligible");
                 }
+                free(w);
             }
-            if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
+            if(!o)continue;
+            if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc((size_t)n*6,sizeof(*tmp));
                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
                 memcpy(c,ci,n*sizeof(*c));}
             VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
             VkShaderModule nm=VK_NULL_HANDLE;
             if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
-                memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
-                st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
-                if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
+                const size_t at=(size_t)i*6;
+                if(c[i].pStages==ci[i].pStages)memcpy(&st[at],ci[i].pStages,ci[i].stageCount*sizeof(*st));
+                st[at+k].module=nm;c[i].pStages=&st[at];tmp[at+k]=nm;
+                if(vertex){filled++;fill_last=vh;if(hdrfill)menu_hdr++;}
+                if(did_hold)held++;
+                if(did_mask)made++;
             }
-            free(o);break;
+            free(o);
         }
     }
     VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
@@ -2825,13 +2839,15 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
         LOGI("P41/P68/P69 pipeline copy refused by the driver (%d, %u pipelines), made again as asked",r,n);
         r=p40_dual_create2(next,dev,cache,n,ci,a,out);
-        made=held=filled=0;
+        made=held=filled=menu_hdr=0;
     }
-    if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+    if(c){for(size_t i=0;i<(size_t)n*6;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
     if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
         if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
+    if(menu_hdr){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,menu_hdr)+menu_hdr;
+        if(k<=12||!(k&63u))LOGI("P74 FC27 HDR menu candidates: %u compatible pipelines with background-only stretch (MC7_FC_MENU_HDR=0 disables)",k);}
     if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
         if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
     return r;
