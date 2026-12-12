@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-C347-T1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-C347-W1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4499,6 +4499,10 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    if(nx_compat_mode()&&mc7_witcher_direct_host(getenv("DM_BUILD_COMMIT"),getenv("PN_BUILD_ID"))){
+        if(!setenv("DM_VK_ENC","0",1))
+            LOGI("W1 Witcher 4.04b: direct Vulkan recording; geometry/TF crash isolation (no draws skipped)");
+    }
     /* P65 (118.40.118): FC 27 in handheld mode, as 0.1.11 started it (mc7_fc_console.h). */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
