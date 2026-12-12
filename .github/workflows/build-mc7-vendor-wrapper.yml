@@ -55,7 +55,7 @@ jobs:
           p.write_text(s)
           p=d/"mc7_vendor_hal.c"
           s=p.read_text()
-          s=change(s,"118.40.141 | native ID9 bridge","118.40.141 | native ID9 bridge")
+          s=change(s,"118.40.140 | native ID9 bridge","118.40.141 | native ID9 bridge")
           s=change(s,'''    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
               const bool p55=boost&&(!p55_opt||strcmp(p55_opt,"0"))&&
                   (tw||(p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));''','''    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
