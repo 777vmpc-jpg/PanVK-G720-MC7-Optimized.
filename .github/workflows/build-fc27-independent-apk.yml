@@ -7,7 +7,7 @@ on:
       - PORTING/fc27-independent/**
       - .github/workflows/build-fc27-independent-apk.yml
 permissions:
-  contents: write
+  contents: read
 jobs:
   validate-and-build:
     runs-on: ubuntu-24.04
@@ -26,6 +26,12 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
+      - uses: actions/checkout@v5
+        with:
+          repository: kinnay/zbic
+          ref: 11b08f2712264bbed731545085cbd9702096ceb7
+          path: PORTING/fc27-independent/app/build/vendor/zbic
+          persist-credentials: false
       - name: Validate NUP and synthetic ARM64 ELF
         working-directory: PORTING/fc27-independent
         run: |
@@ -39,6 +45,18 @@ jobs:
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NupProbeTest
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NsoInspectorTest
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.Arm64SmokeTest "$elf"
+      - name: Decode and verify synthetic NSO with the same ZBIC JNI used on Android
+        working-directory: PORTING/fc27-independent
+        run: |
+          set -euxo pipefail
+          vendor=app/build/vendor/zbic/src
+          cc -O2 -fPIC -fvisibility=hidden -I"$vendor" -c "$vendor/zstd.c" -o "$RUNNER_TEMP/zbic.o"
+          c++ -std=c++17 -Wall -Wextra -Werror -shared -fPIC \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I"$vendor" \
+            app/src/main/cpp/zbic_jni.cpp "$RUNNER_TEMP/zbic.o" -pthread -o "$RUNNER_TEMP/libfc27zbic.so"
+          cc -I"$vendor" tests/zbic_fixture.c "$RUNNER_TEMP/zbic.o" -pthread -o "$RUNNER_TEMP/zbic-fixture"
+          "$RUNNER_TEMP/zbic-fixture" > "$RUNNER_TEMP/zbic-fixture.bin"
+          java -Djava.library.path="$RUNNER_TEMP" -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.ZbicStreamTest "$RUNNER_TEMP/zbic-fixture.bin"
       - name: Verify real Vulkan calls with Mesa software renderer
         working-directory: PORTING/fc27-independent
         run: |
@@ -56,12 +74,12 @@ jobs:
           set -euxo pipefail
           gradle --no-daemon --console=plain :app:assembleDebug
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          apk="$GITHUB_WORKSPACE/dist/FC27-Runtime-NSO-ARM64.apk"
+          apk="$GITHUB_WORKSPACE/dist/FC27-Runtime-ZBIC-ARM64.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/fc27-badging"
-          grep -F "package: name='dev.mc7.fc27runtime.nso'" "$RUNNER_TEMP/fc27-badging"
+          grep -F "package: name='dev.mc7.fc27runtime.zbic'" "$RUNNER_TEMP/fc27-badging"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/fc27-badging"
           python3 - "$apk" <<'PY'
           import sys, zipfile
@@ -70,17 +88,23 @@ jobs:
               assert a.testzip() is None
               assert 'assets/arm64-smoke.elf' in names
               assert 'lib/arm64-v8a/libfc27vk.so' in names
+              assert 'lib/arm64-v8a/libfc27zbic.so' in names
               assert any(n.startswith('lib/arm64-v8a/libzstd-jni') and n.endswith('.so') for n in names)
               assert not any(n.lower().endswith(('.nup', '.nsp', '.xci', '.nca', '.keys')) for n in names)
           PY
           (cd "$GITHUB_WORKSPACE/dist" && sha256sum *.apk > SHA256SUMS)
-      - name: Publish diagnostic APK in the private repository
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Collect corresponding source for the diagnostic APK
+        working-directory: PORTING/fc27-independent
         run: |
           set -euxo pipefail
-          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
-          gh release create "fc27-independent-apk-run$GITHUB_RUN_ID" dist/*.apk dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "FC 27: runtime independente — leitor NSO ARM64" \
-            --notes "No Peanuts or EA game files. Tests local NUP metadata and ExeFS/main NSO layout, a synthetic ARM64 program and a Vulkan buffer write/read. Vulkan was tested on desktop Mesa software only. This APK does not run FC 27."
+          out="$RUNNER_TEMP/fc27-src"
+          mkdir -p "$out/app/build/vendor/zbic"
+          git archive "$GITHUB_SHA:PORTING/fc27-independent" | tar -x -C "$out"
+          git -C app/build/vendor/zbic archive HEAD | tar -x -C "$out/app/build/vendor/zbic"
+          tar -czf "$GITHUB_WORKSPACE/dist/fc27-zbic-source.tar.gz" -C "$out" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fc27-zbic-ci-only
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

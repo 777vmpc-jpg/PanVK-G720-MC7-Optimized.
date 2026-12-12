@@ -6,6 +6,10 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Locale;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 /** Streaming NSO0 header and bounded .text preview. Never maps executable memory. */
 public final class NsoInspector {
@@ -17,6 +21,124 @@ public final class NsoInspector {
     public record Segment(long fileOffset, long memoryOffset, long size, long stored, String compression) {}
     public record Report(String buildId, Segment text, Segment rodata, Segment data, long bss,
                          int previewBytes, String previewStatus) {}
+
+    @FunctionalInterface
+    public interface ZbicDecoder {
+        void decode(InputStream input, long stored, long decoded, java.io.OutputStream output) throws IOException;
+    }
+
+    /** Reads each complete segment once, without writing a decompressed image or executing code. */
+    public static String verify(InputStream input, long nsoLength, ZbicDecoder zbic) throws IOException {
+        byte[] h = new byte[HEADER];
+        readExact(input, h, 0, HEADER);
+        ByteBuffer n = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
+        require(nsoLength >= HEADER && n.getInt(0) == 0x304F534E, "ExeFS main is not NSO0");
+        long flags = u32(n, 12);
+        require((flags & ~255L) == 0, "Unsupported NSO flags");
+        Segment[] segments = {segment(n, flags, 0, nsoLength), segment(n, flags, 1, nsoLength), segment(n, flags, 2, nsoLength)};
+        require(segments[0].size() >= 4 && (segments[0].memoryOffset() & 3) == 0, "Missing aligned NSO code");
+        long bss = u32(n, 0x3c);
+        long total = bss;
+        for (int i = 0; i < segments.length; ++i) {
+            Segment a = segments[i];
+            total += a.size();
+            long end = a.memoryOffset() + a.size() + (i == 2 ? bss : 0);
+            require(end <= 1L << 32, "NSO virtual extent outside address span");
+            if (end == a.memoryOffset()) continue;
+            for (int j = i + 1; j < segments.length; ++j) {
+                Segment b = segments[j];
+                long bend = b.memoryOffset() + b.size() + (j == 2 ? bss : 0);
+                require(bend == b.memoryOffset() || end <= b.memoryOffset() || bend <= a.memoryOffset(),
+                        "Overlapping NSO virtual extents");
+            }
+        }
+        require(total <= 512L * 1024 * 1024 && nsoLength <= 640L * 1024 * 1024, "NSO exceeds verification budget");
+        Integer[] order = {0, 1, 2};
+        Arrays.sort(order, Comparator.comparingLong(i -> segments[i].fileOffset()));
+        long pos = HEADER;
+        StringBuilder summary = new StringBuilder();
+        String[] names = {".text", ".rodata", ".data"};
+        for (int i : order) {
+            Segment a = segments[i];
+            if (a.size() == 0) continue;
+            require(a.fileOffset() >= pos && a.fileOffset() - pos <= MAX_SKIP,
+                    "Overlapping NSO file extents or excessive padding");
+            skipExact(input, a.fileOffset() - pos);
+            var sink = new SegmentDigest(a.size());
+            switch (a.compression()) {
+                case "RAW": {
+                    byte[] chunk = new byte[65536];
+                    for (long left = a.size(); left > 0;) {
+                        int count = (int) Math.min(left, chunk.length);
+                        readExact(input, chunk, 0, count);
+                        sink.write(chunk, 0, count);
+                        left -= count;
+                    }
+                    break;
+                }
+                case "LZ4": decodeLz4Full(input, a.stored(), a.size(), sink); break;
+                case "ZBIC": zbic.decode(input, a.stored(), a.size(), sink); break;
+                default: throw new IOException("Unsupported NSO compression");
+            }
+            require(sink.count == a.size(), "NSO decoded length mismatch: " + names[i]);
+            byte[] actual = sink.digest.digest();
+            boolean expected = (flags & (1L << (i + 3))) != 0;
+            if (expected) {
+                int hashAt = 0xa0 + i * 32;
+                require(MessageDigest.isEqual(actual, Arrays.copyOfRange(h, hashAt, hashAt + 32)),
+                        "SHA-256 do NSO não confere: " + names[i]);
+            }
+            summary.append(names[i]).append(": ").append(a.size()).append(" bytes (")
+                   .append(a.compression()).append("), ").append(expected ? "SHA-256 confere" : "sem hash no cabeçalho")
+                   .append('\n');
+            pos = a.fileOffset() + a.stored();
+        }
+        return summary.toString();
+    }
+
+    private static final class SegmentDigest extends java.io.OutputStream {
+        final MessageDigest digest;
+        final long expected;
+        long count;
+        SegmentDigest(long expected) {
+            this.expected = expected;
+            try { digest = MessageDigest.getInstance("SHA-256"); }
+            catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
+        }
+        @Override public void write(int value) throws IOException {
+            require(count < expected, "NSO output exceeds header");
+            digest.update((byte) value); ++count;
+        }
+        @Override public void write(byte[] b, int off, int n) throws IOException {
+            require(n >= 0 && n <= expected - count, "NSO output exceeds header");
+            digest.update(b, off, n); count += n;
+        }
+    }
+
+    private static void decodeLz4Full(InputStream input, long stored, long size, SegmentDigest out) throws IOException {
+        Block b = new Block(input, stored);
+        byte[] ring = new byte[65536];
+        long at = 0;
+        while (b.left > 0) {
+            int token = b.octet();
+            long literal = b.length(token >>> 4, size - at);
+            require(literal <= b.left, "LZ4 literal outside block");
+            for (long j = 0; j < literal; ++j) {
+                ring[(int) at & 65535] = (byte) b.octet();
+                if ((++at & 65535) == 0) out.write(ring);
+            }
+            if (b.left == 0) break;
+            require(size - at >= 4, "LZ4 unexpected match");
+            int distance = b.octet() | b.octet() << 8;
+            require(distance != 0 && distance <= at, "Invalid LZ4 distance");
+            long match = b.length(token & 15, size - at - 4) + 4;
+            for (long j = 0; j < match; ++j) {
+                ring[(int) at & 65535] = ring[(int) (at - distance) & 65535];
+                if ((++at & 65535) == 0) out.write(ring);
+            }
+        }
+        if ((at & 65535) != 0) out.write(ring, 0, (int) at & 65535);
+    }
 
     public static Report inspect(InputStream input, long nsoLength) throws IOException {
         require(nsoLength >= HEADER, "NSO shorter than its header");

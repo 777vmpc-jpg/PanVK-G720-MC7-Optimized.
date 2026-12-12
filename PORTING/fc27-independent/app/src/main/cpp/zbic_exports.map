@@ -1,0 +1,4 @@
+{
+    global: Java_mc7_fc27_ZbicStream_*;
+    local: *;
+};

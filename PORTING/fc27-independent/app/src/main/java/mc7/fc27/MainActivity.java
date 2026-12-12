@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
         int padding = (int) (20 * getResources().getDisplayMetrics().density);
         body.setPadding(padding, padding, padding, padding);
         TextView intro = new TextView(this);
-        intro.setText("Runtime independente do FC 27\nDiagnóstico: esta versão ainda não inicia o jogo.");
+        intro.setText("Runtime independente do FC 27 v0.3\nVerificação do executável. Esta versão ainda não inicia o jogo.");
         body.addView(intro);
         Button pick = new Button(this);
         pick.setText("Selecionar .nup local");
@@ -79,13 +79,22 @@ public final class MainActivity extends Activity {
                         nso = NsoInspector.inspect(raw, extent.decodedBytes());
                     }
                 }
+                String verification;
+                try (var raw = new ExtentInput(channel, extent)) {
+                    if (extent.codec() == 1) {
+                        try (var decoded = new ZstdInputStream(raw)) {
+                            decoded.setLongMax(27);
+                            verification = NsoInspector.verify(new java.io.BufferedInputStream(decoded, 65536), extent.decodedBytes(), ZbicStream::decode);
+                        }
+                    } else {
+                        verification = NsoInspector.verify(new java.io.BufferedInputStream(raw, 65536), extent.decodedBytes(), ZbicStream::decode);
+                    }
+                }
                 return String.format(Locale.ROOT,
                     "FC 27 / atualização %d\nExeFS/main: NSO0 (%s no contêiner)\nBuild ID: %s\n"
-                    + ".text: %d bytes (%s)\n.rodata: %d bytes\n.data: %d bytes\nBSS: %d bytes\n"
-                    + "Prévia de código lida: %d bytes\n%s\nO executável não foi iniciado.",
+                    + "%sBSS: %d bytes (validado pelo cabeçalho)\nO executável não foi iniciado.",
                     selected.version(), extent.codec() == 1 ? "Zstd" : "RAW", nso.buildId(),
-                    nso.text().size(), nso.text().compression(), nso.rodata().size(), nso.data().size(),
-                    nso.bss(), nso.previewBytes(), nso.previewStatus());
+                    verification, nso.bss());
             }
         });
     }
