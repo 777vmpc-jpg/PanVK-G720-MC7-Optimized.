@@ -11,3 +11,6 @@ Compilar: confira o workflow [build-fc27-independent-apk.yml](../../.github/work
 Próximas lacunas: leitor completo ExeFS/RomFS, carregador NSO/NRO e relocação, serviços Switch (IPC, memória, threads, arquivos e áudio/controle), tradução de comandos NVN e shaders para Vulkan, validação em uma partida offline no aparelho. A leitura de metadata e o teste sintético não atestam essas etapas nem desempenho.
 
 Referências: [formato NUP](https://github.com/a55uka/nup/blob/92089de3/SPEC.md), [API pública de referência libnx](https://github.com/switchbrew/libnx/blob/master/nx/include/switch/kernel/svc.h), [Vulkan Android](https://developer.android.com/ndk/guides/graphics/getting-started).
+
+## Build NSO 0.2
+A seleção procura ExeFS/main da atualização do FC 27, valida intervalos no contêiner e mostra o Build ID e os tamanhos das seções NSO. Suporta extensão NUP RAW e Zstandard em fluxo; lê até 64 bytes da seção de código RAW ou LZ4. Se a seção usa ZBIC, mostra o formato e não tenta tratá-lo como Zstandard padrão. Não valida ainda todos os hashes de conteúdo e não executa NSO. O pacote dev.mc7.fc27runtime.nso pode ser instalado ao lado da primeira build, sem substituir o aplicativo anterior.

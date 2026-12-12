@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.view.WindowInsets;
 import android.widget.Button;
+import com.github.luben.zstd.ZstdInputStream;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,6 +48,11 @@ public final class MainActivity extends Activity {
         body.addView(report);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
+        scroll.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            var bars = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return windowInsets;
+        });
         setContentView(scroll);
     }
 
@@ -57,17 +64,28 @@ public final class MainActivity extends Activity {
             ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(file, "r");
             if (fd == null) throw new IOException("Não foi possível abrir o arquivo.");
             try (ParcelFileDescriptor.AutoCloseInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
-                var entries = NupProbe.inspect(in.getChannel());
-                var out = new StringBuilder("Índice .nup verificado.\n");
-                boolean fc27 = false;
-                for (var e : entries) {
-                    fc27 |= e.matchesFc27();
-                    if (e.matchesFc27()) out.append(String.format(Locale.ROOT,
-                        "FC 27: %016X, versão %d, ExeFS %s, RomFS %s.\n",
-                        e.titleId(), e.version(), e.hasExeFs() ? "sim" : "não", e.hasRomFs() ? "sim" : "não"));
+                var channel = in.getChannel();
+                var selected = NupProbe.findFc27Main(channel);
+                if (selected == null) return "O índice .nup passou, mas não contém um pacote FC 27 com ExeFS.";
+                var extent = selected.main();
+                NsoInspector.Report nso;
+                try (var raw = new ExtentInput(channel, extent)) {
+                    if (extent.codec() == 1) {
+                        try (var decoded = new ZstdInputStream(raw)) {
+                            decoded.setLongMax(27);
+                            nso = NsoInspector.inspect(decoded, extent.decodedBytes());
+                        }
+                    } else {
+                        nso = NsoInspector.inspect(raw, extent.decodedBytes());
+                    }
                 }
-                if (!fc27) out.append("Este arquivo não contém uma base ou atualização reconhecida do FC 27.\n");
-                return out.append("Nenhum código ou dado do jogo foi executado.").toString();
+                return String.format(Locale.ROOT,
+                    "FC 27 / atualização %d\nExeFS/main: NSO0 (%s no contêiner)\nBuild ID: %s\n"
+                    + ".text: %d bytes (%s)\n.rodata: %d bytes\n.data: %d bytes\nBSS: %d bytes\n"
+                    + "Prévia de código lida: %d bytes\n%s\nO executável não foi iniciado.",
+                    selected.version(), extent.codec() == 1 ? "Zstd" : "RAW", nso.buildId(),
+                    nso.text().size(), nso.text().compression(), nso.rodata().size(), nso.data().size(),
+                    nso.bss(), nso.previewBytes(), nso.previewStatus());
             }
         });
     }
@@ -99,7 +117,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             String result;
             try { result = task.run(); }
-            catch (IOException | RuntimeException e) {
+            catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
                 result = "Não foi possível concluir: " + e.getMessage();
             }
             final String message = result;

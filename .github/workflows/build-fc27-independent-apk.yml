@@ -37,6 +37,7 @@ jobs:
           "$bin/llvm-readelf" -h "$elf"
           javac --release 17 -Xlint:all -Werror -d "$RUNNER_TEMP/fc27-tests" src/mc7/fc27/*.java tests/mc7/fc27/*.java
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NupProbeTest
+          java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.NsoInspectorTest
           java -cp "$RUNNER_TEMP/fc27-tests" mc7.fc27.Arm64SmokeTest "$elf"
       - name: Verify real Vulkan calls with Mesa software renderer
         working-directory: PORTING/fc27-independent
@@ -55,12 +56,12 @@ jobs:
           set -euxo pipefail
           gradle --no-daemon --console=plain :app:assembleDebug
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          apk="$GITHUB_WORKSPACE/dist/FC27-Runtime-Independente-ARM64.apk"
+          apk="$GITHUB_WORKSPACE/dist/FC27-Runtime-NSO-ARM64.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/fc27-badging"
-          grep -F "package: name='dev.mc7.fc27runtime'" "$RUNNER_TEMP/fc27-badging"
+          grep -F "package: name='dev.mc7.fc27runtime.nso'" "$RUNNER_TEMP/fc27-badging"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/fc27-badging"
           python3 - "$apk" <<'PY'
           import sys, zipfile
@@ -69,6 +70,7 @@ jobs:
               assert a.testzip() is None
               assert 'assets/arm64-smoke.elf' in names
               assert 'lib/arm64-v8a/libfc27vk.so' in names
+              assert any(n.startswith('lib/arm64-v8a/libzstd-jni') and n.endswith('.so') for n in names)
               assert not any(n.lower().endswith(('.nup', '.nsp', '.xci', '.nca', '.keys')) for n in names)
           PY
           (cd "$GITHUB_WORKSPACE/dist" && sha256sum *.apk > SHA256SUMS)
@@ -80,5 +82,5 @@ jobs:
           test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
           gh release create "fc27-independent-apk-run$GITHUB_RUN_ID" dist/*.apk dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "FC 27: runtime independente — diagnóstico ARM64" \
-            --notes "No Peanuts or EA game files. Tests local NUP metadata, a synthetic ARM64 program and a Vulkan buffer write/read. Vulkan was tested on desktop Mesa software only. This APK does not run FC 27."
+            --title "FC 27: runtime independente — leitor NSO ARM64" \
+            --notes "No Peanuts or EA game files. Tests local NUP metadata and ExeFS/main NSO layout, a synthetic ARM64 program and a Vulkan buffer write/read. Vulkan was tested on desktop Mesa software only. This APK does not run FC 27."

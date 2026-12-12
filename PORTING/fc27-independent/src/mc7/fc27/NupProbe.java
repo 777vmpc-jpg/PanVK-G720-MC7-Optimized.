@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Read-only NUP v1 package probe, implemented from a55uka/nup SPEC.md (92089de3).
- * It verifies the index hash and reads package metadata, not game code, directories or payloads.
+ * It verifies the index hash and resolves metadata and the ExeFS main extent without extracting files.
  * A valid hash checks integrity, not authenticity. Never treat it as authority to execute code. */
 public final class NupProbe {
     private static final int HEADER_BYTES = 128;
@@ -37,7 +37,62 @@ public final class NupProbe {
         }
     }
 
+    public record FileExtent(long offset, long storedBytes, long decodedBytes, int codec) {}
+    public record Selection(long version, FileExtent main) {}
+    private record Package(Entry entry, long exefs) {}
+    private record Index(List<Package> packages, long dirsStart, long dirCount, long filesStart,
+                         long fileCount, long childrenStart, long childrenSlots,
+                         long strings, long stringBytes, long blob, long length) {}
+
     public static List<Entry> inspect(FileChannel channel) throws IOException {
+        List<Entry> result = new ArrayList<>();
+        for (Package p : index(channel).packages()) result.add(p.entry());
+        return List.copyOf(result);
+    }
+
+    /** Resolve exactly the file named main directly below the chosen package's ExeFS index. */
+    public static Selection findFc27Main(FileChannel channel) throws IOException {
+        Index idx = index(channel);
+        Package selected = null;
+        for (Package p : idx.packages()) {
+            if (!p.entry().matchesFc27() || !p.entry().hasExeFs()) continue;
+            if (selected == null || p.entry().version() > selected.entry().version()
+                    || p.entry().version() == selected.entry().version()
+                       && p.entry().kind() > selected.entry().kind()) selected = p;
+            else require(p.entry().version() != selected.entry().version()
+                         || p.entry().kind() != selected.entry().kind(),
+                         "Ambiguous FC 27 package version");
+        }
+        if (selected == null) return null;
+        ByteBuffer d = read(channel, idx.dirsStart() + selected.exefs() * DIR_BYTES, DIR_BYTES);
+        long first = u32(d.getInt(8)), count = u32(d.getInt(12));
+        require(first <= idx.childrenSlots() && count <= idx.childrenSlots() - first
+                && count <= 65536, "Invalid ExeFS child range");
+        Selection match = null;
+        for (long i = first; i < first + count; ++i) {
+            long node = u32(read(channel, idx.childrenStart() + i * 4, 4).getInt());
+            if (node < idx.dirCount()) continue;
+            long fileIndex = node - idx.dirCount();
+            require(fileIndex < idx.fileCount(), "Invalid ExeFS file index");
+            ByteBuffer f = read(channel, idx.filesStart() + fileIndex * FILE_BYTES, FILE_BYTES);
+            long name = u32(f.getInt()), len = u32(f.getInt());
+            require(name <= idx.stringBytes() && len <= idx.stringBytes() - name, "Invalid filename bounds");
+            if (len != 4 || read(channel, idx.strings() + name, 4).getInt() != 0x6E69616D) continue;
+            require(match == null, "Duplicate ExeFS main");
+            long expanded = f.getLong(), off = f.getLong(), stored = f.getLong();
+            int codec = Byte.toUnsignedInt(f.get(0x40));
+            require((codec == 0 || codec == 1) && f.get(0x41) == 0, "Unsupported extent codec");
+            require(expanded >= 256 && expanded <= (1L << 31)
+                    && off >= idx.blob() && off <= idx.length() && (off & 15) == 0
+                    && stored > 0 && stored <= idx.length() - off
+                    && (codec != 0 || stored == expanded), "Invalid main extent");
+            match = new Selection(selected.entry().version(), new FileExtent(off, stored, expanded, codec));
+        }
+        require(match != null, "ExeFS main not found");
+        return match;
+    }
+
+    private static Index index(FileChannel channel) throws IOException {
         long length = channel.size();
         require(length >= HEADER_BYTES, "Missing complete NUP header");
         ByteBuffer header = read(channel, 0, HEADER_BYTES);
@@ -84,7 +139,7 @@ public final class NupProbe {
         require(files >= 0 && files <= (poolOffset - fileStart) / FILE_BYTES, "Invalid file table");
         require((poolOffset - fileStart - files * FILE_BYTES) % 4 == 0, "Invalid children table alignment");
 
-        List<Entry> result = new ArrayList<>((int) packageCount);
+        List<Package> result = new ArrayList<>((int) packageCount);
         for (long i = 0; i < packageCount; ++i) {
             ByteBuffer pkg = read(channel, toc + TOC_HEADER_BYTES + i * PACKAGE_BYTES, PACKAGE_BYTES);
             long title = pkg.getLong();
@@ -101,9 +156,12 @@ public final class NupProbe {
             long metaSize = u32(pkg.getInt());
             require(metaSize == 0 ? meta == 0 : meta >= blob && meta <= length && metaSize <= length - meta,
                     "Package metadata outside blob bounds");
-            result.add(new Entry(title, version, kind, (flags & 1) != 0, exefs != NO_DIR, romfs != NO_DIR));
+            result.add(new Package(new Entry(title, version, kind, (flags & 1) != 0,
+                                        exefs != NO_DIR, romfs != NO_DIR), exefs));
         }
-        return List.copyOf(result);
+        long children = fileStart + files * FILE_BYTES;
+        return new Index(List.copyOf(result), toc + packageEnd, dirs, toc + fileStart, files,
+                         toc + children, (poolOffset - children) / 4, toc + poolOffset, poolSize, blob, length);
     }
 
     private static long u32(int n) { return Integer.toUnsignedLong(n); }
