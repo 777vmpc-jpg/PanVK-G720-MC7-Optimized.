@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.126-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4484,8 +4484,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* P65 (118.40.118): FC 27 in handheld mode, as 0.1.11 started it (mc7_fc_console.h). */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
-        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked; MC7_FC_DOCKED=1 keeps docked)",
-                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":"environment failure",
+        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked, 4 profile default kept; MC7_FC_DOCKED=0 enables handheld default)",
+                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":cm==4?"docked / 1080p default, as in the 114 reference":"environment failure",
                    getenv("DM_OPMODE")?getenv("DM_OPMODE"):"unset");
     }
     /* P67 (118.40.121): the 114 camera on FC 27's other main builds
