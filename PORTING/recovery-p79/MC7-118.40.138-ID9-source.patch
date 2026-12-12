@@ -1,0 +1,3099 @@
+diff --git a/.github/workflows/build-mc7-vendor-wrapper.yml b/.github/workflows/build-mc7-vendor-wrapper.yml
+index 0881dce..47e5285 100644
+--- a/.github/workflows/build-mc7-vendor-wrapper.yml
++++ b/.github/workflows/build-mc7-vendor-wrapper.yml
+@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
+ on:
+   workflow_dispatch:
+   push:
+-    branches: [codex/mc7-128-fc27-1080]
++    branches: [codex/mc7-131-fc27-p47]
+     paths:
+       - .github/workflows/build-mc7-vendor-wrapper.yml
+       - PORTING/vendor-wrapper/**
+@@ -347,6 +347,37 @@ jobs:
+           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
+           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 /tmp/test-tbuf-mirror 0
+           env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1
++          fc_env=(DM_TEMP=/t/0100C49025D3E000 DM_BUILD_COMMIT=24f42e1b109d PN_BUILD_ID=731AE9FEAA0C8856657F5123951CF2D200000000000000000000000000000000)
++          env "${fc_env[@]}" /tmp/test-tbuf-mirror 1 15 restore
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7 restore
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_SPAN_MERGE=0 /tmp/test-tbuf-mirror 1 6
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_PROFILE=0 /tmp/test-tbuf-mirror 1 5
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_BATCH=0 /tmp/test-tbuf-mirror 1 3
++          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1 7
++          env "${fc_env[@]}" DM_OPMODE=0 /tmp/test-tbuf-mirror 1 0
++          env "${fc_env[@]}" DM_BUILD_COMMIT=663e598b3c93 /tmp/test-tbuf-mirror 1 0
++          env "${fc_env[@]}" PN_BUILD_ID=731AE9FEAA0C8856657F5123951CF2D210000000000000000000000000000000 /tmp/test-tbuf-mirror 1 0
++      - name: Test classic and dynamic render pass diagnostics
++        run: |
++          set -euxo pipefail
++          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -pthread -Iheaders/include PORTING/vendor-wrapper/test_render_pass_diag.c -o /tmp/test-render-pass-diag
++          MC7_DRAW_LIST=1 MC7_NARROW_RT=0 /tmp/test-render-pass-diag
++          python3 PORTING/vendor-wrapper/test_hdr_outputs.py
++          glslangValidator -V --target-env vulkan1.1 PORTING/vendor-wrapper/test_hdr_lvp.frag -o /tmp/hdr.spv
++          glslangValidator -V --target-env vulkan1.1 -DHALF_OUTPUT=1 PORTING/vendor-wrapper/test_hdr_lvp.frag -o /tmp/hdr-half.spv
++          export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)"
++          for frag in /tmp/hdr.spv /tmp/hdr-half.spv; do
++            spirv-val --target-env vulkan1.1 "$frag"
++            for fmt in 76 83 90 97 122; do
++              /tmp/test-bg-lvp /tmp/test_uw_2d.spv "$frag" "$fmt"
++            done
++          done
++      - name: Test the Witcher 3 camera probe
++        run: |
++          set -euxo pipefail
++          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_witcher_camera.c -o /tmp/test-witcher-camera
++          /tmp/test-witcher-camera
+       - name: Compile native ARM64 HAL bridge
+         run: |
+           set -euxo pipefail
+@@ -420,13 +451,12 @@ jobs:
+           python3 - <<'PY'
+           import json
+           from pathlib import Path
+-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.128 (MaliPeanutGPT + G720 MC7 8GB v7)",
+-                      description="Vendor-native Vulkan bridge for Mali-G720 MC7 (8GB RAM) on Peanuts Native 0.1.11 and MaliPeanutGPT. The v6 defaults (DM_VK_TBUF_GW=0, DM_VK_CLASSIC_RP=1, narrow integer RT, ultrawide off) plus a P46 line in the driver log with the MC7_ and DM_VK_ switches in use. MC7_TBUF_REFRESH is ignored unless MC7_TBUF_REFRESH_FORCE=1: it re-copied recycled scratch memory over FC27's crowd. P47 (FC 27): the GPU buffer copies that write the crowd's buffer textures are also copied into the host's row images before each render pass; the storage is found from the host's own uploads and guest memory, for images of up to 24 MiB of rows (the crowd's main image is 8.5 MiB); fills and inline updates into it are mirrored too; an image the host makes again over a storage found before is followed from its first upload (one matching probe is enough), with the whole storage copied into it once; every remembered GPU copy is looked for in the host's upload in one pass (the upload is several frames behind the newest copies); the log says per image whether it is mapped; an image uploaded in parts takes the one known storage of its shape at once and checks it at the first part with data; images of few distinct values (indices) are found from smaller GPU writes too after every upload of the host into a followed image the rows it uploaded are copied back from the GPU's own bytes before the next pass, and the table holds 24 GPU copies per image instead of 8 (the game's ring is longer), so a stale upload no longer leaves the crowd thin in alternate frames a remade image takes the one known storage of its shape at its first upload even when the host's older bytes disagree, and lets it go only after three disagreeing uploads, so the crowd is not thin for the frames before it is found (MC7_TBUF_MIRROR=0 turns it off).",
+-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.128-NC3-L1",
++          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.138 (FC27 + Witcher 3)",
++                      description="ID9 driver for Mali-G720 MC7 on Peanuts Native 0.2.0. FP16/FP32 shader outputs, FC27 native 20:9 camera and HDR data passes, Witcher 3 EU 4.04b packed HDR. Optional diagnostics with MC7_TEXTURE_AUDIT=1.",
++                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.138",
+                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
+                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
+-          # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
+-          # this package keeps the v6 name family, which must not select the FC27 native camera plan.
++          # Mirror DriverZip.safe and keep the imported name outside the FC27 native camera plan.
+           import re
+           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
+           assert not installed.startswith("FC27_NATIVE_CAMERA"), installed
+@@ -434,7 +464,7 @@ jobs:
+           print("installed folder name:", installed, len(installed))
+           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
+           PY
+-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.128-NC3-L1.zip
++          archive=MC7-118.40.138-ID9.zip
+           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
+           unzip -tq "dist/$archive"
+           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+@@ -443,7 +473,7 @@ jobs:
+         uses: actions/upload-artifact@v4
+         continue-on-error: true
+         with:
+-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.128-NC3-L1
++          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.138
+           path: dist/package/
+           compression-level: 9
+           if-no-files-found: error
+diff --git a/PORTING/vendor-wrapper/mc7_bc_upload.h b/PORTING/vendor-wrapper/mc7_bc_upload.h
+index 9fdd1a4..4e1ec67 100644
+--- a/PORTING/vendor-wrapper/mc7_bc_upload.h
++++ b/PORTING/vendor-wrapper/mc7_bc_upload.h
+@@ -93,6 +93,7 @@ static atomic_uint_fast64_t r52_scratch_retained;
+ static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
+ static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
+ static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
++#include "mc7_hdr_audit.h"
+ static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
+ static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
+ static _Atomic(PFN_vkCmdBindPipeline) bc_native_bind;
+@@ -570,8 +571,12 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
+     if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
+     pthread_mutex_unlock(&r47_image_mu);
+ }
++/* Monotonic until process exit. Avoid locks and table scans for every
++ * view, memory query and teardown when 3D diagnostics are unused. */
++static atomic_bool mc7_flat3d_used,mc7_pad3d_used;
+ static VkImage mc7_flat3d[256];
+ static bool mc7_is_flat3d(VkImage img){
++    if(!atomic_load_explicit(&mc7_flat3d_used,memory_order_acquire))return false;
+     bool f=false;pthread_mutex_lock(&r47_image_mu);
+     for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
+     pthread_mutex_unlock(&r47_image_mu);return f;
+@@ -597,18 +602,19 @@ static void mc7_pad3d_note(VkImage img,const VkImageCreateInfo *ci){
+     if(!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_STORAGE_BIT)||!mc7_pad3d_on())return;
+     uint32_t bpp=ci->format==VK_FORMAT_R16G16B16A16_SFLOAT?8:ci->format==VK_FORMAT_R32G32B32A32_SFLOAT?16:4;
+     pthread_mutex_lock(&r47_image_mu);
++    atomic_store_explicit(&mc7_pad3d_used,true,memory_order_release);
+     for(int k=0;k<256;k++)if(!mc7_pad3d_tab[k].img){mc7_pad3d_tab[k]=(struct mc7_pad3d){img,ci->extent.width,ci->extent.height,ci->extent.depth,
+         (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};break;}
+     pthread_mutex_unlock(&r47_image_mu);
+ }
+ static void mc7_pad3d_forget(VkImage img){
+-    if(!img)return;
++    if(!img||!atomic_load_explicit(&mc7_pad3d_used,memory_order_acquire))return;
+     pthread_mutex_lock(&r47_image_mu);
+     for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img)mc7_pad3d_tab[k].img=VK_NULL_HANDLE;
+     pthread_mutex_unlock(&r47_image_mu);
+ }
+ static void mc7_pad3d_req(VkImage img,VkMemoryRequirements *r){
+-    if(!r||!img)return;
++    if(!r||!img||!atomic_load_explicit(&mc7_pad3d_used,memory_order_acquire))return;
+     struct mc7_pad3d p={0};
+     pthread_mutex_lock(&r47_image_mu);
+     for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){p=mc7_pad3d_tab[k];break;}
+@@ -668,8 +674,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
+                     ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
+         }
+         VkResult r=fn(dev,ci,a,out);
++        mc7_hdr_image(dev,ci,ci->format,r);
+         if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
+         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
++            atomic_store_explicit(&mc7_flat3d_used,true,memory_order_release);
+             for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
+             pthread_mutex_unlock(&r47_image_mu);}
+         /* 118.40.63: diagnostic: 3D images and 32-bit float images with
+@@ -694,7 +702,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
+         }
+         return r;
+     }
+-    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
++    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT){
++        mc7_hdr_image(dev,ci,VK_FORMAT_UNDEFINED,VK_ERROR_FORMAT_NOT_SUPPORTED);
++        return VK_ERROR_FORMAT_NOT_SUPPORTED;
++    }
+     struct bc_device *decoder=bc_init(dev);
+     if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
+@@ -790,6 +801,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
+             formats[j]=mc7_bc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
+         r=fn(dev,&mod,a,out);
+     }
++    mc7_hdr_image(dev,ci,mod.format,r);
+     if(r){free(i);return r;}
+     if(fc_copy_fallback){
+         uint64_t n=atomic_fetch_add_explicit(&p40_fc_etc_decoded_images,1,memory_order_relaxed)+1;
+@@ -807,7 +819,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
+ }
+ static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+     mc7_pad3d_forget(img);mc7_fs_forget(img);
+-    if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
++    if(img&&atomic_load_explicit(&mc7_flat3d_used,memory_order_acquire)){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
+     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
+     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
+     if(*p){struct bc_image *i=*p;*p=i->next;
+diff --git a/PORTING/vendor-wrapper/mc7_diag75.h b/PORTING/vendor-wrapper/mc7_diag75.h
+index 9a45a0c..a904324 100644
+--- a/PORTING/vendor-wrapper/mc7_diag75.h
++++ b/PORTING/vendor-wrapper/mc7_diag75.h
+@@ -123,16 +123,20 @@ static uint32_t mc7_fs_bpp(uint32_t fmt){
+     default:return 0;
+     }
+ }
++/* Creation publishes the first registered entry before the handle escapes.
++ * Until then the disabled probe has no entries to remove. */
++static atomic_bool mc7_fs_used;
+ static void mc7_fs_note(VkDevice dev,VkImage img,const VkImageCreateInfo *ci){
+     if(!img||!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
+        !mc7_fs_bpp((uint32_t)ci->format)||!mc7_fs_on())return;
+     pthread_mutex_lock(&mc7_fs_mu);
+     for(int k=0;k<MC7_FS_N;k++)if(!mc7_fs_tab[k].img){
++        atomic_store_explicit(&mc7_fs_used,true,memory_order_release);
+         mc7_fs_tab[k]=(struct mc7_fs_img){img,dev,ci->extent.width,ci->extent.height,ci->extent.depth,(uint32_t)ci->format,ci->usage};break;}
+     pthread_mutex_unlock(&mc7_fs_mu);
+ }
+ static void mc7_fs_forget(VkImage img){
+-    if(!img)return;
++    if(!img||!atomic_load_explicit(&mc7_fs_used,memory_order_acquire))return;
+     pthread_mutex_lock(&mc7_fs_mu);
+     for(int k=0;k<MC7_FS_N;k++)if(mc7_fs_tab[k].img==img)mc7_fs_tab[k].img=VK_NULL_HANDLE;
+     pthread_mutex_unlock(&mc7_fs_mu);
+diff --git a/PORTING/vendor-wrapper/mc7_draw_diag.h b/PORTING/vendor-wrapper/mc7_draw_diag.h
+index 4db91df..c95c387 100644
+--- a/PORTING/vendor-wrapper/mc7_draw_diag.h
++++ b/PORTING/vendor-wrapper/mc7_draw_diag.h
+@@ -1,3 +1,4 @@
++#include <fcntl.h>
+ #include <time.h>
+ /* P41 (118.40.53): draw list and draw hiding for finding FC 27's crowd on
+  * the Mali-G720, with no host change. All opt-in through Extra environment:
+@@ -12,7 +13,9 @@ static int mc7_dd_on=-1,mc7_dd_hooks,mc7_dd_plist,mc7_dd_every,mc7_dd_lo=-1,mc7_
+ static const char *mc7_dd_fs,*mc7_dd_vs;
+ static atomic_ullong mc7_dd_frame,mc7_dd_idx;
+ static atomic_int mc7_dd_listed;
+-struct mc7_dd_pipe{VkPipeline p;uint64_t v,f;int fmt,depth,dual;};
++struct mc7_dd_formats{VkFormat color,depth;uint32_t color_count;};
++static struct mc7_dd_formats mc7_nr_rp_formats(VkRenderPass rp,uint32_t subpass);
++struct mc7_dd_pipe{VkPipeline p;uint64_t v,f;struct mc7_dd_formats formats;uint32_t subpass;int dual,classic;};
+ #define MC7_DD_N 8192
+ static struct mc7_dd_pipe mc7_dd_tab[MC7_DD_N];
+ static pthread_mutex_t mc7_dd_mu=PTHREAD_MUTEX_INITIALIZER;
+@@ -43,14 +46,18 @@ static int mc7_dd_in(const char *l,uint64_t k){
+ }
+ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
+     if(!p||!ci)return;
+-    struct mc7_dd_pipe e={p,0,0,0,0,0};
++    struct mc7_dd_pipe e={.p=p,.subpass=ci->subpass,.classic=ci->renderPass!=VK_NULL_HANDLE};
+     for(uint32_t i=0;i<ci->stageCount;i++){uint64_t h=mc7_mod_hash(ci->pStages[i].module);
+         if(ci->pStages[i].stage==VK_SHADER_STAGE_VERTEX_BIT)e.v=h;
+         if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)e.f=h;}
+-    for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci->pNext;b;b=b->pNext)
++    if(e.classic)e.formats=mc7_nr_rp_formats(ci->renderPass,ci->subpass);
++    else for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci->pNext;b;b=b->pNext)
+         if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+             const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
+-            e.fmt=r->colorAttachmentCount?(int)r->pColorAttachmentFormats[0]:0;e.depth=(int)r->depthAttachmentFormat;}
++            e.formats=(struct mc7_dd_formats){
++                r->colorAttachmentCount&&r->pColorAttachmentFormats?r->pColorAttachmentFormats[0]:VK_FORMAT_UNDEFINED,
++                r->depthAttachmentFormat,r->colorAttachmentCount};
++        }
+     const VkPipelineColorBlendStateCreateInfo *bs=ci->pColorBlendState;
+     if(bs&&bs->pAttachments)for(uint32_t k=0;k<bs->attachmentCount;k++){const VkPipelineColorBlendAttachmentState *a=&bs->pAttachments[k];
+         if(!a->blendEnable)continue;
+@@ -59,10 +66,12 @@ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
+     if(mc7_dd_plist){
+         const VkPipelineDepthStencilStateCreateInfo *ds=ci->pDepthStencilState;
+         const VkPipelineRasterizationStateCreateInfo *rs=ci->pRasterizationState;
+-        char line[300];int l=snprintf(line,sizeof(line),"pipe vs %016llx fs %016llx stages %u colour fmt %d depth fmt %d dual %d depthtest %d write %d cmp %d bias %d cull %d\n",
+-            (unsigned long long)e.v,(unsigned long long)e.f,ci->stageCount,e.fmt,e.depth,e.dual,ds?(int)ds->depthTestEnable:-1,ds?(int)ds->depthWriteEnable:-1,
+-            ds?(int)ds->depthCompareOp:-1,rs?(int)rs->depthBiasEnable:-1,rs?(int)rs->cullMode:-1);
+-        if(l>0){static int fd=-2;pthread_mutex_lock(&mc7_io_mu);
++        char line[384];int l=snprintf(line,sizeof(line),"pipe vs %016llx fs %016llx stages %u colour fmt %d depth fmt %d dual %d depthtest %d write %d cmp %d bias %d cull %d pass %s subpass %u colours %u\n",
++            (unsigned long long)e.v,(unsigned long long)e.f,ci->stageCount,e.formats.color,e.formats.depth,e.dual,
++            ds?(int)ds->depthTestEnable:-1,ds?(int)ds->depthWriteEnable:-1,
++            ds?(int)ds->depthCompareOp:-1,rs?(int)rs->depthBiasEnable:-1,rs?(int)rs->cullMode:-1,
++            e.classic?"classic":"dynamic",e.subpass,e.formats.color_count);
++        if(l>0&&(size_t)l<sizeof(line)){static int fd=-2;pthread_mutex_lock(&mc7_io_mu);
+             if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/pipelines_list.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 pipeline list: on (Download/MC7/pipelines_list.txt)");}
+             if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
+             pthread_mutex_unlock(&mc7_io_mu);}
+@@ -77,7 +86,7 @@ static void mc7_dd_notes(uint32_t n,const VkGraphicsPipelineCreateInfo *ci,const
+     for(uint32_t i=0;i<n;i++)mc7_dd_note(out[i],&ci[i]);
+ }
+ static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
+-    struct mc7_dd_pipe r={0,0,0,0,0,0};if(!p)return r;
++    struct mc7_dd_pipe r={0};if(!p)return r;
+     unsigned k=(unsigned)(((uintptr_t)p^((uintptr_t)p>>12))%MC7_DD_N);
+     pthread_mutex_lock(&mc7_dd_mu);
+     for(int i=0;i<MC7_DD_N;i++){unsigned j=(k+i)%MC7_DD_N;if(!mc7_dd_tab[j].p)break;if(mc7_dd_tab[j].p==p){r=mc7_dd_tab[j];break;}}
+@@ -98,9 +107,11 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
+         if(now.tv_sec-t0.tv_sec>=dl&&atomic_load(&done)<mc7_dd_every){
+             int k=atomic_fetch_add(&done,1);
+             if(k<mc7_dd_every){
+-                char line[220];int l=snprintf(line,sizeof(line),"draw %d vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s\n",
+-                    k,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,pp.fmt,pp.depth,pp.dual,hide?" HIDDEN":"");
+-                if(l>0){
++                char line[320];int l=snprintf(line,sizeof(line),"draw %d vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s present %llu pass %s subpass %u colours %u\n",
++                    k,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,
++                    pp.formats.color,pp.formats.depth,pp.dual,hide?" HIDDEN":"",
++                    atomic_load_explicit(&mc7_dd_frame,memory_order_relaxed),pp.classic?"classic":"dynamic",pp.subpass,pp.formats.color_count);
++                if(l>0&&(size_t)l<sizeof(line)){
+                     pthread_mutex_lock(&mc7_io_mu);
+                     if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/draws.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 draw list started (%d draws)",mc7_dd_every);}
+                     if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
+@@ -117,16 +128,20 @@ static VKAPI_ATTR void VKAPI_CALL mc7_dd_bind(VkCommandBuffer cb,VkPipelineBindP
+     mc7_dd_bind_n(cb,bp,p);
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_dd_draw_f(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
+-    if(mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
++    if(mc7_dd_draw("arrays",vc,ic))return;
++    mc7_dd_draw_n(cb,vc,ic,fv,fi);
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawi_f(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
+-    if(mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
++    if(mc7_dd_draw("indexed",xc,ic))return;
++    mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawn_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
+-    if(mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
++    if(mc7_dd_draw("indirect",dc,0))return;
++    mc7_dd_drawn_n(cb,b,o,dc,s);
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
+-    if(mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
++    if(mc7_dd_draw("indexed-indirect",dc,0))return;
++    mc7_dd_drawin_n(cb,b,o,dc,s);
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
+     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);
+diff --git a/PORTING/vendor-wrapper/mc7_fc_camera_scan.h b/PORTING/vendor-wrapper/mc7_fc_camera_scan.h
+index a66670d..8f904c4 100644
+--- a/PORTING/vendor-wrapper/mc7_fc_camera_scan.h
++++ b/PORTING/vendor-wrapper/mc7_fc_camera_scan.h
+@@ -39,6 +39,7 @@
+ #include <time.h>
+ #include <unistd.h>
+ #include "mc7_fc_native_camera.h"
++#include "mc7_p1_host.h"
+ 
+ #define MC7_FCS_TITLE "0100C49025D3E000"
+ #define MC7_FCS_SPAN 14u          /* words from the ratio to the end of the second 16/9 */
+@@ -197,17 +198,37 @@ struct mc7_fcs_report {
+     unsigned long long pairs,at_bytes,scanned;
+     double ms;
+     char build[33];
++    bool from_profile;
+ };
++/* Peanuts can start from a locally built pack with no PN_BUILD_ID in the
++ * readiness environment. Its FC27 settings still supply the known FPS row
++ * for 655360. Use it only to select which default pack and build to check. */
++static const char *mc7_fcs_build_hint(void){
++    const char *id=getenv("PN_BUILD_ID");
++    if(id&&*id)return strlen(id)>=32?id:NULL;
++    const char *variant=getenv("DM_PATCH_VARIANT");
++    if(variant&&*variant)return NULL;
++    static const char row[]=MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,";
++    const char *rows=getenv("DM_FPS_LOCK_ROWS");
++    while(rows&&*rows){
++        if(!strncmp(rows,row,sizeof(row)-1))return MC7_FC_BUILD_655360;
++        rows=strchr(rows,';');
++        if(rows)rows++;
++    }
++    return NULL;
++}
+ /* Status: 1 rows found and set; 0 not FC 27's pack build or off; 2 a plan
+  * already there kept; -1 late (the modules may be loaded); -2 another
+  * picture shape asked; -3 environment failure; -4 no pack folder; -5 the
+  * pack is of another build; -6 the camera code is not in it; -7 more than one
+  * place; -8 the pack's main unreadable. */
+-static int mc7_fcs_prepare(struct mc7_fcs_report *rep){
++static inline int mc7_fcs_prepare(struct mc7_fcs_report *rep){
+     memset(rep,0,sizeof *rep);
+     if(!mc7_fc_camera_enabled())return 0;
+-    const char *b=getenv("PN_BUILD_ID");
+-    if(!b||strlen(b)<32||!strncasecmp(b,MC7_FC_CAMERA_BUILD,32))return 0;   /* 464512b3: its own rows */
++    const char *b=mc7_fcs_build_hint();
++    if(!b||!strncasecmp(b,MC7_FC_CAMERA_BUILD,32))return 0;   /* 464512b3: its own rows */
++    const char *pn=getenv("PN_BUILD_ID");
++    rep->from_profile=!pn||!*pn;
+     char dir[384],path[512];uint64_t text_end=0;
+     if(mc7_fcs_pack_dir(dir,sizeof dir))return -4;
+     int n=snprintf(path,sizeof path,"%s/main.fixups.tsv",dir);
+@@ -245,5 +266,7 @@ static int mc7_fcs_prepare(struct mc7_fcs_report *rep){
+         return -3;
+     }
+     if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
++    if(!strcmp(rep->build,MC7_FC_BUILD_655360))
++        atomic_store_explicit(&mc7_fc27_verified_pack,true,memory_order_relaxed);
+     return 1;
+ }
+diff --git a/PORTING/vendor-wrapper/mc7_nan_bits.h b/PORTING/vendor-wrapper/mc7_nan_bits.h
+index ef4dde1..301da76 100644
+--- a/PORTING/vendor-wrapper/mc7_nan_bits.h
++++ b/PORTING/vendor-wrapper/mc7_nan_bits.h
+@@ -11,8 +11,9 @@
+  *     %a = OpBitwiseAnd %uintN %u 0x7fffffff
+  *     %r = OpUGreaterThan (NaN) / OpIEqual (Inf) %boolN %a 0x7f800000
+  * which no float fast-math can fold. Types and constants it lacks are
+- * appended after every existing declaration. A module with 16- or 64-bit
+- * floats, or one it does not understand, is returned unchanged.
++ * appended after every existing declaration. In a mixed-precision module,
++ * rewrite only operands proven FP32. In particular, a widened FP16
++ * value must be checked after OpFConvert, never bitcast directly.
+  * Pure C, no Vulkan calls: unit-tested against real modules.
+  */
+ #pragma once
+@@ -50,15 +51,33 @@ static uint32_t *mc7_nan_bits(const uint32_t *w,size_t n,size_t *out_n,unsigned
+         if(first_fn&&(op==NB_OpIsNan||op==NB_OpIsInf)&&wc==4)tests++;
+         i+=wc;
+     }
+-    if(!first_fn||!tests||other_float){free(bvec_of);return NULL;}
++    if(!first_fn||!tests){free(bvec_of);return NULL;}
++    uint8_t *f32=NULL;
++    if(other_float){
++        f32=calloc(bound,1);
++        if(!f32){free(bvec_of);return NULL;}
++        /* The type and value ID namespaces are shared. Only follow known
++         * typed definitions. A boolean result alone says nothing about
++         * whether its input was 16, 32 or 64 bits wide. */
++        for(size_t i=5;i<n;i+=w[i]>>16){
++            uint32_t wc=w[i]>>16,op=w[i]&65535u;
++            if(wc<3||w[i+1]>=bound)continue;
++            if(op==NB_OpTypeFloat&&w[i+2]==32)f32[w[i+1]]=1;
++            if(op==NB_OpTypeVector&&wc==4&&w[i+2]<bound&&f32[w[i+2]]==1&&w[i+3]>=2&&w[i+3]<=4)
++                f32[w[i+1]]=(uint8_t)w[i+3];
++            if((op==43||op==44||op==46||op==61||op==79||op==80||op==81||op==115||op==169)
++                &&w[i+2]<bound)f32[w[i+2]]=f32[w[i+1]];
++        }
++    }
+     /* Which widths are tested? */
+     unsigned need=0;
+     for(size_t i=first_fn;i<n;){
+         uint32_t wc=w[i]>>16,op=w[i]&65535u;
+-        if((op==NB_OpIsNan||op==NB_OpIsInf)&&wc==4&&w[i+1]<bound&&bvec_of[w[i+1]])need|=1u<<bvec_of[w[i+1]];
++        if((op==NB_OpIsNan||op==NB_OpIsInf)&&wc==4&&w[i+1]<bound&&bvec_of[w[i+1]]&&
++            (!f32||(w[i+3]<bound&&f32[w[i+3]]==bvec_of[w[i+1]])))need|=1u<<bvec_of[w[i+1]];
+         i+=wc;
+     }
+-    if(!need){free(bvec_of);return NULL;}
++    if(!need){free(f32);free(bvec_of);return NULL;}
+     uint32_t decl[96];size_t nd=0;uint32_t next=bound;
+     if(!uintT){uintT=next++;decl[nd++]=(4u<<16)|NB_OpTypeInt;decl[nd++]=uintT;decl[nd++]=32;decl[nd++]=0;uvec[2]=uvec[3]=uvec[4]=0;}
+     uvec[1]=uintT;
+@@ -75,7 +94,7 @@ static uint32_t *mc7_nan_bits(const uint32_t *w,size_t n,size_t *out_n,unsigned
+     }
+     size_t cap=n+nd+(size_t)tests*10u;
+     uint32_t *o=malloc(cap*sizeof(uint32_t));
+-    if(!o){free(bvec_of);return NULL;}
++    if(!o){free(f32);free(bvec_of);return NULL;}
+     size_t k=first_fn;
+     memcpy(o,w,first_fn*sizeof(uint32_t));
+     memcpy(o+k,decl,nd*sizeof(uint32_t));k+=nd;
+@@ -83,7 +102,7 @@ static uint32_t *mc7_nan_bits(const uint32_t *w,size_t n,size_t *out_n,unsigned
+     for(size_t i=first_fn;i<n;){
+         uint32_t wc=w[i]>>16,op=w[i]&65535u;
+         unsigned c=((op==NB_OpIsNan||op==NB_OpIsInf)&&wc==4&&w[i+1]<bound)?bvec_of[w[i+1]]:0;
+-        if(c&&uvec[c]&&k+14<=cap){
++        if(c&&uvec[c]&&k+14<=cap&&(!f32||(w[i+3]<bound&&f32[w[i+3]]==c))){
+             uint32_t u=next++,a=next++;
+             o[k++]=(4u<<16)|NB_OpBitcast;o[k++]=uvec[c];o[k++]=u;o[k++]=w[i+3];
+             o[k++]=(5u<<16)|NB_OpBitwiseAnd;o[k++]=uvec[c];o[k++]=a;o[k++]=u;o[k++]=mask[c];
+@@ -92,8 +111,8 @@ static uint32_t *mc7_nan_bits(const uint32_t *w,size_t n,size_t *out_n,unsigned
+         }else{memcpy(o+k,w+i,wc*sizeof(uint32_t));k+=wc;}
+         i+=wc;
+     }
+-    free(bvec_of);
+-    if(!done){free(o);return NULL;}
++    free(f32);free(bvec_of);
++    if(!done||next>(1u<<22)){free(o);return NULL;}
+     o[3]=next;
+     *out_n=k;if(rewritten)*rewritten=done;
+     return o;
+diff --git a/PORTING/vendor-wrapper/mc7_nan_guard.h b/PORTING/vendor-wrapper/mc7_nan_guard.h
+index ef71d85..56b1bee 100644
+--- a/PORTING/vendor-wrapper/mc7_nan_guard.h
++++ b/PORTING/vendor-wrapper/mc7_nan_guard.h
+@@ -1,112 +1,77 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later
+- * P40: NaN guard on fragment outputs (118.40.36).
+- *
+- * The 118.40.35 NaN scan found Hogwarts' fragment shader 56aa7ed34e604447
+- * (a full-screen 640x360 pass) writing 4,000-45,000 NaN texels a frame on
+- * the vendor compiler; filtering and the lighting passes spread them into
+- * the broken shadows. This rewrites a fragment module so that every store
+- * of a 32-bit float scalar or vector into an Output variable (directly or
+- * through an access chain) first replaces NaN components with 0:
+- *     %n = OpIsNan %bool(vecN) %v ; %s = OpSelect %T %n %null_T %v
+- * Missing bool / bool vector types and the null constants are appended to
+- * the declarations, after every existing one. A module it does not
+- * understand is returned unchanged. Pure C, no Vulkan calls: unit-tested.
+- */
++ * P40/P78: sanitize only invalid components of fragment colour stores.
++ * Keep BuiltIns (depth, sample mask), integer and non-colour outputs intact. */
+ #pragma once
+-#include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <stdbool.h>
++#include "mc7_fp_output.h"
+ 
+-enum { NG_OpTypeBool=20, NG_OpTypeFloat=22, NG_OpTypeVector=23, NG_OpTypePointer=32,
+-       NG_OpConstantNull=46, NG_OpFunction=54, NG_OpVariable=59, NG_OpStore=62,
+-       NG_OpAccessChain=65, NG_OpInBoundsAccessChain=66, NG_OpEntryPoint=15,
+-       NG_OpIsNan=156, NG_OpSelect=169, NG_StorageOutput=3, NG_ModelFragment=4 };
+-
+-/* Returns a malloc'd module (words in *out_n) or NULL to keep the input. */
+-static uint32_t *mc7_nan_guard(const uint32_t *w,size_t n,size_t *out_n,unsigned *guarded){
++static uint32_t *mc7_nan_guard_ex(const uint32_t *w,size_t n,size_t *out_n,unsigned *guarded,bool inf){
+     if(guarded)*guarded=0;
+-    if(!w||n<5||w[0]!=0x07230203u)return NULL;
++    if(!w||n<5||w[0]!=0x07230203u||!out_n)return NULL;
+     uint32_t bound=w[3];
+     if(bound<2||bound>(1u<<22))return NULL;
+-    /* Per id: kind of type and its data */
+-    uint8_t *kind=calloc(bound,1);        /* 1 float32, 2 vec of float32, 3 bool, 4 bvec, 5 output pointer, 6 output var/chain */
+-    uint32_t *a=calloc(bound,sizeof(uint32_t));   /* vec: component count; ptr/var: pointee type id */
+-    if(!kind||!a){free(kind);free(a);return NULL;}
+-    uint32_t boolT=0,bvec[5]={0},nullOf[5]={0};   /* index: component count 1..4 (1 = scalar) */
+-    uint32_t floatT=0,vecT[5]={0};
+-    bool fragment=false;size_t first_fn=0;
++    uint8_t *kind=calloc(bound,1),*flags=calloc(bound,1);
++    uint32_t *a=calloc(bound,sizeof(*a));
++    if(!kind||!a||!flags)goto fail;
++    struct mc7_fp_types types={0};
++    unsigned entries=0;bool fragment=false;size_t first_fn=0;
+     for(size_t i=5;i<n;){
+         uint32_t wc=w[i]>>16,op=w[i]&65535u;
+-        if(!wc||wc>n-i){free(kind);free(a);return NULL;}
+-        if(op==NG_OpEntryPoint&&wc>=3&&w[i+1]==NG_ModelFragment)fragment=true;
+-        if(op==NG_OpTypeFloat&&wc>=3&&w[i+2]==32&&w[i+1]<bound){kind[w[i+1]]=1;floatT=w[i+1];}
+-        if(op==NG_OpTypeBool&&wc>=2&&w[i+1]<bound){kind[w[i+1]]=3;boolT=w[i+1];}
+-        if(op==NG_OpTypeVector&&wc>=4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]>=2&&w[i+3]<=4){
+-            if(kind[w[i+2]]==1){kind[w[i+1]]=2;a[w[i+1]]=w[i+3];vecT[w[i+3]]=w[i+1];}
+-            else if(kind[w[i+2]]==3){kind[w[i+1]]=4;a[w[i+1]]=w[i+3];bvec[w[i+3]]=w[i+1];}
++        if(!wc||wc>n-i)goto fail;
++        if(op==15&&wc>=3){entries++;fragment=w[i+1]==4;}
++        if(op==71&&wc>=3&&w[i+1]<bound){
++            if(w[i+2]==30)flags[w[i+1]]|=1;
++            if(w[i+2]==11)flags[w[i+1]]|=2;
+         }
+-        if(op==NG_OpTypePointer&&wc>=4&&w[i+2]==NG_StorageOutput&&w[i+1]<bound&&w[i+3]<bound){kind[w[i+1]]=5;a[w[i+1]]=w[i+3];}
+-        /* OpConstantNull: result type, result id */
+-        if(op==NG_OpConstantNull&&wc>=3&&w[i+1]<bound&&w[i+2]<bound){
+-            uint32_t t=w[i+1];
+-            if(t==floatT&&floatT)nullOf[1]=w[i+2];
+-            else if(kind[t]==2)nullOf[a[t]]=w[i+2];
++        if(!first_fn)mc7_fp_type(&types,kind,a,w+i,bound);
++        if(op==32&&wc==4&&w[i+2]==3&&w[i+1]<bound&&w[i+3]<bound){kind[w[i+1]]=5;a[w[i+1]]=w[i+3];}
++        if(op==59&&wc>=4&&w[i+3]==3&&w[i+1]<bound&&w[i+2]<bound&&kind[w[i+1]]==5&&flags[w[i+2]]==1){
++            kind[w[i+2]]=6;a[w[i+2]]=a[w[i+1]];
+         }
+-        if(op==NG_OpVariable&&wc>=4&&w[i+3]==NG_StorageOutput&&w[i+1]<bound&&w[i+2]<bound&&kind[w[i+1]]==5){kind[w[i+2]]=6;a[w[i+2]]=a[w[i+1]];}
+-        if(op==NG_OpFunction&&!first_fn)first_fn=i;
+-        if((op==NG_OpAccessChain||op==NG_OpInBoundsAccessChain)&&wc>=4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]<bound&&
+-           kind[w[i+3]]==6&&kind[w[i+1]]==5){kind[w[i+2]]=6;a[w[i+2]]=a[w[i+1]];}
+-        i+=wc;
+-    }
+-    if(!fragment||!first_fn||!floatT){free(kind);free(a);return NULL;}
+-    /* Which component counts are stored into outputs? */
+-    unsigned need=0,stores=0;
+-    for(size_t i=first_fn;i<n;){
+-        uint32_t wc=w[i]>>16,op=w[i]&65535u;
+-        if(op==NG_OpStore&&wc>=3&&w[i+1]<bound&&kind[w[i+1]]==6){
+-            uint32_t t=a[w[i+1]];
+-            if(t==floatT){need|=2u;stores++;}
+-            else if(t<bound&&kind[t]==2){need|=1u<<a[t];stores++;}
++        if(op==54&&!first_fn)first_fn=i;
++        if((op==65||op==66)&&wc>=4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]<bound&&kind[w[i+3]]==6&&kind[w[i+1]]==5){
++            kind[w[i+2]]=6;a[w[i+2]]=a[w[i+1]];
+         }
+         i+=wc;
+     }
+-    if(!stores){free(kind);free(a);return NULL;}
+-    /* New declarations */
+-    uint32_t decl[64];size_t nd=0;uint32_t next=bound;
+-    if(!boolT){boolT=next++;decl[nd++]=(2u<<16)|NG_OpTypeBool;decl[nd++]=boolT;}
+-    for(unsigned c=2;c<=4;c++)if((need>>c)&1u){
+-        if(!vecT[c])continue;
+-        if(!bvec[c]){bvec[c]=next++;decl[nd++]=(4u<<16)|NG_OpTypeVector;decl[nd++]=bvec[c];decl[nd++]=boolT;decl[nd++]=c;}
+-    }
+-    bvec[1]=boolT;vecT[1]=floatT;
+-    for(unsigned c=1;c<=4;c++)if((need>>c)&1u){
+-        if(!vecT[c])continue;
+-        if(!nullOf[c]){nullOf[c]=next++;decl[nd++]=(3u<<16)|NG_OpConstantNull;decl[nd++]=vecT[c];decl[nd++]=nullOf[c];}
++    if(!fragment||entries!=1||!first_fn)goto fail;
++    unsigned need=0,stores=0;
++    for(size_t i=first_fn;i<n;i+=w[i]>>16){
++        if((w[i]&65535u)!=62||(w[i]>>16)<3||w[i+1]>=bound||kind[w[i+1]]!=6)continue;
++        unsigned c=mc7_fp_lanes(a[w[i+1]],kind,a);
++        if(c){need|=1u<<c;stores++;}
+     }
+-    /* Output: input + declarations + 10 words (IsNan 4, Select 6) per store */
+-    size_t cap=n+nd+(size_t)stores*10u;
+-    uint32_t *o=malloc(cap*sizeof(uint32_t));
+-    if(!o){free(kind);free(a);return NULL;}
+-    size_t k=0;
+-    memcpy(o,w,first_fn*sizeof(uint32_t));k=first_fn;
+-    memcpy(o+k,decl,nd*sizeof(uint32_t));k+=nd;
+-    unsigned done=0;
++    if(!stores)goto fail;
++    uint32_t decl[48],next=bound;
++    size_t nd=mc7_fp_declare(&types,need,true,&next,decl);
++    if(n>SIZE_MAX/4-nd||stores>(SIZE_MAX/4-n-nd)/27u)goto fail;
++    uint32_t *o=malloc((n+nd+(size_t)stores*27u)*sizeof(*o));
++    if(!o)goto fail;
++    memcpy(o,w,first_fn*4);memcpy(o+first_fn,decl,nd*4);
++    size_t k=first_fn+nd;
+     for(size_t i=first_fn;i<n;){
+         uint32_t wc=w[i]>>16,op=w[i]&65535u;
+-        uint32_t t=(op==NG_OpStore&&wc>=3&&w[i+1]<bound&&kind[w[i+1]]==6)?a[w[i+1]]:0;
+-        unsigned c=t==floatT?1u:(t&&t<bound&&kind[t]==2)?a[t]:0u;
+-        if(c&&vecT[c]==t&&bvec[c]&&nullOf[c]){
+-            uint32_t isn=next++,sel=next++;
+-            o[k++]=(4u<<16)|NG_OpIsNan;o[k++]=bvec[c];o[k++]=isn;o[k++]=w[i+2];
+-            o[k++]=(6u<<16)|NG_OpSelect;o[k++]=t;o[k++]=sel;o[k++]=isn;o[k++]=nullOf[c];o[k++]=w[i+2];
+-            memcpy(o+k,w+i,wc*sizeof(uint32_t));o[k+2]=sel;k+=wc;done++;
+-        }else{memcpy(o+k,w+i,wc*sizeof(uint32_t));k+=wc;}
+-        i+=wc;
++        uint32_t t=(op==62&&wc>=3&&w[i+1]<bound&&kind[w[i+1]]==6)?a[w[i+1]]:0;
++        unsigned c=mc7_fp_lanes(t,kind,a);
++        if(c){
++            uint32_t val=w[i+2];
++            bool half=kind[t]==MC7_FP_HALF;
++            if(half)val=mc7_fp_convert(o,&k,&next,types.fp32[c],val);
++            uint32_t bad=mc7_fp_invalid(o,&k,&next,types.boolean[c],val,inf),sel=next++;
++            o[k++]=(6u<<16)|169;o[k++]=types.fp32[c];o[k++]=sel;o[k++]=bad;o[k++]=types.zero[c];o[k++]=val;
++            if(half)sel=mc7_fp_convert(o,&k,&next,t,sel);
++            memcpy(o+k,w+i,wc*4);o[k+2]=sel;
++        }else memcpy(o+k,w+i,wc*4);
++        i+=wc;k+=wc;
+     }
+-    free(kind);free(a);
+-    if(!done){free(o);return NULL;}
+-    o[3]=next;
+-    *out_n=k;if(guarded)*guarded=done;
++    free(kind);free(a);free(flags);
++    if(next>(1u<<22)){free(o);return NULL;}
++    o[3]=next;*out_n=k;if(guarded)*guarded=stores;
+     return o;
++fail:
++    free(kind);free(a);free(flags);return NULL;
++}
++static uint32_t *mc7_nan_guard(const uint32_t *w,size_t n,size_t *out_n,unsigned *guarded){
++    return mc7_nan_guard_ex(w,n,out_n,guarded,false);
+ }
+diff --git a/PORTING/vendor-wrapper/mc7_nan_hold.h b/PORTING/vendor-wrapper/mc7_nan_hold.h
+index bef2caf..c6dd396 100644
+--- a/PORTING/vendor-wrapper/mc7_nan_hold.h
++++ b/PORTING/vendor-wrapper/mc7_nan_hold.h
+@@ -1,27 +1,17 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later
+  * P68 (118.40.122): NaN hold for float data targets.
+  *
+- * FC 27 renders a 256x1 R32G32B32A32_SFLOAT target (with three more of that
+- * shape) that a scan of this phone found written all NaN in bursts: one NaN
+- * that every texel reads. Without P40's guard the bursts reached the field
+- * light and flickered (118.40.120); with it (118.40.121, every fragment
+- * output's NaN made 0) the target holds zeros in those frames, and the
+- * light came out brighter near the goal, where the bursts come. For a
+- * pipeline whose colour targets are 32-bit floats the fragment module is
+- * rewritten instead so that a NaN written is not written at all: before
+- * each return of the entry point, every float Location output it stores is
+- * read back, and when any component is NaN the invocation ends (OpKill;
+- * OpTerminateInvocation from SPIR-V 1.6). The host loads colour targets
+- * (it clears only when the game does), so the texel keeps what it held: the
+- * last frame's value. Applied to the module as the game made it (P40's
+- * NaN-to-0 is not in it), for that pipeline only. A module it does not
+- * understand is returned unchanged. Pure C, no Vulkan calls: unit-tested.
++ * P78 checks FP16/FP32, only the channels backed by the attachment.
++ * Discard leaves the current target unchanged, including its clear value.
++ * Production callers restrict this to a single depthless colour output.
++ * A compatibility render pass alone cannot guarantee a prior frame.
+  */
+ #pragma once
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <stdbool.h>
++#include "mc7_fp_output.h"
+ 
+ enum { NH_OpEntryPoint=15, NH_OpDecorate=71, NH_OpTypeBool=20, NH_OpTypeFloat=22, NH_OpTypeVector=23, NH_OpTypePointer=32,
+        NH_OpFunction=54, NH_OpFunctionEnd=56, NH_OpVariable=59, NH_OpLoad=61, NH_OpStore=62, NH_OpAccessChain=65,
+@@ -30,30 +20,27 @@ enum { NH_OpEntryPoint=15, NH_OpDecorate=71, NH_OpTypeBool=20, NH_OpTypeFloat=22
+        NH_DecBuiltIn=11, NH_DecLocation=30, NH_StorageOutput=3, NH_ModelFragment=4, NH_MAXOUT=8 };
+ 
+ /* Returns a malloc'd module (words in *out_n) or NULL to keep the input. *held: the outputs checked; *sites: the returns guarded. */
+-static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned *held,unsigned *sites){
++static uint32_t *mc7_nan_hold_lanes(const uint32_t *w,size_t n,size_t *out_n,unsigned *held,unsigned *sites,bool inf,unsigned lanes){
+     if(held)*held=0;
+     if(sites)*sites=0;
+     if(!w||n<5||w[0]!=0x07230203u)return NULL;
+     const uint32_t bound=w[3];
+     if(bound<2||bound>(1u<<22))return NULL;
+-    /* per id: 1 float32, 2 float32 vector, 3 bool, 4 bool vector, 5 Output pointer type, 6 Output variable;
++    /* per id: 1 float32, 7 float16, 5 Output pointer type, 6 Output variable;
+      * a[]: vector size, or the pointee type; root[]: the Output variable a pointer is into; fl[]: 1 Location, 2 BuiltIn, 4 stored */
+     uint8_t *kind=calloc(bound,1),*fl=calloc(bound,1);
+     uint32_t *a=calloc(bound,sizeof(uint32_t)),*root=calloc(bound,sizeof(uint32_t));
+     if(!kind||!fl||!a||!root){free(kind);free(fl);free(a);free(root);return NULL;}
+-    uint32_t boolT=0,bvec[5]={0},floatT=0,entry=0;
++    struct mc7_fp_types types={0};uint32_t entry=0;
+     unsigned nentry=0;size_t first_fn=0;
+     for(size_t i=5;i<n;){
+         const uint32_t wc=w[i]>>16,op=w[i]&65535u;
+         if(!wc||wc>n-i)goto fail;
+         if(op==NH_OpEntryPoint&&wc>=3){nentry++;if(w[i+1]==NH_ModelFragment)entry=w[i+2];}
+-        if(op==NH_OpDecorate&&wc>=3&&w[i+1]<bound){if(w[i+2]==NH_DecLocation)fl[w[i+1]]|=1;if(w[i+2]==NH_DecBuiltIn)fl[w[i+1]]|=2;}
+-        if(op==NH_OpTypeFloat&&wc>=3&&w[i+2]==32&&w[i+1]<bound){kind[w[i+1]]=1;floatT=w[i+1];}
+-        if(op==NH_OpTypeBool&&wc>=2&&w[i+1]<bound){kind[w[i+1]]=3;boolT=w[i+1];}
+-        if(op==NH_OpTypeVector&&wc>=4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]>=2&&w[i+3]<=4){
+-            if(kind[w[i+2]]==1){kind[w[i+1]]=2;a[w[i+1]]=w[i+3];}
+-            else if(kind[w[i+2]]==3){kind[w[i+1]]=4;a[w[i+1]]=w[i+3];bvec[w[i+3]]=w[i+1];}
+-        }
++        if(op==NH_OpDecorate&&wc>=3&&w[i+1]<bound){if(w[i+2]==NH_DecLocation&&wc>=4)fl[w[i+1]]|=w[i+3]?9:1;
++            if((w[i+2]==31||w[i+2]==32)&&wc>=4&&w[i+3])fl[w[i+1]]|=8;
++            if(w[i+2]==NH_DecBuiltIn)fl[w[i+1]]|=2;}
++        if(!first_fn)mc7_fp_type(&types,kind,a,w+i,bound);
+         if(op==NH_OpTypePointer&&wc>=4&&w[i+2]==NH_StorageOutput&&w[i+1]<bound&&w[i+3]<bound){kind[w[i+1]]=5;a[w[i+1]]=w[i+3];}
+         if(op==NH_OpVariable&&wc>=4&&w[i+3]==NH_StorageOutput&&w[i+1]<bound&&w[i+2]<bound&&kind[w[i+1]]==5){
+             kind[w[i+2]]=6;a[w[i+2]]=a[w[i+1]];root[w[i+2]]=w[i+2];}
+@@ -62,18 +49,22 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned
+         if(op==NH_OpStore&&wc>=3&&w[i+1]<bound&&root[w[i+1]])fl[root[w[i+1]]]|=4;
+         i+=wc;
+     }
+-    if(nentry!=1||!entry||entry>=bound||!first_fn||!floatT)goto fail;
+-    /* the outputs checked: float32 scalars and vectors at a Location, stored somewhere */
++    if(nentry!=1||!entry||entry>=bound||!first_fn||!out_n)goto fail;
++    /* the outputs checked: FP16/FP32 scalars and vectors at a Location, stored somewhere */
+     uint32_t ov[NH_MAXOUT],ot[NH_MAXOUT],oc[NH_MAXOUT];unsigned no=0;
+     for(uint32_t id=1;id<bound;id++){
+-        if(kind[id]!=6||root[id]!=id||(fl[id]&7u)!=5u)continue;
++        if(kind[id]!=6||root[id]!=id)continue;
++        /* In production only Location 0, Component 0, Index 0 is covered.
++         * Never kill for a stored built-in or for an unwritten colour. */
++        if(lanes&&(fl[id]&4u)&&(fl[id]&15u)!=5u)goto fail;
++        if((fl[id]&7u)!=5u)continue;
+         const uint32_t t=a[id];
+-        const unsigned c=t==floatT?1u:(t<bound&&kind[t]==2)?a[t]:0u;
++        const unsigned c=mc7_fp_lanes(t,kind,a);
+         if(!c)continue;
+         if(no==NH_MAXOUT)goto fail;
+         ov[no]=id;ot[no]=t;oc[no]=c;no++;
+     }
+-    if(!no)goto fail;
++    if(!no||(lanes&&no!=1))goto fail;
+     /* the entry point's returns */
+     size_t fs=0,fe=0;unsigned nret=0;
+     for(size_t i=first_fn;i<n;){
+@@ -85,14 +76,16 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned
+     }
+     if(!fs||!fe||!nret)goto fail;
+     /* new declarations, before the first function */
+-    uint32_t decl[16];size_t nd=0;uint32_t next=bound;
+-    if(!boolT){boolT=next++;decl[nd++]=(2u<<16)|NH_OpTypeBool;decl[nd++]=boolT;}
+-    for(unsigned k=0;k<no;k++)if(oc[k]>1&&!bvec[oc[k]]){
+-        bvec[oc[k]]=next++;decl[nd++]=(4u<<16)|NH_OpTypeVector;decl[nd++]=bvec[oc[k]];decl[nd++]=boolT;decl[nd++]=oc[k];}
+-    bvec[1]=boolT;
++    uint32_t decl[48],next=bound;
++    unsigned need=0;
++    for(unsigned q=0;q<no;q++)need|=1u<<oc[q];
++    if(lanes&&lanes<oc[0])need|=1u<<lanes;
++    size_t nd=mc7_fp_declare(&types,need,false,&next,decl);
++    uint32_t boolT=types.boolean[1];
+     const bool v16=w[1]>=0x00010600u;
+-    /* per return: a load, a test and an any (4 words each) per output, an or (5) per output after the first, merge, branch, two labels, the end */
+-    const size_t per=(size_t)no*17u+3u+4u+2u+1u+2u;
++    /* Per output: load, optional widen, invalid test, any, or. */
++    const size_t per=(size_t)no*38u+12u;
++    if(n>SIZE_MAX/4-nd||nret>(SIZE_MAX/4-n-nd)/per)goto fail;
+     size_t cap=n+nd+(size_t)nret*per;
+     uint32_t *o=malloc(cap*sizeof(uint32_t));
+     if(!o)goto fail;
+@@ -105,11 +98,24 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned
+         if(op==NH_OpReturn&&i>fs&&i<fe){
+             uint32_t acc=0;
+             for(unsigned q=0;q<no;q++){
+-                const uint32_t ld=next++,isn=next++;
++                uint32_t ld=next++;
+                 o[k++]=(4u<<16)|NH_OpLoad;o[k++]=ot[q];o[k++]=ld;o[k++]=ov[q];
+-                o[k++]=(4u<<16)|NH_OpIsNan;o[k++]=bvec[oc[q]];o[k++]=isn;o[k++]=ld;
++                if(kind[ot[q]]==MC7_FP_HALF)ld=mc7_fp_convert(o,&k,&next,types.fp32[oc[q]],ld);
++                unsigned nc=oc[q];
++                /* An R/RG target often has a vec4 output with undefined BA. */
++                if(lanes&&lanes<nc){
++                    uint32_t sub=next++;
++                    if(lanes==1){
++                        o[k++]=(5u<<16)|81;o[k++]=types.fp32[1];o[k++]=sub;o[k++]=ld;o[k++]=0;
++                    }else{
++                        o[k++]=((5u+lanes)<<16)|79;o[k++]=types.fp32[lanes];o[k++]=sub;o[k++]=ld;o[k++]=ld;
++                        for(unsigned x=0;x<lanes;x++)o[k++]=x;
++                    }
++                    nc=lanes;ld=sub;
++                }
++                uint32_t isn=mc7_fp_invalid(o,&k,&next,types.boolean[nc],ld,inf);
+                 uint32_t b=isn;
+-                if(oc[q]>1){b=next++;o[k++]=(4u<<16)|NH_OpAny;o[k++]=boolT;o[k++]=b;o[k++]=isn;}
++                if(nc>1){b=next++;o[k++]=(4u<<16)|NH_OpAny;o[k++]=boolT;o[k++]=b;o[k++]=isn;}
+                 if(acc){const uint32_t orr=next++;o[k++]=(5u<<16)|NH_OpLogicalOr;o[k++]=boolT;o[k++]=orr;o[k++]=acc;o[k++]=b;acc=orr;}
+                 else acc=b;
+             }
+@@ -125,7 +131,7 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned
+         i+=wc;
+     }
+     free(kind);free(fl);free(a);free(root);
+-    if(!done||k>cap){free(o);return NULL;}
++    if(!done||k>cap||next>(1u<<22)){free(o);return NULL;}
+     o[3]=next;
+     *out_n=k;
+     if(held)*held=no;
+@@ -135,3 +141,6 @@ fail:
+     free(kind);free(fl);free(a);free(root);
+     return NULL;
+ }
++static inline uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned *held,unsigned *sites){
++    return mc7_nan_hold_lanes(w,n,out_n,held,sites,false,0);
++}
+diff --git a/PORTING/vendor-wrapper/mc7_narrow_rt.h b/PORTING/vendor-wrapper/mc7_narrow_rt.h
+index 5ba6c1f..17aa3da 100644
+--- a/PORTING/vendor-wrapper/mc7_narrow_rt.h
++++ b/PORTING/vendor-wrapper/mc7_narrow_rt.h
+@@ -115,7 +115,13 @@ fail:
+ #undef FAIL
+ }
+ 
+-struct mc7_nr_entry { VkShaderModule m; uint32_t *w; size_t bytes; struct mc7_nr_entry *next; };
++struct mc7_nr_entry {
++    VkShaderModule m;
++    size_t bytes;
++    struct mc7_nr_entry *next;
++    atomic_uint refs;
++    uint32_t w[];
++};
+ static struct mc7_nr_entry *mc7_nr_map[256];
+ static pthread_mutex_t mc7_nr_mu=PTHREAD_MUTEX_INITIALIZER;
+ static size_t mc7_nr_total;
+@@ -130,30 +136,61 @@ static int mc7_nr_on(void){
+     if(s)LOGI("P41 narrow integer RT wrapping: on (MC7_NARROW_RT=0/1; classic RP + dynamic)");
+     return s;
+ }
++/* P78 is independent of P41's integer conversion, especially on TW3.
++ * Never decide from the launcher's title-less readiness device. */
++enum { MC7_HDR_OFF, MC7_HDR_FC, MC7_HDR_TW };
++static atomic_int mc7_hdr_state=-1;
++static int mc7_hdr_profile(void){
++    int v=atomic_load(&mc7_hdr_state);
++    if(v>=0)return v;
++    const char *build=getenv("DM_BUILD_COMMIT"),*pack=getenv("PN_BUILD_ID");
++    if(!nx_compat_mode()||!build||!*build||!getenv("DM_TEMP"))return 0;
++    if((!pack||!*pack)&&(p1_title("/01003D100E9C6000")||
++        (p1_title("/0100C49025D3E000")&&!atomic_load(&mc7_fc27_verified_pack))))return 0;
++    const char *opt=getenv("MC7_HDR_FIX");
++    v=opt&&!strcmp(opt,"0")?0:mc7_fc27_docked_655360(build,pack,getenv("DM_OPMODE"))?MC7_HDR_FC:
++        p72_witcher_host(build,pack)?MC7_HDR_TW:0;
++    int uninitialized=-1;
++    if(atomic_compare_exchange_strong(&mc7_hdr_state,&uninitialized,v)&&v)
++        LOGI("P78 HDR profile=%s (MC7_HDR_FIX=0 disables)",v==MC7_HDR_FC?"FC27":"Witcher3");
++    return atomic_load(&mc7_hdr_state);
++}
+ static unsigned mc7_nr_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&255u);}
+ static void mc7_nr_remember(VkShaderModule m,const uint32_t *w,size_t bytes){
+-    if(!mc7_nr_on()||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
+-    struct mc7_nr_entry *e=malloc(sizeof(*e));uint32_t *c=malloc(bytes);
+-    if(!e||!c){free(e);free(c);return;}
++    if((!mc7_nr_on()&&!mc7_hdr_profile())||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
++    const size_t limit=(mc7_hdr_profile()==MC7_HDR_TW?16u:96u)<<20;
++    if(bytes>limit)return;
++    struct mc7_nr_entry *e=malloc(sizeof(*e)+bytes);
++    if(!e)return;
++    e->m=m;e->bytes=bytes;atomic_init(&e->refs,1);
++    unsigned k=mc7_nr_key(m);
+     pthread_mutex_lock(&mc7_nr_mu);
+-    if(mc7_nr_total+bytes>(96u<<20)){pthread_mutex_unlock(&mc7_nr_mu);free(e);free(c);return;}
+-    memcpy(c,w,bytes);e->m=m;e->w=c;e->bytes=bytes;unsigned k=mc7_nr_key(m);e->next=mc7_nr_map[k];mc7_nr_map[k]=e;mc7_nr_total+=bytes;
++    if(mc7_nr_total>limit-bytes){pthread_mutex_unlock(&mc7_nr_mu);free(e);return;}
++    memcpy(e->w,w,bytes);
++    e->next=mc7_nr_map[k];mc7_nr_map[k]=e;mc7_nr_total+=bytes;
+     pthread_mutex_unlock(&mc7_nr_mu);
+ }
++/* One immutable copy per live fragment module. Multiple pipeline workers
++ * can read it without copying the entire SPIR-V under the map lock. */
++static void mc7_nr_release(struct mc7_nr_entry *e){
++    if(e&&atomic_fetch_sub_explicit(&e->refs,1,memory_order_acq_rel)==1)free(e);
++}
+ static void mc7_nr_forget(VkShaderModule m){
+-    if(atomic_load(&mc7_nr_state)<=0)return;
++    if(atomic_load(&mc7_nr_state)<=0&&atomic_load(&mc7_hdr_state)<=0)return;
+     pthread_mutex_lock(&mc7_nr_mu);
+     struct mc7_nr_entry **p=&mc7_nr_map[mc7_nr_key(m)];while(*p&&(*p)->m!=m)p=&(*p)->next;
+-    if(*p){struct mc7_nr_entry *e=*p;*p=e->next;mc7_nr_total-=e->bytes;free(e->w);free(e);}
++    struct mc7_nr_entry *e=*p;
++    if(e){*p=e->next;mc7_nr_total-=e->bytes;}
+     pthread_mutex_unlock(&mc7_nr_mu);
++    mc7_nr_release(e);
+ }
+-/* A malloc'd copy of the kept words of a module, or NULL. */
+-static uint32_t *mc7_nr_words(VkShaderModule m,size_t *bytes){
+-    uint32_t *r=NULL;
++static struct mc7_nr_entry *mc7_nr_acquire(VkShaderModule m){
+     pthread_mutex_lock(&mc7_nr_mu);
+-    for(struct mc7_nr_entry *e=mc7_nr_map[mc7_nr_key(m)];e;e=e->next)if(e->m==m){r=malloc(e->bytes);if(r){memcpy(r,e->w,e->bytes);*bytes=e->bytes;}break;}
++    struct mc7_nr_entry *e=mc7_nr_map[mc7_nr_key(m)];
++    while(e&&e->m!=m)e=e->next;
++    if(e)atomic_fetch_add_explicit(&e->refs,1,memory_order_relaxed);
+     pthread_mutex_unlock(&mc7_nr_mu);
+-    return r;
++    return e;
+ }
+ /* Mode per colour location, 3 bits each: 1 UINT8, 2 UINT16, 3 SINT8, 4 SINT16. */
+ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
+@@ -170,11 +207,15 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
+     }
+     return mask;
+ }
+-/* P68 (118.40.122): 1 when a colour target is a 32-bit float (FC 27's data targets: mc7_nan_hold.h). */
+-static int mc7_nr_f32(const VkFormat *f,uint32_t n){
+-    for(uint32_t i=0;i<n&&i<8;i++)
+-        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)return 1;
+-    return 0;
++static unsigned mc7_hdr_width(VkFormat f){
++    switch(f){
++    case VK_FORMAT_R16_SFLOAT:case VK_FORMAT_R16G16_SFLOAT:
++    case VK_FORMAT_R16G16B16_SFLOAT:case VK_FORMAT_R16G16B16A16_SFLOAT:return 16;
++    case VK_FORMAT_R32_SFLOAT:case VK_FORMAT_R32G32_SFLOAT:
++    case VK_FORMAT_R32G32B32_SFLOAT:case VK_FORMAT_R32G32B32A32_SFLOAT:return 32;
++    case VK_FORMAT_B10G11R11_UFLOAT_PACK32:return 11;
++    default:return 0;
++    }
+ }
+ /* P69 (118.40.123): 1 when every colour target is 8-bit UNORM / sRGB, at
+  * least one (the frame FC 27's menus are drawn into: mc7_fc_bg_fill.h). */
+@@ -191,20 +232,68 @@ static int mc7_nr_u8(const VkFormat *f,uint32_t n){
+     return got;
+ }
+ static int mc7_bg69_on(void);   /* mc7_fc_bg_fill.h */
+-/* Classic VkRenderPass support: remember narrow-RT masks per subpass so
+- * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping
+- * (and, 118.40.122, whether a subpass has a 32-bit float colour target). */
+-struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; uint8_t f32[8]; uint8_t u8[8]; struct mc7_nr_rp *next; };
++/* Keep all pipeline selection data in one lookup. A compatibility pass
++ * describes formats only: it cannot prove the presence of history texels. */
++struct mc7_nr_target {
++    uint32_t mask;
++    struct mc7_dd_formats formats;
++    bool u8;
++};
++static struct mc7_nr_target mc7_nr_classify(const VkFormat *f,uint32_t n,VkFormat depth){
++    struct mc7_nr_target t={0};
++    if(!f||!n)return t;
++    if(mc7_nr_on())t.mask=mc7_nr_mask(f,n);
++    t.formats=(struct mc7_dd_formats){f[0],depth,n};
++    t.u8=mc7_bg69_on()>0&&mc7_nr_u8(f,n);
++    return t;
++}
++static unsigned mc7_hdr_channels(VkFormat f){
++    switch(f){
++    case VK_FORMAT_R16_SFLOAT:case VK_FORMAT_R32_SFLOAT:return 1;
++    case VK_FORMAT_R16G16_SFLOAT:case VK_FORMAT_R32G32_SFLOAT:return 2;
++    case VK_FORMAT_R16G16B16_SFLOAT:case VK_FORMAT_R32G32B32_SFLOAT:case VK_FORMAT_B10G11R11_UFLOAT_PACK32:return 3;
++    default:return 4;
++    }
++}
++enum mc7_hdr_action { MC7_HDR_SKIP, MC7_HDR_HOLD, MC7_HDR_GUARD };
++static enum mc7_hdr_action mc7_hdr_choose(const struct mc7_nr_target *t,int profile,bool hold,
++                                         const VkPipelineColorBlendStateCreateInfo *blend){
++    /* Discard affects all attachments, depth and stencil. Never use it for
++     * mixed targets, compositing, partially masked or depth-writing passes. */
++    if(t->mask||t->formats.color_count!=1||!blend||blend->logicOpEnable||
++       blend->attachmentCount!=1||!blend->pAttachments||blend->pAttachments[0].blendEnable)return MC7_HDR_SKIP;
++    VkFormat f=t->formats.color;
++    unsigned bits=mc7_hdr_width(f);
++    if(!bits)return MC7_HDR_SKIP;
++    const VkColorComponentFlags writes=blend->pAttachments[0].colorWriteMask;
++    if(!writes)return MC7_HDR_SKIP;
++    if(profile==MC7_HDR_TW){
++        if(bits==11&&t->formats.depth==VK_FORMAT_D24_UNORM_S8_UINT)return MC7_HDR_GUARD;
++        return MC7_HDR_SKIP;
++    }
++    if(!hold||t->formats.depth!=VK_FORMAT_UNDEFINED)return MC7_HDR_SKIP;
++    /* The FC data passes are unblended, depthless, single-attachment
++     * writes. Never discard from the ordinary packed-HDR scene pass. */
++    if(bits==32||(profile==MC7_HDR_FC&&bits==16)){
++        unsigned mask=(1u<<mc7_hdr_channels(f))-1u;
++        if((writes&mask)!=mask)return MC7_HDR_SKIP;
++        return MC7_HDR_HOLD;
++    }
++    return MC7_HDR_SKIP;
++}
++struct mc7_nr_rp {
++    VkRenderPass rp;
++    uint32_t nsub;
++    struct mc7_nr_target target[8];
++    struct mc7_nr_rp *next;
++};
+ static atomic_int mc7_nr_rp_used;
+ static struct mc7_nr_rp *mc7_nr_rpmap[128];
+ static unsigned mc7_nr_rpkey(VkRenderPass rp){return (unsigned)(((uintptr_t)rp^((uintptr_t)rp>>9))&127u);}
+-static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks,const uint8_t *f32,const uint8_t *u8){
+-    if(!rp||!nsub)return;
+-    uint32_t any=0;if(nsub>8)nsub=8;
+-    for(uint32_t i=0;i<nsub;i++)any|=masks[i]|f32[i]|u8[i];
+-    if(!any)return;
++static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const struct mc7_nr_target *targets){
++    if(!rp||!nsub||nsub>8)return;
+     struct mc7_nr_rp *e=calloc(1,sizeof(*e));if(!e)return;
+-    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));memcpy(e->f32,f32,nsub);memcpy(e->u8,u8,nsub);
++    e->rp=rp;e->nsub=nsub;memcpy(e->target,targets,nsub*sizeof(*targets));
+     unsigned k=mc7_nr_rpkey(rp);
+     pthread_mutex_lock(&mc7_nr_mu);
+     e->next=mc7_nr_rpmap[k];mc7_nr_rpmap[k]=e;
+@@ -220,39 +309,34 @@ static void mc7_nr_rp_del(VkRenderPass rp){
+     if(*p){struct mc7_nr_rp *e=*p;*p=e->next;free(e);}
+     pthread_mutex_unlock(&mc7_nr_mu);
+ }
+-static uint32_t mc7_nr_rp_mask(VkRenderPass rp,uint32_t subpass){
+-    if(!rp||subpass>=8)return 0;
+-    uint32_t m=0;
++static struct mc7_nr_target mc7_nr_get(VkRenderPass rp,uint32_t subpass){
++    struct mc7_nr_target t={0};
++    if(!rp||subpass>=8||!atomic_load(&mc7_nr_rp_used))return t;
+     pthread_mutex_lock(&mc7_nr_mu);
+     for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+-        if(e->rp==rp){if(subpass<e->nsub)m=e->mask[subpass];break;}
++        if(e->rp==rp){if(subpass<e->nsub)t=e->target[subpass];break;}
+     pthread_mutex_unlock(&mc7_nr_mu);
+-    return m;
++    return t;
+ }
+-static int mc7_nr_rp_f32(VkRenderPass rp,uint32_t subpass){
+-    if(!rp||subpass>=8)return 0;
+-    int f=0;
+-    pthread_mutex_lock(&mc7_nr_mu);
+-    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+-        if(e->rp==rp){if(subpass<e->nsub)f=e->f32[subpass];break;}
+-    pthread_mutex_unlock(&mc7_nr_mu);
+-    return f;
++static struct mc7_dd_formats mc7_nr_rp_formats(VkRenderPass rp,uint32_t subpass){
++    return mc7_nr_get(rp,subpass).formats;
+ }
+-/* P69: 1 when every colour target of the subpass is 8-bit UNORM / sRGB */
+-static int mc7_nr_rp_u8(VkRenderPass rp,uint32_t subpass){
+-    if(!rp||subpass>=8||!atomic_load(&mc7_nr_rp_used))return 0;
+-    int f=0;
+-    pthread_mutex_lock(&mc7_nr_mu);
+-    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+-        if(e->rp==rp){if(subpass<e->nsub)f=e->u8[subpass];break;}
+-    pthread_mutex_unlock(&mc7_nr_mu);
+-    return f;
++static struct mc7_nr_target mc7_nr_pipeline(const VkGraphicsPipelineCreateInfo *ci){
++    if(ci->renderPass)return mc7_nr_get(ci->renderPass,ci->subpass);
++    for(const VkBaseInStructure *b=ci->pNext;b;b=b->pNext)
++        if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
++            const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
++            return mc7_nr_classify(r->pColorAttachmentFormats,r->colorAttachmentCount,
++                r->depthAttachmentFormat?r->depthAttachmentFormat:r->stencilAttachmentFormat);
++        }
++    return (struct mc7_nr_target){0};
+ }
+ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
+     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
+-    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0;
+-    if(!nr&&!fill)return;
+-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0},u8[8]={0};
++    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0,diag=mc7_dd_init()>0;
++    if(!nr&&!fill&&!diag&&!mc7_hdr_profile())return;
++    uint32_t nsub=ci->subpassCount<8?ci->subpassCount:8;
++    struct mc7_nr_target targets[8]={0};
+     for(uint32_t s=0;s<nsub;s++){
+         const VkSubpassDescription *sp=&ci->pSubpasses[s];
+         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
+@@ -260,16 +344,17 @@ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
+             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
+             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
+         }
+-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
+-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
++        const uint32_t depth=sp->pDepthStencilAttachment?sp->pDepthStencilAttachment->attachment:VK_ATTACHMENT_UNUSED;
++        targets[s]=mc7_nr_classify(fmts,nc,depth<ci->attachmentCount?ci->pAttachments[depth].format:VK_FORMAT_UNDEFINED);
+     }
+-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
++    mc7_nr_rp_put(rp,nsub,targets);
+ }
+ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
+     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
+-    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0;
+-    if(!nr&&!fill)return;
+-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0},u8[8]={0};
++    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0,diag=mc7_dd_init()>0;
++    if(!nr&&!fill&&!diag&&!mc7_hdr_profile())return;
++    uint32_t nsub=ci->subpassCount<8?ci->subpassCount:8;
++    struct mc7_nr_target targets[8]={0};
+     for(uint32_t s=0;s<nsub;s++){
+         const VkSubpassDescription2 *sp=&ci->pSubpasses[s];
+         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
+@@ -277,8 +362,8 @@ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
+             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
+             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
+         }
+-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
+-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
++        const uint32_t depth=sp->pDepthStencilAttachment?sp->pDepthStencilAttachment->attachment:VK_ATTACHMENT_UNUSED;
++        targets[s]=mc7_nr_classify(fmts,nc,depth<ci->attachmentCount?ci->pAttachments[depth].format:VK_FORMAT_UNDEFINED);
+     }
+-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
++    mc7_nr_rp_put(rp,nsub,targets);
+ }
+diff --git a/PORTING/vendor-wrapper/mc7_p1_host.h b/PORTING/vendor-wrapper/mc7_p1_host.h
+index 0abce61..02148dc 100644
+--- a/PORTING/vendor-wrapper/mc7_p1_host.h
++++ b/PORTING/vendor-wrapper/mc7_p1_host.h
+@@ -1,7 +1,9 @@
+ #pragma once
++#include <stdatomic.h>
+ #include <stdbool.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <strings.h>
+ /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
+  * native fallback. Version-sensitive command rewriting stays gated. */
+ /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
+@@ -46,12 +48,44 @@ static inline bool p1_reviewed_host(const char *build){
+ static inline bool p40_fc_etc_host(const char *build){
+     return p1_host_recognized(build)&&p1_title("/0100C49025D3E000");
+ }
++#define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
++/* Set after the FC27 readiness check verifies the local pack and camera words. */
++static atomic_bool mc7_fc27_verified_pack;
++static inline bool mc7_fc27_docked_655360(const char *build,const char *pack,const char *mode){
++    if(!p1_host_20(build)||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
++    if(!pack||!*pack)return atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
++    return !strcasecmp(pack,MC7_FC_BUILD_655360)||
++        !strcasecmp(pack,MC7_FC_BUILD_655360 "00000000000000000000000000000000");
++}
++static inline void p74_fc27_loading_defaults(void){
++    const char *async=getenv("MC7_FC_ASYNC_GIVEBACK");
++    if(!async||strcmp(async,"0"))setenv("DM_VK_GIVEBACK_ASYNC","1",0);
++}
+ static inline bool p40_totk_upload_host(const char *build){
+     return p1_host_recognized(build)&&p1_title("/0100F2C0115B6000");
+ }
+ static inline bool p40_hogwarts_host(const char *build){
+     return p1_host_recognized(build)&&p1_title("/0100F7E00C70E000");
+ }
++static inline bool p72_witcher_host(const char *build,const char *main_id){
++    return p1_host_20(build)&&p1_title("/01003D100E9C6000")&&main_id&&
++        !strcasecmp(main_id,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000");
++}
++static inline bool p75_witcher_shader_opt(const char *build,const char *main_id){
++    const char *opt=getenv("MC7_WITCHER_SHADER_OPT");
++    return opt&&!strcmp(opt,"1")&&p72_witcher_host(build,main_id);
++}
++/* Keep the launcher's original background policy available for A/B runs. */
++static inline void p72_witcher_defaults(void){
++    const char *sync=getenv("MC7_WITCHER_SYNC"),*trace=getenv("MC7_WITCHER_TRACE");
++    if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
++    if(trace&&!strcmp(trace,"1"))
++        setenv("DM_VK_BIND_LOG","7e064573d2f24090,095c5da84264dd65",0);
++}
++static inline void p74_witcher_loading_defaults(void){
++    const char *fileback=getenv("MC7_WITCHER_TEXTURE_FILEBACK");
++    if(!fileback||strcmp(fileback,"1"))setenv("DM_MEM_FILEBACK_KINDS","shader",0);
++}
+ static inline bool p40_frame_host(const char *build){
+     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);
+ }
+diff --git a/PORTING/vendor-wrapper/mc7_shader_io.h b/PORTING/vendor-wrapper/mc7_shader_io.h
+index 447901c..ec2900f 100644
+--- a/PORTING/vendor-wrapper/mc7_shader_io.h
++++ b/PORTING/vendor-wrapper/mc7_shader_io.h
+@@ -21,7 +21,7 @@ static uint64_t mc7_spv_hash(const uint32_t *w,size_t bytes){
+     return h;
+ }
+ static pthread_mutex_t mc7_io_mu=PTHREAD_MUTEX_INITIALIZER;
+-struct mc7_mod_entry { VkShaderModule m; uint64_t h; struct mc7_mod_entry *next; };
++struct mc7_mod_entry { VkShaderModule m; uint64_t h; int pool_reads; struct mc7_mod_entry *next; };
+ static struct mc7_mod_entry *mc7_mod_map[512];
+ static atomic_int mc7_io_state=-1;   /* bit0 dump on, bit1 patches dir present */
+ static atomic_uint mc7_dumped,mc7_patched,mc7_pipes_logged;
+@@ -68,17 +68,20 @@ static void mc7_dump_module(uint64_t h,const uint32_t *w,size_t bytes){
+     ssize_t r=write(fd,w,bytes);(void)r;close(fd);
+     atomic_fetch_add(&mc7_dumped,1);
+ }
+-static void mc7_mod_remember(VkShaderModule m,uint64_t h){
++static void mc7_mod_remember(VkShaderModule m,uint64_t h,int pool_reads){
+     struct mc7_mod_entry *e=malloc(sizeof(*e));if(!e)return;
+-    e->m=m;e->h=h;unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
++    e->m=m;e->h=h;e->pool_reads=pool_reads;
++    unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
+     pthread_mutex_lock(&mc7_io_mu);e->next=mc7_mod_map[k];mc7_mod_map[k]=e;pthread_mutex_unlock(&mc7_io_mu);
+ }
+-static uint64_t mc7_mod_hash(VkShaderModule m){
++static uint64_t mc7_mod_info(VkShaderModule m,int *pool_reads){
+     uint64_t h=0;unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
++    if(pool_reads)*pool_reads=0;
+     pthread_mutex_lock(&mc7_io_mu);
+-    for(struct mc7_mod_entry *e=mc7_mod_map[k];e;e=e->next)if(e->m==m){h=e->h;break;}
++    for(struct mc7_mod_entry *e=mc7_mod_map[k];e;e=e->next)if(e->m==m){h=e->h;if(pool_reads)*pool_reads=e->pool_reads;break;}
+     pthread_mutex_unlock(&mc7_io_mu);return h;
+ }
++static uint64_t mc7_mod_hash(VkShaderModule m){return mc7_mod_info(m,NULL);}
+ static void mc7_mod_forget(VkShaderModule m){
+     unsigned k=(unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&511u);
+     pthread_mutex_lock(&mc7_io_mu);
+diff --git a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+index 88fdcd6..faa71c1 100644
+--- a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
++++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+@@ -40,9 +40,12 @@
+ #pragma once
+ #include <pthread.h>
+ #include <stdatomic.h>
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <strings.h>
++#include <time.h>
+ 
+ enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=24, MC7_TM_RECENT=64,
+        MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=96, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=12, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=24<<20, MC7_TM_KNOWN=16 };
+@@ -102,6 +105,39 @@ static pthread_mutex_t mc7_tm_mu=PTHREAD_MUTEX_INITIALIZER;
+ static atomic_int mc7_tm_state=-1,mc7_tm_dirty;
+ static atomic_ullong mc7_tm_st_copies,mc7_tm_st_passes,mc7_tm_st_replays,mc7_tm_st_kib,mc7_tm_st_tries,mc7_tm_st_fail,mc7_tm_st_learned,mc7_tm_st_uploads,
+     mc7_tm_st_big,mc7_tm_st_nomap,mc7_tm_st_noscr,mc7_tm_st_search,mc7_tm_st_known;
++enum { MC7_TM_MERGE = 1, MC7_TM_PROFILE = 2, MC7_TM_BATCH = 4, MC7_TM_RESTORE_MERGE = 8 };
++static atomic_int mc7_tm_exp_state=-1;
++enum { MC7_TM_STAT_REFRESH, MC7_TM_STAT_CALL, MC7_TM_STAT_REGION, MC7_TM_STAT_BYTES,
++       MC7_TM_STAT_POOL_CALL, MC7_TM_STAT_POOL_BYTES, MC7_TM_STAT_MERGE, MC7_TM_STAT_FULL,
++       MC7_TM_STAT_BATCHED, MC7_TM_STAT_RESTORE_MERGED, MC7_TM_STAT_RESTORE_SAVED_BYTES, MC7_TM_STAT_COUNT };
++static atomic_ullong mc7_tm_stats[MC7_TM_STAT_COUNT];
++
++static int mc7_tm_experiment(void){
++    int state=atomic_load_explicit(&mc7_tm_exp_state,memory_order_relaxed);
++    if(state>=0)return state;
++    const char *title=getenv("DM_TEMP");
++    if(!title||!*title)return 0;
++    const int fc=nx_compat_mode()&&p1_title("/0100C49025D3E000");
++    int flags=0,matched=0;
++    if(fc){
++        const char *host=getenv("DM_BUILD_COMMIT"),*pack=getenv("PN_BUILD_ID"),*mode=getenv("DM_OPMODE");
++        if(!host||!*host||((!pack||!*pack)&&!atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed)))return 0;
++        /* The Android launcher can pass the full 32-byte ID with zero padding. */
++        matched=mc7_fc27_docked_655360(host,pack,mode);
++        if(matched){
++            const char *merge=getenv("MC7_TBUF_SPAN_MERGE"),*profile=getenv("MC7_TBUF_PROFILE"),*batch=getenv("MC7_TBUF_BATCH");
++            const char *restore=getenv("MC7_TBUF_RESTORE_MERGE");
++            if(!merge||strcmp(merge,"0"))flags|=MC7_TM_MERGE;
++            if(!profile||strcmp(profile,"0"))flags|=MC7_TM_PROFILE;
++            if(!batch||strcmp(batch,"0"))flags|=MC7_TM_BATCH;
++            if(!restore||strcmp(restore,"0"))flags|=MC7_TM_RESTORE_MERGE;
++        }
++    }
++    if(!atomic_compare_exchange_strong(&mc7_tm_exp_state,&state,flags))return state;
++    if(matched)LOGI("P47 FC27 experiment: span_merge=%d profile=%d copy_batch=%d restore_merge=%d (MC7_TBUF_RESTORE_MERGE=0 uses original ranges)",
++                    !!(flags&MC7_TM_MERGE),!!(flags&MC7_TM_PROFILE),!!(flags&MC7_TM_BATCH),!!(flags&MC7_TM_RESTORE_MERGE));
++    return flags;
++}
+ static VkDevice mc7_tm_dev;
+ static PFN_vkAllocateMemory mc7_tm_n_alloc;
+ static PFN_vkFreeMemory mc7_tm_n_free;
+@@ -434,6 +470,33 @@ static uint64_t mc7_tm_now_ms(void){
+     struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+     return (uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u;
+ }
++/* Sample once every 64 passes. Serialize the snapshot, then log without
++ * holding the mirror lock. These counters describe recorded Vulkan commands. */
++static void mc7_tm_profile_window(uint64_t now){
++    static uint64_t since;
++    static unsigned long long previous[MC7_TM_STAT_COUNT];
++    unsigned long long delta[MC7_TM_STAT_COUNT];
++    pthread_mutex_lock(&mc7_tm_mu);
++    if(since&&now<=since+4999){pthread_mutex_unlock(&mc7_tm_mu);return;}
++    const uint64_t elapsed=since?now-since:0;
++    since=now;
++    for(unsigned i=0;i<MC7_TM_STAT_COUNT;i++){
++        const unsigned long long total=atomic_load_explicit(&mc7_tm_stats[i],memory_order_relaxed);
++        delta[i]=total-previous[i];
++        previous[i]=total;
++    }
++    pthread_mutex_unlock(&mc7_tm_mu);
++    if(elapsed)LOGI("P47 window: %llu ms refreshes=%llu calls=%llu regions=%llu bytes=%llu pool_uploads=%llu pool_bytes=%llu merged_spans=%llu full_fallbacks=%llu batched_calls_saved=%llu restore_ranges_merged=%llu restore_bytes_saved=%llu",
++                    (unsigned long long)elapsed,delta[MC7_TM_STAT_REFRESH],delta[MC7_TM_STAT_CALL],
++                    delta[MC7_TM_STAT_REGION],delta[MC7_TM_STAT_BYTES],delta[MC7_TM_STAT_POOL_CALL],
++                    delta[MC7_TM_STAT_POOL_BYTES],delta[MC7_TM_STAT_MERGE],delta[MC7_TM_STAT_FULL],delta[MC7_TM_STAT_BATCHED],
++                    delta[MC7_TM_STAT_RESTORE_MERGED],delta[MC7_TM_STAT_RESTORE_SAVED_BYTES]);
++}
++static uint64_t mc7_tm_region_bytes(const VkBufferImageCopy *r,unsigned count,uint32_t bpt){
++    uint64_t bytes=0;
++    for(unsigned i=0;i<count;i++)bytes+=(uint64_t)r[i].imageExtent.width*r[i].imageExtent.height*bpt;
++    return bytes;
++}
+ /* Where in a pool buffer the storage of image `im` (its address known) starts, from a GPU copy seen into it. Caller holds mc7_tm_mu. */
+ static int mc7_tm_storage(struct mc7_tm_img *im){
+     const uint64_t total=(uint64_t)MC7_TM_ROW*im->bpt*im->rows;
+@@ -472,12 +535,36 @@ static void mc7_tm_known_drop(unsigned k){
+  * range of the table may be gone (the game's ring is longer than the table) or may not have been written by a GPU copy at all. */
+ static void mc7_tm_span(struct mc7_tm_img *im,uint32_t row0,uint32_t rows){
+     if(!im->base||!im->sbuf||!im->sn||!rows)return;
+-    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,io=(uint64_t)row0*pitch;
+-    uint64_t n=(uint64_t)rows*pitch;
++    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt;
++    uint64_t io=(uint64_t)row0*pitch,n=(uint64_t)rows*pitch;
+     if(io>=im->sn)return;
+     if(n>im->sn-io)n=im->sn-io;
+-    for(unsigned k=0;k<im->nsp;k++)if(im->spio[k]==io&&im->spn[k]==n)goto mark;
+-    if(im->nsp==4){im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;}      /* too many pieces waiting: the whole storage */
++    const int flags=mc7_tm_experiment();
++    if(flags&MC7_TM_MERGE){
++        /* These spans share the same pool buffer, base offset and image.
++         * The original GPU-write ranges still use their existing replay. */
++        uint64_t end=io+n;
++        unsigned merged=0;
++        for(unsigned k=0;k<im->nsp;){
++            const uint64_t lo=im->spio[k],hi=lo+im->spn[k];
++            if(hi<io||end<lo){k++;continue;}
++            if(lo<io)io=lo;
++            if(hi>end)end=hi;
++            im->nsp--;
++            im->spio[k]=im->spio[im->nsp];im->spn[k]=im->spn[im->nsp];
++            merged++;
++            k=0;
++        }
++        n=end-io;
++        if(merged&&(flags&MC7_TM_PROFILE))
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_MERGE],merged,memory_order_relaxed);
++    }else{
++        for(unsigned k=0;k<im->nsp;k++)if(im->spio[k]==io&&im->spn[k]==n)goto mark;
++    }
++    if(im->nsp==4){
++        im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;
++        if(flags&MC7_TM_PROFILE)atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_FULL],1,memory_order_relaxed);
++    }
+     else{im->spio[im->nsp]=io;im->spn[im->nsp]=n;im->nsp++;}
+ mark:
+     atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);
+@@ -586,6 +673,7 @@ static int mc7_tm_scratch(uint64_t bh,const VkBufferImageCopy *r,const struct mc
+ static void mc7_tm_learned(struct mc7_tm_img *im,int known){
+     unsigned long long ln=atomic_fetch_add(&mc7_tm_st_learned,1)+1;
+     if(known)atomic_fetch_add_explicit(&mc7_tm_st_known,1,memory_order_relaxed);
++    if(mc7_tm_experiment()&MC7_TM_MERGE)im->nsp=0; /* A new storage association starts its own restore list. */
+     if(!im->sbuf)mc7_tm_storage(im);
+     mc7_tm_known_add(im);
+     if(ln<=30)LOGI("P47 mirror: image 16384x%u (%u-byte texels) is guest memory %p%s: its GPU copies are mirrored into its rows, %llu ms and %u uploads after the image was made (%llu mapped)",
+@@ -813,6 +901,7 @@ static atomic_ullong mc7_tm_st_poolup;
+ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkImage img,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
+     enum { PU_MAX=16 };
+     VkBufferImageCopy pr[PU_MAX*3];unsigned npr=0;VkBuffer pbuf=VK_NULL_HANDLE;int pool=0;
++    uint64_t pool_bytes=0;
+     if(r&&n){
+         uint64_t ih=(uint64_t)(uintptr_t)img,bh=(uint64_t)(uintptr_t)buf;
+         pthread_mutex_lock(&mc7_tm_mu);
+@@ -867,7 +956,10 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
+                     if(!c){pool=0;break;}
+                     npr+=c;
+                 }
+-                if(pool)pbuf=(VkBuffer)(uintptr_t)im->sbuf;
++                if(pool){
++                    pbuf=(VkBuffer)(uintptr_t)im->sbuf;
++                    if(mc7_tm_experiment()&MC7_TM_PROFILE)pool_bytes=mc7_tm_region_bytes(pr,npr,im->bpt);
++                }
+             }
+             /* 118.40.105: an upload taken from the pool buffer already holds the GPU's bytes of the rows it writes, and leaves the other rows as
+              * they were: its rows are not copied in again before the next pass (in the 104 test the mirror copied ~450 MiB/s, most of it the
+@@ -893,6 +985,10 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
+             unsigned long long k=atomic_fetch_add(&mc7_tm_st_poolup,1)+1;
+             if(k<=4||!(k&4095u))LOGI("P53 mirror: host upload %llu of a crowd image taken from the pool buffer (%u regions)",k,npr);
+             mc7_tm_n_up(cb,pbuf,img,l,npr,pr);
++            if(pool_bytes){
++                atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_POOL_CALL],1,memory_order_relaxed);
++                atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_POOL_BYTES],pool_bytes,memory_order_relaxed);
++            }
+             return;
+         }
+     }
+@@ -912,9 +1008,92 @@ static void mc7_tm_state_log(void){
+     }
+     pthread_mutex_unlock(&mc7_tm_mu);
+ }
++struct mc7_tm_job{
++    VkBuffer buf;VkImage img;VkImageLayout layout;
++    uint64_t boff,io,bytes;
++    uint32_t bpt,rows,n;
++    VkImageAspectFlags aspect;
++    VkBufferImageCopy r[3];
++};
++static void mc7_tm_job_init(struct mc7_tm_job *j,const struct mc7_tm_img *im,uint64_t buf,uint64_t boff,uint64_t io,uint64_t bytes){
++    *j=(struct mc7_tm_job){.buf=(VkBuffer)(uintptr_t)buf,.img=(VkImage)(uintptr_t)im->h,.layout=im->layout,
++                          .boff=boff,.io=io,.bpt=im->bpt,.rows=im->rows,.aspect=im->aspect};
++    j->n=mc7_tm_regions(j->r,boff,io,bytes,im->bpt,im->rows,im->aspect);
++    j->bytes=mc7_tm_region_bytes(j->r,j->n,im->bpt);
++}
++static bool mc7_tm_same_copy(const struct mc7_tm_job *a,const struct mc7_tm_job *b){
++    return a->buf==b->buf&&a->img==b->img&&a->layout==b->layout;
++}
++/* These jobs are recorded between the same barriers with no intervening
++ * source writes. Only collapse consecutive reads with the same byte
++ * mapping to the same image. A different mapping ends the run. */
++static bool mc7_tm_union_jobs(const struct mc7_tm_job *a,struct mc7_tm_job *b){
++    if(!mc7_tm_same_copy(a,b)||a->bpt!=b->bpt||a->rows!=b->rows||a->aspect!=b->aspect)return false;
++    const struct mc7_tm_job *lo=a->io<=b->io?a:b,*hi=lo==a?b:a;
++    const uint64_t delta=hi->io-lo->io;
++    if(delta>lo->bytes||hi->boff<lo->boff||hi->boff-lo->boff!=delta)return false;
++    const uint64_t bytes=delta+hi->bytes>lo->bytes?delta+hi->bytes:lo->bytes;
++    struct mc7_tm_job merged=*lo;
++    merged.bytes=bytes;
++    merged.n=mc7_tm_regions(merged.r,merged.boff,merged.io,bytes,merged.bpt,merged.rows,merged.aspect);
++    if(!merged.n)return false;
++    *b=merged;
++    return true;
++}
++static unsigned mc7_tm_merge_jobs(struct mc7_tm_job *jobs,unsigned count,uint64_t *saved){
++    unsigned kept=0;
++    for(unsigned i=0;i<count;i++){
++        struct mc7_tm_job current=jobs[i];
++        while(kept){
++            const uint64_t before=jobs[kept-1].bytes+current.bytes;
++            if(!mc7_tm_union_jobs(&jobs[kept-1],&current))break;
++            *saved+=before-current.bytes;
++            kept--;
++        }
++        jobs[kept++]=current;
++    }
++    return kept;
++}
++/* The generated regions all target mip 0, layer 0, on a 2D tracked image.
++ * Preserve order and separate any overlapping destination rectangles. */
++static bool mc7_tm_can_batch(const VkBufferImageCopy *batch,unsigned count,const struct mc7_tm_job *j){
++    for(unsigned i=0;i<count;i++)for(unsigned k=0;k<j->n;k++){
++        const VkBufferImageCopy *a=&batch[i],*b=&j->r[k];
++        if(a->imageOffset.x<b->imageOffset.x+(int32_t)b->imageExtent.width&&
++           b->imageOffset.x<a->imageOffset.x+(int32_t)a->imageExtent.width&&
++           a->imageOffset.y<b->imageOffset.y+(int32_t)b->imageExtent.height&&
++           b->imageOffset.y<a->imageOffset.y+(int32_t)a->imageExtent.height)return false;
++    }
++    return true;
++}
++static unsigned mc7_tm_emit_copies(VkCommandBuffer cb,PFN_vkCmdCopyBufferToImage copy,
++    const struct mc7_tm_job *jobs,unsigned nj,bool batch){
++    enum { REGION_CAP=24 };
++    unsigned calls=0;
++    for(unsigned i=0;i<nj;){
++        const struct mc7_tm_job *first=&jobs[i++];
++        const VkBufferImageCopy *regions=first->r;
++        unsigned count=first->n;
++        VkBufferImageCopy packed[REGION_CAP];
++        if(batch&&i<nj&&mc7_tm_same_copy(first,&jobs[i])&&mc7_tm_can_batch(regions,count,&jobs[i])){
++            memcpy(packed,regions,count*sizeof(*regions));
++            regions=packed;
++            do{
++                const struct mc7_tm_job *next=&jobs[i++];
++                memcpy(&packed[count],next->r,next->n*sizeof(*regions));
++                count+=next->n;
++            }while(i<nj&&jobs[i].n<=REGION_CAP-count&&mc7_tm_same_copy(first,&jobs[i])&&mc7_tm_can_batch(regions,count,&jobs[i]));
++        }
++        copy(cb,first->buf,first->img,first->layout,count,regions);
++        calls++;
++    }
++    return calls;
++}
+ /* Before a render pass begins: copy the noted ranges from the pool buffer into the image rows, in GPU order. */
+ static void mc7_tm_replay(VkCommandBuffer cb){
+     unsigned long long passes=atomic_fetch_add_explicit(&mc7_tm_st_passes,1,memory_order_relaxed)+1;
++    const int experiment=mc7_tm_experiment(),profile=experiment&MC7_TM_PROFILE;
++    if(profile&&!(passes%64))mc7_tm_profile_window(mc7_tm_now_ms());
+     if(!(passes%12000))mc7_tm_state_log();
+     if(!(passes%6000))
+         LOGI("P47 mirror: %llu GPU buffer copies seen (%llu of 16 KiB or more, %llu of them with no CPU mapping), %llu row uploads of the host, %llu images mapped (%llu of them at once, from a storage found before) of %u followed now, %llu refreshes (%llu KiB), %llu searches without an answer",
+@@ -926,8 +1105,8 @@ static void mc7_tm_replay(VkCommandBuffer cb){
+     PFN_vkCmdPipelineBarrier bar=mc7_tm_n_bar;
+     if(!bar&&mc7_tm_dev)bar=(PFN_vkCmdPipelineBarrier)r56_cached_proc(mc7_tm_dev,"vkCmdPipelineBarrier");
+     if(!cp||!bar)return;
+-    struct job{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[3];} jobs[MC7_TM_JOBS];
+-    unsigned nj=0,left=0;uint64_t bytes=0;
++    struct mc7_tm_job jobs[MC7_TM_JOBS];
++    unsigned nj=0,left=0,regions=0;uint64_t bytes=0;
+     /* The lock is kept while the commands are recorded: a destroy of one of these images or buffers waits for them (it is the host's call
+      * that comes first, the driver's own destroy is held back by MC7_DEFER_DESTROY) */
+     pthread_mutex_lock(&mc7_tm_mu);
+@@ -937,13 +1116,10 @@ static void mc7_tm_replay(VkCommandBuffer cb){
+         for(unsigned k=0;k<im->nr;){
+             if(!im->pending[k]){k++;continue;}
+             if(nj==MC7_TM_JOBS){left=1;break;}
+-            struct job *j=&jobs[nj];
++            struct mc7_tm_job *j=&jobs[nj];
+             const int once=im->r[k].once;
+-            j->n=mc7_tm_regions(j->r,im->r[k].boff,im->r[k].io,im->r[k].n,im->bpt,im->rows,im->aspect);
+-            if(j->n){
+-                j->buf=(VkBuffer)(uintptr_t)im->r[k].buf;j->img=(VkImage)(uintptr_t)im->h;j->layout=im->layout;
+-                bytes+=im->r[k].n;nj++;
+-            }
++            mc7_tm_job_init(j,im,im->r[k].buf,im->r[k].boff,im->r[k].io,im->r[k].n);
++            if(j->n)nj++;
+             if(once){                                  /* a one-time range goes: the last one takes its place and is looked at next */
+                 im->r[k]=im->r[im->nr-1];im->pending[k]=im->pending[im->nr-1];im->nr--;
+                 if(im->next>=im->nr)im->next=0;
+@@ -955,20 +1131,35 @@ static void mc7_tm_replay(VkCommandBuffer cb){
+         if(im->weak)continue;
+         for(unsigned k=0;k<im->nsp;){
+             if(nj==MC7_TM_JOBS){left=1;break;}
+-            struct job *j=&jobs[nj];
+-            j->n=im->base&&im->sbuf?mc7_tm_regions(j->r,im->soff+im->spio[k],im->spio[k],im->spn[k],im->bpt,im->rows,im->aspect):0;
+-            if(j->n){j->buf=(VkBuffer)(uintptr_t)im->sbuf;j->img=(VkImage)(uintptr_t)im->h;j->layout=im->layout;bytes+=im->spn[k];nj++;}
++            struct mc7_tm_job *j=&jobs[nj];
++            if(im->base&&im->sbuf){
++                mc7_tm_job_init(j,im,im->sbuf,im->soff+im->spio[k],im->spio[k],im->spn[k]);
++                if(j->n)nj++;
++            }
+             im->spio[k]=im->spio[im->nsp-1];im->spn[k]=im->spn[im->nsp-1];im->nsp--;
+         }
+     }
+     atomic_store_explicit(&mc7_tm_dirty,left,memory_order_release);
+     if(nj){
++        const unsigned original=nj;
++        uint64_t saved=0;
++        if(experiment&MC7_TM_RESTORE_MERGE)nj=mc7_tm_merge_jobs(jobs,nj,&saved);
++        for(unsigned i=0;i<nj;i++){regions+=jobs[i].n;bytes+=jobs[i].bytes;}
+         const VkPipelineStageFlags work=VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT;
+         VkMemoryBarrier pre={VK_STRUCTURE_TYPE_MEMORY_BARRIER,NULL,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT};
+         VkMemoryBarrier post={VK_STRUCTURE_TYPE_MEMORY_BARRIER,NULL,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT};
+         bar(cb,work,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&pre,0,NULL,0,NULL);
+-        for(unsigned i=0;i<nj;i++)cp(cb,jobs[i].buf,jobs[i].img,jobs[i].layout,jobs[i].n,jobs[i].r);
++        unsigned calls=mc7_tm_emit_copies(cb,cp,jobs,nj,(experiment&MC7_TM_BATCH)!=0);
+         bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,work,0,1,&post,0,NULL,0,NULL);
++        if(profile){
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_REFRESH],1,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_CALL],calls,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_BATCHED],nj-calls,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_REGION],regions,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_BYTES],bytes,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_RESTORE_MERGED],original-nj,memory_order_relaxed);
++            atomic_fetch_add_explicit(&mc7_tm_stats[MC7_TM_STAT_RESTORE_SAVED_BYTES],saved,memory_order_relaxed);
++        }
+     }
+     pthread_mutex_unlock(&mc7_tm_mu);
+     if(!nj)return;
+diff --git a/PORTING/vendor-wrapper/mc7_vendor_hal.c b/PORTING/vendor-wrapper/mc7_vendor_hal.c
+index 28c2321..195fdb8 100644
+--- a/PORTING/vendor-wrapper/mc7_vendor_hal.c
++++ b/PORTING/vendor-wrapper/mc7_vendor_hal.c
+@@ -97,7 +97,7 @@ static void open_public_log(void)
+         return;
+     }
+     char header[512];
+-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
++    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.138 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+     if(n>0&&(size_t)n<sizeof(header)){
+         ssize_t wr=write(log_fd,header,(size_t)n);
+         if(wr>0)log_bytes+=(size_t)wr;
+@@ -465,8 +465,13 @@ struct tracked_memory {
+     struct tracked_memory *next;
+ };
+ static void bc_destroy_device(VkDevice dev);
+-/* P71 (118.40.123): the device whose BC/ETC decoder is being made in the background */
+-static _Atomic(VkDevice) p71_bg_dev;
++/* P71: protect the device's lifetime until its background compiler exits. */
++static pthread_mutex_t p71_bg_mu=PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t p71_bg_idle=PTHREAD_COND_INITIALIZER;
++static VkDevice p71_bg_dev;
++static void p71_bc_early(VkDevice dev);
++#include "mc7_witcher.h"
++static atomic_bool p73_witcher_trace;
+ static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
+ static void mc7_performance_defaults(void);
+ static void p39_fc_defaults_fallback(void);
+@@ -582,6 +587,8 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
+     return m; /* Vulkan requires external synchronization for this memory. */
+ }
+ static bool nx_compat_mode(void);
++static bool p3_shader_deep_requested(void);
++static bool r63_opt_enabled(void);
+ /* P5: report native extension availability and actual enablement separately.
+  * Never add a name to the advertised extension list. Only query once per
+  * successful reviewed-host device; an unavailable inventory is not support. */
+@@ -707,7 +714,7 @@ static bool p68_hold_on(void){
+     v=e?strcmp(e,"0")!=0:p40_nan_guard_on();
+     int u=-1;
+     if(atomic_compare_exchange_strong(&st,&u,v)&&(v||e))
+-        LOGI("P68 NaN hold on 32-bit float colour targets (a NaN written keeps the texel's last value): %s (MC7_NAN_HOLD=0/1)",v?"on":"off");
++        LOGI("P68 float hold for eligible data targets: %s (MC7_NAN_HOLD=0/1)",v?"on":"off");
+     return atomic_load(&st);
+ }
+ #include "mc7_shader_io.h"
+@@ -724,6 +731,7 @@ static bool p68_hold_on(void){
+ #include "mc7_draw_time.h"
+ #include "mc7_uw.h"
+ #include "mc7_fc_camera_scan.h"
++#include "mc7_witcher_camera.h"
+ /* 118.40.118: P42's match gate also opens while P47 refreshes the crowd's rows
+  * (the pack Peanuts Native 2.0 made has another crowd shader hash). */
+ static unsigned long long p65_crowd_refreshes(void){
+@@ -1159,6 +1167,49 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
+     d->next = devices;
+     devices = d;
+     pthread_mutex_unlock(&memory_lock);
++    const char *camera_probe=getenv("MC7_WITCHER_CAMERA_PROBE");
++    if(camera_probe&&!strcmp(camera_probe,"1")&&nx_compat_mode()&&
++       p1_host_20(host_build)&&p1_title("/01003D100E9C6000")){
++        static atomic_bool probed;
++        if(!atomic_exchange_explicit(&probed,true,memory_order_relaxed)){
++            struct mc7_w3_camera_report report;
++            const int status=mc7_w3_camera_probe(&report);
++            if(status){
++                const char *reason=status==-1?"profile path or variant":status==-2?"pack metadata or build ID":"pack text unreadable";
++                LOGI("P77 Witcher camera probe: stopped (%s)",reason);
++            }else{
++                LOGI("P77 Witcher camera probe: EU 4.04b reference=0x%x scanned=%u constants=%u load_matches=%u fov_matches=%u candidates=%u",
++                    report.reference,report.scanned,report.constants,report.with_load,report.with_fov,report.count);
++                for(unsigned i=0;i<report.count&&i<sizeof report.candidates/sizeof report.candidates[0];i++)
++                    LOGI("P77 Witcher camera candidate: main+0x%x load_delta=%d",
++                        report.candidates[i].site,report.candidates[i].load_delta);
++            }
++        }
++    }
++    /* The Witcher 3 log shows 352 draws skipped waiting for a pipeline.
++     * Keep prewarm and caches. Only a pipeline missing at use waits now. */
++    if(d->bc_enabled&&p72_witcher_host(host_build,getenv("PN_BUILD_ID"))){
++        p72_witcher_defaults();
++        /* Both captures scanned three empty texture pools at creation.
++         * Keep launcher/user choices and file-back shader code by default. */
++        p74_witcher_loading_defaults();
++        const char *fileback=getenv("DM_MEM_FILEBACK_KINDS");
++        LOGI("P74 Witcher loading pool kinds=%s (MC7_WITCHER_TEXTURE_FILEBACK=1 keeps the original default)",fileback?fileback:"host");
++        const char *async=getenv("DM_VK_PSO_ASYNC"),*bindings=getenv("DM_VK_BIND_LOG");
++        LOGI("P72 Witcher 3 4.04b: pipelines async=%s, lighting bindings=%s (MC7_WITCHER_SYNC=0, MC7_WITCHER_TRACE=1 for bindings)",
++            async?async:"host",bindings?bindings:"off");
++        const bool shader_opt=r63_opt_enabled();
++        LOGI("P75 Witcher graphics optimizer=%d (MC7_WITCHER_SHADER_OPT=1 enables R63)",shader_opt);
++        if(mc7_witcher_cache_defaults(getenv("DM_TEMP"),shader_opt,p3_shader_deep_requested()))
++            LOGI("P73 Witcher pipeline cache: %s",getenv("DM_VK_PCACHE"));
++        const char *trace=getenv("MC7_WITCHER_TRACE");
++        /* Pipeline creation only: get the pool readers in a regular run.
++         * A trace of actual draw bindings still needs explicit opt-in. */
++        if(!trace||strcmp(trace,"0"))atomic_store(&p73_witcher_trace,true);
++        /* Its first BC1 image spent 369 ms initializing the decoder.
++         * If ETC probing is pending, its existing path owns decoder init. */
++        if(!d->probe_etc_pending)p71_bc_early(*out);
++    }
+     /* Launcher readiness may open the HAL before the real host environment
+      * exists. Recheck on the actual robust logical-device creation. */
+     if(robust)mc7_performance_defaults();
+@@ -1171,7 +1222,9 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
+     VkDevice dev, const VkAllocationCallbacks *alloc)
+ {
+     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
+-    for(int k=0;k<5000&&atomic_load(&p71_bg_dev)==dev;k++)usleep(1000);   /* P71: its background decoder made first */
++    pthread_mutex_lock(&p71_bg_mu);
++    while(p71_bg_dev==dev)pthread_cond_wait(&p71_bg_idle,&p71_bg_mu);
++    pthread_mutex_unlock(&p71_bg_mu);
+     VkDevice fc_etc_dev=dev;
+     atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
+     VkDevice p63_dev=dev;
+@@ -2216,6 +2269,12 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
+  * startup frame of 1.3 s). Once the texture probe has chosen the decoders,
+  * they are made on a thread of their own; the first texture finds them
+  * ready, or waits only for the rest. MC7_BC_EARLY=0 off. */
++static void p71_bg_finished(void){
++    pthread_mutex_lock(&p71_bg_mu);
++    p71_bg_dev=VK_NULL_HANDLE;
++    pthread_cond_broadcast(&p71_bg_idle);
++    pthread_mutex_unlock(&p71_bg_mu);
++}
+ static void *p71_bg_main(void *arg){
+     VkDevice dev=(VkDevice)arg;
+     struct timespec a,b;clock_gettime(CLOCK_MONOTONIC,&a);
+@@ -2223,18 +2282,20 @@ static void *p71_bg_main(void *arg){
+     clock_gettime(CLOCK_MONOTONIC,&b);
+     LOGI("P71 BC/ETC decoder made ahead of the first compressed texture: %s in %.1f ms (MC7_BC_EARLY=0 off)",
+          d?"ready":"not made",(double)(b.tv_sec-a.tv_sec)*1e3+(double)(b.tv_nsec-a.tv_nsec)/1e6);
+-    atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
++    p71_bg_finished();
+     return NULL;
+ }
+ static void p71_bc_early(VkDevice dev){
+     const char *e=getenv("MC7_BC_EARLY");
+     if((e&&!strcmp(e,"0"))||!bc_device_enabled(dev))return;
+-    VkDevice none=VK_NULL_HANDLE;
+-    if(!atomic_compare_exchange_strong(&p71_bg_dev,&none,dev))return;
++    pthread_mutex_lock(&p71_bg_mu);
++    if(p71_bg_dev){pthread_mutex_unlock(&p71_bg_mu);return;}
++    p71_bg_dev=dev;
++    pthread_mutex_unlock(&p71_bg_mu);
+     pthread_attr_t at;pthread_t t;
+-    if(pthread_attr_init(&at)){atomic_store(&p71_bg_dev,VK_NULL_HANDLE);return;}
+-    pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
+-    if(pthread_create(&t,&at,p71_bg_main,dev))atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
++    if(pthread_attr_init(&at)){p71_bg_finished();return;}
++    if(pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED)||pthread_create(&t,&at,p71_bg_main,dev))
++        p71_bg_finished();
+     pthread_attr_destroy(&at);
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
+@@ -2314,7 +2375,8 @@ static void r64_cache_init(void){
+ extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
+ static bool r63_opt_enabled(void){
+     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
+-    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
++    return nx_compat_mode()&&(!opt||strcmp(opt,"0"))&&
++        (p1_reviewed_host(host)||p75_witcher_shader_opt(host,getenv("PN_BUILD_ID")));
+ }
+ static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
+ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+@@ -2417,6 +2479,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
+     const VkAllocationCallbacks *a,VkShaderModule *out){
+     size_t bytes=0;uint64_t h=0;
+     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
++    bool pool_trace=h&&atomic_load(&p73_witcher_trace);
++    int pool_reads=0;
++    if(pool_trace){
++        int model=mc7_spv_stage(ci->pCode,ci->codeSize/4);
++        if(model>=0&&model<4)pool_reads=vka_spv_pool_read_sites(ci->pCode,ci->codeSize/4,1,0);
++    }
+     VkShaderModuleCreateInfo m;
+     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
+     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
+@@ -2595,7 +2663,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
+     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
+     free(nb);
+     free(p);
+-    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
++    if(r==VK_SUCCESS&&h&&out&&(pool_trace||mc7_hdr_audit_on()||(atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))
++        mc7_mod_remember(*out,h,pool_reads);
+     return r;
+ }
+ static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
+@@ -2705,6 +2774,22 @@ static bool p41_fork_hooks(void){
+     const char *e=getenv("MC7_FORK_HOOKS");
+     return p30_mali_process&&(!e||strcmp(e,"0"));
+ }
++static void p73_pool_pipeline_note(const VkGraphicsPipelineCreateInfo *ci){
++    static atomic_uint printed;
++    if(atomic_load(&printed)>=64)return;
++    uint64_t fs=0;
++    for(uint32_t i=0;i<ci->stageCount;i++){
++        if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci->pStages[i].module);
++    }
++    for(uint32_t i=0;i<ci->stageCount;i++){
++        const VkPipelineShaderStageCreateInfo *s=&ci->pStages[i];
++        int reads;
++        uint64_t h=mc7_mod_info(s->module,&reads);
++        if(reads>0&&atomic_fetch_add(&printed,1)<64)
++            LOGI("P73 Witcher texture pool: stage=0x%x module=%016llx reads=%d fragment=%016llx pass=%s subpass=%u",
++                (unsigned)s->stage,(unsigned long long)h,reads,(unsigned long long)fs,ci->renderPass?"classic":"dynamic",ci->subpass);
++    }
++}
+ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
+     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+     for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
+@@ -2712,6 +2797,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
+     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
+     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
++    if(dr==VK_SUCCESS&&atomic_load(&p73_witcher_trace))
++        for(uint32_t i=0;i<n;i++)p73_pool_pipeline_note(&ci[i]);
+     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+     return dr;
+ }
+@@ -2737,54 +2824,55 @@ static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp
+     PFN_vkDestroyRenderPass fn=(PFN_vkDestroyRenderPass)r56_cached_proc(dev,"vkDestroyRenderPass");
+     if(fn)fn(dev,rp,a);
+ }
+-/* P68: the module the game made, with DenormPreserve and P66 as in the
+- * module hook, then the NaN hold. NULL: not taken. */
+-static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,unsigned *held,unsigned *sites){
++/* Query the underlying device, never the bridge's advertised BC emulation.
++ * This runs only during creation of a candidate pipeline. */
++static bool mc7_hdr_supported(VkDevice dev,VkFormat format){
++    VkPhysicalDevice pd=VK_NULL_HANDLE;
++    PFN_vkGetPhysicalDeviceFormatProperties q=atomic_load(&bc_native_format);
++    (void)r32_etc_device(dev,&pd);
++    if(!pd||!q)return false;
++    VkFormatProperties p={0};q(pd,format,&p);
++    return (p.optimalTilingFeatures&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)!=0;
++}
++static uint32_t *mc7_hdr_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,
++        unsigned *held,unsigned *sites,enum mc7_hdr_action action,VkFormat format,bool finite){
+     uint32_t *dn=NULL,*nk=NULL;size_t dn_n=0,kn=0;
+     const uint32_t *cur=w;size_t cn=nw;
+     if(mc7_dn_on()&&(dn=mc7_dn_inject(cur,cn,&dn_n))){cur=dn;cn=dn_n;}
+-    if(p66_on(dev)){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
+-    uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
++    const bool keep=p66_on(dev);
++    if(keep){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
++    uint32_t *o=action==MC7_HDR_HOLD?
++        mc7_nan_hold_lanes(cur,cn,on,held,sites,finite,mc7_hdr_channels(format)):
++        mc7_nan_guard_ex(cur,cn,on,held,true);
+     free(nk);free(dn);
++    if(o&&!keep){
++        /* TW3 leaves float controls at the game's defaults. Prevent a
++         * fast-math compiler from folding our FP32 validity checks. */
++        unsigned count=0;size_t n=0;uint32_t *bits=mc7_nan_bits(o,*on,&n,&count);
++        if(bits){free(o);o=bits;*on=n;}
++    }
+     return o;
+ }
+-/* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
+- * with an 8/16-bit integer colour target are replaced by a rewritten copy
+- * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
+- * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). 118.40.122: also the P68
+- * NaN hold, for pipelines with a 32-bit float colour target (not those with
+- * a dual-source blend, whose module P45 makes). 118.40.123: also P69, the
+- * vertex module of a pipeline drawing into 8-bit UNORM / sRGB targets only. */
+ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+     const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
+-    if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
++    const int hdr=mc7_hdr_profile();
++    if((!nr_on&&!fill_on&&!hdr)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+     const bool hold_on=nr_on&&p68_hold_on();
+-    uint32_t held=0,filled=0;uint64_t fill_last=0;
++    uint32_t held=0,guarded=0,filled=0;uint64_t fill_last=0;
+     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
+     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
+     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
+     uint32_t made=0;
+     for(uint32_t i=0;i<n&&mk&&rm;i++){
+         if(ci[i].stageCount>6||!ci[i].pStages)continue;
+-        uint32_t mask=0;int f32=0,u8=0;
+-        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
+-            if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+-                const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
+-                if(r->pColorAttachmentFormats){
+-                    if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
+-                        f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+-                    u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+-            }
+-        if(!mask&&!f32&&!u8&&ci[i].renderPass){
+-            if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
+-            u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
+-        }
+-        /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
+-         * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
+-        const bool fill=fill_on&&u8&&!mask&&!f32;
+-        const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
+-        if(!mask&&!hold&&!fill)continue;
++        struct mc7_nr_target target=mc7_nr_pipeline(&ci[i]);
++        uint32_t mask=target.mask;
++        const bool fill=fill_on&&target.u8&&!mask;
++        enum mc7_hdr_action action=mc7_hdr_choose(&target,hdr,hold_on,ci[i].pColorBlendState);
++        if(action!=MC7_HDR_SKIP&&(p40_dual_any(1,ci+i)||!mc7_hdr_supported(dev,target.formats.color)))action=MC7_HDR_SKIP;
++        const bool hold=action==MC7_HDR_HOLD;
++        if(!mask&&action==MC7_HDR_SKIP&&!fill)continue;
+         for(uint32_t k=0;k<ci[i].stageCount;k++){
+             if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
+             size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
+@@ -2793,17 +2881,23 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
+                 if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
+                 if(!o)break;
+             }else{
+-                size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
+-                if(!w)break;
++                struct mc7_nr_entry *entry=mc7_nr_acquire(ci[i].pStages[k].module);
++                if(!entry)break;
++                const uint32_t *w=entry->w;size_t bytes=entry->bytes;
+                 char err[96]="";unsigned hv=0,hs=0;
+-                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
+-                free(w);
+-                if(!o)break;
+-                if(hold){
++                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):
++                    mc7_hdr_words(dev,w,bytes/4,&on,&hv,&hs,action,target.formats.color,hdr!=0);
++                if(!mask&&mc7_hdr_audit_on()){
+                     static atomic_uint nlog;
+-                    if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
+-                        LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
++                    if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<96){
++                        unsigned types=mc7_hdr_output_widths(w,bytes/4);
++                        LOGI("P78 candidate fs=%016llx color=%d depth=%d pass=%s fp16=%u fp32=%u action=%s checked=%u returns=%u",
++                            (unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),target.formats.color,target.formats.depth,
++                            ci[i].renderPass?"classic":"dynamic",types&1,(types>>1)&1,!o?"kept":hold?"hold":"guard",hv,hs);
++                    }
+                 }
++                mc7_nr_release(entry);
++                if(!o)break;
+             }
+             if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
+                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
+@@ -2813,7 +2907,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
+             if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
+                 st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
+-                if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
++                if(fill){filled++;fill_last=vh;}else if(hold)held++;else if(action==MC7_HDR_GUARD)guarded++;else made++;
+             }
+             free(o);break;
+         }
+@@ -2825,13 +2919,15 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
+         for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
+         LOGI("P41/P68/P69 pipeline copy refused by the driver (%d, %u pipelines), made again as asked",r,n);
+         r=p40_dual_create2(next,dev,cache,n,ci,a,out);
+-        made=held=filled=0;
++        made=held=guarded=filled=0;
+     }
+     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
+         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
+-    if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
+-        if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
++    if(guarded&&r==VK_SUCCESS){static atomic_uint gc;unsigned k=atomic_fetch_add(&gc,guarded)+guarded;
++        if(k<=8||!(k&63u))LOGI("P78 packed HDR: %u pipelines accepted with per-channel finite checks",k);}
++    if(held&&r==VK_SUCCESS){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
++        if(k<=8||!(k&63u))LOGI("P78 float hold: %u single-color pipelines accepted (last result %d)",k,r);}
+     if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
+         if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
+     return r;
+@@ -3819,6 +3915,13 @@ static void p38_fc_defaults(const char *build,bool reviewed){
+     const char *off=getenv("MC7_FC_FRAME");
+     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
+     const bool exact=reviewed&&p1_is_0111(build);
++    if(mc7_fc27_docked_655360(build,getenv("PN_BUILD_ID"),getenv("DM_OPMODE"))){
++        /* The 133 log has 1.175 s in give-back around the initial menu.
++         * Peanuts' existing worker serializes releases that overlap. */
++        p74_fc27_loading_defaults();
++        const char *giveback=getenv("DM_VK_GIVEBACK_ASYNC");
++        LOGI("P74 FC27 pool give-back async=%s (MC7_FC_ASYNC_GIVEBACK=0 keeps the original default)",giveback?giveback:"host");
++    }
+     setenv("DM_VK_ADPF","1",0);
+     setenv("DM_VK_ADPF_PIPELINE","1",0);
+     setenv("DM_VK_ADPF_GPU","1",0);
+@@ -3927,8 +4030,9 @@ static void p58_wide_upload(const char *build){
+  * hitch every 15 s, and the profile has been read (112). */
+ static void p59_gpu_prof(const char *build){
+     const char *o=getenv("MC7_GPU_PROF");
+-    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
+-        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
++    bool on=nx_compat_mode()&&o&&atoi(o)>0&&
++        ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
++         p72_witcher_host(build,getenv("PN_BUILD_ID")));
+     if(on)setenv("DM_VK_GPUPROF",o,0);
+     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
+         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
+@@ -3949,7 +4053,11 @@ static void mc7_performance_defaults(void)
+      * through ADPF: off"; Hogwarts GPU-bound at 20-25 ms a frame, Sparking! ZERO's scenes at 5-37 fps) while FC 27 runs with the host's ADPF
+      * work reports, GPU floor and replay priority. They get FC 27's. MC7_ADPF_TITLES=0 keeps the old fallback. */
+     const char *p55_opt=getenv("MC7_ADPF_TITLES");
+-    const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
++    /* On 0.2.0 TW3 otherwise gets the fallback that disables ADPF timing
++     * every launch. Keep the exact main/build gate and the thermal cap. */
++    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
++    const bool p55=boost&&(!p55_opt||strcmp(p55_opt,"0"))&&
++        (tw||(p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));
+     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55);
+     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
+         setenv("DM_VK_GPU_FLOOR","1",1);
+@@ -3958,7 +4066,7 @@ static void mc7_performance_defaults(void)
+         setenv("DM_VK_ADPF_GPU","1",1);
+         setenv("DM_VK_ADPF_SPAN","100",1);
+         setenv("DM_VK_REPLAY_NICE","-8",0);
+-        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",p1_title("/010035F022078000")?"Sparking! ZERO":"Hogwarts Legacy");
++        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",tw?"Witcher 3 EU 4.04b":p1_title("/010035F022078000")?"Sparking! ZERO":"Hogwarts Legacy");
+     }
+     if(frame_work){
+         /* Report actual completed work to Android's governor. The host
+@@ -3982,8 +4090,8 @@ static void mc7_performance_defaults(void)
+         }
+         setenv("DM_THERMAL_CAP","1",0);
+         setenv("DM_VK_PACE_LOG","5000",0);
+-        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
+-             build?build:"unknown",!profile||strcmp(profile,"performance"));
++        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; title ADPF=%d balanced power=%d",
++             build?build:"unknown",p55,!p55&&(!profile||strcmp(profile,"performance")));
+         const char *fallback_temp=getenv("DM_TEMP");
+         if(fallback_temp&&fallback_temp[0]=='/'){
+             p38_fc_defaults(build,false);
+@@ -4494,20 +4602,20 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
+     if(nx_compat_mode()&&!mc7_fc_camera_selected()){
+         static atomic_int p67_once;
+         struct mc7_fcs_report rep={0};
+-        /* once, at the first open that names the game's build */
+-        const char *pb=getenv("PN_BUILD_ID");
+-        const int st=pb&&strlen(pb)>=32&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
++        const char *pb=mc7_fcs_build_hint();
++        const int st=pb&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
+         static const char *const why[]={"the camera code found and its rows set","",
+             "a DM_ASPECT_PLAN already there kept","started too late (the modules may be loaded)",
+             "another picture shape asked (DM_VK_PICTURE_ASPECT)","environment failure","no pack folder found (MC7_FC_PACK=<dir> names it)",
+             "the pack is of another build","the camera code is not in this build","the camera code is in more than one place",
+             "the pack's main could not be read"};
+-        if(st==1)
++        if(st==1){
++            if(rep.from_profile)LOGI("P76 FC27 camera: pack %s verified using the launcher profile (PN_BUILD_ID absent)",rep.build);
+             LOGI("P67 FC 27 camera of 114 on main build %.8s: found at main+0x%llx (%s; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs; %.0f ms over %llu MiB): 20:9 picture with the game's own 3D view, the players' shadows as on 114; DM_ASPECT_PLAN set (host log: \"main: aspect plan: 5 words\"; MC7_FC_NATIVE_CAMERA=0 off)",
+                  rep.build,rep.at_bytes,rep.level==1?"the 464512b3 words":"their shape, other registers",rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+-        else if(st&&st>=-8&&(st!=-4&&st!=-5?true:mc7_fc27_build()))
++        }else if(st&&st>=-8&&(rep.from_profile||(st!=-4&&st!=-5)||mc7_fc27_build()))
+             LOGI("P67 FC 27 camera of 114 on main build %.8s: %s (status %d; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs, %.0f ms over %llu MiB); the picture stays as the launcher sets it, P42 stays off (MC7_UW=1 squeezes)",
+-                 rep.build[0]?rep.build:getenv("PN_BUILD_ID")?getenv("PN_BUILD_ID"):"?",why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
++                 rep.build[0]?rep.build:pb,why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+         fc_camera=st==1;
+     }
+     if(nx_compat_mode()&&(fc_camera||mc7_fc_camera_selected())){
+diff --git a/PORTING/vendor-wrapper/test_bg_lvp.c b/PORTING/vendor-wrapper/test_bg_lvp.c
+index 60f6015..253089c 100644
+--- a/PORTING/vendor-wrapper/test_bg_lvp.c
++++ b/PORTING/vendor-wrapper/test_bg_lvp.c
+@@ -27,6 +27,10 @@ static bool nx_compat_mode(void){return true;}
+ static PFN_vkVoidFunction vendor_device_proc(VkDevice d,const char *n){(void)d;(void)n;return NULL;}
+ #include "mc7_p1_host.h"
+ #include "mc7_fc_bg_fill.h"
++#include "mc7_nan_hold.h"
++#include "mc7_nan_guard.h"
++#include "mc7_nan_bits.h"
++static bool hdr_readback;
+ #define W 160
+ #define H 90
+ #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
+@@ -91,6 +95,7 @@ static void draw4(VkPipeline p,int kind,float xt0,float xt1,float xb0,float xb1,
+     VkCommandBufferBeginInfo bi={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+     CK(vkBeginCommandBuffer(cb,&bi));
+     VkClearValue cv={.color={{0,0,0,0}}};
++    if(hdr_readback)for(int i=0;i<4;i++)cv.color.float32[i]=1;
+     VkRenderPassBeginInfo rbi={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=rp,.framebuffer=fb,.renderArea={{0,0},{W,H}},.clearValueCount=1,.pClearValues=&cv};
+     vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+     vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p);
+@@ -108,6 +113,7 @@ static void draw4(VkPipeline p,int kind,float xt0,float xt1,float xb0,float xb1,
+     VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};
+     CK(vkQueueSubmit(q,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(q));
+     vkFreeCommandBuffers(dev,cp,1,&cb);
++    if(hdr_readback)return;
+     const uint8_t *px=rmap;int nr=0;const int ry[3]={2,45,87};
+     for(int k=0;k<3;k++){int nc=0;for(int x=0;x<W;x++)if(px[(ry[k]*W+x)*4]>128)nc++;cols[k]=nc;}
+     for(int y=0;y<H;y++)if(px[(y*W+80)*4]>128)nr++;
+@@ -116,8 +122,48 @@ static void draw4(VkPipeline p,int kind,float xt0,float xt1,float xb0,float xb1,
+ static void draw(VkPipeline p,int kind,float x0,float x1,float y0,float y1,float wv,bool flip,int *cols,int *rows){
+     int c3[3];draw4(p,kind,x0,x1,x0,x1,y0,y1,wv,wv,flip,c3,rows);*cols=c3[1];
+ }
++/* Reuse the quad and copy path to check actual HDR pixels. A clear of
++ * one distinguishes discarding a fragment from replacing a channel. */
++static int test_hdr_pixels(const char *vert,const char *frag,VkFormat fmt){
++    unsigned lanes=fmt==VK_FORMAT_R16_SFLOAT?1:fmt==VK_FORMAT_R16G16_SFLOAT?2:fmt==VK_FORMAT_R16G16B16_SFLOAT?3:4;
++    bool packed=fmt==VK_FORMAT_B10G11R11_UFLOAT_PACK32;
++    size_t vn,fn,mn,bn;
++    uint32_t *v=load(vert,&vn),*f=load(frag,&fn);
++    unsigned checked,sites,rewrites;
++    uint32_t *m=packed?mc7_nan_guard_ex(f,fn,&mn,&checked,true):
++        mc7_nan_hold_lanes(f,fn,&mn,&checked,&sites,true,lanes);
++    if(!m||checked!=1)return 1;
++    uint32_t *b=mc7_nan_bits(m,mn,&bn,&rewrites);
++    if(!b||rewrites!=2)return 1;
++    fsm=mkmod(b,bn);
++    VkPipeline pipe=mkpipe(mkmod(v,vn),S_2D);
++    free(v);free(f);free(m);free(b);
++    draw4(pipe,S_2D,-1,1,-1,1,-1,1,1,1,false,NULL,NULL);
++    for(unsigned x=0;x<4;x++){
++        if(packed){
++            /* 4, 2 and 0.5 in unsigned 11/11/10 floats. Ignore alpha. */
++            uint32_t want=(x==1?0:17u<<6)|(x==2?0:16u<<17)|(14u<<27);
++            if(((uint32_t *)rmap)[x]!=want){
++                printf("packed HDR x=%u got=%08x expected=%08x\n",x,((uint32_t *)rmap)[x],want);return 1;
++            }
++        }else{
++            static const uint16_t finite[]={0x4400,0x4000,0x3800,0x4800};
++            bool discard=x==1||(x==2&&lanes>=2)||(x==3&&lanes==4);
++            for(unsigned k=0;k<lanes;k++){
++                uint16_t want=discard?0x3c00:finite[k],got=((uint16_t *)rmap)[x*lanes+k];
++                if(got!=want){printf("HDR x=%u lane=%u got=%04x expected=%04x\n",x,k,got,want);return 1;}
++            }
++        }
++    }
++    printf("HDR VkFormat=%d finite, NaN, +Inf, -Inf readback PASS\n",fmt);
++    return 0;
++}
+ int main(int argc,char **argv){
+-    if(argc<5)return 2;
++    (void)mc7_nan_guard;
++    hdr_readback=argc==4;
++    if(argc<4)return 2;
++    VkFormat fmt=hdr_readback?(VkFormat)atoi(argv[3]):VK_FORMAT_R8G8B8A8_UNORM;
++    bool half=hdr_readback&&strstr(argv[2],"half")!=NULL;
+     setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);
+     if(mc7_bg_on()!=1){printf("FAIL: P62 off\n");return 1;}
+     VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};
+@@ -128,18 +174,32 @@ int main(int argc,char **argv){
+     VkPhysicalDeviceProperties pp;vkGetPhysicalDeviceProperties(pd,&pp);printf("device: %s\n",pp.deviceName);
+     float pr=1;VkDeviceQueueCreateInfo qci={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=0,.queueCount=1,.pQueuePriorities=&pr};
+     qf=0;VkDeviceCreateInfo dci={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&qci};
++    VkPhysicalDevice16BitStorageFeatures storage={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
++    if(hdr_readback){
++        VkFormatProperties caps;vkGetPhysicalDeviceFormatProperties(pd,fmt,&caps);
++        if(!(caps.optimalTilingFeatures&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)){
++            printf("SKIP no color attachment support for VkFormat=%d\n",fmt);
++            return fmt==VK_FORMAT_R16G16B16_SFLOAT?0:1;
++        }
++        if(half){
++            VkPhysicalDeviceFeatures2 f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&storage};
++            vkGetPhysicalDeviceFeatures2(pd,&f);
++            if(!storage.storageInputOutput16){puts("SKIP no storageInputOutput16");return 0;}
++            dci.pNext=&storage;
++        }
++    }
+     CK(vkCreateDevice(pd,&dci,NULL,&dev));vkGetDeviceQueue(dev,qf,0,&q);
+-    VkImageCreateInfo ii={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=VK_FORMAT_R8G8B8A8_UNORM,.extent={W,H,1},
++    VkImageCreateInfo ii={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=fmt,.extent={W,H,1},
+         .mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,
+         .usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+     CK(vkCreateImage(dev,&ii,NULL,&img));
+     VkMemoryRequirements mr;vkGetImageMemoryRequirements(dev,img,&mr);
+     VkMemoryAllocateInfo mai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=mr.size,.memoryTypeIndex=memtype(mr.memoryTypeBits,0)};
+     VkDeviceMemory im;CK(vkAllocateMemory(dev,&mai,NULL,&im));CK(vkBindImageMemory(dev,img,im,0));
+-    VkImageViewCreateInfo vci={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=img,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=VK_FORMAT_R8G8B8A8_UNORM,
++    VkImageViewCreateInfo vci={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=img,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=fmt,
+         .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+     CK(vkCreateImageView(dev,&vci,NULL,&view));
+-    VkAttachmentDescription at={.format=VK_FORMAT_R8G8B8A8_UNORM,.samples=VK_SAMPLE_COUNT_1_BIT,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,
++    VkAttachmentDescription at={.format=fmt,.samples=VK_SAMPLE_COUNT_1_BIT,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,
+         .storeOp=VK_ATTACHMENT_STORE_OP_STORE,.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE,.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE,
+         .initialLayout=VK_IMAGE_LAYOUT_UNDEFINED,.finalLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+     VkAttachmentReference ar={0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+@@ -154,9 +214,10 @@ int main(int argc,char **argv){
+     VkPushConstantRange pcr={VK_SHADER_STAGE_VERTEX_BIT,0,96};
+     VkPipelineLayoutCreateInfo lci={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.pushConstantRangeCount=1,.pPushConstantRanges=&pcr};
+     CK(vkCreatePipelineLayout(dev,&lci,NULL,&pl));
+-    VkDeviceMemory vm,rm;vb=mkbuf(4096,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,&vm,&vmap);rb=mkbuf(W*H*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT,&rm,&rmap);
++    VkDeviceMemory vm,rm;vb=mkbuf(4096,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,&vm,&vmap);rb=mkbuf(W*H*8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,&rm,&rmap);
+     VkCommandPoolCreateInfo pci={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=qf};
+     CK(vkCreateCommandPool(dev,&pci,NULL,&cp));
++    if(hdr_readback)return test_hdr_pixels(argv[1],argv[2],fmt);
+     size_t fn=0;uint32_t *fw=load(argv[4],&fn);fsm=mkmod(fw,fn);
+     const char *names[3]={argv[1],argv[2],argv[3]};
+     VkPipeline po[3],pp2[3],p69[3];int cls[3],cls69[3];
+diff --git a/PORTING/vendor-wrapper/test_fc_camera_scan.c b/PORTING/vendor-wrapper/test_fc_camera_scan.c
+index 9d82a11..77189bf 100644
+--- a/PORTING/vendor-wrapper/test_fc_camera_scan.c
++++ b/PORTING/vendor-wrapper/test_fc_camera_scan.c
+@@ -35,6 +35,8 @@ static void write_pack(const char *build,unsigned long long text_end,const uint3
+ static void clean_env(void){
+     unsetenv("DM_TEMP");unsetenv("DM_ASPECT_PLAN");unsetenv("MC7_FC_CAMERA_ROWS");unsetenv("DM_VK_PICTURE_ASPECT");
+     unsetenv("DM_VK_STRETCH");unsetenv("MC7_UW");unsetenv("MC7_FC_NATIVE_CAMERA");
++    unsetenv("DM_FPS_LOCK_ROWS");unsetenv("DM_PATCH_VARIANT");
++    atomic_store(&mc7_fc27_verified_pack,false);
+     setenv("PN_BUILD_ID",PN731,1);setenv("MC7_FC_PACK",dir,1);
+ }
+ static int run(struct mc7_fcs_report *r){clean_env();return mc7_fcs_prepare(r);}
+@@ -155,6 +157,25 @@ int main(void){
+     assert(mc7_fcs_prepare(&r)==0&&!getenv("DM_ASPECT_PLAN"));  /* its own rows */
+     clean_env();unsetenv("PN_BUILD_ID");
+     assert(mc7_fcs_prepare(&r)==0);
++    static const char rows[]="464512b32a94dd3b6517a5b5d711d0d0,fps_f64,0xda5d0f8/0x8,2,0,FIFA frame regulator;"
++                             MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,FIFA frame regulator";
++    assert(!setenv("DM_FPS_LOCK_ROWS",rows,1));
++    assert(!setenv("DM_PATCH_VARIANT","alt",1));
++    assert(mc7_fcs_prepare(&r)==0&&!getenv("DM_ASPECT_PLAN"));
++    assert(!unsetenv("DM_PATCH_VARIANT"));
++    write_pack("0123456789abcdef0123456789abcdef",0x10000000ull,w,nw);
++    assert(mc7_fcs_prepare(&r)==-5&&!getenv("DM_ASPECT_PLAN")&&!atomic_load(&mc7_fc27_verified_pack));
++    write_pack(B731,0x10000000ull,w,nw);
++    assert(mc7_fcs_prepare(&r)==1&&r.from_profile&&r.at_bytes==200000u&&mc7_fc_camera_plan_active());
++    assert(!getenv("PN_BUILD_ID"));
++    check_rows(getenv("DM_ASPECT_PLAN"),B731,200000u);
++    assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
++    assert(mc7_fc27_docked_655360("24f42e1b109d",NULL,NULL));
++    assert(!mc7_fc27_docked_655360("24f42e1b109d",NULL,"0"));
++    assert(!mc7_fc27_docked_655360("24f42e1b109d","wrong",NULL));
++    assert(!setenv("DM_TEMP","/t/01003D100E9C6000",1));
++    assert(!mc7_fc27_docked_655360("24f42e1b109d",NULL,NULL));
++    puts("FC27 v655360 without PN_BUILD_ID: camera plan and scoped docked profile PASS");
+     clean_env();setenv("PN_BUILD_ID","731ae9feaa0c8856",1);
+     assert(mc7_fcs_prepare(&r)==0);
+     clean_env();unsetenv("MC7_FC_PACK");
+diff --git a/PORTING/vendor-wrapper/test_p1_host.c b/PORTING/vendor-wrapper/test_p1_host.c
+index d4a1a85..b64f8f2 100644
+--- a/PORTING/vendor-wrapper/test_p1_host.c
++++ b/PORTING/vendor-wrapper/test_p1_host.c
+@@ -2,7 +2,36 @@
+ #define _POSIX_C_SOURCE 200809L
+ #include <assert.h>
+ #include <stdio.h>
++#include <unistd.h>
+ #include "mc7_p1_host.h"
++#include "mc7_witcher.h"
++static void test_witcher_cache(void){
++    char tmp[]="/tmp/mc7-witcher-cache-XXXXXX";
++    char actual[1024],legacy[1024],stamp[1028],keys[1024];
++    assert(mkdtemp(tmp));
++    assert(mc7_witcher_cache_path(actual,tmp)&&strstr(actual,"MC7-Witcher3-ID9-fp0.bin"));
++    snprintf(legacy,sizeof(legacy),"%s/vk_pipelines-MC7_Mali_Vendor_Bridge_118.40.132_Witcher_3_4.04b_-fp0.bin",tmp);
++    snprintf(stamp,sizeof(stamp),"%s.lib",legacy);
++    FILE *f=fopen(legacy,"wb");
++    assert(f&&fwrite((char[33]){0},33,1,f)==1&&!fclose(f));
++    assert(mc7_witcher_cache_path(actual,tmp)&&strcmp(actual,legacy));  /* unfinished save */
++    f=fopen(stamp,"wb");
++    assert(f&&fputs("stamp",f)>=0&&!fclose(f));
++    assert(mc7_witcher_cache_path(actual,tmp)&&!strcmp(actual,legacy));
++    assert(!setenv("DM_VK_PCACHE","0",1));
++    assert(!unsetenv("DM_VK_PREWARM_FILE"));
++    assert(!mc7_witcher_cache_defaults(tmp,true,false)&&!strcmp(getenv("DM_VK_PCACHE"),"0")&&!getenv("DM_VK_PREWARM_FILE"));
++    assert(!unsetenv("DM_VK_PCACHE"));
++    assert(mc7_witcher_cache_defaults(tmp,false,false)&&!strcmp(getenv("DM_VK_PCACHE"),legacy));
++    snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",tmp);
++    assert(!strcmp(getenv("DM_VK_PREWARM_FILE"),keys));
++    assert(!unsetenv("DM_VK_PCACHE")&&!unsetenv("DM_VK_PREWARM_FILE"));
++    assert(mc7_witcher_cache_defaults(tmp,true,false)&&strstr(getenv("DM_VK_PCACHE"),"MC7-Witcher3-r63-fp0.bin"));
++    assert(!strcmp(getenv("DM_VK_PREWARM_FILE"),keys));
++    assert(!unsetenv("DM_VK_PCACHE")&&!unsetenv("DM_VK_PREWARM_FILE"));
++    assert(mc7_witcher_cache_defaults(tmp,true,true)&&strstr(getenv("DM_VK_PCACHE"),"MC7-Witcher3-r63-deep-v1-fp0.bin"));
++    assert(!unlink(stamp)&&!unlink(legacy)&&!rmdir(tmp));
++}
+ int main(void){
+     assert(setenv("DM_TEMP","/data/game/0100F2C0115B6000",1)==0);
+     assert(p1_new_host("e446caefbb24"));
+@@ -103,5 +132,67 @@ int main(void){
+         p1_mc7_host=false;
+         puts("118.40.119 host 2.0 profile: family gates on, ETC2/EAC on the family, loop guard on the family but FC 27: PASS");
+     }
++    {
++        const char *host="24f42e1b109d";
++        const char *main_id="4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000";
++        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
++        assert(p72_witcher_host(host,main_id));
++        assert(!unsetenv("MC7_WITCHER_SHADER_OPT"));
++        assert(!p75_witcher_shader_opt(host,main_id));
++        assert(!setenv("MC7_WITCHER_SHADER_OPT","0",1));
++        assert(!p75_witcher_shader_opt(host,main_id));
++        assert(!setenv("MC7_WITCHER_SHADER_OPT","1",1));
++        assert(p75_witcher_shader_opt(host,main_id));
++        assert(!p75_witcher_shader_opt(host,NULL));
++        assert(!p75_witcher_shader_opt("663e598b3c93",main_id));
++        assert(p72_witcher_host(host,"4bc4a8a814fd46a4831b3aa8e689886b0104c339000000000000000000000000"));
++        assert(!p72_witcher_host("663e598b3c93",main_id));
++        assert(!p72_witcher_host(host,NULL));
++        assert(!p72_witcher_host(host,"4BC4A8A814FD46A4831B3AA8E689886B0"));
++        assert(!p72_witcher_host(host,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000001"));
++        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
++        assert(!p72_witcher_host(host,main_id));
++        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
++        assert(!p72_witcher_host(host,main_id));
++        assert(!p75_witcher_shader_opt(host,main_id));
++        assert(!unsetenv("MC7_WITCHER_SHADER_OPT"));
++        assert(!unsetenv("DM_TEMP"));
++        assert(!p72_witcher_host(host,main_id));
++
++        assert(!unsetenv("MC7_WITCHER_SYNC"));
++        assert(!unsetenv("MC7_WITCHER_TRACE"));
++        assert(!unsetenv("DM_VK_BIND_LOG"));
++        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
++        p72_witcher_defaults();
++        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
++        assert(!getenv("DM_VK_BIND_LOG"));
++        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
++        assert(!setenv("MC7_WITCHER_SYNC","0",1));
++        assert(!setenv("MC7_WITCHER_TRACE","1",1));
++        p72_witcher_defaults();
++        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
++        assert(!strcmp(getenv("DM_VK_BIND_LOG"),"7e064573d2f24090,095c5da84264dd65"));
++        assert(!setenv("DM_VK_BIND_LOG","1234567890abcdef",1));
++        p72_witcher_defaults();
++        assert(!strcmp(getenv("DM_VK_BIND_LOG"),"1234567890abcdef"));
++        puts("Witcher 3 4.04b profile, rollback and binding diagnosis: PASS");
++    }
++    test_witcher_cache();
++    puts("Witcher 3 cache reuse, stamp and explicit override: PASS");
++    assert(!unsetenv("MC7_FC_ASYNC_GIVEBACK"));
++    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
++    p74_fc27_loading_defaults();
++    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
++    assert(!setenv("DM_VK_GIVEBACK_ASYNC","0",1));
++    p74_fc27_loading_defaults();
++    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"0"));
++    assert(!unsetenv("MC7_WITCHER_TEXTURE_FILEBACK"));
++    assert(!unsetenv("DM_MEM_FILEBACK_KINDS"));
++    p74_witcher_loading_defaults();
++    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
++    assert(!setenv("DM_MEM_FILEBACK_KINDS","shader,texture",1));
++    p74_witcher_loading_defaults();
++    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader,texture"));
++    puts("FC27 async give-back and Witcher 3 loading policies preserve explicit choices: PASS");
+     return 0;
+ }
+diff --git a/PORTING/vendor-wrapper/test_tbuf_mirror.c b/PORTING/vendor-wrapper/test_tbuf_mirror.c
+index cf53538..951a99f 100644
+--- a/PORTING/vendor-wrapper/test_tbuf_mirror.c
++++ b/PORTING/vendor-wrapper/test_tbuf_mirror.c
+@@ -28,7 +28,7 @@ static bool nx_compat_mode(void){return true;}
+ #define CHECK(c) do{if(!(c)){printf("%s:%d: %s\n",__FILE__,__LINE__,#c);return 1;}}while(0)
+ /* ---- the vendor's side: what the wrappers call ---- */
+ static int n_up,n_bar,n_cbuf,n_begin;
+-static struct{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[3];} up_log[1024];
++static struct{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[48];} up_log[1024];
+ static uint64_t g_next=0x1000;
+ static VkResult f_alloc(VkDevice d,const VkMemoryAllocateInfo *ai,const VkAllocationCallbacks *a,VkDeviceMemory *out){
+     (void)d;(void)ai;(void)a;g_next+=0x100;*out=(VkDeviceMemory)(uintptr_t)g_next;return VK_SUCCESS;
+@@ -62,6 +62,67 @@ static void f_bar(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags
+     (void)cb;(void)s;(void)d;(void)f;(void)nm;(void)m;(void)nb;(void)b;(void)ni;(void)i;n_bar++;
+ }
+ static void f_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){(void)cb;(void)ri;n_begin++;}
++static int check_copy_batch(void){
++    struct mc7_tm_job j[6];
++    for(unsigned i=0;i<6;i++){
++        j[i]=(struct mc7_tm_job){.buf=(VkBuffer)1,.img=(VkImage)2,.layout=VK_IMAGE_LAYOUT_GENERAL,.n=1};
++        CHECK(mc7_tm_regions(j[i].r,4*i,4*i,4,4,1,VK_IMAGE_ASPECT_COLOR_BIT)==1);
++    }
++    j[2].r[0].imageOffset.x=1;                  /* overlaps the second region */
++    j[3].buf=(VkBuffer)3;                      /* a different buffer */
++    j[4].img=(VkImage)4;                       /* a different image */
++    j[5].img=(VkImage)4;
++    j[5].layout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++    CHECK(mc7_tm_emit_copies(VK_NULL_HANDLE,f_up,j,6,true)==5);
++    CHECK(up_log[0].n==2&&up_log[0].r[0].bufferOffset==0&&up_log[0].r[1].bufferOffset==4);
++    CHECK(up_log[1].n==1&&up_log[1].r[0].bufferOffset==8);
++    CHECK(up_log[2].buf==j[3].buf&&up_log[3].img==j[4].img&&up_log[4].layout==j[5].layout);
++    n_up=0;
++    CHECK(mc7_tm_emit_copies(VK_NULL_HANDLE,f_up,j,6,false)==6);
++    n_up=0;
++    return 0;
++}
++static int check_restore_merge(bool enabled){
++    const uint64_t pitch=MC7_TM_ROW*4u;
++    const struct mc7_tm_img info={.h=2,.layout=VK_IMAGE_LAYOUT_GENERAL,
++        .aspect=VK_IMAGE_ASPECT_COLOR_BIT,.bpt=4,.rows=8};
++    struct mc7_tm_job jobs[6];
++    mc7_tm_job_init(&jobs[0],&info,1,4*pitch,pitch,2*pitch);
++    mc7_tm_job_init(&jobs[1],&info,1,3*pitch,0,2*pitch);
++    mc7_tm_job_init(&jobs[2],&info,1,9*pitch,pitch,pitch); /* writes different bytes */
++    mc7_tm_job_init(&jobs[3],&info,1,4*pitch,pitch,pitch); /* must stay after that write */
++    mc7_tm_job_init(&jobs[4],&info,2,4*pitch,pitch,pitch);
++    mc7_tm_job_init(&jobs[5],&info,2,7*pitch,4*pitch,pitch); /* gap in destination */
++    uint64_t saved=0;
++    CHECK(mc7_tm_merge_jobs(jobs,6,&saved)==5&&saved==pitch);
++    CHECK(jobs[0].n==1&&jobs[0].r[0].bufferOffset==3*pitch&&jobs[0].r[0].imageExtent.height==3);
++    CHECK(jobs[1].boff==9*pitch&&jobs[2].boff==4*pitch);
++    CHECK(jobs[3].buf==(VkBuffer)2&&jobs[4].io==4*pitch);
++
++    mc7_tm_imgs[0]=info;
++    mc7_tm_imgs[0].r[0]=(struct mc7_tm_range){.buf=1,.boff=3*pitch,.n=2*pitch};
++    mc7_tm_imgs[0].r[1]=(struct mc7_tm_range){.buf=1,.boff=4*pitch,.io=pitch,.n=2*pitch};
++    mc7_tm_imgs[0].nr=2;
++    mc7_tm_imgs[0].pending[0]=mc7_tm_imgs[0].pending[1]=1;
++    mc7_tm_nimg=1;
++    mc7_tm_n_up=f_up;
++    mc7_tm_n_bar=f_bar;
++    atomic_store(&mc7_tm_dirty,1);
++    mc7_tm_replay(VK_NULL_HANDLE);
++    CHECK(n_up==(enabled?1:2)&&n_bar==2&&!atomic_load(&mc7_tm_dirty));
++    CHECK(up_log[0].n==1&&up_log[0].r[0].bufferOffset==3*pitch);
++    CHECK(up_log[0].r[0].imageExtent.height==(enabled?3u:2u));
++    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_BYTES])==(enabled?3u:4u)*pitch);
++    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_RESTORE_MERGED])==(unsigned)enabled);
++    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_RESTORE_SAVED_BYTES])==(enabled?pitch:0));
++    puts("P47 restore ranges and replay counters: PASS");
++    return 0;
++}
++static uint32_t uploaded_regions(int from){
++    uint32_t count=0;
++    for(int n=from;n<n_up&&n<1024;n++)count+=up_log[n].n;
++    return count;
++}
+ static void f_rp(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,VkSubpassContents c){(void)cb;(void)bi;(void)c;n_begin++;}
+ /* ---- helpers ---- */
+ static void *wrap(const char *name,void *f){return (void *)mc7_tm_wrap(name,(PFN_vkVoidFunction)f);}
+@@ -108,6 +169,34 @@ int main(int argc,char **argv){
+     CHECK(mc7_tm_wrap("vkCmdPipelineBarrier",dummy)==dummy);
+     CHECK(mc7_tm_wrap("vkCmdDraw",dummy)==dummy);
+     if(!want_on){puts("buffer-texture mirror (off): PASS");return 0;}
++    const int experiment=mc7_tm_experiment();
++    if(argc>2)CHECK(experiment==atoi(argv[2]));
++    CHECK(check_copy_batch()==0);
++    if(argc>3&&!strcmp(argv[3],"restore"))return check_restore_merge(experiment&MC7_TM_RESTORE_MERGE);
++    if(experiment&MC7_TM_MERGE){
++        const uint64_t pitch=MC7_TM_ROW*4u;
++        struct mc7_tm_img im={.base=(const uint8_t *)&im,.sbuf=1,.bpt=4,.sn=16*pitch};
++        mc7_tm_span(&im,1,2);mc7_tm_span(&im,6,2);mc7_tm_span(&im,2,4);
++        CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==7*pitch);
++        mc7_tm_span(&im,3,1);
++        CHECK(im.nsp==1&&im.spn[0]==7*pitch);
++        mc7_tm_span(&im,15,2);
++        CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
++        im.nsp=0;
++        for(unsigned i=0;i<4;i++)mc7_tm_span(&im,i*2,1);
++        CHECK(im.nsp==4);                                      /* gaps stay untouched */
++        mc7_tm_span(&im,1,1);
++        CHECK(im.nsp==3);                                      /* merge before checking the limit */
++        mc7_tm_span(&im,8,1);mc7_tm_span(&im,10,1);
++        CHECK(im.nsp==1&&im.spio[0]==0&&im.spn[0]==im.sn);      /* five disjoint spans */
++        mc7_tm_span(&im,9,1);
++        CHECK(im.nsp==1&&im.spio[0]==0&&im.spn[0]==im.sn);
++        if(experiment&MC7_TM_PROFILE){
++            CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_MERGE])==6);
++            CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_FULL])==1);
++        }
++        atomic_store(&mc7_tm_dirty,0);
++    }
+ 
+     /* the region list: every byte range of an image of 16384-texel rows, several texel sizes */
+     CHECK(check_regions(0x24000,0x4000,0x10000,4,4,2));          /* from the middle of row 0 into row 1 */
+@@ -204,6 +293,14 @@ int main(int argc,char **argv){
+     CHECK(pu||(up_log[up0+3].buf==PB&&up_log[up0+3].n==1&&up_log[up0+3].r[0].bufferOffset==G&&up_log[up0+3].r[0].imageExtent.height==4));
+     CHECK(up_log[up0].img==I&&up_log[up0].layout==VK_IMAGE_LAYOUT_GENERAL);
+     CHECK(mc7_tm_imgs[0].nr==2);                                                  /* the whole storage was for once */
++    if(experiment&MC7_TM_PROFILE){
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_REFRESH])==1);
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_CALL])==(unsigned long long)(pu?3:4));
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_REGION])==(unsigned long long)(pu?4:5));
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_BYTES])==0x18000u+IMG_SZ*(pu?1u:2u));
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_POOL_CALL])==2u*(unsigned)pu);
++        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_POOL_BYTES])==2u*IMG_SZ*(unsigned)pu);
++    }
+     /* 5. clean again: another pass copies nothing */
+     up0=n_up;bar0=n_bar;
+     begin(cb,NULL);
+@@ -221,8 +318,10 @@ int main(int argc,char **argv){
+     updb(cb,PB,0x31000,16,inl);
+     fillb(cb,PB,0x31000,VK_WHOLE_SIZE,0);                                   /* a whole-size fill is not a known range */
+     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+-    CHECK(n_up==up0+2&&up_log[up0].r[0].bufferOffset==0x30000&&up_log[up0].r[0].imageExtent.width==1024&&up_log[up0+1].r[0].bufferOffset==0x31000&&
+-          up_log[up0+1].r[0].imageExtent.width==4);
++    const bool batched=(experiment&MC7_TM_BATCH)!=0;
++    const VkBufferImageCopy *inl_region=batched?&up_log[up0].r[1]:&up_log[up0+1].r[0];
++    CHECK(n_up==up0+(batched?1:2)&&uploaded_regions(up0)==2&&up_log[up0].r[0].bufferOffset==0x30000&&
++          up_log[up0].r[0].imageExtent.width==1024&&inl_region->bufferOffset==0x31000&&inl_region->imageExtent.width==4);
+     /* 7. a GPU copy that lands outside the storage, and one into scratch: nothing */
+     up0=n_up;
+     VkBufferCopy c4={0,0x100000,0x1000};cbuf(cb,STG,PB,1,&c4);
+@@ -233,14 +332,14 @@ int main(int argc,char **argv){
+     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+     up0=n_up;
+     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+-    CHECK(n_up==up0+(pu?0:6));                                               /* read from the pool buffer: nothing older to put back */
++    CHECK(uploaded_regions(up0)==(pu?0u:7u));                               /* read from the pool buffer: nothing older to put back */
+     /* 9. a pass that resumes a suspended render pass is left alone */
+     VkRenderingInfo ri;memset(&ri,0,sizeof(ri));ri.sType=VK_STRUCTURE_TYPE_RENDERING_INFO;ri.flags=VK_RENDERING_RESUMING_BIT;
+     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+     up0=n_up;begin(cb,&ri);
+     CHECK(n_up==up0);
+     ri.flags=0;begin(cb,&ri);
+-    CHECK(n_up==up0+(pu?0:6));
++    CHECK(uploaded_regions(up0)==(pu?0u:7u));
+     /* 9b. the host makes the image of the same texture again, over the same storage: its first upload is what guest memory holds, the storage
+      *     is known at once, the whole of it goes into the rows */
+     VkImage I2;CHECK(cimg(dev,&ci,NULL,&I2)==VK_SUCCESS);
+@@ -440,7 +539,14 @@ int main(int argc,char **argv){
+         CHECK(m->nr>=20);
+         int u0=n_up;
+         rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
+-        CHECK(n_up>=u0+20);
++        unsigned copies=0,copy_regions=0;
++        for(int q=u0;q<n_up&&q<1024;q++){
++            if(up_log[q].img!=R||up_log[q].buf!=PB2)continue;
++            copies++;
++            copy_regions+=up_log[q].n;
++        }
++        CHECK(copy_regions>=20);
++        CHECK((experiment&MC7_TM_BATCH)?copies<copy_regions:copies==copy_regions);
+         up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&host);rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);   /* a whole upload first: nothing left to check */
+         VkBufferImageCopy part=host;part.imageOffset.y=1;part.imageExtent.height=2;
+         u0=n_up;                                                                /* with P53 the upload itself reads those rows from the pool buffer */
+diff --git a/PORTING/vendor-wrapper/vka_spvpatch.c b/PORTING/vendor-wrapper/vka_spvpatch.c
+index b445754..1c154fb 100644
+--- a/PORTING/vendor-wrapper/vka_spvpatch.c
++++ b/PORTING/vendor-wrapper/vka_spvpatch.c
+@@ -1453,6 +1453,10 @@ static int pf_pass(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_bind
+     }
+     if (!nsites) { free(psc); free(rt); free(dset); free(dbind); free(ity); free(bi); free(vsc); free(pool); return 0; }
+     if (model == UINT32_MAX || first_fn == nw) FAIL("no entry point or function");
++    if (!o) {   // Inspect the reads without adding any storage access.
++        free(psc); free(rt); free(dset); free(dbind); free(ity); free(bi); free(vsc); free(pool);
++        return nsites;
++    }
+     if (vtx && !(flags & VKA_PFB_VTX_STORES)) FAIL("a vertex-pipeline stage on a device without vertexPipelineStoresAndAtomics");
+     int exports = depth_mode;
+     for (uint32_t id = 1; id < bound; id++) if (bi[id] && vsc[id] == SCOutput + 1 && (bi[id] - 1 == PF_BIFragDepth || bi[id] - 1 == PF_BISampleMask || bi[id] - 1 == PF_BIStencilRef)) exports = 1;
+@@ -1538,6 +1542,10 @@ fail:
+     return -1;
+ #undef FAIL
+ }
++int vka_spv_pool_read_sites(const uint32_t *w, size_t nw, uint32_t set, uint32_t binding) {
++    if (!w || nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > (1u << 20)) return -1;
++    return pf_pass(w, nw, set, binding, 0, 0, 0, UINT32_MAX, NULL, NULL, NULL, NULL, NULL, NULL, 0);
++}
+ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t fb_set, uint32_t fb_binding, unsigned flags, uint32_t alpha_spec, size_t *out_nw, int *sites, int *early, char *err, size_t errn) {
+     int s0 = 0, e0 = 0; if (!sites) sites = &s0; if (!early) early = &e0;
+     *sites = 0; *early = 0; if (errn) err[0] = 0;
+diff --git a/PORTING/vendor-wrapper/vka_spvpatch.h b/PORTING/vendor-wrapper/vka_spvpatch.h
+index 3382ffd..6e81373 100644
+--- a/PORTING/vendor-wrapper/vka_spvpatch.h
++++ b/PORTING/vendor-wrapper/vka_spvpatch.h
+@@ -47,6 +47,8 @@ int vka_spv_fout_comps(const uint32_t *w, size_t nw, uint8_t comp[8]);
+ // 1 added and right for every pipeline without alpha to coverage, 2 added and right only with the alpha test off too); NULL with err empty when the module reads no pool,
+ // NULL with the reason in err when it cannot take the code (the module is then used as it is: its pool reads report nothing)
+ enum { VKA_PFB_VTX_STORES = 1, VKA_PFB_EARLY = 2 };
++// Count one-dimensional accesses to the sampled-image pool without modifying the module. -1 if the analysis cannot prove the accesses.
++int vka_spv_pool_read_sites(const uint32_t *w, size_t nw, uint32_t set, uint32_t binding);
+ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t fb_set, uint32_t fb_binding, unsigned flags, uint32_t alpha_spec, size_t *out_nw, int *sites, int *early, char *err, size_t errn);
+ // A pixel shader's user inputs moved to other locations, or made constant, for another earlier stage than its own (vka_spvpatch.c vka_spv_input_remap): the input at location
+ // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);
+diff --git a/PORTING/vendor-wrapper/mc7_fp_output.h b/PORTING/vendor-wrapper/mc7_fp_output.h
+new file mode 100644
+index 0000000..706831e
+--- /dev/null
++++ b/PORTING/vendor-wrapper/mc7_fp_output.h
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++#include <stdbool.h>
++
++/* An output can be half precision even when Float16 arithmetic is disabled.
++ * StorageInputOutput16 permits FConvert. Test widened values and keep the
++ * original I/O types, decorations, capabilities and storage byte counts. */
++struct mc7_fp_types {
++    uint32_t fp32[5],boolean[5],zero[5];
++};
++enum { MC7_FP_SINGLE=1, MC7_FP_HALF=7 };
++static inline void mc7_fp_type(struct mc7_fp_types *s,uint8_t *kind,uint32_t *width,
++                               const uint32_t *p,uint32_t bound){
++    unsigned op=p[0]&65535u,wc=p[0]>>16;
++    if(wc<2||p[1]>=bound)return;
++    uint32_t id=p[1];
++    if(op==20)s->boolean[1]=id;
++    if(op==22&&wc==3&&(p[2]==32||p[2]==16)){
++        kind[id]=p[2]==32?MC7_FP_SINGLE:MC7_FP_HALF;
++        width[id]=1;
++        if(p[2]==32)s->fp32[1]=id;
++    }
++    if(op==23&&wc==4&&p[2]<bound&&p[3]>=2&&p[3]<=4){
++        unsigned c=p[3];
++        if(p[2]==s->boolean[1])s->boolean[c]=id;
++        if(kind[p[2]]==MC7_FP_SINGLE||kind[p[2]]==MC7_FP_HALF){
++            kind[id]=kind[p[2]];width[id]=c;
++            if(kind[id]==MC7_FP_SINGLE)s->fp32[c]=id;
++        }
++    }
++    if(op==46&&wc==3&&p[2]<bound&&kind[id]==MC7_FP_SINGLE)s->zero[width[id]]=p[2];
++}
++static inline unsigned mc7_fp_lanes(uint32_t id,const uint8_t *kind,const uint32_t *width){
++    return kind[id]==MC7_FP_HALF||kind[id]==MC7_FP_SINGLE?width[id]:0;
++}
++/* At most 41 words: two scalars, six vectors and four nulls. */
++static inline size_t mc7_fp_declare(struct mc7_fp_types *s,unsigned need,bool zeros,
++                                    uint32_t *next,uint32_t decl[48]){
++    size_t n=0;
++    if(!s->boolean[1]){decl[n++]=(2u<<16)|20;decl[n++]=s->boolean[1]=(*next)++;}
++    if(!s->fp32[1]){decl[n++]=(3u<<16)|22;decl[n++]=s->fp32[1]=(*next)++;decl[n++]=32;}
++    for(unsigned c=1;c<=4;c++)if(need&(1u<<c)){
++        uint32_t *v[2]={s->fp32,s->boolean};
++        for(unsigned j=0;j<2;j++)if(!v[j][c]){
++            decl[n++]=(4u<<16)|23;decl[n++]=v[j][c]=(*next)++;decl[n++]=v[j][1];decl[n++]=c;
++        }
++        if(zeros&&!s->zero[c]){
++            decl[n++]=(3u<<16)|46;decl[n++]=s->fp32[c];decl[n++]=s->zero[c]=(*next)++;
++        }
++    }
++    return n;
++}
++static inline uint32_t mc7_fp_convert(uint32_t *o,size_t *k,uint32_t *next,uint32_t type,uint32_t value){
++    uint32_t id=(*next)++;
++    o[(*k)++]=(4u<<16)|115; o[(*k)++]=type; o[(*k)++]=id; o[(*k)++]=value;
++    return id;
++}
++/* Up to 13 words. The optional infinity check is for selected HDR passes
++ * only. Values above display white are valid scene data. */
++static inline uint32_t mc7_fp_invalid(uint32_t *o,size_t *k,uint32_t *next,uint32_t bt,uint32_t value,bool inf){
++    uint32_t nan=(*next)++;
++    o[(*k)++]=(4u<<16)|156;o[(*k)++]=bt;o[(*k)++]=nan;o[(*k)++]=value;
++    if(!inf)return nan;
++    uint32_t infinity=(*next)++,bad=(*next)++;
++    o[(*k)++]=(4u<<16)|157;o[(*k)++]=bt;o[(*k)++]=infinity;o[(*k)++]=value;
++    o[(*k)++]=(5u<<16)|166;o[(*k)++]=bt;o[(*k)++]=bad;o[(*k)++]=nan;o[(*k)++]=infinity;
++    return bad;
++}
+diff --git a/PORTING/vendor-wrapper/mc7_hdr_audit.h b/PORTING/vendor-wrapper/mc7_hdr_audit.h
+new file mode 100644
+index 0000000..aabd16e
+--- /dev/null
++++ b/PORTING/vendor-wrapper/mc7_hdr_audit.h
+@@ -0,0 +1,78 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++/* Bounded creation-time diagnostics only. Never map, serialize or sample
++ * GPU memory to infer that a binding was read. */
++static inline int mc7_hdr_audit_on(void){
++    static atomic_int state=-1;
++    int s=atomic_load_explicit(&state,memory_order_relaxed);
++    if(s<0){
++        if(!getenv("DM_TEMP"))return 0;
++        const char *o=getenv("MC7_TEXTURE_AUDIT");
++        s=o&&!strcmp(o,"1");
++        atomic_store_explicit(&state,s,memory_order_relaxed);
++    }
++    return s;
++}
++static void mc7_hdr_image(VkDevice dev,const VkImageCreateInfo *ci,VkFormat physical,VkResult result){
++    if(!ci||!mc7_hdr_audit_on())return;
++    /* Reserve a separate bucket for HDR sizes, so an earlier 2D texture
++     * cannot suppress the 256x1 data targets in the same format. */
++    enum { LIMIT=96 };
++    struct key { VkFormat input,output;VkImageUsageFlags usage;VkImageType type;VkResult result;
++        uint32_t width,height,depth,layers,mips;VkImageTiling tiling; };
++    static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
++    static struct key seen[2][LIMIT];
++    static unsigned count[2];
++    const unsigned hdr=mc7_hdr_width(ci->format)!=0;
++    const struct key k={ci->format,physical,ci->usage,ci->imageType,result,
++        ci->extent.width,ci->extent.height,ci->extent.depth,ci->arrayLayers,ci->mipLevels,ci->tiling};
++    pthread_mutex_lock(&lock);
++    unsigned i=0;
++    for(;i<count[hdr];i++){
++        const struct key *e=&seen[hdr][i];
++        if(e->input==k.input&&e->output==k.output&&e->usage==k.usage&&e->type==k.type&&
++           e->result==k.result&&e->tiling==k.tiling&&(!hdr||(e->width==k.width&&e->height==k.height&&
++           e->depth==k.depth&&e->layers==k.layers&&e->mips==k.mips)))break;
++    }
++    bool fresh=i==count[hdr]&&count[hdr]<LIMIT;
++    if(fresh)seen[hdr][count[hdr]++]=k;
++    pthread_mutex_unlock(&lock);
++    if(!fresh)return;
++    int linear=-1;
++    PFN_vkGetPhysicalDeviceFormatProperties q=atomic_load(&bc_native_format);
++    if(q&&physical!=VK_FORMAT_UNDEFINED&&(ci->tiling==VK_IMAGE_TILING_LINEAR||ci->tiling==VK_IMAGE_TILING_OPTIMAL)){
++        VkPhysicalDevice pd=VK_NULL_HANDLE;
++        (void)r32_etc_device(dev,&pd);
++        if(pd){
++            VkFormatProperties props={0};q(pd,physical,&props);
++            VkFormatFeatureFlags f=ci->tiling==VK_IMAGE_TILING_LINEAR?props.linearTilingFeatures:props.optimalTilingFeatures;
++            linear=!!(f&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
++        }
++    }
++    LOGI("P78 image VkFormat=%d native=%d size=%ux%ux%u dim=%u layers=%u mips=%u usage=0x%x sampled=%d storage=%d color=%d depth=%d linear_cap=%d create=%d",
++        ci->format,physical,ci->extent.width,ci->extent.height,ci->extent.depth,(unsigned)ci->imageType+1,
++        ci->arrayLayers,ci->mipLevels,ci->usage,!!(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT),
++        !!(ci->usage&VK_IMAGE_USAGE_STORAGE_BIT),!!(ci->usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT),
++        !!(ci->usage&VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT),linear,result);
++}
++/* Report the actual declared Output type, not the precision of the
++ * attachment or an unrelated arithmetic capability. */
++static unsigned mc7_hdr_output_widths(const uint32_t *w,size_t n){
++    if(!w||n<5||!w[3]||w[3]>(1u<<22))return 0;
++    uint8_t *ty=calloc(w[3],1);if(!ty)return 0;
++    unsigned flags=0;
++    for(size_t i=5;i<n;){
++        unsigned wc=w[i]>>16,op=w[i]&65535u;
++        if(!wc||wc>n-i||op==54)break;
++        if(wc>=3&&w[i+1]<w[3]){
++            if(op==71&&wc>=4&&w[i+2]==30)ty[w[i+1]]|=4; /* Location */
++            if(op==71&&wc>=4&&w[i+2]==11)ty[w[i+1]]|=8; /* BuiltIn */
++            if(op==22)ty[w[i+1]]=w[i+2]==16?1:w[i+2]==32?2:0;
++            if(op==23&&w[i+2]<w[3])ty[w[i+1]]=ty[w[i+2]];
++            if(op==32&&wc==4&&w[i+2]==3&&w[i+3]<w[3])ty[w[i+1]]=ty[w[i+3]];
++            if(op==59&&wc>=4&&w[i+3]==3&&w[i+2]<w[3]&&ty[w[i+2]]==4)flags|=ty[w[i+1]]&3u;
++        }
++        i+=wc;
++    }
++    free(ty);return flags;
++}
+diff --git a/PORTING/vendor-wrapper/mc7_witcher.h b/PORTING/vendor-wrapper/mc7_witcher.h
+new file mode 100644
+index 0000000..3d14fdd
+--- /dev/null
++++ b/PORTING/vendor-wrapper/mc7_witcher.h
+@@ -0,0 +1,50 @@
++#pragma once
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++
++static inline bool mc7_witcher_cache_path(char out[1024], const char *dir){
++    if(!dir||dir[0]!='/')return false;
++    static const char *const names[]={
++        "vk_pipelines-MC7-Witcher3-ID9-fp0.bin",
++        "vk_pipelines-MC7_Mali_Vendor_Bridge_118.40.132_Witcher_3_4.04b_-fp0.bin",
++        "vk_pipelines-MC7_Mali_Vendor_Bridge_118.40.131_MaliPeanutGPT_G720_MC7_8GB_v7_-fp0.bin",
++    };
++    /* Keep compatible pipeline data after a driver import changes the name.
++     * Peanuts checks device/driver UUID and shader-library stamps on load. */
++    time_t newest=0;
++    bool found=false;
++    for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
++        char path[1024],stamp[1028];
++        int n=snprintf(path,sizeof(path),"%s/%s",dir,names[i]);
++        if(n<0||(size_t)n>=sizeof(path))continue;
++        snprintf(stamp,sizeof(stamp),"%s.lib",path);
++        struct stat pc,lib;
++        if(lstat(path,&pc)||!S_ISREG(pc.st_mode)||pc.st_size<=32||pc.st_size>(64l<<20)||
++           lstat(stamp,&lib)||!S_ISREG(lib.st_mode)||lib.st_size<=0||lib.st_size>(64l<<20))continue;
++        if(!found||pc.st_mtime>newest){
++            memcpy(out,path,(size_t)n+1);
++            newest=pc.st_mtime;
++            found=true;
++        }
++    }
++    if(found)return true;
++    int n=snprintf(out,1024,"%s/%s",dir,names[0]);
++    return n>0&&n<1024;
++}
++
++static inline bool mc7_witcher_cache_defaults(const char *dir,bool shader_opt,bool deep){
++    if(!dir||dir[0]!='/'||getenv("DM_VK_PCACHE")||getenv("DM_VK_PREWARM_FILE"))return false;
++    char cache[1024],keys[1024];
++    if(shader_opt){
++        int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-Witcher3-r63%s-fp0.bin",dir,deep?"-deep-v1":"");
++        if(n<0||(size_t)n>=sizeof(cache))return false;
++    }else if(!mc7_witcher_cache_path(cache,dir))return false;
++    int n=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",dir);
++    if(n<0||(size_t)n>=sizeof(keys)||setenv("DM_VK_PREWARM_FILE",keys,0))return false;
++    if(!setenv("DM_VK_PCACHE",cache,0))return true;
++    unsetenv("DM_VK_PREWARM_FILE");
++    return false;
++}
+diff --git a/PORTING/vendor-wrapper/mc7_witcher_camera.h b/PORTING/vendor-wrapper/mc7_witcher_camera.h
+new file mode 100644
+index 0000000..e80a786
+--- /dev/null
++++ b/PORTING/vendor-wrapper/mc7_witcher_camera.h
+@@ -0,0 +1,84 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++#include "mc7_fc_camera_scan.h"
++
++#define MC7_W3_EU_CAMERA_BUILD "4bc4a8a814fd46a4831b3aa8e689886b"
++#define MC7_W3_US_CAMERA_SITE 0x1eb92cu
++/* Fl4sh9174/TLin-Y's 4.04b ultrawide and FOV mods for the US standalone
++ * edition reference this camera load, the degrees constant and the nearby
++ * field-of-view immediate. Report possible matches in the EU build. */
++#define MC7_W3_CAMERA_LOAD 0xbd402a68u
++#define MC7_W3_DEGREES_180 0x52a86688u
++
++struct mc7_w3_camera_candidate {
++    uint32_t site;
++    int32_t load_delta;
++};
++struct mc7_w3_camera_report {
++    uint32_t reference,scanned,constants,with_load,with_fov,count;
++    struct mc7_w3_camera_candidate candidates[4];
++};
++
++static void mc7_w3_camera_scan(const uint32_t *words,size_t count,struct mc7_w3_camera_report *report){
++    const size_t fov=0x44/4;
++    for(size_t i=6;i+fov<count;i++){
++        if(words[i]!=MC7_W3_DEGREES_180)continue;
++        report->constants++;
++        const bool fmov=(words[i+fov]&0xffe01fffu)==0x1e201004u; /* FMOV S4, #imm */
++        if(fmov)report->with_fov++;
++        int delta=0;
++        for(int j=-6;j<=4;j++){
++            if(words[(size_t)((int64_t)i+j)]!=MC7_W3_CAMERA_LOAD)continue;
++            delta=j*4;
++            break;
++        }
++        if(!delta)continue;
++        report->with_load++;
++        if(!fmov)continue;
++        if(report->count<sizeof report->candidates/sizeof report->candidates[0])
++            report->candidates[report->count]=(struct mc7_w3_camera_candidate){(uint32_t)i*4u,delta};
++        report->count++;
++    }
++}
++
++/* Read the launcher-selected local pack and emit only counts and offsets.
++ * -1 missing profile path/unsupported variant; -2 wrong or unreadable pack
++ * metadata; -3 unreadable text. Caller opts in before any file is opened. */
++static int mc7_w3_camera_probe(struct mc7_w3_camera_report *report){
++    static const char suffix[]="/kit/profile.bin";
++    const char *profile=getenv("DM_PROFILE_PATH"),*variant=getenv("DM_PATCH_VARIANT");
++    const size_t len=profile?strlen(profile):0;
++    if((variant&&*variant)||len<sizeof suffix||profile[0]!='/'||
++       strcmp(profile+len-(sizeof suffix-1),suffix))return -1;
++    const int dir_len=(int)(len-(sizeof suffix-1));
++    char path[1024],build[33];
++    uint64_t text_end=0;
++    int n=snprintf(path,sizeof path,"%.*s/main.fixups.tsv",dir_len,profile);
++    if(n<=0||(size_t)n>=sizeof path||mc7_fcs_fixups(path,build,&text_end)||
++       strcmp(build,MC7_W3_EU_CAMERA_BUILD))return -2;
++    n=snprintf(path,sizeof path,"%.*s/main.patched.bin",dir_len,profile);
++    if(n<=0||(size_t)n>=sizeof path)return -3;
++    const int fd=open(path,O_RDONLY|O_CLOEXEC);
++    if(fd<0)return -3;
++    struct stat st;
++    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<0||text_end>(uint64_t)st.st_size){
++        close(fd);
++        return -3;
++    }
++    /* Inspect the first 8 MiB. The published reference is near 2 MiB. */
++    const size_t limit=8u<<20;
++    const size_t bytes=(text_end<limit?(size_t)text_end:limit)&~(size_t)3u;
++    uint32_t *words=malloc(bytes);
++    if(!words){
++        close(fd);
++        return -3;
++    }
++    const int result=mc7_fcs_read_full(fd,words,bytes,0);
++    close(fd);
++    if(!result){
++        *report=(struct mc7_w3_camera_report){.reference=MC7_W3_US_CAMERA_SITE,.scanned=(uint32_t)bytes};
++        mc7_w3_camera_scan(words,bytes/4,report);
++    }
++    free(words);
++    return result?-3:0;
++}
+diff --git a/PORTING/vendor-wrapper/test_hdr_lvp.frag b/PORTING/vendor-wrapper/test_hdr_lvp.frag
+new file mode 100644
+index 0000000..0efd3a1
+--- /dev/null
++++ b/PORTING/vendor-wrapper/test_hdr_lvp.frag
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#version 450
++#ifdef HALF_OUTPUT
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_16bit_storage : require
++#define COLOR f16vec4
++#else
++#define COLOR vec4
++#endif
++layout(location=0) out COLOR result;
++void main(){
++    int x=int(gl_FragCoord.x);
++    vec4 v=vec4(4.0,2.0,0.5,8.0);
++    if(x==1) v.r=uintBitsToFloat(0x7fc00000u);
++    if(x==2) v.g=uintBitsToFloat(0x7f800000u);
++    if(x==3) v.a=uintBitsToFloat(0xff800000u);
++    result=COLOR(v);
++}
+diff --git a/PORTING/vendor-wrapper/test_hdr_outputs.c b/PORTING/vendor-wrapper/test_hdr_outputs.c
+new file mode 100644
+index 0000000..2aac8e2
+--- /dev/null
++++ b/PORTING/vendor-wrapper/test_hdr_outputs.c
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <stdio.h>
++#include <assert.h>
++#include "mc7_nan_guard.h"
++#include "mc7_nan_hold.h"
++#include "mc7_nan_bits.h"
++
++static void save(const char *path,uint32_t *words,size_t count){
++    assert(words);
++    FILE *out=fopen(path,"wb");
++    assert(out&&fwrite(words,4,count,out)==count);
++    assert(!fclose(out));free(words);
++}
++int main(int argc,char **argv){
++    assert(argc==7);
++    FILE *in=fopen(argv[1],"rb");assert(in);
++    static uint32_t w[1<<18];size_t n=fread(w,4,sizeof(w)/4,in);
++    assert(feof(in));fclose(in);
++    size_t h=0,g=0,b=0;unsigned held=0,sites=0,guarded=0,rewrites=0;
++    unsigned want=(unsigned)atoi(argv[2]),lanes=(unsigned)atoi(argv[3]);
++    uint32_t *legacy=mc7_nan_guard(w,n,&g,&guarded);assert(legacy&&guarded==want);free(legacy);
++    uint32_t *hold=mc7_nan_hold_lanes(w,n,&h,&held,&sites,true,lanes);
++    uint32_t *guard=mc7_nan_guard_ex(w,n,&g,&guarded,true);
++    assert(held==want&&guarded==want&&sites==1);
++    uint32_t *bits=mc7_nan_bits(guard,g,&b,&rewrites);
++    assert(bits&&rewrites==want*2);save(argv[6],bits,b);
++    save(argv[4],hold,h);save(argv[5],guard,g);
++    return 0;
++}
+diff --git a/PORTING/vendor-wrapper/test_hdr_outputs.py b/PORTING/vendor-wrapper/test_hdr_outputs.py
+new file mode 100644
+index 0000000..af8406a
+--- /dev/null
++++ b/PORTING/vendor-wrapper/test_hdr_outputs.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Compile real SPIR-V and validate both paths, including storage-only FP16."""
++import os
++from pathlib import Path
++from subprocess import run
++from tempfile import TemporaryDirectory
++
++root = Path(__file__).resolve().parent
++def check(*args, src=None):
++    return run(args, check=True, text=True, input=src, capture_output=False if not src else True).stdout
++
++def exercise(target, types, lanes):
++    shader = '''#version 450
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_16bit_storage : require
++layout(location=0) in vec4 value;
++'''
++    for i, ty in enumerate(types):
++        shader += f'layout(location={i}) out {ty} out{i};\n'
++    shader += 'void main(){'
++    for i, ty in enumerate(types):
++        channels = int(ty[-1]) if "vec" in ty else 1
++        shader += f'out{i}={ty}(value.{"xyzw"[:channels]});'
++    shader += '}'
++    check('glslangValidator','--stdin','-V','--target-env',target,'-S','frag','-o',orig,src=shader)
++    check('spirv-val','--target-env',target,orig)
++    bits.unlink(missing_ok=True)
++    check(test, orig, str(len(types)),str(lanes),hold,guard,bits)
++    for spv in (hold,guard,bits):
++        if spv.exists():
++            check('spirv-val','--target-env',target,spv)
++    for spv in (guard,hold):
++        asm=run(['spirv-dis',spv],capture_output=True,text=True,check=True).stdout
++        assert asm.count('OpIsInf ')==len(types) and asm.count('OpIsNan ')==len(types)
++        assert 'OpFClamp' not in asm
++        assert ('OpKill' in asm or 'OpTerminateInvocation' in asm)==(spv==hold)
++        if spv==guard:
++            assert asm.count('OpSelect ')==len(types)
++        before=run(['spirv-dis',orig],capture_output=True,text=True,check=True).stdout
++        assert [l for l in asm.splitlines() if 'OpCapability' in l]==[l for l in before.splitlines() if 'OpCapability' in l]
++    assert bits.exists()
++    integer=run(['spirv-dis',bits],capture_output=True,text=True,check=True).stdout
++    assert 'OpIsInf ' not in integer and 'OpIsNan ' not in integer
++
++with TemporaryDirectory() as folder:
++    test,orig,hold,guard,bits=[Path(folder)/name for name in ('check','in.spv','hold.spv','guard.spv','bits.spv')]
++    check(os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-O2',root/'test_hdr_outputs.c','-o',test)
++    for target in ('vulkan1.1','vulkan1.3'):
++        for ty in ('float16_t','f16vec2','f16vec3','f16vec4','float','vec2','vec3','vec4'):
++            exercise(target,[ty],0)
++        exercise(target,['f16vec4','vec4'],0)
++        for ty in ('f16vec4','vec4'):
++            for lanes in (1,2,3,4):
++                exercise(target,[ty],lanes)
++        print(target,'17 shader cases validated')
+diff --git a/PORTING/vendor-wrapper/test_render_pass_diag.c b/PORTING/vendor-wrapper/test_render_pass_diag.c
+new file mode 100644
+index 0000000..3037bbd
+--- /dev/null
++++ b/PORTING/vendor-wrapper/test_render_pass_diag.c
+@@ -0,0 +1,159 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <assert.h>
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vulkan/vulkan.h>
++
++#include "mc7_p1_host.h"
++
++static bool nx_compat_mode(void){return true;}
++static int mc7_bg69_on(void){return 0;}
++static int mc7_spv_stage(const uint32_t *words,size_t count){(void)words;(void)count;return 4;}
++static uint64_t mc7_mod_hash(VkShaderModule module){return (uintptr_t)module;}
++static void test_log(const char *format,...) __attribute__((format(printf,1,2)));
++static void test_log(const char *format,...){(void)format;}
++#define LOGI(...) test_log(__VA_ARGS__)
++#define MC7_IO_DIR "/unused-mc7-test-output"
++static pthread_mutex_t mc7_io_mu=PTHREAD_MUTEX_INITIALIZER;
++
++#include "mc7_draw_diag.h"
++#include "mc7_narrow_rt.h"
++
++int main(void){
++    const VkRenderPass classic=(VkRenderPass)(uintptr_t)1;
++    const VkPipeline pipe=(VkPipeline)(uintptr_t)2;
++    const VkAttachmentDescription attachments[]={
++        {.format=VK_FORMAT_R16G16B16A16_SFLOAT},
++        {.format=VK_FORMAT_D24_UNORM_S8_UINT},
++    };
++    const VkAttachmentReference color={.attachment=0},depth={.attachment=1};
++    const VkSubpassDescription subpass={
++        .colorAttachmentCount=1,.pColorAttachments=&color,.pDepthStencilAttachment=&depth,
++    };
++    const VkRenderPassCreateInfo pass_info={
++        .attachmentCount=2,.pAttachments=attachments,.subpassCount=1,.pSubpasses=&subpass,
++    };
++    assert(mc7_dd_init()==1);
++    mc7_nr_note_rp1(classic,&pass_info);
++    const VkFormat dynamic_color=VK_FORMAT_R8G8B8A8_UNORM;
++    const VkPipelineRenderingCreateInfo dynamic={
++        .sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
++        .colorAttachmentCount=1,.pColorAttachmentFormats=&dynamic_color,
++    };
++    VkGraphicsPipelineCreateInfo graphics={.renderPass=classic,.pNext=&dynamic};
++    mc7_dd_note(pipe,&graphics);
++    struct mc7_dd_pipe noted=mc7_dd_find(pipe);
++    assert(noted.classic&&noted.formats.color==VK_FORMAT_R16G16B16A16_SFLOAT);
++    assert(noted.formats.depth==VK_FORMAT_D24_UNORM_S8_UINT&&noted.formats.color_count==1);
++    mc7_nr_rp_del(classic);
++    assert(mc7_nr_rp_formats(classic,0).color==VK_FORMAT_UNDEFINED);
++    graphics.renderPass=VK_NULL_HANDLE;
++    mc7_dd_note(pipe,&graphics);
++    noted=mc7_dd_find(pipe);
++    assert(!noted.classic&&noted.formats.color==dynamic_color);
++
++    const VkAttachmentDescription2 attachments2[]={
++        {.format=VK_FORMAT_R16G16B16A16_SFLOAT},{.format=VK_FORMAT_D32_SFLOAT},
++    };
++    const VkAttachmentReference2 colors2[]={{.attachment=VK_ATTACHMENT_UNUSED},{.attachment=0}};
++    const VkAttachmentReference2 depth2={.attachment=1};
++    const VkSubpassDescription2 subpasses2[]={
++        {.colorAttachmentCount=2,.pColorAttachments=colors2},
++        {.colorAttachmentCount=1,.pColorAttachments=&colors2[1],.pDepthStencilAttachment=&depth2},
++    };
++    const VkRenderPassCreateInfo2 pass_info2={
++        .attachmentCount=2,.pAttachments=attachments2,.subpassCount=2,.pSubpasses=subpasses2,
++    };
++    mc7_nr_note_rp2(classic,&pass_info2);
++    assert(mc7_nr_rp_formats(classic,0).color==VK_FORMAT_UNDEFINED);
++    assert(mc7_nr_rp_formats(classic,0).color_count==2);
++    assert(mc7_nr_rp_formats(classic,1).depth==VK_FORMAT_D32_SFLOAT);
++    assert(mc7_nr_rp_formats(classic,2).color_count==0);
++    mc7_nr_rp_del(classic);
++    /* Exercise the same format selection through all three Vulkan APIs,
++     * with an irrelevant pNext chain on both classic paths. */
++    VkPipelineColorBlendAttachmentState at={.colorWriteMask=15};
++    VkPipelineColorBlendStateCreateInfo blend={.attachmentCount=1,.pAttachments=&at};
++    const VkFormat fp[]={
++        VK_FORMAT_R16_SFLOAT,VK_FORMAT_R16G16_SFLOAT,VK_FORMAT_R16G16B16_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT,
++        VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R32G32B32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT,
++    };
++    for(unsigned j=0;j<8;j++){
++        VkAttachmentDescription a={.format=fp[j]};
++        VkSubpassDescription sp={.colorAttachmentCount=1,.pColorAttachments=&color};
++        VkRenderPassCreateInfo ci={.attachmentCount=1,.pAttachments=&a,.subpassCount=1,.pSubpasses=&sp};
++        graphics.renderPass=classic;
++        mc7_nr_note_rp1(classic,&ci);
++        struct mc7_nr_target t=mc7_nr_pipeline(&graphics);
++        assert(t.formats.color==fp[j]&&mc7_hdr_width(fp[j])==(j<4?16:32));
++        assert(mc7_hdr_channels(fp[j])==1+j%4);
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_HOLD);
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,false,&blend)==MC7_HDR_SKIP);
++        assert(mc7_hdr_choose(&t,MC7_HDR_OFF,true,&blend)==(j<4?MC7_HDR_SKIP:MC7_HDR_HOLD));
++        mc7_nr_rp_del(classic);
++        VkAttachmentDescription2 a2={.format=fp[j]};
++        VkSubpassDescription2 sp2={.colorAttachmentCount=1,.pColorAttachments=&colors2[1]};
++        VkRenderPassCreateInfo2 ci2={.attachmentCount=1,.pAttachments=&a2,.subpassCount=1,.pSubpasses=&sp2};
++        mc7_nr_note_rp2(classic,&ci2);
++        t=mc7_nr_pipeline(&graphics);
++        assert(t.formats.color==fp[j]&&mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_HOLD);
++        mc7_nr_rp_del(classic);
++        assert(mc7_nr_pipeline(&graphics).formats.color_count==0);
++        VkPipelineRenderingCreateInfo dyn=dynamic;dyn.pColorAttachmentFormats=&fp[j];
++        graphics.renderPass=VK_NULL_HANDLE;graphics.pNext=&dyn;
++        t=mc7_nr_pipeline(&graphics);
++        assert(t.formats.color==fp[j]&&mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_HOLD);
++        at.colorWriteMask=14;
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
++        at.colorWriteMask=15;at.blendEnable=VK_TRUE;
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
++        at.blendEnable=VK_FALSE;
++        t.formats.color_count=2;
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
++        t.formats.color_count=1;t.formats.depth=VK_FORMAT_D16_UNORM;
++        assert(mc7_hdr_choose(&t,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
++        graphics.pNext=&dynamic;
++    }
++    VkFormat packed=VK_FORMAT_B10G11R11_UFLOAT_PACK32;
++    struct mc7_nr_target tw=mc7_nr_classify(&packed,1,VK_FORMAT_D24_UNORM_S8_UINT);
++    assert(mc7_hdr_choose(&tw,MC7_HDR_TW,false,&blend)==MC7_HDR_GUARD);
++    assert(mc7_hdr_choose(&tw,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
++    tw.formats.depth=VK_FORMAT_UNDEFINED;
++    assert(mc7_hdr_choose(&tw,MC7_HDR_TW,false,&blend)==MC7_HDR_SKIP);
++    assert(mc7_hdr_width(VK_FORMAT_R16_UINT)==0);
++    /* A readiness probe without the main ID must not cache "off". */
++    unsetenv("MC7_HDR_FIX");
++    unsetenv("PN_BUILD_ID");
++    setenv("DM_BUILD_COMMIT","24f42e1b109d",1);
++    setenv("DM_TEMP","/tmp/01003D100E9C6000",1);
++    assert(mc7_hdr_profile()==MC7_HDR_OFF);
++    setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1);
++    assert(mc7_hdr_profile()==MC7_HDR_TW);
++    VkShaderModule module=(VkShaderModule)(uintptr_t)7;
++    uint32_t words[]={0x07230203,0,0,1,0};
++    mc7_nr_remember(module,words,sizeof(words));
++    struct mc7_nr_entry *reader=mc7_nr_acquire(module),*reader2=mc7_nr_acquire(module);
++    assert(reader&&reader==reader2&&reader->bytes==sizeof(words));
++    mc7_nr_forget(module);
++    assert(!mc7_nr_acquire(module)&&mc7_nr_total==0);
++    words[3]=5;
++    mc7_nr_remember(module,words,sizeof(words));
++    struct mc7_nr_entry *fresh=mc7_nr_acquire(module);
++    assert(fresh&&fresh!=reader&&fresh->w[3]==5&&reader->w[3]==1);
++    mc7_nr_release(reader);mc7_nr_release(reader2);mc7_nr_release(fresh);
++    mc7_nr_forget(module);
++    atomic_store(&mc7_hdr_state,-1);
++    setenv("DM_TEMP","/tmp/0100C49025D3E000",1);
++    setenv("PN_BUILD_ID",MC7_FC_BUILD_655360,1);
++    setenv("DM_OPMODE","1",1);
++    assert(mc7_hdr_profile()==MC7_HDR_FC);
++    atomic_store(&mc7_hdr_state,-1);
++    setenv("MC7_HDR_FIX","0",1);
++    assert(mc7_hdr_profile()==MC7_HDR_OFF);
++    puts("render pass diagnostics, HDR profiles and shader lifetime: PASS");
++    return 0;
++}
+diff --git a/PORTING/vendor-wrapper/test_witcher_camera.c b/PORTING/vendor-wrapper/test_witcher_camera.c
+new file mode 100644
+index 0000000..f212a93
+--- /dev/null
++++ b/PORTING/vendor-wrapper/test_witcher_camera.c
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <assert.h>
++#include "mc7_witcher_camera.h"
++
++int main(void){
++    char dir[]="/tmp/mc7-w3-camera-XXXXXX",text[512],fixups[512],profile[512];
++    assert(mkdtemp(dir));
++    snprintf(text,sizeof text,"%s/main.patched.bin",dir);
++    snprintf(fixups,sizeof fixups,"%s/main.fixups.tsv",dir);
++    snprintf(profile,sizeof profile,"%s/kit/profile.bin",dir);
++    assert(!unsetenv("DM_PROFILE_PATH")&&!unsetenv("DM_PATCH_VARIANT"));
++    struct mc7_w3_camera_report report={0};
++    assert(mc7_w3_camera_probe(&report)==-1);
++    assert(!setenv("DM_PROFILE_PATH",profile,1));
++    assert(mc7_w3_camera_probe(&report)==-2);
++    FILE *f=fopen(fixups,"w");
++    assert(f&&fprintf(f,"# TEXT_END 900000\n# BUILD_ID b151a224a429f9a73abb05c5a3de9468\n")>0&&!fclose(f));
++    assert(mc7_w3_camera_probe(&report)==-2);
++    f=fopen(fixups,"w");
++    assert(f&&fprintf(f,"# TEXT_END 900000\n# BUILD_ID %s\n",MC7_W3_EU_CAMERA_BUILD)>0&&!fclose(f));
++    assert(mc7_w3_camera_probe(&report)==-3);
++    int fd=open(text,O_CREAT|O_RDWR|O_CLOEXEC,0600);
++    assert(fd>=0&&!ftruncate(fd,0x900000));
++    uint32_t camera[19]={0};
++    camera[0]=MC7_W3_CAMERA_LOAD;
++    camera[1]=MC7_W3_DEGREES_180;
++    camera[18]=0x1e2d1004u; /* FMOV S4, #imm */
++    assert(pwrite(fd,camera,sizeof camera,MC7_W3_US_CAMERA_SITE-4)==sizeof camera);
++    assert(pwrite(fd,camera,sizeof camera,0x880000)==sizeof camera);
++    camera[0]=0;
++    assert(pwrite(fd,camera,sizeof camera,0x200000)==sizeof camera);
++    assert(!close(fd));
++    assert(!setenv("DM_PATCH_VARIANT","alternate",1));
++    assert(mc7_w3_camera_probe(&report)==-1);
++    assert(!unsetenv("DM_PATCH_VARIANT")&&!mc7_w3_camera_probe(&report));
++    assert(report.scanned==0x800000&&report.constants==2&&report.with_fov==2&&report.with_load==1);
++    assert(report.count==1&&report.candidates[0].site==MC7_W3_US_CAMERA_SITE&&report.candidates[0].load_delta==-4);
++    assert(!unlink(text)&&!unlink(fixups)&&!rmdir(dir));
++    puts("Witcher 3 EU read-only camera probe and build/variant checks: PASS");
++}
