@@ -103,5 +103,25 @@ int main(void){
         p1_mc7_host=false;
         puts("118.40.119 host 2.0 profile: family gates on, ETC2/EAC on the family, loop guard on the family but FC 27: PASS");
     }
+    {
+        const char *h21="8d8214e74b60";
+        static const char *const titles[]={"/data/game/0100C49025D3E000","/data/game/0100F2C0115B6000",
+            "/data/game/0100F7E00C70E000","/data/game/010035F022078000"};
+        assert(p1_host_021(h21)&&!p1_host_021(NULL)&&!p1_host_021("8d8214e74b61"));
+        for(unsigned i=0;i<4;i++){
+            assert(!setenv("DM_TEMP",titles[i],1));
+            assert(p1_021_profile(h21)&&p1_host_recognized(h21)&&p63_etc_title_host(h21));
+            assert(p64_guard_title_host(h21)==(i!=0));
+            assert(!p1_new_host(h21)&&!p1_reviewed_host(h21)&&!p40_push_requested(h21,"1"));
+            assert(!p1_021_profile("8d8214e74b61"));
+        }
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(!p1_021_profile(h21)&&!p1_host_recognized(h21)&&!p63_etc_title_host(h21));
+        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
+        assert(!p1_021_profile(h21));
+        assert(!unsetenv("DM_TEMP"));
+        assert(!p1_021_profile(h21)&&!p40_frame_host(h21));
+        puts("123 Native 0.2.1: exact revision, scoped title profiles, legacy hooks excluded: PASS");
+    }
     return 0;
 }
