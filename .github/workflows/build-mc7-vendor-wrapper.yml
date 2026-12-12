@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Reconstruct and verify MC7 140 P79 source
+      - name: Reconstruct and verify MC7 141 P80 source
         run: |
           set -euxo pipefail
           for patch in PORTING/recovery-p79/MC7-118.40.138-ID9-source.patch PORTING/recovery-p79/MC7-139-ID9-revisao-integrada.patch; do
@@ -26,6 +26,93 @@ jobs:
             git apply --exclude='.github/workflows/build-mc7-vendor-wrapper.yml' "$patch"
           done
           python3 PORTING/recovery-p79/prepare.py
+          python3 - <<'PY'
+          from pathlib import Path
+          d=Path("PORTING/vendor-wrapper")
+          def change(s,old,new):
+              if s.count(old)!=1: raise RuntimeError("P80 source drift: "+old[:120])
+              return s.replace(old,new,1)
+          p=d/"mc7_p1_host.h"
+          s=p.read_text()
+          s=change(s,'''    if(!async||strcmp(async,"0"))setenv("DM_VK_GIVEBACK_ASYNC","1",0);''','''    if(!async||strcmp(async,"0"))setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+              /* The 0.2.1 baseline kept 194 MiB of superseded render targets in the
+               * FC trace. Use the host's fence/age-checked dead-image reclamation,
+               * not a fixed image-cache cap or a reduction in texture quality. */
+              if(mc7_host_021(getenv("DM_BUILD_COMMIT"))&&
+                  mc7_fc27_docked_655360(getenv("DM_BUILD_COMMIT"),getenv("PN_BUILD_ID"),getenv("DM_OPMODE"))){
+                  const char *reclaim=getenv("MC7_FC_RECLAIM_DEAD");
+                  if(!reclaim||strcmp(reclaim,"0"))setenv("DM_VK_IMG_DEAD","1",1);
+              }''')
+          s=change(s,'''    if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);''','''    if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+              /* 140 reproduced the same Mali fault with synchronous PSOs, while
+               * replay was waiting for the command encoder. Diagnostic workaround:
+               * direct command recording, with full render state and ordering. */
+              if(mc7_host_021(getenv("DM_BUILD_COMMIT"))&&
+                 p72_witcher_host(getenv("DM_BUILD_COMMIT"),getenv("PN_BUILD_ID"))){
+                  const char *direct=getenv("MC7_WITCHER_DIRECT_ENC");
+                  if(!direct||strcmp(direct,"0"))setenv("DM_VK_ENC","0",1);
+              }''')
+          p.write_text(s)
+          p=d/"mc7_vendor_hal.c"
+          s=p.read_text()
+          s=change(s,"118.40.141 | native ID9 bridge","118.40.141 | native ID9 bridge")
+          s=change(s,'''    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
+              const bool p55=boost&&(!p55_opt||strcmp(p55_opt,"0"))&&
+                  (tw||(p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));''','''    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
+              const bool fc021=mc7_host_021(build)&&mc7_fc27_docked_655360(build,getenv("PN_BUILD_ID"),getenv("DM_OPMODE"));
+              const bool p55=boost&&(!p55_opt||strcmp(p55_opt,"0"))&&
+                  (tw||fc021||(p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));''')
+          s=change(s,'''tw?"Witcher 3 EU 4.04b":p1_title("/010035F022078000")?''','''tw?"Witcher 3 EU 4.04b":fc021?"FC 27 0.2.1":p1_title("/010035F022078000")?''')
+          s=change(s,'''        p74_fc27_loading_defaults();
+                  const char *giveback=getenv("DM_VK_GIVEBACK_ASYNC");''','''        p74_fc27_loading_defaults();
+                  const char *dead=getenv("DM_VK_IMG_DEAD");
+                  LOGI("P80 FC dead image reclaim=%s (MC7_FC_RECLAIM_DEAD=0 off)",dead?dead:"host");
+                  const char *giveback=getenv("DM_VK_GIVEBACK_ASYNC");''')
+          s=change(s,'''        p72_witcher_defaults();
+                  /* Both captures''','''        p72_witcher_defaults();
+                  const char *enc=getenv("DM_VK_ENC");
+                  LOGI("P80 Witcher direct recording encoder=%s (MC7_WITCHER_DIRECT_ENC=0 off)",enc?enc:"host");
+                  /* Both captures''')
+          p.write_text(s)
+          p=d/"test_p1_host.c"
+          s=p.read_text()
+          s=change(s,'''    return 0;
+          }''','''    setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
+              setenv("DM_TEMP","/t/0100C49025D3E000",1);
+              setenv("DM_OPMODE","1",1);
+              setenv("PN_BUILD_ID",MC7_FC_BUILD_655360,1);
+              unsetenv("MC7_FC_RECLAIM_DEAD");
+              setenv("DM_VK_IMG_DEAD","0",1);
+              p74_fc27_loading_defaults();
+              assert(!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
+              setenv("MC7_FC_RECLAIM_DEAD","0",1);
+              setenv("DM_VK_IMG_DEAD","0",1);
+              p74_fc27_loading_defaults();
+              assert(!strcmp(getenv("DM_VK_IMG_DEAD"),"0"));
+              unsetenv("MC7_FC_RECLAIM_DEAD");
+              setenv("PN_BUILD_ID","wrong",1);
+              p74_fc27_loading_defaults();
+              assert(!strcmp(getenv("DM_VK_IMG_DEAD"),"0"));
+              setenv("DM_TEMP","/t/01003D100E9C6000",1);
+              setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1);
+              unsetenv("MC7_WITCHER_DIRECT_ENC");
+              setenv("DM_VK_ENC","1",1);
+              p72_witcher_defaults();
+              assert(!strcmp(getenv("DM_VK_ENC"),"0"));
+              setenv("MC7_WITCHER_DIRECT_ENC","0",1);
+              setenv("DM_VK_ENC","1",1);
+              p72_witcher_defaults();
+              assert(!strcmp(getenv("DM_VK_ENC"),"1"));
+              unsetenv("MC7_WITCHER_DIRECT_ENC");
+              setenv("PN_BUILD_ID","wrong",1);
+              p72_witcher_defaults();
+              assert(!strcmp(getenv("DM_VK_ENC"),"1"));
+              puts("P80 exact-pack reclaim, direct recording and rollback: PASS");
+              return 0;
+          }''')
+          p.write_text(s)
+          print("P80 exact-pack performance and stability changes prepared")
+          PY
           git diff --check
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p79-host
           /tmp/test-p79-host
@@ -463,9 +550,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.140 (FC27 + Witcher 3)",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.141 (FC27 + Witcher 3)",
                       description="ID9 driver for Mali-G720 MC7 on Peanuts Native 0.2.0/0.2.1. FP16/FP32 shader outputs, FC27 native 20:9 camera and HDR data passes, Witcher 3 EU 4.04b packed HDR. Optional diagnostics with MC7_TEXTURE_AUDIT=1.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.140",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.141",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror DriverZip.safe and keep the imported name outside the FC27 native camera plan.
@@ -476,7 +563,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.140-ID9.zip
+          archive=MC7-118.40.141-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -485,8 +572,8 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: false
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.140
-          path: dist/MC7-118.40.140-ID9.zip
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.141
+          path: dist/MC7-118.40.141-ID9.zip
           compression-level: 9
           if-no-files-found: error
           retention-days: 14
