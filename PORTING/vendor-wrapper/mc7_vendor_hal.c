@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-C347 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1212,7 +1212,7 @@ static pthread_once_t android_once=PTHREAD_ONCE_INIT;
 static ahb_release_fn ahb_release;
 static ahb_describe_fn ahb_describe;
 static ahb_handle_fn ahb_handle;
-static bool nx_process,p30_mali_process,p30_mc7_process;
+static bool nx_process,p30_mali_process,p30_mc7_process,mc7_cherry_process;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
 static void init_android(void)
@@ -1226,7 +1226,7 @@ static void init_android(void)
 #undef SYM
     char name[256]={0};
     int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
-    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
+    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);mc7_cherry_process=mc7_cherry_package(name);p30_mali_process=(p30_mali_package(name)&&!p30_mc7_process)||mc7_cherry_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
 }
 static bool nx_compat_mode(void)
 {
@@ -3664,6 +3664,23 @@ static double r106_psi_avg10(const char *path,const char *kind){
  * launcher's Basic/FlowState/M6G selection; do not force two memory
  * backends active simultaneously. The real driver reports its features. */
 static void p30_mali_defaults(void){
+    /* Cherry owns its Vulkan replay. Do not use the legacy fork's forced
+     * shadow mode or wrapper-side shader rewriting on top of it. */
+    if(mc7_cherry_process){
+        const char *build=getenv("DM_BUILD_COMMIT");
+        if(!mc7_cherry_revision(build)||!getenv("DM_TEMP"))return;
+        setenv("DM_VK_RAM_SAVER","1",0);
+        setenv("DM_VK_IMGMEM_BLOCK_MB","16",0);
+        setenv("DM_VK_IMG_HOLD","1",0);
+        setenv("DM_VK_COMPILER_BG_CORES","1",0);
+        setenv("DM_THERMAL_CAP","1",0);
+        setenv("DM_VK_PACE_LOG","5000",0);
+        /* FC's flash-backed textures caused measured major faults. */
+        if(p1_title("/0100C49025D3E000"))setenv("DM_MEM_FILEBACK_KINDS","shader",0);
+        static atomic_bool logged;
+        if(!atomic_exchange(&logged,true))LOGI("C347: native Mali replay; RAM policy and compiler core isolation, host owns BCn/ASTC and shader corrections");
+        return;
+    }
     if(atomic_load_explicit(&p30_defaults_done,memory_order_acquire))return;
     pthread_mutex_lock(&perf_mu);
     if(atomic_load_explicit(&p30_defaults_done,memory_order_relaxed))goto done;
