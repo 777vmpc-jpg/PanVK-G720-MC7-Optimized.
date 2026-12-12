@@ -21,7 +21,21 @@ static _Atomic(PFN_vkCmdSetViewport) p52_native_vp;
 static _Atomic(PFN_vkCmdSetScissor) p52_native_sc;
 static atomic_int p52_state=-1;   /* -1 unknown, 0 off, else on */
 static _Atomic(float) p52_frac;   /* middle area / frame width */
-static atomic_ullong p52_vp_hits,p52_sc_hits;
+static atomic_ullong p52_vp_hits,p52_sc_hits,p52_native_clip_hits;
+/* Peanuts 0.2.0 sets viewport then scissor on its replay thread. The narrow
+ * path below only lifts a clip inside a full, already-wide viewport; it
+ * does not rescale the viewport, vertices, image, controls or camera. */
+static __thread VkCommandBuffer p52_wide_cb;
+static __thread uint32_t p52_wide_w,p52_wide_h;
+static inline bool p52_native_clip(const VkRect2D *r,uint32_t fw,uint32_t fh){
+    if(!r||fw>16384||fh>8192||fh<540||!fw||
+       p52_abs((double)fw/fh-20.0/9.0)>0.02||
+       r->offset.x<=0||r->offset.y!=0||r->extent.height!=fh||
+       r->extent.width>=fw||
+       p52_abs((double)r->extent.width/fh-16.0/9.0)>0.015)return false;
+    const double left=(double)r->offset.x,right=(double)fw-(left+r->extent.width);
+    return right>0&&p52_abs(left-right)<=3.0;
+}
 
 static int p52_on(void){
     int s=atomic_load(&p52_state);
@@ -55,6 +69,17 @@ static void p52_note(atomic_ullong *n,const char *what,double fw,double h){
 static VKAPI_ATTR void VKAPI_CALL p52_set_viewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport *v){
     PFN_vkCmdSetViewport next=atomic_load(&p52_native_vp);
     if(!next)return;
+    if(first==0){
+        p52_wide_cb=VK_NULL_HANDLE;p52_wide_w=p52_wide_h=0;
+        if(v&&n==1&&p52_on()&&p1_host_20(getenv("DM_BUILD_COMMIT"))){
+            const double w=v[0].width,h=p52_abs(v[0].height);
+            const double top=v[0].height<0?(double)v[0].y+v[0].height:v[0].y;
+            if(w>=1.0&&w<=16384.0&&h>=540.0&&h<=8192.0&&p52_abs(w/h-20.0/9.0)<=0.02
+                    &&p52_abs(v[0].x)<0.25&&p52_abs(top)<0.25){
+                p52_wide_cb=cb;p52_wide_w=(uint32_t)(w+0.5);p52_wide_h=(uint32_t)(h+0.5);
+            }
+        }
+    }
     if(!v||!n||n>16||!p52_on()){next(cb,first,n,v);return;}
     VkViewport t[16];
     bool changed=false;
@@ -79,7 +104,10 @@ static VKAPI_ATTR void VKAPI_CALL p52_set_scissor(VkCommandBuffer cb,uint32_t fi
     for(uint32_t i=0;i<n;i++){
         t[i]=r[i];
         double fw;
-        if(r[i].offset.y==0&&p52_match(r[i].offset.x,r[i].extent.width,r[i].extent.height,&fw)){
+        if(first==0&&n==1&&cb==p52_wide_cb&&p52_native_clip(&r[i],p52_wide_w,p52_wide_h)){
+            t[i].offset.x=0;t[i].extent.width=p52_wide_w;changed=true;
+            p52_note(&p52_native_clip_hits,"native 20:9 scissors without viewport scaling",p52_wide_w,p52_wide_h);
+        }else if(r[i].offset.y==0&&p52_match(r[i].offset.x,r[i].extent.width,r[i].extent.height,&fw)){
             t[i].offset.x=0;t[i].extent.width=(uint32_t)(fw+0.5);changed=true;
             p52_note(&p52_sc_hits,"scissors",fw,r[i].extent.height);
         }

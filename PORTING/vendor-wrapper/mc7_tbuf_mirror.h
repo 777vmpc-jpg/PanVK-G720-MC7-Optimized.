@@ -360,6 +360,16 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
     const uint8_t *found=NULL;
     *npo=np;
     if(np<need)return NULL;
+    /* The compact 32-bit table can contain two-symbol sequences. Do not use
+     * identical repeated windows as proof, even when they are far apart. */
+    if(mind==2){
+        unsigned unique=0;
+        for(unsigned k=0;k<np;k++){
+            unsigned j=0;for(;j<k;j++)if(!memcmp(pr[k],pr[j],MC7_TM_PROBE))break;
+            unique+=j==k;
+        }
+        if(unique!=np||soff[np-1]-soff[0]<32768)return NULL;
+    }
     const unsigned have=mc7_tm_nrecent<MC7_TM_RECENT?mc7_tm_nrecent:MC7_TM_RECENT,hd=mc7_tm_ndst<MC7_TM_DSTS?mc7_tm_ndst:MC7_TM_DSTS;
     unsigned big=0;
     for(unsigned a=0;a<have+hd&&ns<MC7_TM_POOLWIN;a++){
@@ -395,6 +405,7 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
     for(unsigned w=0;w<niv;w++){
         const uintptr_t mlo=iv[w].mlo,mhi=iv[w].mhi;
         for(uintptr_t g=iv[w].lo;g<=iv[w].hi;g+=MC7_TM_ALIGN){
+            if(mind==2&&(g>=mhi||total>mhi-g))continue;
             unsigned m=0,q=0;
             for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
                 uintptr_t at=g+io0+soff[k];
@@ -418,10 +429,19 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
     }
     return found;
 }
-static const uint8_t *mc7_tm_from_pool(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits){
+static const uint8_t *mc7_tm_from_pool(const uint8_t *scr,uint64_t hn,uint64_t io0,uint64_t total,unsigned *windows,unsigned *hits,int compact){
     unsigned np=0;
     const uint8_t *b=mc7_tm_from_pool_m(scr,hn,io0,total,windows,hits,6,2,&np);
     if(!b&&np<2&&!*hits){*windows=0;b=mc7_tm_from_pool_m(scr,hn,io0,total,windows,hits,3,4,&np);}   /* few distinct values: more probes must agree */
+    /* Build 126: the frequently uploaded 16384x4 32-bit image never mapped.
+     * A two-symbol table is only eligible for this exact 256 KiB shape and
+     * requires six distinct matching probes, one unique address and
+     * confirmation on a different upload in mc7_tm_answer. */
+    if(!b&&!*hits&&np<4&&compact&&total==262144u&&hn>=65536u){
+        *windows=0;b=mc7_tm_from_pool_m(scr,hn,io0,total,windows,hits,2,6,&np);
+        if(b){static atomic_uint low_hits;unsigned n=atomic_fetch_add(&low_hits,1);
+            if(n<4)LOGI("P47 compact table: unique two-symbol match with %u probes; next upload must confirm",np);}
+    }
     return b;
 }
 /* One more answer for where image `im` is: a second, from another upload of its rows, makes it known. */
@@ -559,7 +579,7 @@ static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,u
     for(unsigned a=0;a<have;a++)if(mc7_tm_recent[a].d){tried=1;break;}
     if(mc7_tm_ndst)tried=1;
     if(tried){                                        /* the cheapest first: guest memory around the copies' destinations */
-        pb=mc7_tm_from_pool(scr,hn,io0,total,&windows,&hits);
+        pb=mc7_tm_from_pool(scr,hn,io0,total,&windows,&hits,im->bpt==4&&im->rows==4);
         if(pb&&mc7_tm_answer(im,pb))got=pb;
     }
     if(tried&&!got){                                  /* then every copy's own bytes in the upload, in one pass over it */

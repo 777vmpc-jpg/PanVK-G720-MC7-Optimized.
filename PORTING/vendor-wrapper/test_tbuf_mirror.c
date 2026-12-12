@@ -470,6 +470,32 @@ int main(int argc,char **argv){
     for(unsigned i=0;i<np;i++)CHECK(!memcmp(pr[i],pool+po[i],MC7_TM_PROBE));
     memset(pool,0,0x40000);
     CHECK(mc7_tm_probes_spread(pool,0x40000,6,po,pr)==0);
+    /* 16. compact table with only two values; no write on repeated,
+     * indistinguishable placements and no match outside the exact shape. */
+    {
+        uint32_t seed=0x1234567u;
+        for(uint64_t i=0;i<IMG_SZ;i+=4){
+            seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+            const uint32_t v=seed&1u;memcpy(pool+G+i,&v,4);
+        }
+        memcpy(scr+0x100,pool+G,IMG_SZ);
+        mc7_tm_nrecent=0;mc7_tm_ndst=1;
+        mc7_tm_dsts[0]=(struct mc7_tm_dst){pool+G+0x8000,(uint64_t)(uintptr_t)PB2,0x1000};
+        unsigned windows=0,hits=0;
+        CHECK(mc7_tm_from_pool(scr+0x100,IMG_SZ,0,IMG_SZ,&windows,&hits,0)==NULL);
+        windows=hits=0;
+        CHECK(mc7_tm_from_pool(scr+0x100,IMG_SZ,0,IMG_SZ,&windows,&hits,1)==pool+G);
+        struct mc7_tm_img result={0};result.upl=1;
+        CHECK(!mc7_tm_answer(&result,pool+G)&&!result.base);
+        result.upl++;
+        CHECK(mc7_tm_answer(&result,pool+G)&&result.base==pool+G);
+        const uint64_t second=G+IMG_SZ;
+        memcpy(pool+second,pool+G,IMG_SZ);
+        mc7_tm_ndst=2;
+        mc7_tm_dsts[1]=(struct mc7_tm_dst){pool+second+0x8000,(uint64_t)(uintptr_t)PB2,0x1000};
+        windows=hits=0;
+        CHECK(mc7_tm_from_pool(scr+0x100,IMG_SZ,0,IMG_SZ,&windows,&hits,1)==NULL&&hits>1);
+    }
     free(pool);free(scr);
     CHECK(g_logs<90);
     puts("buffer-texture mirror: PASS");
