@@ -1,0 +1,161 @@
+diff --git a/.github/workflows/build-mc7-vendor-wrapper.yml b/.github/workflows/build-mc7-vendor-wrapper.yml
+--- a/.github/workflows/build-mc7-vendor-wrapper.yml
++++ b/.github/workflows/build-mc7-vendor-wrapper.yml
+@@ -350,4 +350,6 @@ on:
+           fc_env=(DM_TEMP=/t/0100C49025D3E000 DM_BUILD_COMMIT=24f42e1b109d PN_BUILD_ID=731AE9FEAA0C8856657F5123951CF2D200000000000000000000000000000000)
+           env "${fc_env[@]}" /tmp/test-tbuf-mirror 1 15 restore
++          env "${fc_env[@]}" DM_BUILD_COMMIT=8d8214e74b60 /tmp/test-tbuf-mirror 1 15 restore
++          env "${fc_env[@]}" DM_BUILD_COMMIT=8d8214e74b61 /tmp/test-tbuf-mirror 1 0
+           env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7 restore
+           env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7
+@@ -452,7 +454,7 @@ on:
+           import json
+           from pathlib import Path
+-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.138 (FC27 + Witcher 3)",
+-                      description="ID9 driver for Mali-G720 MC7 on Peanuts Native 0.2.0. FP16/FP32 shader outputs, FC27 native 20:9 camera and HDR data passes, Witcher 3 EU 4.04b packed HDR. Optional diagnostics with MC7_TEXTURE_AUDIT=1.",
+-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.138",
++          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.139 (FC27 + Witcher 3)",
++                      description="ID9 driver for Mali-G720 MC7 on Peanuts Native 0.2.0/0.2.1. FP16/FP32 shader outputs, FC27 native 20:9 camera and HDR data passes, Witcher 3 EU 4.04b packed HDR. Optional diagnostics with MC7_TEXTURE_AUDIT=1.",
++                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.139",
+                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
+                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
+@@ -465,5 +467,5 @@ on:
+           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
+           PY
+-          archive=MC7-118.40.138-ID9.zip
++          archive=MC7-118.40.139-ID9.zip
+           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
+           unzip -tq "dist/$archive"
+@@ -474,5 +476,5 @@ on:
+         continue-on-error: true
+         with:
+-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.138
++          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.139
+           path: dist/package/
+           compression-level: 9
+diff --git a/PORTING/vendor-wrapper/mc7_narrow_rt.h b/PORTING/vendor-wrapper/mc7_narrow_rt.h
+--- a/PORTING/vendor-wrapper/mc7_narrow_rt.h
++++ b/PORTING/vendor-wrapper/mc7_narrow_rt.h
+@@ -257,4 +257,10 @@ static unsigned mc7_hdr_channels(VkFormat f){
+ }
+ enum mc7_hdr_action { MC7_HDR_SKIP, MC7_HDR_HOLD, MC7_HDR_GUARD };
++/* P78 has its own exact pack gate. Do not require legacy P41/P68
++ * integer/NaN policy to enable the FC data-pass protection. */
++static inline bool mc7_hdr_hold_enabled(int profile,bool legacy,const char *opt){
++    if(opt&&!strcmp(opt,"0"))return false;
++    return legacy||profile==MC7_HDR_FC;
++}
+ static enum mc7_hdr_action mc7_hdr_choose(const struct mc7_nr_target *t,int profile,bool hold,
+                                          const VkPipelineColorBlendStateCreateInfo *blend){
+@@ -269,5 +275,6 @@ static enum mc7_hdr_action mc7_hdr_choose(const struct mc7_nr_target *t,int prof
+     if(!writes)return MC7_HDR_SKIP;
+     if(profile==MC7_HDR_TW){
+-        if(bits==11&&t->formats.depth==VK_FORMAT_D24_UNORM_S8_UINT)return MC7_HDR_GUARD;
++        if(bits==11&&t->formats.depth==VK_FORMAT_D24_UNORM_S8_UINT&&
++           (writes&7u)==7u)return MC7_HDR_GUARD;
+         return MC7_HDR_SKIP;
+     }
+diff --git a/PORTING/vendor-wrapper/mc7_p1_host.h b/PORTING/vendor-wrapper/mc7_p1_host.h
+--- a/PORTING/vendor-wrapper/mc7_p1_host.h
++++ b/PORTING/vendor-wrapper/mc7_p1_host.h
+@@ -49,10 +49,18 @@ static inline bool p40_fc_etc_host(const char *build){
+     return p1_host_recognized(build)&&p1_title("/0100C49025D3E000");
+ }
++/* 0.2.1 is admitted only to exact title/pack profiles below. Do not
++ * mark it as a generally reviewed host: other rewrites remain gated. */
++static inline bool mc7_host_021(const char *build){
++    return build && !strcmp(build,"8d8214e74b60");
++}
++static inline bool mc7_hdr_host(const char *build){
++    return p1_host_20(build)||mc7_host_021(build);
++}
+ #define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
+ /* Set after the FC27 readiness check verifies the local pack and camera words. */
+ static atomic_bool mc7_fc27_verified_pack;
+ static inline bool mc7_fc27_docked_655360(const char *build,const char *pack,const char *mode){
+-    if(!p1_host_20(build)||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
+-    if(!pack||!*pack)return atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
++    if(!mc7_hdr_host(build)||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
++    if(!pack||!*pack)return !mc7_host_021(build)&&atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
+     return !strcasecmp(pack,MC7_FC_BUILD_655360)||
+         !strcasecmp(pack,MC7_FC_BUILD_655360 "00000000000000000000000000000000");
+@@ -69,5 +77,5 @@ static inline bool p40_hogwarts_host(const char *build){
+ }
+ static inline bool p72_witcher_host(const char *build,const char *main_id){
+-    return p1_host_20(build)&&p1_title("/01003D100E9C6000")&&main_id&&
++    return mc7_hdr_host(build)&&p1_title("/01003D100E9C6000")&&main_id&&
+         !strcasecmp(main_id,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000");
+ }
+diff --git a/PORTING/vendor-wrapper/mc7_vendor_hal.c b/PORTING/vendor-wrapper/mc7_vendor_hal.c
+--- a/PORTING/vendor-wrapper/mc7_vendor_hal.c
++++ b/PORTING/vendor-wrapper/mc7_vendor_hal.c
+@@ -1169,6 +1169,6 @@ static unsigned long long p65_crowd_refreshes(void){
+     pthread_mutex_unlock(&memory_lock);
+     const char *camera_probe=getenv("MC7_WITCHER_CAMERA_PROBE");
+-    if(camera_probe&&!strcmp(camera_probe,"1")&&nx_compat_mode()&&
+-       p1_host_20(host_build)&&p1_title("/01003D100E9C6000")){
++    if((!camera_probe||strcmp(camera_probe,"0"))&&nx_compat_mode()&&
++       p72_witcher_host(host_build,getenv("PN_BUILD_ID"))&&getenv("DM_PROFILE_PATH")){
+         static atomic_bool probed;
+         if(!atomic_exchange_explicit(&probed,true,memory_order_relaxed)){
+@@ -1189,5 +1189,5 @@ static unsigned long long p65_crowd_refreshes(void){
+     /* The Witcher 3 log shows 352 draws skipped waiting for a pipeline.
+      * Keep prewarm and caches. Only a pipeline missing at use waits now. */
+-    if(d->bc_enabled&&p72_witcher_host(host_build,getenv("PN_BUILD_ID"))){
++    if(nx_compat_mode()&&p72_witcher_host(host_build,getenv("PN_BUILD_ID"))){
+         p72_witcher_defaults();
+         /* Both captures scanned three empty texture pools at creation.
+@@ -1209,5 +1209,5 @@ static unsigned long long p65_crowd_refreshes(void){
+         /* Its first BC1 image spent 369 ms initializing the decoder.
+          * If ETC probing is pending, its existing path owns decoder init. */
+-        if(!d->probe_etc_pending)p71_bc_early(*out);
++        if(d->bc_enabled&&!d->probe_etc_pending)p71_bc_early(*out);
+     }
+     /* Launcher readiness may open the HAL before the real host environment
+@@ -2859,5 +2859,5 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
+     const int hdr=mc7_hdr_profile();
+     if((!nr_on&&!fill_on&&!hdr)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+-    const bool hold_on=nr_on&&p68_hold_on();
++    const bool hold_on=mc7_hdr_hold_enabled(hdr,nr_on&&p68_hold_on(),getenv("MC7_NAN_HOLD"));
+     uint32_t held=0,guarded=0,filled=0;uint64_t fill_last=0;
+     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
+diff --git a/PORTING/vendor-wrapper/test_p1_host.c b/PORTING/vendor-wrapper/test_p1_host.c
+--- a/PORTING/vendor-wrapper/test_p1_host.c
++++ b/PORTING/vendor-wrapper/test_p1_host.c
+@@ -138,4 +138,17 @@ int main(void){
+         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+         assert(p72_witcher_host(host,main_id));
++        assert(p72_witcher_host("8d8214e74b60",main_id));
++        assert(!p72_witcher_host("8d8214e74b61",main_id));
++        assert(!p72_witcher_host("8d8214e74b60",NULL));
++        assert(!p72_witcher_host("8d8214e74b60","wrong"));
++        assert(!mc7_fc27_docked_655360("8d8214e74b60",MC7_FC_BUILD_655360,"1"));
++        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
++        assert(mc7_fc27_docked_655360("8d8214e74b60",MC7_FC_BUILD_655360,"1"));
++        assert(mc7_fc27_docked_655360("8d8214e74b60",MC7_FC_BUILD_655360 "00000000000000000000000000000000",NULL));
++        assert(!mc7_fc27_docked_655360("8d8214e74b60",MC7_FC_BUILD_655360,"0"));
++        assert(!mc7_fc27_docked_655360("8d8214e74b60",NULL,"1"));
++        assert(!mc7_fc27_docked_655360("8d8214e74b60","wrong","1"));
++        assert(!mc7_fc27_docked_655360("8d8214e74b61",MC7_FC_BUILD_655360,"1"));
++        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+         assert(!unsetenv("MC7_WITCHER_SHADER_OPT"));
+         assert(!p75_witcher_shader_opt(host,main_id));
+diff --git a/PORTING/vendor-wrapper/test_render_pass_diag.c b/PORTING/vendor-wrapper/test_render_pass_diag.c
+--- a/PORTING/vendor-wrapper/test_render_pass_diag.c
++++ b/PORTING/vendor-wrapper/test_render_pass_diag.c
+@@ -119,7 +119,15 @@ int main(void){
+         graphics.pNext=&dynamic;
+     }
++    assert(mc7_hdr_hold_enabled(MC7_HDR_FC,false,NULL));
++    assert(!mc7_hdr_hold_enabled(MC7_HDR_FC,true,"0"));
++    assert(!mc7_hdr_hold_enabled(MC7_HDR_OFF,false,NULL));
++    assert(mc7_hdr_hold_enabled(MC7_HDR_OFF,true,NULL));
++    assert(!mc7_hdr_hold_enabled(MC7_HDR_TW,false,NULL));
+     VkFormat packed=VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+     struct mc7_nr_target tw=mc7_nr_classify(&packed,1,VK_FORMAT_D24_UNORM_S8_UINT);
+     assert(mc7_hdr_choose(&tw,MC7_HDR_TW,false,&blend)==MC7_HDR_GUARD);
++    at.colorWriteMask=3;
++    assert(mc7_hdr_choose(&tw,MC7_HDR_TW,false,&blend)==MC7_HDR_SKIP);
++    at.colorWriteMask=15;
+     assert(mc7_hdr_choose(&tw,MC7_HDR_FC,true,&blend)==MC7_HDR_SKIP);
+     tw.formats.depth=VK_FORMAT_UNDEFINED;
