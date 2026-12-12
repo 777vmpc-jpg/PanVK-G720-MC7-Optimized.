@@ -132,5 +132,13 @@ int main(void){
     assert(!mc7_cherry_revision("e378d15adf65"));
     assert(!mc7_cherry_revision(NULL));
     puts("Cherry 347 exact package and commit: PASS");
+    assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
+    assert(mc7_c347_astc_host("8d8214e74b60"));
+    assert(mc7_c347_astc_host("21d8242068b9"));
+    assert(!mc7_c347_astc_host("e378d15adf64"));
+    assert(!mc7_c347_astc_host("8d8214e74b61"));
+    assert(!unsetenv("DM_TEMP"));
+    assert(!mc7_c347_astc_host("8d8214e74b60"));
+    puts("C347-T1 ASTC host scope: PASS");
     return 0;
 }
