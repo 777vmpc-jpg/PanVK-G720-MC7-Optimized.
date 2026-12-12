@@ -1,0 +1,131 @@
+name: MC7 Native 0.2.1 - ARM64 APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/mc7-native-apk-021]
+    paths:
+      - .github/workflows/mc7-native-apk.yml
+      - PORTING/mc7-native/**
+permissions:
+  contents: read
+concurrency:
+  group: mc7-native-apk-021
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: igawa6/peanuts-native
+          ref: 8d8214e74b6050cc23cee4f8eccc7d1855d674d4
+          path: peanuts-src
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - uses: actions/checkout@v5
+        with:
+          repository: skoghostz/cherry-native
+          ref: e378d15adf64812f48a5ea4d8fe9a6eaaef5c1b7
+          path: cherry-src
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Elphari97/MaliPeanutGPT
+          ref: 6a7563f172cd1a39a29ee43e1e7ce06e4d815be2
+          path: mali-src
+          persist-credentials: false
+      - name: Audit pinned upstream and fork source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C peanuts-src rev-parse HEAD)" = 8d8214e74b6050cc23cee4f8eccc7d1855d674d4
+          test "$(git -C cherry-src rev-parse HEAD)" = e378d15adf64812f48a5ea4d8fe9a6eaaef5c1b7
+          test "$(git -C mali-src rev-parse HEAD)" = 6a7563f172cd1a39a29ee43e1e7ce06e4d815be2
+          mkdir -p output
+          python3 PORTING/mc7-native/prepare.py peanuts-src
+          git -C peanuts-src diff --check
+          git -C peanuts-src diff --binary > output/MC7-Native-0.2.1.patch
+          test -s output/MC7-Native-0.2.1.patch
+          # Inventory the actual source changes, not just the release descriptions.
+          python3 - <<'PY'
+          import hashlib, pathlib, json
+          roots = [pathlib.Path(x) for x in ('peanuts-src','cherry-src','mali-src')]
+          def manifest(root, sub):
+              p = root / sub
+              return {str(f.relative_to(p)): hashlib.sha256(f.read_bytes()).hexdigest()
+                      for f in p.rglob('*') if f.is_file() and not f.is_symlink()}
+          result = {}
+          for other,sub1 in [(roots[1],'s1'),(roots[2],'')]:
+              data = {}
+              for sub in ('dm/gfx/vk_android','dm/host','android/app/src/main/java'):
+                  a,b = manifest(roots[0],sub),manifest(other, str(pathlib.Path(sub1)/sub))
+                  data[sub] = {'changed':sorted(k for k in a.keys() & b.keys() if a[k]!=b[k]),
+                               'only_fork':sorted(b.keys()-a.keys()), 'only_base':sorted(a.keys()-b.keys())}
+              result[other.name]=data
+          pathlib.Path('output/fork-source-inventory.json').write_text(json.dumps(result,indent=2))
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1
+      - name: Build native on-device packer and translator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          command -v zsh
+          command -v cmake
+          command -v ninja
+          dotnet --info
+          zsh peanuts-src/android/ondevice/build.sh "$RUNNER_TEMP/mc7-pack" all
+          test -s "$RUNNER_TEMP/mc7-pack/stage/lib/libdmsh_xlate.so"
+          test -s "$RUNNER_TEMP/mc7-pack/stage/lib/libnxpack.so"
+      - name: Build standalone MC7 APK with complete bundled catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd peanuts-src/android/app
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mc7native '-PnxLabel=MC7 Native' -PnxVersion=0.2.1.1 -PnxGenericHost=true -PnxPackEngine=native "-PnxPackStage=$RUNNER_TEMP/mc7-pack/stage" -PnxKits=bundled -PnxNextendo=false -PnxModKits=false apk
+          cp out/nxnative-android-peanuts.apk "$GITHUB_WORKSPACE/output/MC7-Native-0.2.1.1-ARM64.apk"
+      - name: Check APK identity, architecture and native packer
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=output/MC7-Native-0.2.1.1-ARM64.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt2" dump badging "$APK" | tee output/apk-badging.txt
+          grep -F "package: name='dev.nxnative.android.mc7native'" output/apk-badging.txt
+          grep -F "arm64-v8a" output/apk-badging.txt
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("output/MC7-Native-0.2.1.1-ARM64.apk") as z:
+              names=set(z.namelist())
+              for n in ("lib/arm64-v8a/libnxhost.so","lib/arm64-v8a/libnxpack.so","lib/arm64-v8a/libdmsh_xlate.so","assets/pack/tools.zip"):
+                  assert n in names, n
+              assert not any(n.startswith("lib/") and not n.startswith("lib/arm64-v8a/") for n in names)
+          PY
+          shasum -a 256 "$APK" > output/MC7-Native-0.2.1.1-ARM64.apk.sha256
+          git -C peanuts-src archive --format=tar.gz --prefix=peanuts-native/ HEAD > output/Peanuts-0.2.1-source.tar.gz
+          cp PORTING/mc7-native/prepare.py output/prepare.py
+          cp .github/workflows/mc7-native-apk.yml output/build-workflow.yml
+          cp PORTING/mc7-native/README.md output/README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-Native-0.2.1.1-ARM64
+          path: output/
+          if-no-files-found: error
+          retention-days: 14
