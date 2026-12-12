@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euxo pipefail
           glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_guard.frag -o /tmp/ng-in.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_guard.c -o /tmp/test-nan-guard
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_guard.c -o /tmp/test-nan-guard
           /tmp/test-nan-guard /tmp/ng-in.spv /tmp/ng-out.spv
           spirv-val --target-env vulkan1.1 /tmp/ng-out.spv
           spirv-dis /tmp/ng-out.spv | grep -c OpIsNan
@@ -106,7 +106,7 @@ jobs:
           # 118.40.122 (P68): NaN hold for 32-bit float colour targets, after P66, as the bridge makes it per pipeline
           glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_hold.frag -o /tmp/nh-in.spv
           glslangValidator -V --target-env vulkan1.3 -S frag PORTING/vendor-wrapper/test_nan_hold.frag -o /tmp/nh-in16.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_hold.c -o /tmp/test-nan-hold
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_hold.c -o /tmp/test-nan-hold
           /tmp/test-nan-hold /tmp/nh-in.spv /tmp/nh-out.spv 2 3
           /tmp/test-nan-hold /tmp/nh-in16.spv /tmp/nh-out16.spv 2 3
           spirv-val --target-env vulkan1.1 /tmp/nh-out.spv
@@ -117,7 +117,7 @@ jobs:
         run: |
           set -euxo pipefail
           glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_bits.frag -o /tmp/nb-in.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_bits.c -o /tmp/test-nan-bits
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_bits.c -o /tmp/test-nan-bits
           mkdir -p /tmp/nb-out
           /tmp/test-nan-bits /tmp/nb-out /tmp/nb-in.spv
           spirv-val --target-env vulkan1.1 /tmp/nb-out/nb-in.spv
@@ -144,7 +144,7 @@ jobs:
         run: |
           set -euxo pipefail
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_tbuf_atom.comp -o /tmp/ta-in.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_tbuf_atom.c -o /tmp/test-tbuf-atom
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_tbuf_atom.c -o /tmp/test-tbuf-atom
           /tmp/test-tbuf-atom /tmp/ta-in.spv /tmp/ta-out.spv 15
           spirv-val --target-env vulkan1.1 /tmp/ta-out.spv
           spirv-dis /tmp/ta-out.spv | grep -c OpImageRead
@@ -263,58 +263,58 @@ jobs:
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Test MC7 M6G memory and CPU pressure budget
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
           /tmp/test-p33-budget
       - name: Test contiguous copy coalescing
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
           /tmp/test-copy-coalesce
       - name: Test conservative graphics pool bind tracking
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_pool_bind.c -o /tmp/test-pool-bind
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_pool_bind.c -o /tmp/test-pool-bind
           /tmp/test-pool-bind
       - name: Test ordered compute descriptor journal
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_push_journal.c -o /tmp/test-push-journal
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_push_journal.c -o /tmp/test-push-journal
           /tmp/test-push-journal
       - name: Test fresh descriptor allocation batching
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_desc_batch.c -o /tmp/test-desc-batch
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_desc_batch.c -o /tmp/test-desc-batch
           /tmp/test-desc-batch
       - name: Test private persistent shader cache
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_shader_cache.c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/test-shader-cache
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_shader_cache.c PORTING/vendor-wrapper/mc7_mesa_hash.c -o /tmp/test-shader-cache
           /tmp/test-shader-cache
       - name: Test image metadata memo and lifetime invalidation
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
           /tmp/test-image-memo
       - name: Test bounded fresh VMA prefix parser
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
           /tmp/test-maps-prefix
       - name: Test bounded shared heap estimator
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_heap_budget.c -o /tmp/test-heap-budget
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_heap_budget.c -o /tmp/test-heap-budget
           /tmp/test-heap-budget
       - name: Test native extension selection
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_native_extensions.c -o /tmp/test-native-extensions
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES -Iheaders/include PORTING/vendor-wrapper/test_native_extensions.c -o /tmp/test-native-extensions
           /tmp/test-native-extensions
       - name: Test command memo collisions and epochs
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
           /tmp/test-cmd-memo
       - name: Test CSF-inspired compute state predicate
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
           /tmp/test-csf-state
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
           /tmp/test-p1-host
       - name: Test P38 frame and memory budget policy
         run: |
           set -euxo pipefail
-          cc -std=c11 -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_p38_budget.c -o /tmp/test-p38
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O2 PORTING/vendor-wrapper/test_p38_budget.c -o /tmp/test-p38
           /tmp/test-p38
 
       - name: Validate P37 texel bitcast regression
@@ -333,7 +333,7 @@ jobs:
         run: |
           set -euxo pipefail
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_p40_texel.comp -o /tmp/p40-one.spv
-          cc -std=c11 -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O2 -Iheaders/include PORTING/vendor-wrapper/test_p40_candidate.c -o /tmp/test-p40
           /tmp/test-p40 /tmp/p40-one.spv /tmp/p37-float.spv
       - name: Test the buffer-texture refresh guard and the environment log (P41, P46)
         run: |
