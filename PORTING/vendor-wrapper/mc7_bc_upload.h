@@ -728,7 +728,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     /* PR112: prefer tested GPU BC1->ASTC only for the already eligible
      * images, with format-list compatibility and native caps checked below.
      * BC3/4/5 retain the R43 ETC2/EAC implementation. */
-    if(etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
+    /* Cherry M9C eligibility adapted to Vulkan: keep HDR, BC4/5 data
+     * maps, writable images, sparse and aliased resources out of lossy
+     * ASTC conversion on the newly admitted 0.2.1 host. The original
+     * explicit legacy mode stays unchanged. */
+    bool astc_color=true;
+    if(p1_host_021(getenv("DM_BUILD_COMMIT"))){
+        astc_color=(ci->format==VK_FORMAT_BC1_RGBA_UNORM_BLOCK||
+                    ci->format==VK_FORMAT_BC1_RGBA_SRGB_BLOCK||
+                    ci->format==VK_FORMAT_BC3_UNORM_BLOCK||
+                    ci->format==VK_FORMAT_BC3_SRGB_BLOCK)&&
+                   !(ci->usage&(VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT))&&
+                   !(ci->flags&~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
+    }
+    if(astc_color&&etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
        decoder->pipe[r45_astc_pipe(ci->format)]&&r44_astc_format(ci->format)){
         bool compatible=true;
         if(ci->pNext){
