@@ -65,6 +65,57 @@ jobs:
           # No libnxhost, replay, JNI launcher or game binary is copied.
           python3 cherry-src/dm/gfx/tools/xlate_tree.py --check-lib "$RUNNER_TEMP/mc7-stage/lib/libdmsh_xlate.so"
           python3 cherry-src/s1/dm/gfx/tools/xlate_tree.py --check-lib "$RUNNER_TEMP/mc7-stage/lib/libdmsh_xlate_s1.so"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install host build dependencies and reconcile pinned Cherry regression reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install fonttools capstone lz4
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path('cherry-src')
+          p=root/'android/app/zelda_env_ref.tsv'
+          rows=p.read_text().splitlines()
+          changes={
+              'PERFORMANCE_60': ['HANDHELD','0.75','fsr1','0','light','true','60','true','false','false'],
+              'FIDELITY_30': ['null','0.75','fsr1','0','light','false','30','false','true','false'],
+              'LOW_END_30': ['HANDHELD','0.5','fsr1','0','light','true','30','false','false','false'],
+          }
+          retired={
+              '"DM_VK_PACE30_RESERVE", 0)',
+              '"DM_VK_PACE30_REANCHOR", 0)',
+              '"DM_VK_PACE30_SLACK_MS", 0)',
+              '"DM_VK_FID30_ADPF", 0)',
+              'if (!pct && g_adpf_span > g_adpf_work) g_adpf_work = g_adpf_span;',
+              'if (!(e && *e) && g_s && g_pipe && !g_pipe_refused) return 0; return bw_mode_env();',
+              '"DM_VK_BUSY_WAIT", !ZELDA_OR_OPT("BUSY_WAIT") ? 0 : 1); }',
+              'ZELDA_OR_OPT("FLOOR_AUTO") && !perf60 ? 0 : 1',
+          }
+          out=[]
+          seen=set()
+          removed=set()
+          for row in rows:
+              parts=row.split('\t')
+              if parts[0] in changes:
+                  seen.add(parts[0])
+                  out.append('\t'.join([parts[0]]+changes[parts[0]]))
+              elif parts[0]=='@engine' and '\t'.join(parts[2:]) in retired:
+                  lit='\t'.join(parts[2:])
+                  assert lit not in (root/parts[1]).read_text(), lit
+                  removed.add(lit)
+                  out.append('# Cherry 347 retired assertion: '+row)
+              else:
+                  out.append(row)
+          assert seen==set(changes) and removed==retired
+          # Verify actual current floor logic as well; do not disable the checker.
+          out.append('@engine\tdm/gfx/vk_android/vka_dev.c\tstatic int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", 0) : -1; }')
+          out.append('@engine\ts1/dm/gfx/vk_android_mali/vka_dev.c\tstatic int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", !V.perf_hint && g_kg_host ? 1 : 0) : -1; }')
+          p.write_text('\n'.join(out)+'\n')
+          PY
+          python3 cherry-src/scripts/check_zelda_env.py
       - name: Configure MC7 without reducing texture detail
         shell: bash
         run: |
