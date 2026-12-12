@@ -52,6 +52,14 @@ static inline bool p1_title(const char *id){
 static inline bool mc7_c347_astc_host(const char *build){
     return (build&&!strcmp(build,"21d8242068b9"))||p1_021_profile(build);
 }
+/* The Witcher 3 EU 4.04b: identical vendor fault on a geometry/TF draw
+ * with the encoder enabled. Isolate command recording without dropping
+ * draws or changing the game's shaders. Not a proven crash fix. */
+static inline bool mc7_witcher_direct_host(const char *build,const char *pack){
+    return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&pack&&
+        !strcmp(pack,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000")&&
+        (!getenv("MC7_WITCHER_DIRECT_ENC")||strcmp(getenv("MC7_WITCHER_DIRECT_ENC"),"0"));
+}
 static inline bool p1_new_host(const char *build){
     return !p1_host_021(build)&&(build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
