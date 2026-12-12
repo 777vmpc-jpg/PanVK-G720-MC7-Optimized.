@@ -93,6 +93,12 @@ jobs:
               'if (!(e && *e) && g_s && g_pipe && !g_pipe_refused) return 0; return bw_mode_env();',
               '"DM_VK_BUSY_WAIT", !ZELDA_OR_OPT("BUSY_WAIT") ? 0 : 1); }',
               'ZELDA_OR_OPT("FLOOR_AUTO") && !perf60 ? 0 : 1',
+              '"DM_VK_MESH_EMU_COND", 0)',
+              '"DM_VK_THREAD_ADPF", VKA_IS_ZELDA() ? 0 : -1)',
+              'if (g_s && g_pipe && !g_pipe_off && gpu > 0 && tot > 0 && (tot < gpu || (rc > 0 && tot < rc))) {',
+              'H.create_cfg && VKA_ENV("DM_VK_ADPF_PIPELINE", 1) && !g_pipe_off) {',
+              'int v = VKA_ENV("DM_VK_GPU_FLOOR_MODE", -1); if (v >= 0) return v;',
+
           }
           out=[]
           seen=set()
@@ -139,8 +145,50 @@ jobs:
               }''',1)
           p.write_text(s)
           PY
+          # Keep Cherry's complete pt-BR resources and Android app-language picker.
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root=Path('cherry-src/android/app/src/main')
+          pt=ET.parse(root/'res/values-pt-rBR/strings.xml').getroot()
+          assert len(pt)>500
+          assert 'pt-BR' in (root/'res/xml/locales_config.xml').read_text()
+          assert 'new Lang("pt-BR",' in (root/'java/dev/nxnative/android/Languages.java').read_text()
+          print("Brazilian Portuguese resources and language picker verified:", len(pt))
+          # Reuse the same private signing certificate for every MC7 update.
+          p=Path('cherry-src/android/app/build.gradle')
+          s=p.read_text()
+          a='            signingConfig nxLive ? signingConfigs.live : signingConfigs.debug'
+          b="        if (nxLive) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }"
+          assert s.count(a)==1 and s.count(b)==1
+          s=s.replace(b,b+'''
+                  mc7Stable {
+                      storeFile file(System.getenv('MC7_KEYSTORE_PATH') ?: '/nonexistent/mc7.p12')
+                      storePassword System.getenv('MC7_KEYSTORE_PASS') ?: ''
+                      keyAlias 'mc7native'
+                      keyPassword System.getenv('MC7_KEYSTORE_PASS') ?: ''
+                  }''')
+          s=s.replace(a,'            signingConfig signingConfigs.mc7Stable')
+          p.write_text(s)
+          PY
           git -C cherry-src diff --check
           git -C cherry-src diff --binary > output/MC7-Cherry347.patch
+      - name: Restore stable private MC7 signing key
+        shell: bash
+        env:
+          MC7_KEY_B64: ${{ secrets.MC7_KEYSTORE_B64 }}
+          MC7_KEY_PASS: ${{ secrets.MC7_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MC7_KEY_B64" ] || [ -z "$MC7_KEY_PASS" ]; then
+            echo "::error::Configure MC7_KEYSTORE_B64 and MC7_KEYSTORE_PASS repository secrets before installing the first MC7 APK."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$MC7_KEY_B64" | base64 -D > "$RUNNER_TEMP/mc7-signing.p12"
+          keytool -list -keystore "$RUNNER_TEMP/mc7-signing.p12" -storepass "$MC7_KEY_PASS" -alias mc7native >/dev/null
+          printf 'MC7_KEYSTORE_PATH=%s\n' "$RUNNER_TEMP/mc7-signing.p12" >> "$GITHUB_ENV"
+          printf 'MC7_KEYSTORE_PASS=%s\n' "$MC7_KEY_PASS" >> "$GITHUB_ENV"
       - name: Compile complete Cherry Mali engines and independent APK
         shell: bash
         run: |
@@ -148,7 +196,7 @@ jobs:
           cd cherry-src/android/app
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           chmod +x gradlew
-          ./gradlew --no-daemon -PnxApp=mc7native '-PnxLabel=MC7 Native' -PnxVersion=1.0.0 -PnxVersionCode=34701 -PnxFlavor=mali -PnxMinSdk=33 -PnxPackEngine=native "-PnxPackStage=$RUNNER_TEMP/mc7-stage" apk
+          ./gradlew --no-daemon -PnxApp=mc7native '-PnxLabel=MC7 Native' -PnxVersion=1.0.0 -PnxVersionCode=34702 -PnxFlavor=mali -PnxMinSdk=33 -PnxPackEngine=native "-PnxPackStage=$RUNNER_TEMP/mc7-stage" apk
           cp out/cherry-native-1.0.0-mali.apk "$GITHUB_WORKSPACE/output/MC7-Native-Cherry347-Mali-ARM64.apk"
       - name: Validate signed APK and retain corresponding source
         shell: bash
@@ -171,7 +219,7 @@ jobs:
           shasum -a 256 "$APK" > "$APK.sha256"
           git -C cherry-src archive --format=tar.gz --prefix=cherry-native/ HEAD > output/Cherry347-source.tar.gz
           cp .github/workflows/mc7-native-apk.yml output/build-workflow.yml
-          printf '%s\n' 'Cherry Native GPL-3.0; preserve all original notices. MC7 source patch and build workflow included. Packer binaries from upstream Cherry 347 Mali verified by published SHA-256. Engines and launcher compiled from source. Debug signature; experimental. Switch 1 base 0.2.0, not yet 0.2.1.' > output/MC7-build-notes.txt
+          printf '%s\n' 'Cherry Native GPL-3.0; preserve all original notices. MC7 source patch and build workflow included. Packer binaries from upstream Cherry 347 Mali verified by published SHA-256. Engines and launcher compiled from source. Stable private MC7 signature; experimental. Switch 1 base 0.2.0, not yet 0.2.1.' > output/MC7-build-notes.txt
       - uses: actions/upload-artifact@v4
         with:
           name: MC7-Native-Cherry347-Mali-ARM64
