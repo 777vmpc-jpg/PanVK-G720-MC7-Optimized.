@@ -123,5 +123,14 @@ int main(void){
         assert(!p1_021_profile(h21)&&!p40_frame_host(h21));
         puts("123 Native 0.2.1: exact revision, scoped title profiles, legacy hooks excluded: PASS");
     }
+    assert(mc7_cherry_package("dev.nxnative.android.mc7native"));
+    assert(mc7_cherry_package("dev.nxnative.android.mc7native:game"));
+    assert(!mc7_cherry_package("dev.nxnative.android.mc7nativeother"));
+    assert(!mc7_cherry_package("dev.nxnative.android.peanuts"));
+    assert(mc7_cherry_revision("e378d15adf64"));
+    assert(mc7_cherry_revision("e378d15adf64812f48a5ea4d8fe9a6eaaef5c1b7"));
+    assert(!mc7_cherry_revision("e378d15adf65"));
+    assert(!mc7_cherry_revision(NULL));
+    puts("Cherry 347 exact package and commit: PASS");
     return 0;
 }
