@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.130-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -509,6 +509,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
+#include "mc7_fc_adaptive.h"
 #include "mc7_peanut_gpt.h"
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
@@ -4248,9 +4249,12 @@ static void mc7_performance_defaults(void)
              * 0 leaves the host's own limit. */
             if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
                 const char *il=getenv("MC7_IMG_LIMIT_MB");
-                if(!il||!*il)il="1600";
+                /* On the reviewed docked pack, allow PN 0.2's pressure
+                 * observer and working-set guard. The pinned mode bypasses
+                 * both. Explicit limits and older packs remain untouched. */
+                if(!il||!*il)il=mc7_fc_adaptive_cache(build,getenv("PN_BUILD_ID"),getenv("DM_OPMODE"),getenv("DM_VK_IMG_PSI"))?"0":"1600";
                 if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
-                LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
+                LOGI("P75 FC27 image residency: %s (0 uses adaptive working set; MC7_IMG_LIMIT_MB=<MiB> pins)",strcmp(il,"0")?il:"host adaptive");
             }
             /* 118.40.95: the host's pool-read report is on but no module of this
              * pack reads the pool where it looks, so a crowd texture read only
