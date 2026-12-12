@@ -107,6 +107,16 @@ static inline bool p30_process_matches(const char *name,const char *pkg){
     size_t n=strlen(pkg);
     return name&&!strncmp(name,pkg,n)&&(name[n]=='\0'||name[n]==':');
 }
+/* Cherry 347's Mali replay owns shadow copies, integer shader lowering and
+ * BC/ASTC conversion. Keep this independent from the old Mali fork profile.
+ * Only our standalone app is recognized here; never match arbitrary prefixes. */
+static inline bool mc7_cherry_package(const char *name){
+    return p30_process_matches(name,"dev.nxnative.android.mc7native");
+}
+static inline bool mc7_cherry_revision(const char *build){
+    return build&&(!strcmp(build,"e378d15adf64")||
+        !strcmp(build,"e378d15adf64812f48a5ea4d8fe9a6eaaef5c1b7"));
+}
 static inline bool p30_mali_package(const char *name){
     return p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
            p30_process_matches(name,"dev.nxnative.peanutmali.lab")||
