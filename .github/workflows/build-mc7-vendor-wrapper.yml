@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p7-astc-only']
+    branches: ['mali/mc7-cv2p8-astc-compat']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -288,6 +288,8 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
           /tmp/test-image-memo
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv8_astc_chain.c -o /tmp/test-cv8-astc-chain
+          /tmp/test-cv8-astc-chain
       - name: Test bounded fresh VMA prefix parser
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
@@ -451,9 +453,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P7 ID9",
-                      description="MC7 Core v2 Preview 07 experimental ASTC-only BC image policy for stock Peanuts 0.2.1. BC1 RGBA, BC3, BC4/5 UNORM only after GPU probes. No ETC or expanded BC image fallback. Unsupported formats can prevent games from booting. Native render targets unchanged.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P7",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P8 ID9",
+                      description="MC7 Core v2 Preview 08 strict ASTC-only BC images for Peanuts 0.2.1. Preserves supported image compression-control chains and translated same-codec format lists. BC1 RGBA, BC3, BC4/5 UNORM only after GPU probes. Other BC formats unsupported; no ETC or expanded BC fallback. Native render targets unchanged.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P8",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -465,7 +467,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-CV2P7-ID9.zip
+          archive=MC7-118.40.123-N021-CV2P8-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -473,7 +475,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-CV2P7-ID9
+          name: MC7-118.40.123-N021-CV2P8-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
