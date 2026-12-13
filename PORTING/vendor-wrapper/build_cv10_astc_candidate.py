@@ -2,9 +2,10 @@
 # Compile candidate shader without changing the established runtime paths.
 from pathlib import Path
 import sys
+from cv11_astc_partitions import glsl
 base=Path(sys.argv[1]).read_text()
 decoder=Path(sys.argv[2]).read_text()
-fit=Path(sys.argv[3]).read_text()
+fit=glsl()+Path(sys.argv[3]).read_text()
 # Reuse the same tested BC7 decode, not ETC2 encoding.
 start=decoder.index("CARR(uint, BC7_P2, 64)")
 end=decoder.index("/* Transcode one BC block",start)
