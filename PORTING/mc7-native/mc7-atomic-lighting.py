@@ -103,7 +103,7 @@ marker='        const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DM
 assert s.count(marker)==1
 s=s.replace(marker,'''        if(!why&&s->e==e&&s->b==vka_shlib_binds(L,e)){
             const mc7_as_plan *plan=mc7_as_find(L,e);
-            if(plan)s->b=plan->binds;
+            if(plan){s->b=plan->binds;s->chash^=UINT64_C(0x4d433741544f4d31);}
         }
 '''+marker,1)
 f.write_text(s)
@@ -144,6 +144,12 @@ s=s.replace(anchor,r'''            case VKA_R_IMG: case VKA_R_TBUF: {
                 }
                 break; }
 '''+anchor,1)
+# The converted storage buffer is not an image allocation or an image
+# alias. Keep it out of both preparation and the post-dispatch image list.
+a='r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) continue;'
+s=once(s,a,'r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || '+a)
+a='g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER /* PEANUTS: no image */'
+s=once(s,a,'g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && '+a)
 f.write_text(s)
 # UI in the graphics group, disabled until validated on real Mali. Existing
 # profile, quality and signing preferences are not changed.
