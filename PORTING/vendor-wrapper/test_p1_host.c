@@ -130,6 +130,12 @@ int main(void){
         assert(!unsetenv("DM_VK_IMG_DEAD"));
         assert(!unsetenv("DM_VK_ADPF_SPAN"));
         assert(!unsetenv("MC7_WITCHER_W6"));
+        assert(!unsetenv("MC7_WITCHER_W7"));
+        assert(!unsetenv("DM_VK_BAR_KEEP"));
+        assert(!unsetenv("DM_VK_BAR_NARROW"));
+        assert(!unsetenv("DM_VK_OQ_SPLIT_PASS"));
+        assert(!unsetenv("DM_VK_DEPTH_FEEDBACK_SPLIT"));
+        assert(!unsetenv("DM_VK_DLOOP_KEEP"));
         assert(!unsetenv("MC7_NAN_KEEP"));
         assert(!unsetenv("MC7_NAN_BITS"));
         assert(!unsetenv("DM_VK_GPU_FLOOR"));
@@ -143,6 +149,15 @@ int main(void){
         assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
         assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
         assert(mc7_w6_witcher(h21));
+        assert(mc7_w7_witcher(h21));
+        assert(!strcmp(getenv("DM_VK_BAR_KEEP"),"0"));
+        assert(!strcmp(getenv("DM_VK_BAR_NARROW"),"0"));
+        assert(!strcmp(getenv("DM_VK_OQ_SPLIT_PASS"),"1"));
+        assert(!strcmp(getenv("DM_VK_DEPTH_FEEDBACK_SPLIT"),"1"));
+        assert(!strcmp(getenv("DM_VK_DLOOP_KEEP"),"0"));
+        assert(!setenv("MC7_WITCHER_W7","0",1));
+        assert(!mc7_w7_witcher(h21));
+        assert(!unsetenv("MC7_WITCHER_W7"));
         assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
         assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"100")&&!strcmp(getenv("DM_VK_GPU_FLOOR_VIA"),"adpf"));
         assert(!setenv("MC7_NAN_KEEP","0",1));
