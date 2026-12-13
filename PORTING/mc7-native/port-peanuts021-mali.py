@@ -115,9 +115,10 @@ f.write_text(s)
 f=p/'dm/peanuts/profile/gen_runtime_profile.py'
 s=f.read_text()
 d=(c/'dm/peanuts/profile/gen_runtime_profile.py').read_text()
-for token,anchor_prefix in [('LOW_RAM_', "    'POOL_GIVEBACK_ASYNC':"),("('low_ram_place_part_mb',", "    ('pool_giveback_async',"),("    'low_ram_", "    'pool_giveback_async':")]:
-    lines=''.join(x for x in d.splitlines(True) if token in x and x.startswith('    '))
-    assert lines
+for prefix,anchor_prefix,expected in [("    'LOW_RAM_", "    'POOL_GIVEBACK_ASYNC':", 2),("    ('low_ram_place_part_mb',", "    ('pool_giveback_async',", 1),("    'low_ram_", "    'pool_giveback_async':", 3)]:
+    rows=[x for x in d.splitlines(True) if x.startswith(prefix)]
+    assert len(rows)==expected, (prefix,rows)
+    lines=''.join(rows)
     anchor=next(x for x in s.splitlines(True) if x.startswith(anchor_prefix))
     s=replace_once(s,anchor,anchor+lines)
 f.write_text(s)
@@ -135,6 +136,9 @@ for src in sorted((c/'dm/games').glob('*/game.tsv')):
         imported.append(str(dst.relative_to(p)))
 report['low_ram_profiles']=imported
 gen=p/'dm/peanuts/profile/gen_runtime_profile.py'
+# Validate generated Python syntax before running the schema generator.
+for source in (gen,p/'dm/games/game.py'):
+    compile(source.read_text(),str(source),'exec')
 for args in [('c-regions','--write'),('c-regions','--check'),('check-all',)]:
     subprocess.run([sys.executable,str(gen),*args],cwd=p,check=True)
 report['low_ram_schema']='generated and checked against every game'
