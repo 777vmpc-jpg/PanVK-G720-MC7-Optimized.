@@ -9,6 +9,49 @@ static bool w11_read(int fd,uint64_t total,uint64_t off,void *dst,size_t n){
     if(off>total||n>total-off||off>INT64_MAX)return false;
     return pread(fd,dst,n,(off_t)off)==(ssize_t)n;
 }
+/* Store the exact compressed/raw library record before host rewrites.
+ * Only the three histogram keys; hard limits on module size and count. */
+static void mc7_w12_original(int fd,uint64_t total,const unsigned char *h,
+        const unsigned char *e,uint64_t key){
+    uint64_t mc=w11_u32(h+88),mo=w11_u32(h+92),blob=w11_u64(h+96),bs=w11_u64(h+104);
+    uint64_t first=w11_u32(e+20),n=e[17];
+    if(mo>total||mc>(total-mo)/16||blob>total||bs>total-blob||
+       first>mc||n>mc-first||n>8)return;
+    static size_t budget=16u<<20;
+    for(uint64_t i=0;i<n;i++){
+        unsigned char m[16];
+        if(!w11_read(fd,total,mo+(first+i)*16,m,sizeof(m)))break;
+        uint64_t off=w11_u32(m)|((uint64_t)w11_u16(m+14)<<32);
+        uint32_t size=w11_u32(m+4),stored=w11_u32(m+8);
+        if(!stored||!size||size>(8u<<20)||stored>(8u<<20)||stored>budget||
+           off>bs||stored>bs-off)continue;
+        unsigned char *data=malloc(stored);if(!data)continue;
+        if(!w11_read(fd,total,blob+off,data,stored)){free(data);continue;}
+        const char *dir="/storage/emulated/0/Download/MC7";
+        (void)mkdir(dir,0775);
+        char path[256];
+        snprintf(path,sizeof(path),"%s/hist_original_%016llx_v%u_c%u_n%u_%llu.bin",
+            dir,(unsigned long long)key,(unsigned)m[12],(unsigned)m[13],size,(unsigned long long)i);
+        int out=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0664);
+        if(out>=0){
+            size_t pos=0;
+            while(pos<stored){
+                ssize_t wr=write(out,data+pos,stored-pos);
+                if(wr<0&&errno==EINTR)continue;
+                if(wr<=0)break;
+                pos+=(size_t)wr;
+            }
+            close(out);
+            if(pos!=stored)(void)unlink(path);
+            else{
+                budget-=stored;
+                LOGI("W12 original histogram %016llx variant=%u codec=%u size=%u stored=%u",
+                    (unsigned long long)key,(unsigned)m[12],(unsigned)m[13],size,stored);
+            }
+        }else LOGI("W12 original histogram output unavailable: errno=%d",errno);
+        free(data);
+    }
+}
 static void mc7_w11_bindings(void){
     static atomic_bool done;
     if(!mc7_w10_witcher(getenv("DM_BUILD_COMMIT"))||atomic_exchange(&done,true))return;
@@ -52,6 +95,7 @@ static void mc7_w11_bindings(void){
             if(key<keys[k])lo=mid+1;else hi=mid;
         }
         if(!found){LOGI("W11 shader %016llx not found",(unsigned long long)keys[k]);continue;}
+        if(k>=2&&mc7_w12_witcher(getenv("DM_BUILD_COMMIT")))mc7_w12_original(fd,total,h,e,keys[k]);
         uint64_t first=w11_u32(e+24),num=w11_u16(e+28);
         if(first>bc||num>bc-first||num>4096){LOGI("W11 shader binding range invalid");continue;}
         LOGI("W11 shader %016llx stage=%u local=%u,%u,%u bindings=%llu",
