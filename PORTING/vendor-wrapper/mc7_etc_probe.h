@@ -148,21 +148,25 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
     VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=sizeof(struct r31_etc_push)};
     VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if((result=pl(dev,&li,NULL,&pipeline_layout)))goto done;
+    const bool strict=cv7_astc_only();
     VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(r31_etc_spv),.pCode=r31_etc_spv};
-    if((result=sm(dev,&mi,NULL,&shader)))goto done;
     const uint32_t local[2]={16,4};
     VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
     VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
       .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=shader,.pName="main",.pSpecializationInfo=&spec},.layout=pipeline_layout};
-    stage=3;if((result=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipeline)))goto done;
-    clock_gettime(CLOCK_MONOTONIC,&t1);
     VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
     if((result=pc(dev,&cpi,NULL,&commands)))goto done;
     VkCommandBufferAllocateInfo ca={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
     VkCommandBufferBeginInfo cbeg={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    if((result=ac(dev,&ca,&cmd))||(result=begin(cmd,&cbeg)))goto done;
     VkMemoryBarrier before={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+    VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT};
+    if(!strict){
+    if((result=sm(dev,&mi,NULL,&shader)))goto done;
+    ci.stage.module=shader;
+    stage=3;if((result=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&pipeline)))goto done;
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    if((result=ac(dev,&ca,&cmd))||(result=begin(cmd,&cbeg)))goto done;
     bar(cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
     bind(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
     sets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
@@ -174,7 +178,6 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
         push(cmd,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(p),&p);
         dispatch(cmd,SIDE/16,SIDE/4,1);
     }
-    VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT};
     bar(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
     if((result=end(cmd)))goto done;
     stage=4;VkSubmitInfo sub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
@@ -246,10 +249,11 @@ inplace_done:
             LOGI("R42 ETC runtime probe result=%d mode_mask=0x%x",ir,passed);
         }
     }
+    } /* legacy ETC/EAC tests */
     /* Each production shader is tested independently against PR112 CPU
      * golden output. For 16-byte BC3/5 test the actual in-place alias too.
      * On mismatch retain the corresponding ETC2/EAC path. */
-    if(stage==5&&result==VK_SUCCESS&&!mismatches){
+    if(strict||(stage==5&&result==VK_SUCCESS&&!mismatches)){
         bool want=false;pthread_mutex_lock(&memory_lock);
         for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
@@ -308,9 +312,9 @@ astc_done:
         }
     }
 done:
-    if(stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
+    if(!cv7_astc_only()&&stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
         atomic_store(&r32_etc_passed_device,dev);
-    LOGI("R42 ETC probe stage=%u result=%d checked=%u mismatches=%u",stage,result,checked,mismatches);
+    LOGI("R42 texture probe stage=%u result=%d ETC_blocks=%u mismatches=%u ASTC_only=%d",stage,result,checked,mismatches,cv7_astc_only());
     if(commands)dpc(dev,commands,NULL);
     if(astc_pipeline)dcp(dev,astc_pipeline,NULL);
     if(astc_shader)dsm(dev,astc_shader,NULL);
