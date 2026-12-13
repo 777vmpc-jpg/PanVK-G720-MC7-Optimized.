@@ -1231,7 +1231,7 @@ static void init_android(void)
 #undef SYM
     char name[256]={0};
     int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
-    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
+    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||p30_process_matches(name,"dev.asterwake.android"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
 }
 static bool nx_compat_mode(void)
 {
