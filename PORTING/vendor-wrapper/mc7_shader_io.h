@@ -207,7 +207,7 @@ static void mc7_pipeline_note(const VkGraphicsPipelineCreateInfo *ci){
     if(n>=(int)sizeof(line)-2)n=sizeof(line)-2;
     line[n++]='\n';
     pthread_mutex_lock(&mc7_io_mu);
-    int fd=open(MC7_IO_DIR "/pipelines.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
+    int fd=open(mc7_w14_witcher(getenv("DM_BUILD_COMMIT"))?MC7_IO_DIR "/W14/pipelines.txt":MC7_IO_DIR "/pipelines.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
     if(fd>=0){ssize_t r=write(fd,line,n);(void)r;close(fd);}
     pthread_mutex_unlock(&mc7_io_mu);
     atomic_fetch_add(&mc7_pipes_logged,1);
