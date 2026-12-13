@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W5 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W5R4 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1231,7 +1231,19 @@ static void init_android(void)
 #undef SYM
     char name[256]={0};
     int fd=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC);
-    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n>0){p30_mc7_process=p30_mc7_package(name);p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||p30_process_matches(name,"dev.asterwake.android"))&&!p30_mali_process;p1_mc7_host=p30_mc7_process;}}
+    if(fd>=0){ssize_t n=read(fd,name,sizeof(name)-1);close(fd);if(n<=0)name[0]=0;}
+    p30_mc7_process=p30_mc7_package(name);
+    p30_mali_process=p30_mali_package(name)&&!p30_mc7_process;
+    /* The loader may open the custom HAL during the separate readiness
+     * process. Recognize both the exact package and its private driver path.
+     * Do not select a graphics revision profile or advertise any extension. */
+    const char *drv=getenv("DM_VK_DRIVER");
+    const bool aw_path=drv&&(!strncmp(drv,"/data/user/0/dev.asterwake.android/",sizeof("/data/user/0/dev.asterwake.android/")-1)||
+                            !strncmp(drv,"/data/data/dev.asterwake.android/",sizeof("/data/data/dev.asterwake.android/")-1));
+    const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
+    nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process;
+    p1_mc7_host=p30_mc7_process;
+    LOGI("W5R4 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
 }
 static bool nx_compat_mode(void)
 {
@@ -3453,14 +3465,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R118 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W5R4 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 R118 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W5R4 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
