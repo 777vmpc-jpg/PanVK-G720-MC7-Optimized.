@@ -15,7 +15,12 @@ int main(void){
     setenv("DM_TEMP","/t/01003D100E9C6000",1);
     setenv("PN_BUILD_ID",tw,1);
     setenv("DM_VK_STRETCH","1",1);
-    assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
+    assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9")&&!strcmp(getenv("MC7_UW"),"0"));
+    setenv("DM_ASPECT_PLAN","4bc4a8a814fd46a4831b3aa8e689886b,ratio_f32,m0x0,00000000",1);
+    assert(mc7_display_prepare()==MC7_DISPLAY_NATIVE);
+    unsetenv("DM_ASPECT_PLAN");
+    unsetenv("MC7_UW");
     assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
     assert(!strcmp(getenv("DM_VK_STRETCH"),"0")&&!getenv("DM_RES_SCALE"));
     setenv("DM_TEMP","/t/0100C49025D3E000",1);

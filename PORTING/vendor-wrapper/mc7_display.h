@@ -40,6 +40,14 @@ static inline enum mc7_display_mode mc7_display_prepare(void){
     if(ready&&!plan)return MC7_DISPLAY_HOST;
     const char *host=getenv("DM_BUILD_COMMIT");
     if(!ready&&!p1_host_021(host)&&!p1_host_recognized(host)&&!fcplan)return MC7_DISPLAY_HOST;
+    if(mc7_w5_witcher(host)){
+        const char *id=getenv("PN_BUILD_ID");
+        const bool native=plan&&id&&strlen(id)>=32&&mc7_display_plan();
+        setenv("MC7_UW","0",1);
+        setenv("DM_VK_STRETCH","0",1);
+        setenv("DM_VK_PICTURE_ASPECT",native?"20:9":"16:9",1);
+        return native?MC7_DISPLAY_NATIVE:MC7_DISPLAY_HOST;
+    }
     const char *aspect=getenv("DM_VK_PICTURE_ASPECT");
     if(aspect&&*aspect&&!mc7_display_20_9(aspect)&&strcmp(aspect,"16:9"))return MC7_DISPLAY_HOST;
     if(!mc7_display_20_9(aspect)&&setenv("DM_VK_PICTURE_ASPECT","20:9",1))return MC7_DISPLAY_HOST;

@@ -40,3 +40,17 @@ Compare torch on/off, skin, sky, daytime and interiors against W19 at the
 same exposure and resolution. The histogram may adapt to the new inputs.
 Neither the upstream cause of clipping nor real-device performance is
 established. The Core v2 native path never uses this rewrite.
+
+## Preview 03
+
+The two Preview 02 lighting rewrites were accepted but did not resolve
+the reported clipping. They are removed. Stock 0.2.1 Witcher EU now
+uses the two filmic output variants instead. RGB peak values through
+0.5 pass unchanged, with a smooth approach to 1 above that. This is
+a display compensation experiment, not evidence of a specific light
+attenuation defect. It cannot reconstruct detail already lost upstream.
+
+The legacy Witcher profile disables the 0.8 horizontal geometry transform.
+Use 20:9 only with a matching native aspect plan and known build ID.
+Otherwise use 16:9 Fit without stretching or changing the render scale.
+The proposed Core v2 process still uses native Vulkan dispatch.
