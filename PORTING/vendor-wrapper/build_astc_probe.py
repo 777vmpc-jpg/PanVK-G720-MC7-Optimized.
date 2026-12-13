@@ -54,5 +54,20 @@ for mode,func in ((3,"bc3_to_astc"),(4,"bc4_to_astc"),(6,"bc5_to_astc")):
         elif mode==6: data.extend(channel(i+3))
     prefix="mc7_astc"+str(mode)
     header+=arr(prefix+"_input",bytes(data))+arr(prefix+"_expected",golden(func,bytes(data)))+arr(prefix+"_spv",Path(sys.argv[3]+str(mode)+".spv").read_bytes())
+# BC2/DXT3: all alpha nibbles, constant alpha, color ordering, and
+# independent per-pixel alpha with unrelated color indices.
+data=bytearray()
+for i in range(1024):
+    alpha=rng.getrandbits(64)
+    if i%8==0: alpha=0
+    elif i%8==1: alpha=(1<<64)-1
+    elif i%8==2: alpha=0xfedcba9876543210
+    elif i%8==3: alpha=(i%16)*0x1111111111111111
+    a,b=rng.randrange(65536),rng.randrange(65536)
+    ix=rng.getrandbits(32)
+    if i%7==0: b=a
+    elif i%7==1: ix=(i%4)*0x55555555
+    data.extend(struct.pack("<QHHI",alpha,a,b,ix))
+header+=arr("mc7_astc2_input",bytes(data))+arr("mc7_astc2_expected",golden("bc2_to_astc",bytes(data)))+arr("mc7_astc2_spv",Path(sys.argv[3]+"2.spv").read_bytes())
 Path(sys.argv[4]).write_text(header)
-print("PR112 reference vectors: 4096 blocks across BC1, BC3, BC4, BC5")
+print("PR112 reference vectors: 5120 blocks across BC1, BC2, BC3, BC4, BC5")
