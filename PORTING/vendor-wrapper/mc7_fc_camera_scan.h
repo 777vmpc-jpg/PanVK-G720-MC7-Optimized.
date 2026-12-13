@@ -39,6 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "mc7_fc_native_camera.h"
+#include "mc7_p1_host.h"
 
 #define MC7_FCS_TITLE "0100C49025D3E000"
 #define MC7_FCS_SPAN 14u          /* words from the ratio to the end of the second 16/9 */
@@ -197,17 +198,37 @@ struct mc7_fcs_report {
     unsigned long long pairs,at_bytes,scanned;
     double ms;
     char build[33];
+    bool from_profile;
 };
+/* Peanuts can start from a locally built pack with no PN_BUILD_ID in the
+ * readiness environment. Its FC27 settings still supply the known FPS row
+ * for 655360. Use it only to select which default pack and build to check. */
+static const char *mc7_fcs_build_hint(void){
+    const char *id=getenv("PN_BUILD_ID");
+    if(id&&*id)return strlen(id)>=32?id:NULL;
+    const char *variant=getenv("DM_PATCH_VARIANT");
+    if(variant&&*variant)return NULL;
+    static const char row[]=MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,";
+    const char *rows=getenv("DM_FPS_LOCK_ROWS");
+    while(rows&&*rows){
+        if(!strncmp(rows,row,sizeof(row)-1))return MC7_FC_BUILD_655360;
+        rows=strchr(rows,';');
+        if(rows)rows++;
+    }
+    return NULL;
+}
 /* Status: 1 rows found and set; 0 not FC 27's pack build or off; 2 a plan
  * already there kept; -1 late (the modules may be loaded); -2 another
  * picture shape asked; -3 environment failure; -4 no pack folder; -5 the
  * pack is of another build; -6 the camera code is not in it; -7 more than one
  * place; -8 the pack's main unreadable. */
-static int mc7_fcs_prepare(struct mc7_fcs_report *rep){
+static inline int mc7_fcs_prepare(struct mc7_fcs_report *rep){
     memset(rep,0,sizeof *rep);
     if(!mc7_fc_camera_enabled())return 0;
-    const char *b=getenv("PN_BUILD_ID");
-    if(!b||strlen(b)<32||!strncasecmp(b,MC7_FC_CAMERA_BUILD,32))return 0;   /* 464512b3: its own rows */
+    const char *b=mc7_fcs_build_hint();
+    if(!b||!strncasecmp(b,MC7_FC_CAMERA_BUILD,32))return 0;   /* 464512b3: its own rows */
+    const char *pn=getenv("PN_BUILD_ID");
+    rep->from_profile=!pn||!*pn;
     char dir[384],path[512];uint64_t text_end=0;
     if(mc7_fcs_pack_dir(dir,sizeof dir))return -4;
     int n=snprintf(path,sizeof path,"%s/main.fixups.tsv",dir);
@@ -245,5 +266,7 @@ static int mc7_fcs_prepare(struct mc7_fcs_report *rep){
         return -3;
     }
     if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
+    if(!strcmp(rep->build,MC7_FC_BUILD_655360))
+        atomic_store_explicit(&mc7_fc27_verified_pack,true,memory_order_relaxed);
     return 1;
 }

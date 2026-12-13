@@ -1,5 +1,7 @@
 #pragma once
 #include <stdbool.h>
+#include <strings.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
@@ -19,12 +21,19 @@ static inline bool p1_is_0111_exact(const char *build){
 static inline bool p1_host_20(const char *build){
     return build&&!strcmp(build,"24f42e1b109d");
 }
-/* The 0.1.11 profile family: 0.1.11 and 2.0. Every gate that meant "0.1.11"
- * (FC 27 camera/20:9 fills, frame and memory profile, upload and ADPF tuning,
- * bindless, shader optimizer, loop guard) now holds for both. ETC2/EAC (P63)
- * is the one exception and stays on the exact 0.1.11 (p1_is_0111_exact). */
+/* 123-native021: admit the observed 0.2.1 revision to portable title
+ * profiles only. Keep old revision-specific command hooks separate. */
+static inline bool p1_host_021(const char *build){
+    return build&&!strcmp(build,"8d8214e74b60");
+}
+static inline bool p1_title(const char *id);
+static inline bool p1_021_profile(const char *build){
+    return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
+        p1_title("/0100F2C0115B6000")||p1_title("/0100F7E00C70E000")||
+        p1_title("/010035F022078000"));
+}
 static inline bool p1_is_0111(const char *build){
-    return p1_is_0111_exact(build)||p1_host_20(build);
+    return p1_is_0111_exact(build)||p1_host_20(build)||p1_021_profile(build);
 }
 /* Same as the family; kept for the call sites added in 118.40.116. */
 static inline bool p1_host_recognized(const char *build){
@@ -35,8 +44,17 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+#define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
+/* Set after the FC27 readiness check verifies the local pack and camera words. */
+static atomic_bool mc7_fc27_verified_pack;
+static inline bool mc7_fc27_docked_655360(const char *build,const char *pack,const char *mode){
+    if((!p1_host_20(build)&&!p1_host_021(build))||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
+    if(!pack||!*pack)return atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
+    return !strcasecmp(pack,MC7_FC_BUILD_655360)||
+        !strcasecmp(pack,MC7_FC_BUILD_655360 "00000000000000000000000000000000");
+}
 static inline bool p1_new_host(const char *build){
-    return (build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
+    return !p1_host_021(build)&&(build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
 }
 static inline bool p1_reviewed_host(const char *build){

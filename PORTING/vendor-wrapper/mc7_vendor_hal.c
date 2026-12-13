@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W2 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -880,6 +880,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
+    if(nx_compat_mode())(void)mc7_display_prepare();
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* Keep the older FC host's default after R107 mixed-copy rejections.
      * The 0.1.11 FC trial still requires the native feature and GPU probes. */
@@ -3201,6 +3202,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL p37_shader(VkDevice dev,const VkShaderModu
 }
 
 #include "mc7_p40_texel_auto.h"
+#include "mc7_witcher_fb.h"
+
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_create_framebuffer(
+        VkDevice dev,const VkFramebufferCreateInfo *ci,const VkAllocationCallbacks *a,VkFramebuffer *out){
+    PFN_vkCreateFramebuffer fn=(PFN_vkCreateFramebuffer)r56_cached_proc(dev,"vkCreateFramebuffer");
+    if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    VkFramebufferCreateInfo plain;
+    if(!mc7_witcher_plain_fb(ci,&plain))return fn(dev,ci,a,out);
+    VkResult r=fn(dev,&plain,a,out);
+    static atomic_uint mapped;
+    unsigned n=atomic_fetch_add_explicit(&mapped,1,memory_order_relaxed);
+    if(n<4||r!=VK_SUCCESS)
+        LOGI("W2 Witcher 4.04b: empty framebuffer %ux%u layers=%u imageless -> ordinary result=%d",
+             plain.width,plain.height,plain.layers,(int)r);
+    return r;
+}
+
 
 #include "mc7_slow_calls.h"
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
@@ -3251,6 +3269,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
 #define BC_ROUTE(n,f) if(!strcmp(name,#n))return (PFN_vkVoidFunction)f
 #define BC_RECORD(n,f,p) if(!strcmp(name,#n)){atomic_store(&p,(PFN_##n)real);return (PFN_vkVoidFunction)f;}
         BC_ROUTE(vkCreateShaderModule,r63_create_shader);
+        BC_ROUTE(vkCreateFramebuffer,mc7_create_framebuffer);
         BC_ROUTE(vkCreateRenderPass,mc7_nr_create_rp);
         BC_ROUTE(vkCreateRenderPass2,mc7_nr_create_rp2);
         BC_ROUTE(vkCreateRenderPass2KHR,mc7_nr_create_rp2);
@@ -3811,6 +3830,19 @@ static void p30_mali_defaults(void){
 done:
     pthread_mutex_unlock(&perf_mu);
 }
+static void mc7_fc_cache_limit(void){
+    /* 118.40.94: FC 27's crowd reads textures only through the pool tables, and on this
+     * device the host's pool-read feedback reports nothing, so those textures counted as
+     * unused and were evicted after 9 frames (110 prunes in a match); the crowd then read a
+     * dead or zero slot. A fixed image cache limit keeps them; MC7_IMG_LIMIT_MB=<MiB> sets it,
+     * 0 leaves the host's own limit. */
+    if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
+        const char *il=getenv("MC7_IMG_LIMIT_MB");
+        if(!il||!*il)il="1600";
+        if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
+        LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
+    }
+}
 /* P38: stock NXNative 0.1.11 has these same live encoder and
  * graphics ADPF options. Do not inject Mali-fork-only staging switches.
  * Unknown versions may consume the stable optional host defaults but
@@ -3818,7 +3850,8 @@ done:
 static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
-    const bool exact=reviewed&&p1_is_0111(build);
+    const bool exact=(reviewed||p1_host_021(build))&&p1_is_0111(build);
+    if(p1_host_021(build))mc7_fc_cache_limit();
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
@@ -3974,6 +4007,7 @@ static void mc7_performance_defaults(void)
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
     if(!p1_reviewed_host(build)){
+        if(p1_021_profile(build))LOGI("N021: portable title profiles enabled; legacy command hooks disabled");
         const char *profile=getenv("MC7_POWER_PROFILE");
         if((!profile||strcmp(profile,"performance"))&&!p55){
             setenv("DM_VK_GPU_FLOOR","0",1);
@@ -4241,17 +4275,7 @@ static void mc7_performance_defaults(void)
             /* Budget cache eviction on the replay thread; keep the host's
              * eviction target and lifetime checks, no forced texture scaling. */
             setenv("DM_VK_PRUNE_MS",(critical||fc_memory)?"3":p1_new_host(build)&&p1_title("/0100F2C0115B6000")?"1":"2",0);
-            /* 118.40.94: FC 27's crowd reads textures only through the pool tables, and on this
-             * device the host's pool-read feedback reports nothing, so those textures counted as
-             * unused and were evicted after 9 frames (110 prunes in a match); the crowd then read a
-             * dead or zero slot. A fixed image cache limit keeps them; MC7_IMG_LIMIT_MB=<MiB> sets it,
-             * 0 leaves the host's own limit. */
-            if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
-                const char *il=getenv("MC7_IMG_LIMIT_MB");
-                if(!il||!*il)il="1600";
-                if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
-                LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
-            }
+            mc7_fc_cache_limit();
             /* 118.40.95: the host's pool-read report is on but no module of this
              * pack reads the pool where it looks, so a crowd texture read only
              * through the pool gets no image until a draw binds it, and its slot
@@ -4481,11 +4505,13 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    /* P65 (118.40.118): FC 27 in handheld mode, as 0.1.11 started it (mc7_fc_console.h). */
+    /* Native rows are consumed before game-side device creation. */
+    if(nx_compat_mode())(void)mc7_display_prepare();
+    /* Let update 655360 keep its native docked mode. */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
-        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked; MC7_FC_DOCKED=1 keeps docked)",
-                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":"environment failure",
+        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked, 4 profile default kept; MC7_FC_DOCKED=0 enables handheld default)",
+                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":cm==4?"docked / 1080p default, as in the 114 reference":"environment failure",
                    getenv("DM_OPMODE")?getenv("DM_OPMODE"):"unset");
     }
     /* P67 (118.40.121): the 114 camera on FC 27's other main builds
@@ -4494,20 +4520,20 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(nx_compat_mode()&&!mc7_fc_camera_selected()){
         static atomic_int p67_once;
         struct mc7_fcs_report rep={0};
-        /* once, at the first open that names the game's build */
-        const char *pb=getenv("PN_BUILD_ID");
-        const int st=pb&&strlen(pb)>=32&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
+        const char *pb=mc7_fcs_build_hint();
+        const int st=pb&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
         static const char *const why[]={"the camera code found and its rows set","",
             "a DM_ASPECT_PLAN already there kept","started too late (the modules may be loaded)",
             "another picture shape asked (DM_VK_PICTURE_ASPECT)","environment failure","no pack folder found (MC7_FC_PACK=<dir> names it)",
             "the pack is of another build","the camera code is not in this build","the camera code is in more than one place",
             "the pack's main could not be read"};
-        if(st==1)
+        if(st==1){
+            if(rep.from_profile)LOGI("P76 FC27 camera: pack %s verified using the launcher profile (PN_BUILD_ID absent)",rep.build);
             LOGI("P67 FC 27 camera of 114 on main build %.8s: found at main+0x%llx (%s; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs; %.0f ms over %llu MiB): 20:9 picture with the game's own 3D view, the players' shadows as on 114; DM_ASPECT_PLAN set (host log: \"main: aspect plan: 5 words\"; MC7_FC_NATIVE_CAMERA=0 off)",
                  rep.build,rep.at_bytes,rep.level==1?"the 464512b3 words":"their shape, other registers",rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
-        else if(st&&st>=-8&&(st!=-4&&st!=-5?true:mc7_fc27_build()))
+        }else if(st&&st>=-8&&(rep.from_profile||(st!=-4&&st!=-5)||mc7_fc27_build()))
             LOGI("P67 FC 27 camera of 114 on main build %.8s: %s (status %d; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs, %.0f ms over %llu MiB); the picture stays as the launcher sets it, P42 stays off (MC7_UW=1 squeezes)",
-                 rep.build[0]?rep.build:getenv("PN_BUILD_ID")?getenv("PN_BUILD_ID"):"?",why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+                 rep.build[0]?rep.build:pb,why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
         fc_camera=st==1;
     }
     if(nx_compat_mode()&&(fc_camera||mc7_fc_camera_selected())){

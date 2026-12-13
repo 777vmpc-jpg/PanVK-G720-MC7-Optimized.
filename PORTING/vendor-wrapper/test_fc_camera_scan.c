@@ -35,6 +35,8 @@ static void write_pack(const char *build,unsigned long long text_end,const uint3
 static void clean_env(void){
     unsetenv("DM_TEMP");unsetenv("DM_ASPECT_PLAN");unsetenv("MC7_FC_CAMERA_ROWS");unsetenv("DM_VK_PICTURE_ASPECT");
     unsetenv("DM_VK_STRETCH");unsetenv("MC7_UW");unsetenv("MC7_FC_NATIVE_CAMERA");
+    unsetenv("DM_FPS_LOCK_ROWS");unsetenv("DM_PATCH_VARIANT");
+    atomic_store(&mc7_fc27_verified_pack,false);
     setenv("PN_BUILD_ID",PN731,1);setenv("MC7_FC_PACK",dir,1);
 }
 static int run(struct mc7_fcs_report *r){clean_env();return mc7_fcs_prepare(r);}
@@ -155,6 +157,25 @@ int main(void){
     assert(mc7_fcs_prepare(&r)==0&&!getenv("DM_ASPECT_PLAN"));  /* its own rows */
     clean_env();unsetenv("PN_BUILD_ID");
     assert(mc7_fcs_prepare(&r)==0);
+    static const char rows[]="464512b32a94dd3b6517a5b5d711d0d0,fps_f64,0xda5d0f8/0x8,2,0,FIFA frame regulator;"
+                             MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,FIFA frame regulator";
+    assert(!setenv("DM_FPS_LOCK_ROWS",rows,1));
+    assert(!setenv("DM_PATCH_VARIANT","alt",1));
+    assert(mc7_fcs_prepare(&r)==0&&!getenv("DM_ASPECT_PLAN"));
+    assert(!unsetenv("DM_PATCH_VARIANT"));
+    write_pack("0123456789abcdef0123456789abcdef",0x10000000ull,w,nw);
+    assert(mc7_fcs_prepare(&r)==-5&&!getenv("DM_ASPECT_PLAN")&&!atomic_load(&mc7_fc27_verified_pack));
+    write_pack(B731,0x10000000ull,w,nw);
+    assert(mc7_fcs_prepare(&r)==1&&r.from_profile&&r.at_bytes==200000u&&mc7_fc_camera_plan_active());
+    assert(!getenv("PN_BUILD_ID"));
+    check_rows(getenv("DM_ASPECT_PLAN"),B731,200000u);
+    assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
+    assert(mc7_fc27_docked_655360("24f42e1b109d",NULL,NULL));
+    assert(!mc7_fc27_docked_655360("24f42e1b109d",NULL,"0"));
+    assert(!mc7_fc27_docked_655360("24f42e1b109d","wrong",NULL));
+    assert(!setenv("DM_TEMP","/t/01003D100E9C6000",1));
+    assert(!mc7_fc27_docked_655360("24f42e1b109d",NULL,NULL));
+    puts("FC27 v655360 without PN_BUILD_ID: camera plan and scoped docked profile PASS");
     clean_env();setenv("PN_BUILD_ID","731ae9feaa0c8856",1);
     assert(mc7_fcs_prepare(&r)==0);
     clean_env();unsetenv("MC7_FC_PACK");

@@ -30,13 +30,19 @@ static inline bool mc7_fc27_build(void){
         if(!strncasecmp(b,builds[i],32))return true;
     return false;
 }
-/* 0 not FC 27, 1 handheld set, 2 the launcher's mode kept, 3 docked asked
- * (MC7_FC_DOCKED=1), -3 environment failure */
+/* 0 not FC 27, 1 handheld set, 2 launcher's mode kept, 3 docked asked,
+ * 4 native docked default kept on update 655360, -3 environment failure.
+ * 118.40.128: the device's 114 capture on this update used 1080p and the
+ * 16384x34 pool image was learned on upload 10 (1.192 s); 127 forced 720p
+ * and learned it on upload 41 (2.684 s). Stop forcing handheld for this
+ * exact build so we can compare 1080p with the same native 20:9 plan.
+ * Explicit launcher/driver selections still win. */
 static inline int mc7_fc_console_prepare(void){
     if(!mc7_fc27_build())return 0;
     const char *d=getenv("MC7_FC_DOCKED");
     if(d&&*d&&strcmp(d,"0"))return 3;
     const char *m=getenv("DM_OPMODE");
     if(m&&*m)return 2;
+    if((!d||!*d)&&!strncasecmp(getenv("PN_BUILD_ID"),"731ae9feaa0c8856657f5123951cf2d2",32))return 4;
     return setenv("DM_OPMODE","0",0)?-3:1;
 }

@@ -34,10 +34,15 @@ int main(int argc,char **argv){
     setenv("PN_BUILD_ID","731ae9feaa0c8856",1);   /* too short to be a build */
     assert(mc7_fc_console_prepare()==0&&!getenv("DM_OPMODE"));
     setenv("PN_BUILD_ID","731AE9FEAA0C8856657F5123951CF2D2",1);
+    assert(mc7_fc_console_prepare()==4&&!getenv("DM_OPMODE"));
+    setenv("MC7_FC_DOCKED","0",1);
     assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
     assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"0"));
     setenv("DM_OPMODE","1",1);
     assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"1"));
+    unsetenv("DM_OPMODE");unsetenv("MC7_FC_DOCKED");
+    setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
+    assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
     unsetenv("DM_OPMODE");setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);setenv("MC7_FC_DOCKED","1",1);
     assert(mc7_fc_console_prepare()==3&&!getenv("DM_OPMODE"));
     setenv("MC7_FC_DOCKED","0",1);

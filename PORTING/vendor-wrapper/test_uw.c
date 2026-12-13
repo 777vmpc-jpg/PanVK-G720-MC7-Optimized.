@@ -9,6 +9,7 @@
  * and (118.40.118) the classic render passes whose subpasses draw into
  * 16-bit depth (shadow maps, never squeezed), kept until destroyed.
  * Run with MC7_UW=1 and MC7_UW_UI=0 or 1. */
+#include <assert.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -78,7 +79,38 @@ static int run(const char *in,const char *out){
     free(o);free(w);
     return o?cls:0;
 }
+static void *pair_replace(void *arg){
+    VkPipeline pipe=(VkPipeline)arg;
+    assert(mc7_uw_pair_take(pipe)==(VkPipeline)(uintptr_t)21);
+    assert(mc7_uw_pair_put(pipe,(VkPipeline)(uintptr_t)22));
+    return NULL;
+}
+static void automatic(void){
+    assert(!mc7_uw_on()); /* title-less readiness */
+    setenv("DM_TEMP","/t/01003D100E9C6000",1);
+    setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
+    assert(mc7_uw_on()&&mc7_uw_ui_on());
+    float aspect=21.f/9.f;uint32_t bits;memcpy(&bits,&aspect,4);
+    atomic_store(&mc7_uw_aspect_bits,bits);
+    assert(fabsf(mc7_uw_k()-0.8f)<1e-6f);
+    assert(mc7_uw_shape(1920,1080)&&mc7_uw_shape(1280,-720));
+    assert(!mc7_uw_shape(256,1)&&!mc7_uw_shape(1024,1024)&&!mc7_uw_shape(2400,1080));
+    VkPipeline pipe=(VkPipeline)(uintptr_t)11,other=(VkPipeline)(uintptr_t)12;
+    assert(mc7_uw_pair_put(other,(VkPipeline)(uintptr_t)23));
+    assert(!mc7_uw_twin(pipe));
+    assert(mc7_uw_pair_put(pipe,(VkPipeline)(uintptr_t)21));
+    assert(mc7_uw_twin(pipe)==(VkPipeline)(uintptr_t)21);
+    pthread_t worker;
+    assert(!pthread_create(&worker,NULL,pair_replace,(void *)pipe));
+    assert(!pthread_join(worker,NULL));
+    assert(mc7_uw_twin(pipe)==(VkPipeline)(uintptr_t)22);
+    assert(mc7_uw_pair_take(pipe)&&!mc7_uw_twin(pipe));
+    assert(mc7_uw_pair_take(other));
+    assert(!render_passes());
+    puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
+}
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"auto")){automatic();return 0;}
     if(argc<10)return 2;
     const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
     int a=run(argv[1],argv[2]),b=run(argv[3],NULL),c=run(argv[4],argv[5]),d=run(argv[6],argv[7]);
