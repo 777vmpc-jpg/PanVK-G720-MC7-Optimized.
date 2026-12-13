@@ -53,6 +53,12 @@ static inline bool mc7_w5_witcher(const char *build){
     return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&
         (!opt||strcmp(opt,"0"));
 }
+/* W6: reuse tested P66/P40 float controls, only for the observed stock
+ * Witcher host. Independent switches remain available for diagnostics. */
+static inline bool mc7_w6_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W6");
+    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -68,11 +74,23 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("MC7_TBUF_ATOMIC","0",1);
     /* Stock host sweep checks holds, ownership and completed fences. */
     setenv("DM_VK_IMG_DEAD","1",0);
+    if(mc7_w6_witcher(build)){
+        setenv("MC7_NAN_KEEP","1",0);
+        setenv("MC7_NAN_BITS","1",0);
+    }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
         setenv("DM_VK_ADPF","1",0);
         setenv("DM_VK_ADPF_GPU","1",0);
         setenv("DM_VK_ADPF_SPAN","100",0);
+        if(mc7_w6_witcher(build)){
+            /* Existing upstream ADPF mechanism, not direct clock control.
+             * The governor and thermal protection retain authority. */
+            setenv("DM_VK_GPU_FLOOR","100",0);
+            setenv("DM_VK_GPU_FLOOR_VIA","adpf",0);
+            setenv("DM_VK_GPU_FLOOR_ADPF","1",0);
+            setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
+        }
     }
     setenv("DM_THERMAL_CAP","1",0);
     return true;
