@@ -36,10 +36,11 @@ static int mc7_io_init(void){
     bool dump=d&&strcmp(d,"0")!=0;   /* 118.40.43: opt-in (MC7_SHADER_DUMP=1) */
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;
-        if(!strcmp(d,"2"))s|=4;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
-    struct stat ps;if(!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
+        if(!strcmp(d,"2"))s|=4;
+        if(!strcmp(d,"3"))s|=8;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
+    struct stat ps;if(!mc7_w10_witcher(getenv("DM_BUILD_COMMIT"))&&!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
     atomic_store(&mc7_io_state,s);
-    LOGI("P40 shader io: dump=%d%s patches=%d (%s; MC7_SHADER_DUMP=0/1, 2 compute only)",s&1,(s&4)?" compute":"",(s>>1)&1,MC7_IO_DIR);
+    LOGI("P40 shader io: dump=%d%s patches=%d (%s; MC7_SHADER_DUMP=0/1, 2 compute only)",s&1,(s&8)?" vertex+fragment+compute":(s&4)?" compute":"",(s>>1)&1,MC7_IO_DIR);
     return s;
 }
 static int mc7_spv_stage(const uint32_t *w,size_t n){
@@ -137,7 +138,7 @@ static uint32_t *mc7_shader_io_pre(const VkShaderModuleCreateInfo *ci,size_t *ne
     if(!ci||!ci->pCode||ci->codeSize<20||ci->codeSize%4||!nx_compat_mode())return NULL;
     int s=mc7_io_init();
     uint64_t h=mc7_spv_hash(ci->pCode,ci->codeSize);*hash=h;
-    if(s&1){int st=mc7_spv_stage(ci->pCode,ci->codeSize/4);if((s&4)?st==5:(st==0||st==4))mc7_dump_module(h,ci->pCode,ci->codeSize);}
+    if(s&1){int st=mc7_spv_stage(ci->pCode,ci->codeSize/4);if((s&8)?(st==0||st==4||st==5):(s&4)?st==5:(st==0||st==4))mc7_dump_module(h,ci->pCode,ci->codeSize);}
     if(s&2){uint32_t *p=mc7_patch_load(h,new_bytes);
         if(p){unsigned k=atomic_fetch_add(&mc7_patched,1)+1;if(k<=16)LOGI("P40 shader io: module %016llx replaced by its patch (%zu bytes)",(unsigned long long)h,*new_bytes);return p;}}
     return mc7_hl_fog_nop(h,new_bytes);
