@@ -94,6 +94,50 @@ report['missing_backend_includes']=missing
 if missing:
     (o/'merge-report.json').write_text(json.dumps(report,indent=2))
     sys.exit('Missing backend headers: '+'; '.join(missing))
+# Cherry low-RAM profile ABI: port parser, scalar declarations and generated
+# C regions together. The generic host and packer must agree on the schema.
+# Append fields to the current layout rather than replacing the newer layout.
+def replace_once(src,old,new):
+    assert src.count(old)==1, old
+    return src.replace(old,new,1)
+f=p/'dm/games/game.py'
+s=f.read_text()
+d=(c/'dm/games/game.py').read_text()
+start='    # Cherry: the low-RAM keys, applied only on a device the low-RAM gate picks'
+stop="    pdq = g.get('push_desc_qcom_old', 'on')"
+part=d[d.index(start):d.index(stop,d.index(start))]
+anchor=next(x for x in s.splitlines(True) if x.startswith(stop))
+s=replace_once(s,anchor,part+anchor)
+line=next(x for x in d.splitlines(True) if "f'#define DM_GAME_LOW_RAM_PLACE_PART_MB" in x)
+anchor=next(x for x in s.splitlines(True) if "f'#define DM_GAME_SPARSE_PLAIN_ALL" in x)
+s=replace_once(s,anchor,anchor+line)
+f.write_text(s)
+f=p/'dm/peanuts/profile/gen_runtime_profile.py'
+s=f.read_text()
+d=(c/'dm/peanuts/profile/gen_runtime_profile.py').read_text()
+for token,anchor_prefix in [('LOW_RAM_', "    'POOL_GIVEBACK_ASYNC':"),("('low_ram_place_part_mb',", "    ('pool_giveback_async',"),("    'low_ram_", "    'pool_giveback_async':")]:
+    lines=''.join(x for x in d.splitlines(True) if token in x and x.startswith('    '))
+    assert lines
+    anchor=next(x for x in s.splitlines(True) if x.startswith(anchor_prefix))
+    s=replace_once(s,anchor,anchor+lines)
+f.write_text(s)
+# Copy only these three profile keys for titles present in both catalogs.
+keys={'low_ram_place_part_mb','low_ram_img_cache_max_mb','low_ram_app_pool_mb'}
+imported=[]
+for src in sorted((c/'dm/games').glob('*/game.tsv')):
+    dst=p/'dm/games'/src.parent.name/'game.tsv'
+    if not dst.is_file(): continue
+    old=dst.read_text()
+    present={x.split('\t',1)[0] for x in old.splitlines()}
+    add=[x for x in src.read_text().splitlines() if x.split('\t',1)[0] in keys-present]
+    if add:
+        dst.write_text(old.rstrip('\n')+'\n'+'\n'.join(add)+'\n')
+        imported.append(str(dst.relative_to(p)))
+report['low_ram_profiles']=imported
+gen=p/'dm/peanuts/profile/gen_runtime_profile.py'
+for args in [('c-regions','--write'),('c-regions','--check'),('check-all',)]:
+    subprocess.run([sys.executable,str(gen),*args],cwd=p,check=True)
+report['low_ram_schema']='generated and checked against every game'
 # Build wiring remains Peanuts 0.2.1, including its generic host and other features.
 f=p/'android/host/CMakeLists.txt'
 s=f.read_text()
