@@ -83,6 +83,12 @@ static inline bool mc7_w13_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W13");
     return mc7_w12_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W14 combines the upstream diagnostic paths for the exact observed host.
+ * No capability spoofing, new shader transforms or global game defaults. */
+static inline bool mc7_w14_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W14");
+    return mc7_w13_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -129,6 +135,24 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
             setenv("DM_VK_SB_WATCH","1",0);
             setenv("DM_VK_LOG_FROM","3000",0);
             setenv("DM_VK_LOG_LINES","1600",0);
+        }
+        if(mc7_w14_witcher(build)){
+            /* The host bounds the peek logs and samples one draw per frame.
+             * Do not dump arbitrary 64 MiB guest buffers or enable unbounded
+             * per-dispatch logging. Scan passes without splitting them. */
+            setenv("DM_VK_LOG_FROM","0",1);
+            setenv("DM_VK_LOG_LINES","12000",1);
+            setenv("DM_VK_SB_PEEK","3ef5601ed7a5dc03,c03b77306aeca1c0,f71bce7ec8fe07b7,7e064573d2f24090,095c5da84264dd65",1);
+            setenv("DM_VK_UB_PEEK","f71bce7ec8fe07b7,c03b77306aeca1c0,7e064573d2f24090,095c5da84264dd65",1);
+            setenv("DM_VK_TEX_PEEK","7e064573d2f24090,095c5da84264dd65,c03b77306aeca1c0,f71bce7ec8fe07b7",1);
+            setenv("DM_VK_TEX_STATS_LINES","2400",1);
+            setenv("DM_VK_NANSCAN","1",1);
+            setenv("DM_VK_ZEROLOG","512",1);
+            setenv("MC7_THERMAL_LOG","1",0);
+            /* Full raw-buffer dumps and per-dispatch logs have no suitable
+             * small total byte limit in this host. Keep them disabled. */
+            unsetenv("DM_VK_PEEK_DUMP");
+            setenv("DM_VK_DISPATCH_LOG","0",1);
         }
     }
     const char *boost=getenv("MC7_BOOST");
