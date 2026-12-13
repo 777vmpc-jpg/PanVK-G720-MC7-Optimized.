@@ -61,6 +61,12 @@ int main(void){
     assert(p30_mali_reviewed("723fe0b3e8f9f29fbc22143031ea562be8e27860"));
     assert(!p30_mali_reviewed("723fe0b3e8f9-other"));
     assert(!p1_reviewed_host("723fe0b3e8f9"));
+    assert(mc7_integrated_package("dev.nxnative.android.mc7native"));
+    assert(mc7_integrated_package("dev.nxnative.android.mc7native:game"));
+    assert(!mc7_integrated_package("dev.nxnative.android.mc7native.other"));
+    assert(!mc7_integrated_package("dev.nxnative.android.peanuts"));
+    assert(!mc7_integrated_package(NULL));
+    puts("W3 exact package isolation PASS");
     puts("P30 host revision, package boundary and profile separation tests passed");
     p1_mc7_host=true;
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
