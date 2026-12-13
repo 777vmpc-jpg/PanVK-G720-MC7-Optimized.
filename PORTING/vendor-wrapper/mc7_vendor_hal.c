@@ -1173,7 +1173,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (cv7_astc_only?d->astc_enabled:(etc_host&&
         (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)))));
     if(cv7_astc_only)LOGI("CV2P11 ASTC-only BC image policy: feature=%d probe_pending=%d; no ETC or expanded BC image fallback",d->astc_enabled,d->probe_etc_pending);
-    if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",MC7_CV11_QUALIFIED_MASK);
+    if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",r47_astc_mask()&0x101u);
     d->probe_forced=etc&&!strcmp(etc,"1");
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
     d->probe_p63_blit=!fc_etc&&p63_title&&d->etc_enabled;
