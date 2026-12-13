@@ -21,5 +21,5 @@ int g_px[16],g_v[16];
 anchor="#if MC7_ASTC_MODE == 4"
 assert base.count(anchor)==1
 base=base.replace(anchor,"#if MC7_ASTC_MODE == 0 || MC7_ASTC_MODE == 8\n#if MC7_ASTC_MODE == 8\n"+prefix+part+"\n#endif\n"+fit+"\n#elif MC7_ASTC_MODE == 4")
-base=base.replace("MC7_ASTC_MODE==4?8u:16u","(MC7_ASTC_MODE==0||MC7_ASTC_MODE==4)?8u:16u")
+base=base.replace("(MC7_ASTC_MODE==4||MC7_ASTC_MODE==5)?8u:16u","(MC7_ASTC_MODE==0||MC7_ASTC_MODE==4||MC7_ASTC_MODE==5)?8u:16u")
 Path(sys.argv[4]).write_text(base)
