@@ -123,5 +123,26 @@ int main(void){
         assert(!p1_021_profile(h21)&&!p40_frame_host(h21));
         puts("123 Native 0.2.1: exact revision, scoped title profiles, legacy hooks excluded: PASS");
     }
+    {
+        const char *h21="8d8214e74b60";
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(!unsetenv("MC7_WITCHER_W5"));
+        assert(!unsetenv("DM_VK_IMG_DEAD"));
+        assert(!unsetenv("DM_VK_ADPF_SPAN"));
+        assert(!mc7_w5_witcher_defaults("24f42e1b109d"));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(!strcmp(getenv("MC7_UW"),"0")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
+        assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
+        assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
+        assert(!setenv("MC7_WITCHER_W5","0",1));
+        assert(!mc7_w5_witcher_defaults(h21));
+        assert(!unsetenv("MC7_WITCHER_W5"));
+        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+        assert(!mc7_w5_witcher(h21));
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
+        assert(!mc7_w5_witcher(h21));
+        puts("W5 Witcher 0.2.1 scoped defaults PASS");
+    }
     return 0;
 }
