@@ -172,6 +172,8 @@ int main(void){
         assert(!mc7_w9_witcher(h21));
         assert(!mc7_w10_witcher(h21));
         assert(!unsetenv("MC7_WITCHER_W10"));
+        assert(!unsetenv("MC7_WITCHER_W12"));
+        assert(!unsetenv("DM_VK_EAGER_TEX"));
         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
         assert(mc7_w10_witcher(h21));
         assert(mc7_w5_witcher_defaults(h21));
@@ -180,7 +182,14 @@ int main(void){
         assert(!strcmp(getenv("DM_VK_TEX_STATS"),"7e064573d2f24090,095c5da84264dd65"));
         assert(!strcmp(getenv("DM_VK_PUSH_DESC"),"0"));
         assert(!strcmp(getenv("DM_VK_ENC"),"0"));
-        puts("W10 Witcher diagnostic profile PASS");
+        assert(mc7_w12_witcher(h21));
+        assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
+        assert(!setenv("DM_VK_EAGER_TEX","0",1));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"0"));
+        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+        assert(!mc7_w12_witcher(h21));
+        puts("W12 Witcher scoped eager texture diagnostic PASS");
     }
     return 0;
 }
