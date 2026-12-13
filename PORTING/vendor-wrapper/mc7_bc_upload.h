@@ -772,15 +772,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         VkFormat af=r44_astc_format(ci->format);
         (void)r32_etc_device(dev,&pd); /* obtains physical device even with ETC disabled */
         bool compatible=af&&pd&&decoder->pipe[r45_astc_pipe(ci->format)]&&
-            ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.depth==1&&
+            ((ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.depth==1)||
+             (ci->imageType==VK_IMAGE_TYPE_3D&&ci->arrayLayers==1&&ci->extent.depth>0))&&
             (ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         bool chain_ok=cv8_astc_chain_map(ci->pNext,ci->format,r44_astc_format,r42_etc_mode,&astc_chain,&astc_next);
         VkImageFormatProperties ap={0};
         bool caps_ok=compatible&&chain_ok&&bc_etc_caps_query(decoder,pd,af,ci,&ap);
         if(caps_ok&&
            ap.maxExtent.width>=ci->extent.width&&ap.maxExtent.height>=ci->extent.height&&
+           ap.maxExtent.depth>=ci->extent.depth&&
            ap.maxMipLevels>=ci->mipLevels&&ap.maxArrayLayers>=ci->arrayLayers&&
-           (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=af;
+           (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT)){
+            etc=af;
+            if(ci->imageType==VK_IMAGE_TYPE_3D){
+                static atomic_uint volume;
+                if(atomic_fetch_add(&volume,1)<8)LOGI("CV2P11 native sliced ASTC volume guest=%d target=%d %ux%ux%u",ci->format,af,ci->extent.width,ci->extent.height,ci->extent.depth);
+            }
+        }
         if(!etc){
             static atomic_uint denied;unsigned n=atomic_fetch_add(&denied,1);
             if(n<32){
