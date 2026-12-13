@@ -69,7 +69,7 @@ struct bc_etc_caps {
     VkImageFormatProperties props;
     bool valid;
 };
-struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[9]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
+struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[10]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
 /* Image metadata never needs the decoder/command allocation mutex. */
 static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -183,14 +183,14 @@ static bool r44_is_astc(VkFormat fmt){
 }
 static VkFormat r44_astc_format(VkFormat fmt){
     switch(fmt){
-    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC4_UNORM_BLOCK:case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
-    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
     default:return VK_FORMAT_UNDEFINED;
     }
 }
 static unsigned r45_astc_pipe(VkFormat fmt){
-    switch(r42_etc_mode(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;default:return 0;}
+    switch(r42_etc_mode(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;default:return 0;}
 }
 static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
     unsigned m=r42_etc_mode(fmt);
@@ -200,10 +200,10 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
 #include "mc7_cv8_astc_chain.h"
 static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"));}
 static unsigned r47_astc_mask(void){
-    if(cv7_astc_only())return 0x5au;
+    if(cv7_astc_only())return 0x5eu;
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
-    return (v?(unsigned)strtoul(v,NULL,0):0u)&0x5au;
+    return (v?(unsigned)strtoul(v,NULL,0):0u)&0x5eu;
 }
 static bool r45_astc_prefer(VkFormat fmt){
     unsigned m=r42_etc_mode(fmt);
@@ -354,7 +354,7 @@ static void bc_destroy_device(VkDevice dev){
         BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
         BC_FN(PFN_vkDestroyPipelineLayout,dl,"vkDestroyPipelineLayout",dev);
         BC_FN(PFN_vkDestroyDescriptorSetLayout,ds,"vkDestroyDescriptorSetLayout",dev);
-        for(unsigned j=0;j<9;j++)if(d->pipe[j]&&dp)dp(dev,d->pipe[j],NULL);
+        for(unsigned j=0;j<10;j++)if(d->pipe[j]&&dp)dp(dev,d->pipe[j],NULL);
         if(d->layout&&dl)dl(dev,d->layout,NULL);
         if(d->set_layout&&ds)ds(dev,d->set_layout,NULL);
         free(d);
@@ -392,9 +392,9 @@ static struct bc_device *bc_init(VkDevice dev){
         {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
         {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)},
         {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)},
-        {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)}};
-    unsigned count=atomic_load(&r44_astc_device)==dev?9:r32_etc_device(dev,NULL)?5:4;
-    const unsigned astc_modes[]={1,3,4,6};
+        {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)},{mc7_astc2_spv,sizeof(mc7_astc2_spv)}};
+    unsigned count=atomic_load(&r44_astc_device)==dev?10:r32_etc_device(dev,NULL)?5:4;
+    const unsigned astc_modes[]={1,3,4,6,2};
     for(unsigned i=0;i<count;i++){
         if(i<5&&cv7_astc_only())continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
