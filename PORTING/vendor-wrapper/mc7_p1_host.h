@@ -66,6 +66,11 @@ static inline bool mc7_w9_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W9");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W10: capture actual lighting inputs, not another visual workaround. */
+static inline bool mc7_w10_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W10");
+    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -91,6 +96,18 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
          * f71bce7ec8fe07b7 with only some dispatches ordered.
          * Do not force all graphics pass breaks (W7) or dynamic rendering (W8). */
         setenv("MC7_SERIAL_DISPATCH","1",0);
+    }
+    if(mc7_w10_witcher(build)){
+        /* The W9 full ordering experiment did not repair the picture.
+         * Preserve W6 rendering, collect original host modules and real input
+         * texture statistics. Push emulation is selected at enumeration. */
+        setenv("MC7_SERIAL_DISPATCH","0",1);
+        setenv("MC7_SHADER_DUMP","3",1);
+        setenv("DM_VK_TEX_STATS","7e064573d2f24090,095c5da84264dd65",1);
+        setenv("DM_VK_TEX_STATS_LINES","400",1);
+        setenv("DM_VK_TEX_STATS_DRAWS","1",1);
+        setenv("DM_VK_ENC","0",1);
+        setenv("DM_VK_PUSH_DESC","0",1);
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
