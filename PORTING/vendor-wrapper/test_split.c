@@ -9,6 +9,10 @@ static int calls;
 static VKAPI_ATTR VkResult VKAPI_CALL fake(VkQueue q,const VkPresentInfoKHR *p){
     assert(!q&&!p);calls++;return VK_TIMEOUT;
 }
+static unsigned recorded;
+static VKAPI_ATTR void VKAPI_CALL draw(VkCommandBuffer c,uint32_t n,uint32_t instances,uint32_t first,uint32_t base){
+    assert(!c&&n==6&&instances==1&&!first&&!base);recorded++;
+}
 int main(void){
     PFN_vkVoidFunction f=(PFN_vkVoidFunction)fake;
     setenv("DM_TEMP","/t/0100F2C0115B6000",1);
@@ -29,6 +33,14 @@ int main(void){
 #else
     assert(sd_route("vkQueueSubmit",f,true)==f);
     assert(sd_route("vkAllocateMemory",f,true)!=f);
+#endif
+    PFN_vkCmdDraw cmd=(PFN_vkCmdDraw)sd_route("vkCmdDraw",(PFN_vkVoidFunction)draw,true);
+    for(unsigned i=0;i<128000;i++)cmd(NULL,6,1,0,0);
+    assert(recorded==128000);
+#if MC7_SPLIT == 1
+    assert(sd_CmdDraw.n==1000&&sd_CmdDraw.units==6000);
+#else
+    assert(cmd==draw);
 #endif
     return 0;
 }

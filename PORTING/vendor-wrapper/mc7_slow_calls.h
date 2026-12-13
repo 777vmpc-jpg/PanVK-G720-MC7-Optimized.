@@ -18,7 +18,24 @@ static const char *const p57_names[P57_N]={"vkCreateImage","vkDestroyImage","vkG
 static atomic_uint_fast64_t p57_calls[P57_N],p57_us[P57_N],p57_slow[P57_N],p57_max[P57_N];
 static atomic_uint_fast64_t p57_last_summary,p57_logged;
 
+// Split builds already sample the busiest calls. Keep detailed rare
+// resource events (including map2 and bind) only in the resource build.
+#ifdef MC7_SPLIT
+static bool p57_split_title(void){
+    static atomic_int selected=-1;
+    int active=atomic_load_explicit(&selected,memory_order_relaxed);
+    if(active<0&&getenv("DM_TEMP")){
+        active=nx_compat_mode()&&(p1_title("/01003D100E9C6000")||
+            p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
+        atomic_store_explicit(&selected,active,memory_order_relaxed);
+    }
+    return active==1;
+}
+#endif
 static bool p57_on(void){
+#if MC7_SPLIT == 1
+    if(p57_split_title())return false;
+#endif
     static atomic_int on=-1;
     int o=atomic_load_explicit(&on,memory_order_relaxed);
     if(o<0){
@@ -30,6 +47,13 @@ static bool p57_on(void){
     return o!=0;
 }
 static uint64_t p57_start(void){return p57_on()?r101_now_us():0;}
+
+static inline uint64_t p57_hot_start(void){
+#if MC7_SPLIT == 2
+    if(p57_split_title())return 0;
+#endif
+    return p57_start();
+}
 
 static void p57_summary(uint64_t now){
     uint64_t last=atomic_load_explicit(&p57_last_summary,memory_order_relaxed);
@@ -117,17 +141,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL p57_map2(VkDevice dev,const VkMemoryMapInf
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p57_copy_b2i(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_hot_start();
     bc_copy(cb,src,img,layout,n,regions);
     if(t0)p57_end(P57_COPY_B2I,t0,"%u regions, first %ux%u",n,n&&regions?regions[0].imageExtent.width:0,n&&regions?regions[0].imageExtent.height:0);
 }
 static VKAPI_ATTR void VKAPI_CALL p57_copy_i2i(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_hot_start();
     r32_copy_image(cb,src,sl,dst,dl,n,regions);
     if(t0)p57_end(P57_COPY_I2I,t0,"%u regions, first %ux%u",n,n&&regions?regions[0].extent.width:0,n&&regions?regions[0].extent.height:0);
 }
 static VKAPI_ATTR void VKAPI_CALL p57_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_hot_start();
     p48_update_sets(dev,n,w,m,c);
     if(t0)p57_end(P57_UPDATE_SETS,t0,"%u writes, %u copies",n,m);
 }
