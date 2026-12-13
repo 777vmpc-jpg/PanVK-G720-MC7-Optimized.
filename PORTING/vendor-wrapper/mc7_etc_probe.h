@@ -258,14 +258,14 @@ inplace_done:
         for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
         if(want){
-            const unsigned modes[]={1,3,4,6,2};
-            const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv,mc7_astc2_spv};
-            const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv)};
-            const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input};
-            const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected};
+            const unsigned modes[]={1,3,4,6,2,0,8};
+            const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv,mc7_astc2_spv,mc7_astc0_spv,mc7_astc8_spv};
+            const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv),sizeof(mc7_astc0_spv),sizeof(mc7_astc8_spv)};
+            const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input,mc7_astc0_input,mc7_astc8_input};
+            const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected,mc7_astc0_expected,mc7_astc8_expected};
             unsigned passed=0,ipassed=0;
-            for(unsigned k=0;k<5;k++){
-                unsigned mode=modes[k],block=(mode==1||mode==4)?8:16;
+            for(unsigned k=0;k<7;k++){
+                unsigned mode=modes[k],block=(mode==0||mode==1||mode==4)?8:16;
                 if(!(r47_astc_mask()&(1u<<mode)))continue;
                 VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0,ibad=0;
                 VkCommandBuffer at=VK_NULL_HANDLE;
