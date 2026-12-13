@@ -1,0 +1,31 @@
+; Synthetic workgroup atomics test, matching the exact W18 tile signature.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %56 "main"
+OpExecutionMode %56 LocalSize 16 1 1
+%50 = OpTypeVoid
+%55 = OpTypeFunction %50
+%1 = OpTypeInt 32 0
+%1022 = OpConstant %1 1
+%1023 = OpConstant %1 0
+%1089 = OpConstant %1 2
+%1090 = OpConstant %1 264
+%900 = OpConstant %1 16
+%901 = OpTypeArray %1 %900
+%902 = OpTypePointer Workgroup %901
+%934 = OpTypePointer Workgroup %1
+%35 = OpVariable %902 Workgroup
+%56 = OpFunction %50 None %55
+%57 = OpLabel
+%1019 = OpAccessChain %934 %35 %1023
+%1083 = OpAccessChain %934 %35 %1022
+%1943 = OpAccessChain %934 %35 %1089
+%2171 = OpAccessChain %934 %35 %1023
+%2188 = OpAccessChain %934 %35 %1022
+%1024 = OpAtomicUMax %1 %1019 %1022 %1023 %1022
+%1085 = OpAtomicUMax %1 %1083 %1022 %1023 %1022
+%1946 = OpAtomicIAdd %1 %1943 %1022 %1023 %1022
+%2172 = OpAtomicLoad %1 %2171 %1022 %1023
+%2193 = OpAtomicCompareExchange %1 %2188 %1022 %1023 %1023 %1022 %1023
+OpReturn
+OpFunctionEnd
