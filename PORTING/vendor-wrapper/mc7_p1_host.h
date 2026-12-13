@@ -59,6 +59,13 @@ static inline bool mc7_w6_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W6");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W7: conservative synchronization and depth-query pass boundaries.
+ * Only the exact observed Witcher/Peanuts combination is selected.
+ * No replacement of occlusion samples with a constant or fake feature. */
+static inline bool mc7_w7_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W7");
+    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -77,6 +84,15 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
         setenv("MC7_NAN_BITS","1",0);
+    }
+    if(mc7_w7_witcher(build)){
+        /* Use the host's existing pass end/store/reload path instead of
+         * keeping guest barriers inside a draw pass. Keep real query counts. */
+        setenv("DM_VK_BAR_KEEP","0",0);
+        setenv("DM_VK_BAR_NARROW","0",0);
+        setenv("DM_VK_OQ_SPLIT_PASS","1",0);
+        setenv("DM_VK_DEPTH_FEEDBACK_SPLIT","1",0);
+        setenv("DM_VK_DLOOP_KEEP","0",0);
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
