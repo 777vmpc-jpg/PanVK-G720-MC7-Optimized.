@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W3 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W4 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -721,6 +721,17 @@ static bool p68_hold_on(void){
 #include "mc7_nan_keep.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
+#include "mc7_atomic_ssbo.h"
+/* W4: explicit host-assisted conversion API. A client must bind the
+ * matching StorageBuffer descriptor; never rewrite an ordinary Vulkan
+ * shader behind the application's back. Integrated MC7 owns the binding
+ * plan itself, including when using the system loader. */
+EXPORT uint32_t *mc7_atomic_ssbo_rewrite(const uint32_t *words,size_t n,
+    unsigned set,unsigned binding,size_t *out_n,unsigned *sites){
+    return mc7_atomic_ssbo_lower(words,n,set,binding,out_n,sites);
+}
+EXPORT void mc7_atomic_ssbo_release(uint32_t *words){free(words);}
+
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
 #include "mc7_fc_camera_scan.h"
