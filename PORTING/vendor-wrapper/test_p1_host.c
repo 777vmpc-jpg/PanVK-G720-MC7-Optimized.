@@ -173,6 +173,11 @@ int main(void){
         assert(!mc7_w10_witcher(h21));
         assert(!unsetenv("MC7_WITCHER_W10"));
         assert(!unsetenv("MC7_WITCHER_W12"));
+        assert(!unsetenv("MC7_WITCHER_W13"));
+        assert(!unsetenv("DM_VK_SB_PEEK"));
+        assert(!unsetenv("DM_VK_SB_WATCH"));
+        assert(!unsetenv("DM_VK_LOG_FROM"));
+        assert(!unsetenv("DM_VK_LOG_LINES"));
         assert(!unsetenv("DM_VK_EAGER_TEX"));
         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
         assert(mc7_w10_witcher(h21));
@@ -183,13 +188,22 @@ int main(void){
         assert(!strcmp(getenv("DM_VK_PUSH_DESC"),"0"));
         assert(!strcmp(getenv("DM_VK_ENC"),"0"));
         assert(mc7_w12_witcher(h21));
+        assert(mc7_w13_witcher(h21));
+        assert(!strcmp(getenv("DM_VK_SB_PEEK"),"3ef5601ed7a5dc03,c03b77306aeca1c0,f71bce7ec8fe07b7"));
+        assert(!strcmp(getenv("DM_VK_SB_WATCH"),"1"));
+        assert(!strcmp(getenv("DM_VK_LOG_FROM"),"3000"));
+        assert(!strcmp(getenv("DM_VK_LOG_LINES"),"1600"));
+        assert(!setenv("MC7_WITCHER_W13","0",1));
+        assert(!mc7_w13_witcher(h21));
+        assert(!unsetenv("MC7_WITCHER_W13"));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
         assert(!setenv("DM_VK_EAGER_TEX","0",1));
         assert(mc7_w5_witcher_defaults(h21));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"0"));
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
         assert(!mc7_w12_witcher(h21));
-        puts("W12 Witcher scoped eager texture diagnostic PASS");
+        assert(!mc7_w13_witcher(h21));
+        puts("W13 Witcher scoped histogram readback PASS");
     }
     return 0;
 }
