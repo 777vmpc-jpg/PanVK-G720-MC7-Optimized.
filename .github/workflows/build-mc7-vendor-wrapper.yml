@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p8-astc-compat']
+    branches: ['mali/mc7-cv2p9-astc-bc2']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -252,10 +252,11 @@ jobs:
           test "$(git -C astc-upstream rev-parse HEAD)" = 235d8096d9f2e64338707322a15406bacc23bd5f
           cc -O2 -pthread -Iastc-upstream/runtime/nvn astc-upstream/tests/test_bc1_astc_fast.c astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/test-pr112
           /tmp/test-pr112
-          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/pr112.so
+          python3 PORTING/vendor-wrapper/build_bc2_astc_reference.py astc-upstream/runtime/nvn/bc1_astc.c astc-upstream/runtime/nvn/mc7_bc2_reference.c
+          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/mc7_bc2_reference.c -o /tmp/pr112.so
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
           spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
-          for mode in 3 4 6; do
+          for mode in 2 3 4 6; do
             glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode PORTING/vendor-wrapper/mc7_bcn_astc.comp -o dist/research/mc7_astc$mode.spv
             spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
           done
@@ -453,9 +454,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P8 ID9",
-                      description="MC7 Core v2 Preview 08 strict ASTC-only BC images for Peanuts 0.2.1. Preserves supported image compression-control chains and translated same-codec format lists. BC1 RGBA, BC3, BC4/5 UNORM only after GPU probes. Other BC formats unsupported; no ETC or expanded BC fallback. Native render targets unchanged.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P8",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P9 ID9",
+                      description="MC7 Core v2 Preview 09: adds BC2 UNORM/SRGB to ASTC 4x4 with independent CPU reference and on-device probes. BC1 RGBA, BC2/3, BC4/5 UNORM after GPU probes. BC1 RGB, SNORM, BC6H and BC7 remain unsupported. No ETC or expanded BC fallback; native render targets unchanged.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -467,7 +468,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-CV2P8-ID9.zip
+          archive=MC7-118.40.123-N021-CV2P9-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -475,7 +476,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-CV2P8-ID9
+          name: MC7-118.40.123-N021-CV2P9-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
