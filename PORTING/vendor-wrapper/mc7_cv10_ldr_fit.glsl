@@ -39,6 +39,13 @@ uvec4 convert(uvec4 v){
     uint c0=v.x&65535u,c1=v.x>>16u,idx=v.y;
     ivec3 a=rgb565(c0),b=rgb565(c1);
     bool four=c0>c1,black=false;
+    if(four){
+        int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+        bool swap=sum3(b)<sum3(a);ivec3 e0=swap?b:a,e1=swap?a:b;
+        for(int c=0;c<3;c++){ep[c*2]=e0[c];ep[c*2+1]=e1[c];}
+        for(int i=0;i<16;i++){int k=map4((idx>>uint(2*i))&3u);w[i]=swap?3-k:k;}
+        return encode(8,C256,W4,ep,6,w,16,false);
+    }
     ivec3 pal[4];pal[0]=a;pal[1]=b;
     pal[2]=four?(2*a+b)/3:(a+b)/2;
     pal[3]=four?(a+2*b)/3:ivec3(0);
