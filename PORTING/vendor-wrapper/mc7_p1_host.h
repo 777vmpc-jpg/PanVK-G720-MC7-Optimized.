@@ -11,6 +11,14 @@
  * as 0.1.11 (663e598b3c93) for every reviewed-host gate. Set by the bridge
  * from the process name. */
 static bool p1_mc7_host;
+/* Track E proposes dev.peanuts.app. A package name is not a revision or
+ * proof of a Core v2 ABI. Keep the new shell on real Vulkan capabilities,
+ * not the old replay-specific environment and command hooks. */
+static inline bool mc7_core2_candidate(const char *process){
+    static const char pkg[]="dev.peanuts.app";
+    return process&&!strncmp(process,pkg,sizeof(pkg)-1)&&
+        (process[sizeof(pkg)-1]=='\0'||process[sizeof(pkg)-1]==':');
+}
 /* The exact 0.1.11 revision (or the Peanut Mali MC7 package that counts as it). */
 static inline bool p1_is_0111_exact(const char *build){
     return (build&&!strcmp(build,"663e598b3c93"))||p1_mc7_host;
