@@ -174,6 +174,7 @@ int main(void){
         assert(!unsetenv("MC7_WITCHER_W10"));
         assert(!unsetenv("MC7_WITCHER_W12"));
         assert(!unsetenv("MC7_WITCHER_W13"));
+        assert(!setenv("MC7_WITCHER_W14","0",1));
         assert(!unsetenv("DM_VK_SB_PEEK"));
         assert(!unsetenv("DM_VK_SB_WATCH"));
         assert(!unsetenv("DM_VK_LOG_FROM"));
@@ -203,7 +204,22 @@ int main(void){
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
         assert(!mc7_w12_witcher(h21));
         assert(!mc7_w13_witcher(h21));
-        puts("W13 Witcher scoped histogram readback PASS");
+        assert(!mc7_w14_witcher(h21));
+        assert(!unsetenv("MC7_WITCHER_W14"));
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(mc7_w14_witcher(h21));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(!strcmp(getenv("DM_VK_LOG_FROM"),"0"));
+        assert(!strcmp(getenv("DM_VK_LOG_LINES"),"12000"));
+        assert(!strcmp(getenv("DM_VK_NANSCAN"),"1"));
+        assert(!strcmp(getenv("DM_VK_TEX_STATS_LINES"),"2400"));
+        assert(strstr(getenv("DM_VK_SB_PEEK"),"095c5da84264dd65"));
+        assert(strstr(getenv("DM_VK_UB_PEEK"),"f71bce7ec8fe07b7"));
+        assert(strstr(getenv("DM_VK_TEX_PEEK"),"7e064573d2f24090"));
+        assert(!getenv("DM_VK_PEEK_DUMP"));
+        assert(!strcmp(getenv("DM_VK_DISPATCH_LOG"),"0"));
+        assert(!mc7_w14_witcher("24f42e1b109d"));
+        puts("W14 combined diagnostics from frame zero PASS");
     }
     return 0;
 }
