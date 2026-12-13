@@ -138,6 +138,7 @@ int main(void){
         assert(!unsetenv("MC7_BOOST"));
         assert(!unsetenv("MC7_WITCHER_W9"));
         assert(!unsetenv("MC7_SERIAL_DISPATCH"));
+        assert(!setenv("MC7_WITCHER_W10","0",1));
         assert(!mc7_w5_witcher_defaults("24f42e1b109d"));
         assert(mc7_w5_witcher_defaults(h21));
         assert(!strcmp(getenv("MC7_UW"),"0")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
@@ -169,7 +170,17 @@ int main(void){
         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
         assert(!mc7_w5_witcher(h21));
         assert(!mc7_w9_witcher(h21));
-        puts("W9 Witcher histogram ordering gate PASS");
+        assert(!mc7_w10_witcher(h21));
+        assert(!unsetenv("MC7_WITCHER_W10"));
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(mc7_w10_witcher(h21));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(!strcmp(getenv("MC7_SERIAL_DISPATCH"),"0"));
+        assert(!strcmp(getenv("MC7_SHADER_DUMP"),"3"));
+        assert(!strcmp(getenv("DM_VK_TEX_STATS"),"7e064573d2f24090,095c5da84264dd65"));
+        assert(!strcmp(getenv("DM_VK_PUSH_DESC"),"0"));
+        assert(!strcmp(getenv("DM_VK_ENC"),"0"));
+        puts("W10 Witcher diagnostic profile PASS");
     }
     return 0;
 }
