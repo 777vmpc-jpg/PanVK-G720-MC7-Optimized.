@@ -69,5 +69,21 @@ for i in range(1024):
     elif i%7==1: ix=(i%4)*0x55555555
     data.extend(struct.pack("<QHHI",alpha,a,b,ix))
 header+=arr("mc7_astc2_input",bytes(data))+arr("mc7_astc2_expected",golden("bc2_to_astc",bytes(data)))+arr("mc7_astc2_spv",Path(sys.argv[3]+"2.spv").read_bytes())
+# CV2P11 append only the candidate binaries and vectors produced by the
+# independent quality suite. The mask is zero for failed quality gates.
+if len(sys.argv)>5:
+    candidate=Path(sys.argv[5])
+    qualified=0
+    for mode in (0,8):
+        if (candidate/f"cv11-{mode}-qualified.txt").read_text().strip()=="1":
+            qualified|=1<<mode
+        blk=8 if mode==0 else 16
+        prefix="mc7_astc"+str(mode)
+        header+=arr(prefix+"_input",(candidate/f"cv10-{mode}-input.bin").read_bytes()[:1024*blk])
+        header+=arr(prefix+"_expected",(candidate/f"cv10-{mode}-output.bin").read_bytes()[:1024*16])
+        header+=arr(prefix+"_spv",(candidate/f"mc7_cv10_astc{mode}.spv").read_bytes())
+    header+=f"\n#define MC7_CV11_QUALIFIED_MASK 0x{qualified:x}u\n"
+else:
+    header+="\n#define MC7_CV11_QUALIFIED_MASK 0u\n"
 Path(sys.argv[4]).write_text(header)
 print("PR112 reference vectors: 5120 blocks across BC1, BC2, BC3, BC4, BC5")
