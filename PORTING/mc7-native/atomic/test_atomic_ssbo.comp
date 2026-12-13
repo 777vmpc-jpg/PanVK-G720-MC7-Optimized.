@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,r32ui) uniform uimageBuffer grid;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    const int coords[6]=int[6](65534,65535,65536,131072,245759,262143);
+    imageAtomicAdd(grid,coords[i%6u],1u);
+    imageAtomicOr(grid,65537,1u<<(i%32u));
+    imageAtomicCompSwap(grid,65538,0u,1u);
+    memoryBarrierImage();
+}
