@@ -61,6 +61,12 @@ static inline bool mc7_w5_witcher(const char *build){
     return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&
         (!opt||strcmp(opt,"0"));
 }
+/* Exact 4.04b pack used in the screen-space pass audit. */
+static inline bool mc7_witcher_wide(void){
+    const char *id=getenv("PN_BUILD_ID");
+    return id&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))&&
+        !strncasecmp(id,"4bc4a8a814fd46a4831b3aa8e689886b",32);
+}
 /* W6: reuse tested P66/P40 float controls, only for the observed stock
  * Witcher host. Independent switches remain available for diagnostics. */
 static inline bool mc7_w6_witcher(const char *build){
@@ -72,8 +78,7 @@ static inline bool mc7_w6_witcher(const char *build){
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
 static inline bool mc7_w5_witcher_defaults(const char *build){
     if(!mc7_w5_witcher(build))return false;
-    /* Never squeeze the geometry independently of deferred compute.
-     * mc7_display_prepare can promote Fit to a matching native plan. */
+    /* mc7_display_prepare selects the camera after checking the pack. */
     setenv("MC7_AUTO_20_9","1",1);
     setenv("MC7_UW","0",1);
     setenv("DM_VK_STRETCH","0",1);

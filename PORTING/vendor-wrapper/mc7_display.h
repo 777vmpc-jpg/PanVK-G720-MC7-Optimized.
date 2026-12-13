@@ -43,10 +43,11 @@ static inline enum mc7_display_mode mc7_display_prepare(void){
     if(mc7_w5_witcher(host)){
         const char *id=getenv("PN_BUILD_ID");
         const bool native=plan&&id&&strlen(id)>=32&&mc7_display_plan();
-        setenv("MC7_UW","0",1);
+        const bool projected=!native&&mc7_witcher_wide();
+        setenv("MC7_UW",projected?"1":"0",1);
         setenv("DM_VK_STRETCH","0",1);
-        setenv("DM_VK_PICTURE_ASPECT",native?"20:9":"16:9",1);
-        return native?MC7_DISPLAY_NATIVE:MC7_DISPLAY_HOST;
+        setenv("DM_VK_PICTURE_ASPECT",(native||projected)?"20:9":"16:9",1);
+        return native?MC7_DISPLAY_NATIVE:projected?MC7_DISPLAY_SHADER:MC7_DISPLAY_HOST;
     }
     const char *aspect=getenv("DM_VK_PICTURE_ASPECT");
     if(aspect&&*aspect&&!mc7_display_20_9(aspect)&&strcmp(aspect,"16:9"))return MC7_DISPLAY_HOST;

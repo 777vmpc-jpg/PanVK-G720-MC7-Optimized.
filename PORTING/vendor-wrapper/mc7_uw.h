@@ -54,6 +54,8 @@ static int mc7_uw_on(void){
     const char *tmp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
     if((!tmp||!*tmp||!build||!*build)&&!e)return 0;
     enum mc7_display_mode mode=mc7_display_prepare();
+    /* Preparation can replace MC7_UW, invalidating the previous pointer. */
+    e=getenv("MC7_UW");
     if(mode==MC7_DISPLAY_NATIVE||mode==MC7_DISPLAY_FC||
        mc7_fc_camera_selected()||mc7_fc_camera_plan_active())v=0;
     else v=e?strcmp(e,"0")!=0:(mode==MC7_DISPLAY_SHADER||MC7_UW_BUILD);
@@ -69,7 +71,7 @@ static int mc7_uw_on(void){
 static int mc7_uw_ui_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
-    if(mc7_uw_on()<=0)return 0;
+    if(mc7_uw_on()<=0||mc7_witcher_wide())return 0;
     const char *e=getenv("MC7_UW_UI");
     v=e?strcmp(e,"0")!=0:mc7_display_20_9(getenv("DM_VK_PICTURE_ASPECT"));
     atomic_store(&on,v);
@@ -89,6 +91,7 @@ static float mc7_uw_k(void){
     float k;memcpy(&k,&b,4);return k;
 }
 static float mc7_uw_k_calc(void){
+    if(mc7_witcher_wide())return 16.0f/20.0f;
     float a=0.0f;
     const char *e=getenv("MC7_UW_ASPECT");int w=0,h=0;
     if(e&&sscanf(e,"%d:%d",&w,&h)==2&&w>0&&h>0)a=(float)w/(float)h;
@@ -543,6 +546,10 @@ static bool mc7_uw_fs_nores(uint32_t op){
 }
 static uint32_t *mc7_uw_fs(const uint32_t *w,size_t nw,size_t *out_n,unsigned *count){
     *count=0;
+    /* All 22 candidate fragment modules in this pack were paired with
+     * the same fullscreen pass. Inverse X can push normalized coordinates
+     * out of range on the outer 10% of each side. Keep screen UVs native. */
+    if(mc7_witcher_wide())return NULL;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
     uint32_t bound=w[3];if(!bound||bound>(1u<<22))return NULL;
     bool frag=false,fc=false;

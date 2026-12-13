@@ -110,6 +110,21 @@ static void automatic(void){
     puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
 }
 int main(int argc,char **argv){
+    if(argc==6&&!strcmp(argv[1],"wide")){
+        setenv("DM_TEMP","/t/01003D100E9C6000",1);
+        setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
+        setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1);
+        setenv("DM_VK_STRETCH","1",1);
+        setenv("MC7_UW_UI","1",1);
+        assert(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")));
+        assert(mc7_uw_on()&&!mc7_uw_ui_on()&&fabsf(mc7_uw_k()-.8f)<1e-6f);
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        assert(!strcmp(getenv("DM_VK_STRETCH"),"0")&&!getenv("DM_RES_SCALE"));
+        assert(run(argv[2],NULL)==1&&run(argv[3],NULL)==0&&run(argv[4],NULL)==0);
+        size_t n=0,on=0;unsigned cnt=0;uint32_t *w=load(argv[5],&n);
+        assert(w&&!mc7_uw_fs(w,n,&on,&cnt)&&!cnt);free(w);
+        puts("Witcher 4.04b projected 20:9, screen UV isolation PASS");return 0;
+    }
     if(argc==2&&!strcmp(argv[1],"witcher")){
         setenv("DM_TEMP","/t/01003D100E9C6000",1);
         setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
