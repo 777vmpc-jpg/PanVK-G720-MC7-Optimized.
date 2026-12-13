@@ -71,6 +71,12 @@ static inline bool mc7_w10_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W10");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W12: diagnostic A/B of the upstream eager texture fallback. This can
+ * retain extra images, so do not enable it for any other title. */
+static inline bool mc7_w12_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W12");
+    return mc7_w10_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -108,6 +114,7 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
         setenv("DM_VK_TEX_STATS_DRAWS","1",1);
         setenv("DM_VK_ENC","0",1);
         setenv("DM_VK_PUSH_DESC","0",1);
+        if(mc7_w12_witcher(build))setenv("DM_VK_EAGER_TEX","1",0);
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
