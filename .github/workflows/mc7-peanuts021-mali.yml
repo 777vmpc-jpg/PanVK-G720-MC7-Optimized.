@@ -1,0 +1,124 @@
+name: MC7 Native - Peanuts 0.2.1 UI + Cherry Mali
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/mc7-peanuts021-cherry-mali]
+    paths:
+      - .github/workflows/mc7-peanuts021-mali.yml
+      - PORTING/mc7-native/port-peanuts021-mali.py
+permissions:
+  contents: read
+concurrency:
+  group: mc7-peanuts021-cherry-mali
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: igawa6/peanuts-native
+          ref: 8d8214e74b6050cc23cee4f8eccc7d1855d674d4
+          path: peanuts-src
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - uses: actions/checkout@v5
+        with:
+          repository: igawa6/peanuts-native
+          ref: 24f42e1b109dde7fd6c86c4fa5b66fec12379739
+          path: base-src
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: skoghostz/cherry-native
+          ref: e378d15adf64812f48a5ea4d8fe9a6eaaef5c1b7
+          path: cherry-src
+          persist-credentials: false
+      - name: Integrate Mali source while keeping 0.2.1 launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python3 PORTING/mc7-native/port-peanuts021-mali.py peanuts-src base-src cherry-src output
+          git -C peanuts-src diff --check
+          git -C peanuts-src add -N .
+          git -C peanuts-src diff --binary > output/MC7-Peanuts021-Mali.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1
+      - name: Build the actual 0.2.1 native packer and its worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install fonttools capstone lz4
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          zsh peanuts-src/peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/mc7-pack" all
+          test -s "$RUNNER_TEMP/mc7-pack/stage/python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so"
+          test -s "$RUNNER_TEMP/mc7-pack/stage/lib/libdmsh_xlate.so"
+      - name: Restore existing private signing key
+        shell: bash
+        env:
+          MC7_KEY_B64: ${{ secrets.MC7_KEYSTORE_B64 }}
+          MC7_KEY_PASS: ${{ secrets.MC7_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          test -n "$MC7_KEY_B64"
+          test -n "$MC7_KEY_PASS"
+          umask 077
+          printf '%s' "$MC7_KEY_B64" | base64 -D > "$RUNNER_TEMP/mc7-signing.p12"
+          keytool -list -keystore "$RUNNER_TEMP/mc7-signing.p12" -storepass "$MC7_KEY_PASS" -alias mc7native >/dev/null
+          printf 'NX_SIGN_STORE=%s\n' "$RUNNER_TEMP/mc7-signing.p12" >> "$GITHUB_ENV"
+          printf 'NX_SIGN_PASS=%s\n' "$MC7_KEY_PASS" >> "$GITHUB_ENV"
+      - name: Compile updated Peanuts UI and Mali host
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd peanuts-src/android/app
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=mc7native '-PnxLabel=MC7 Native' -PnxVersion=0.2.1.2 -PnxVersionCode=34703 -PnxGenericHost=true -PnxPackEngine=native "-PnxPackStage=$RUNNER_TEMP/mc7-pack/stage" -PnxKits=bundled -PnxNextendo=false -PnxModKits=false apk
+          cp out/nxnative-android-peanuts.apk "$GITHUB_WORKSPACE/output/MC7-Native-Peanuts021-Mali-ARM64.apk"
+      - name: Verify APK identity and native components
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=output/MC7-Native-Peanuts021-Mali-ARM64.apk
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt2" dump badging "$APK" | tee output/apk-badging.txt
+          grep -F "package: name='dev.nxnative.android.mc7native'" output/apk-badging.txt
+          grep -F "versionCode='34703'" output/apk-badging.txt
+          grep -F "arm64-v8a" output/apk-badging.txt
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("output/MC7-Native-Peanuts021-Mali-ARM64.apk") as z:
+              for n in ("lib/arm64-v8a/libnxhost.so","lib/arm64-v8a/libnxpack.so","lib/arm64-v8a/libdmsh_xlate.so","assets/pack/tools.zip"):
+                  assert n in z.namelist(), n
+          PY
+          shasum -a 256 "$APK" > "$APK.sha256"
+          git -C peanuts-src archive --format=tar.gz --prefix=peanuts-native/ HEAD > output/Peanuts021-source.tar.gz
+          cp PORTING/mc7-native/port-peanuts021-mali.py output/
+          cp .github/workflows/mc7-peanuts021-mali.yml output/
+          printf '%s\n' 'Experimental source port. Peanuts 0.2.1 interface and runtime; Cherry 347 Mali backend changes; original notices retained. GPL-3.0-or-later combined distribution, decoder MPL-2.0. Same MC7 signing key and package, newer version code. Back up saves before cross-base upgrade; data schema migration has not been verified.' > output/MC7-build-notes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MC7-Peanuts021-Mali-build-results
+          path: output/
+          if-no-files-found: warn
+          retention-days: 14
