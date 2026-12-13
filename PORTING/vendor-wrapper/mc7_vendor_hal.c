@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W19 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1223,7 +1223,7 @@ static pthread_once_t android_once=PTHREAD_ONCE_INIT;
 static ahb_release_fn ahb_release;
 static ahb_describe_fn ahb_describe;
 static ahb_handle_fn ahb_handle;
-static bool nx_process,p30_mali_process,p30_mc7_process;
+static bool nx_process,p30_mali_process,p30_mc7_process,core2_candidate;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
 static void init_android(void)
@@ -1247,9 +1247,10 @@ static void init_android(void)
     const bool aw_path=drv&&(!strncmp(drv,"/data/user/0/dev.asterwake.android/",sizeof("/data/user/0/dev.asterwake.android/")-1)||
                             !strncmp(drv,"/data/data/dev.asterwake.android/",sizeof("/data/data/dev.asterwake.android/")-1));
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
-    nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process;
+    core2_candidate=mc7_core2_candidate(name);
+    nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process&&!core2_candidate;
     p1_mc7_host=p30_mc7_process;
-    LOGI("W19 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
+    LOGI("CV2P1 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
 }
 static bool nx_compat_mode(void)
 {
@@ -3531,14 +3532,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W19 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 CV2P1 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W19 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 CV2P1 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -3622,11 +3623,59 @@ static VKAPI_ATTR VkResult VKAPI_CALL p32_mali_create_device(VkPhysicalDevice pd
 #undef P32_ENV
     return result;
 }
+/* Read-only startup inventory for the proposed Core v2 shell. Native
+ * create info is forwarded unchanged. No emulated capabilities or env
+ * defaults from 0.2.x. The host owns pooling, framegen and memory policy. */
+static VKAPI_ATTR VkResult VKAPI_CALL core2_create_device(
+    VkPhysicalDevice pd,const VkDeviceCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkDevice *out){
+    PFN_vkCreateDevice create=atomic_load(&native_create_device);
+    if(!create)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=create(pd,ci,a,out);
+    LOGI("CV2P1 native device create result=%d; caller owns configuration",r);
+    static atomic_uint reports;
+    if(r!=VK_SUCCESS||atomic_fetch_add(&reports,1)>=2)return r;
+    p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
+    p5_ext_audit(pd,ci);
+    PFN_vkGetPhysicalDeviceProperties2 qp=atomic_load(&native_props2);
+    if(qp){
+        VkPhysicalDeviceSubgroupProperties sub={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 p={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&sub};
+        qp(pd,&p);
+        LOGI("CV2P1 native vendor=%04x device=%04x subgroup=%u stages=0x%x ops=0x%x maxComputeShared=%u maxComputeInvocations=%u",
+            p.properties.vendorID,p.properties.deviceID,sub.subgroupSize,sub.supportedStages,sub.supportedOperations,
+            p.properties.limits.maxComputeSharedMemorySize,p.properties.limits.maxComputeWorkGroupInvocations);
+    }
+    PFN_vkGetPhysicalDeviceFeatures2 q=atomic_load(&native_features2);
+    if(q){
+        VkPhysicalDeviceFeatures2 f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        q(pd,&f);
+        LOGI("CV2P1 native BC=%u ETC2=%u ASTC_LDR=%u vertexAtomics=%u fragmentAtomics=%u geometry=%u tessellation=%u",
+            f.features.textureCompressionBC,f.features.textureCompressionETC2,f.features.textureCompressionASTC_LDR,
+            f.features.vertexPipelineStoresAndAtomics,f.features.fragmentStoresAndAtomics,
+            f.features.geometryShader,f.features.tessellationShader);
+    }
+    return r;
+}
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, const char *name)
 {
     PFN_vkGetInstanceProcAddr gipa = atomic_load(&native_gipa);
     if (!gipa || !name) return NULL;
     pthread_once(&android_once,init_android);
+    if(core2_candidate){
+        PFN_vkVoidFunction real=gipa(inst,name);
+        if(!real)return NULL;
+        if(!strcmp(name,"vkGetInstanceProcAddr"))return (PFN_vkVoidFunction)bridge_gipa;
+        if(!strcmp(name,"vkCreateDevice")&&inst){
+            atomic_store(&native_create_device,(PFN_vkCreateDevice)real);
+            atomic_store(&p35_native_props,(PFN_vkGetPhysicalDeviceProperties)gipa(inst,"vkGetPhysicalDeviceProperties"));
+            atomic_store(&native_enum_ext,(PFN_vkEnumerateDeviceExtensionProperties)gipa(inst,"vkEnumerateDeviceExtensionProperties"));
+            atomic_store(&native_props2,(PFN_vkGetPhysicalDeviceProperties2)gipa(inst,"vkGetPhysicalDeviceProperties2"));
+            atomic_store(&native_features2,(PFN_vkGetPhysicalDeviceFeatures2)gipa(inst,"vkGetPhysicalDeviceFeatures2"));
+            return (PFN_vkVoidFunction)core2_create_device;
+        }
+        return real;
+    }
     /* The Mali fork owns the shadow buffers, GPU authority and BCN
      * conversion. Return raw native dispatch even for format queries,
      * create-device and get-device-proc-addr. No synthetic placed maps. */
