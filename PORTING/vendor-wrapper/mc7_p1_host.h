@@ -76,6 +76,41 @@ static inline bool mc7_w6_witcher(const char *build){
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
+/* CV2P6: stock 0.2.1 only. Use actual host implementations of async
+ * pool return, equality-checked state memoization and parallel deswizzle.
+ * Keep synchronization, image quality, game timing and thermal protection.
+ * The FC/Sparking logs showed expensive pool give-back; Witcher did not.
+ * No legacy command hook or Core v2 ABI assumption. */
+static inline bool mc7_cv6_performance(const char *build){
+    if(!p1_host_021(build))return false;
+    const bool fc=p1_title("/0100C49025D3E000");
+    const bool db=p1_title("/010035F022078000");
+    const bool w3=p1_title("/01003D100E9C6000");
+    if(!fc&&!db&&!w3)return false;
+    if(fc||db)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+    setenv("DM_VK_VIN_SKIP","1",0);
+    setenv("DM_VK_VB_FILTER","1",0);
+    setenv("DM_VK_DYN_FILTER","1",0);
+    setenv("DM_VK_DRV_MEMO","1",0);
+    setenv("DM_VK_DRV_STAMP","1",0);
+    setenv("DM_VK_TEX_MEMO","1",0);
+    setenv("DM_VK_PASS_KEEP","1",0);
+    setenv("DM_VK_BAR_KEEP","1",0);
+    setenv("DM_VK_CHUNK_PASS","0",0);
+    setenv("DM_VK_UPLOAD_MT","5",0);
+    setenv("DM_VK_UPLOAD_MT_MIN","131072",0);
+    setenv("DM_THERMAL_CAP","1",0);
+    /* Do not introduce a global NaN rewrite in Sparking; restore pre-P5
+     * floating-point behavior and true atomic operations. The vendor
+     * texel-buffer atomic erratum may still be present: not a proven fix.
+     * Leave the existing loop guard and fence waits intact. */
+    if(db){
+        setenv("MC7_NAN_KEEP","0",0);
+        setenv("MC7_NAN_BITS","0",0);
+        setenv("MC7_TBUF_ATOMIC","0",0);
+    }
+    return true;
+}
 static inline bool mc7_w5_witcher_defaults(const char *build){
     if(!mc7_w5_witcher(build))return false;
     /* mc7_display_prepare selects the camera after checking the pack. */
