@@ -1,0 +1,46 @@
+name: CV2P12 ASTC candidate validation only
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mali/mc7-cv2p12-astc-complete-work']
+    paths:
+      - .github/workflows/validate-cv2p12-astc.yml
+      - PORTING/vendor-wrapper/**
+permissions:
+  contents: read
+jobs:
+  candidates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install shader tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools spirv-tools
+      - name: Fetch pinned BC6 decoder
+        run: |
+          set -euxo pipefail
+          git init bc-upstream
+          git -C bc-upstream remote add origin https://github.com/zolotvok/blobferry.git
+          git -C bc-upstream fetch --depth=1 origin 6fd54caffceef71d4c2824c828db860e73268418
+          git -C bc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C bc-upstream rev-parse HEAD)" = 6fd54caffceef71d4c2824c828db860e73268418
+      - name: Validate SNORM and HDR representation math
+        run: python3 PORTING/vendor-wrapper/test_cv12_representation.py
+      - name: Compile signed and unsigned HDR shader candidates
+        run: |
+          set -euxo pipefail
+          p=PORTING/vendor-wrapper
+          mkdir -p dist/research
+          python3 "$p/build_cv12_hdr.py" "$p/mc7_bcn_astc.comp" bc-upstream/src/compat/bc/panvk_bc_bc6.comp "$p/mc7_cv12_hdr_fit.glsl" dist/research/mc7_cv12_hdr.comp
+          for mode in 5 7; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode "$p/mc7_bcn_astc.comp" -o dist/research/snorm-$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/snorm-$mode.spv
+          done
+          glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=9 dist/research/mc7_cv12_hdr.comp -o dist/research/hdr-ufloat.spv
+          spirv-val --target-env vulkan1.1 dist/research/hdr-ufloat.spv
+      - name: Explicitly report non-release status
+        run: echo "Candidate compilation only. Signed sampling, independent HDR quality, and real device conformance remain required. No driver ZIP."
