@@ -44,6 +44,36 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* W5: the exact Witcher 3 / stock 0.2.1 path observed in the 06:52 log.
+ * Restore native projection and atomic semantics for comparison. The game
+ * keeps its own resolution, HDR values and framebuffer compatibility.
+ * This is a diagnostic profile, not a proven lighting fix. */
+static inline bool mc7_w5_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W5");
+    return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&
+        (!opt||strcmp(opt,"0"));
+}
+static inline bool mc7_w5_witcher_defaults(const char *build){
+    if(!mc7_w5_witcher(build))return false;
+    /* Do not apply a second projection to screen-space lighting. */
+    setenv("MC7_AUTO_20_9","0",1);
+    setenv("MC7_UW","0",1);
+    setenv("DM_VK_STRETCH","0",1);
+    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
+    /* The old split is not atomic under concurrent writes. Native may
+     * still show the vendor erratum; do not claim the erratum is solved. */
+    setenv("MC7_TBUF_ATOMIC","0",1);
+    /* Stock host sweep checks holds, ownership and completed fences. */
+    setenv("DM_VK_IMG_DEAD","1",0);
+    const char *boost=getenv("MC7_BOOST");
+    if(!boost||strcmp(boost,"0")){
+        setenv("DM_VK_ADPF","1",0);
+        setenv("DM_VK_ADPF_GPU","1",0);
+        setenv("DM_VK_ADPF_SPAN","100",0);
+    }
+    setenv("DM_THERMAL_CAP","1",0);
+    return true;
+}
 #define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
 /* Set after the FC27 readiness check verifies the local pack and camera words. */
 static atomic_bool mc7_fc27_verified_pack;
