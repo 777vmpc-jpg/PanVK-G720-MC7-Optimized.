@@ -167,6 +167,7 @@ jobs:
           spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
           spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
           /tmp/test-uw auto
+          /tmp/test-uw witcher
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_display.c -o /tmp/test-display
           /tmp/test-display
       - name: Test Witcher 3 empty framebuffers on Vulkan (W2)

@@ -87,7 +87,7 @@ static void *pair_replace(void *arg){
 }
 static void automatic(void){
     assert(!mc7_uw_on()); /* title-less readiness */
-    setenv("DM_TEMP","/t/01003D100E9C6000",1);
+    setenv("DM_TEMP","/t/0100000000010000",1);
     setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
     assert(mc7_uw_on()&&mc7_uw_ui_on());
     float aspect=21.f/9.f;uint32_t bits;memcpy(&bits,&aspect,4);
@@ -110,6 +110,17 @@ static void automatic(void){
     puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
 }
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"witcher")){
+        setenv("DM_TEMP","/t/01003D100E9C6000",1);
+        setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
+        setenv("DM_VK_STRETCH","1",1);
+        setenv("MC7_UW","1",1);
+        assert(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")));
+        assert(!mc7_uw_on()&&!mc7_uw_ui_on());
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
+        assert(!strcmp(getenv("DM_VK_STRETCH"),"0"));
+        puts("Witcher Fit without shader squeeze PASS");return 0;
+    }
     if(argc==2&&!strcmp(argv[1],"auto")){automatic();return 0;}
     if(argc<10)return 2;
     const char *e=getenv("MC7_UW_UI");bool ui=e&&strcmp(e,"0")!=0;
