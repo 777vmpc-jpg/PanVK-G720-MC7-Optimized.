@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-witcher-w9-histogram']
+    branches: ['mali/mc7-witcher-w10-diagnostic']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -428,9 +428,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 W9 ID9",
-                      description="Base 123 for Peanuts Native 0.2.1 and 0.2.0. Witcher 3 stock 0.2.1 diagnostic: native projection and atomics, stock dead-image sweep and ADPF work reports; preserves empty framebuffer workaround. W9 Witcher histogram dispatch ordering candidate (nxnative #3048), W6 graphics path and ADPF retained; Asterwake dispatch detection retained; native memory mapping preserved. No forced resolution scaling.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-W9",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 W10 ID9",
+                      description="Base 123 for Peanuts Native 0.2.1 and 0.2.0. Witcher 3 stock 0.2.1 diagnostic: native projection and atomics, stock dead-image sweep and ADPF work reports; preserves empty framebuffer workaround. W10 diagnostic only: captures vertex/fragment/compute SPIR-V, targeted texture statistics with existing push emulation, no native pushes or external shader replacements; W9 serialization off; Asterwake dispatch detection retained; native memory mapping preserved. No forced resolution scaling.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-W10",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -442,7 +442,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-W9-ID9.zip
+          archive=MC7-118.40.123-N021-W10-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -450,7 +450,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-W9-ID9
+          name: MC7-118.40.123-N021-W10-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
