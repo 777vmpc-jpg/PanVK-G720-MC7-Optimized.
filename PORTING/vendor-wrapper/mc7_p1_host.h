@@ -53,6 +53,9 @@ static inline bool mc7_w5_witcher(const char *build){
     return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&
         (!opt||strcmp(opt,"0"));
 }
+/* POSIX-only configuration: shader tests compile in strict ISO C11 and
+ * need only the pure title/revision predicate above. */
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
 static inline bool mc7_w5_witcher_defaults(const char *build){
     if(!mc7_w5_witcher(build))return false;
     /* Do not apply a second projection to screen-space lighting. */
@@ -74,6 +77,7 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("DM_THERMAL_CAP","1",0);
     return true;
 }
+#endif /* POSIX environment mutation */
 #define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
 /* Set after the FC27 readiness check verifies the local pack and camera words. */
 static atomic_bool mc7_fc27_verified_pack;
