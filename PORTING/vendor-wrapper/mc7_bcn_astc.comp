@@ -59,12 +59,35 @@ uint mode4(int q,bool dual){int h=q>=6?1:0,r=q+2-6*h;return uint((r>>1)|((r&1)<<
 uvec4 solid(int r,int g,int b,int a){return uvec4(0xfffffdfcu,0xffffffffu,uint(r*257)|(uint(g*257)<<16u),uint(b*257)|(uint(a*257)<<16u));}
 int idx3(uvec2 v,int i){uint n=uint(16+3*i);if(n>=32u)return int((v.y>>(n-32u))&7u);uint k=v.x>>n;if(n>29u)k|=v.y<<(32u-n);return int(k&7u);}
 void decode(uvec2 v,bool exact_palette,out int pal[8],out int tex[16],out int mn,out int mx){
+#if MC7_ASTC_MODE == 5 || MC7_ASTC_MODE == 7
+    // Exact signed endpoint ordering and palette, followed by the biased
+    // UNORM representation. The consumer must decode ONLY logical signed
+    // channels via 2*x-1 after filtering. Not interchangeable with UNORM.
+    int a0=max(-127,bitfieldExtract(int(v.x),0,8));
+    int a1=max(-127,bitfieldExtract(int(v.x),8,8));
+    int den=1;
+    pal[0]=(255*(a0+127)+127)/254;
+    pal[1]=(255*(a1+127)+127)/254;
+    if(a0>a1){
+        den=7;
+        for(int k=0;k<6;k++)
+            pal[k+2]=(255*((6-k)*a0+(k+1)*a1+127*den)+127*den)/(254*den);
+    }else{
+        den=5;
+        for(int k=0;k<4;k++)
+            pal[k+2]=(255*((4-k)*a0+(k+1)*a1+127*den)+127*den)/(254*den);
+        pal[6]=0;pal[7]=255;
+    }
+    mn=255;mx=0;
+    for(int i=0;i<16;i++){tex[i]=pal[idx3(v,i)];mn=min(mn,tex[i]);mx=max(mx,tex[i]);}
+#else
     int a0=int(v.x&255u),a1=int((v.x>>8u)&255u);pal[0]=a0;pal[1]=a1;
     const int w6[6]=int[6](9363,18724,28086,37450,46812,56173);
     const int w4[4]=int[4](13107,26215,39321,52429);
     if(a0>a1){for(int k=0;k<6;k++)pal[k+2]=exact_palette?(w6[5-k]*a0+w6[k]*a1+32768)>>16:((6-k)*a0+(k+1)*a1)/7;}
     else{for(int k=0;k<4;k++)pal[k+2]=exact_palette?(w4[3-k]*a0+w4[k]*a1+32768)>>16:((4-k)*a0+(k+1)*a1)/5;pal[6]=0;pal[7]=255;}
     mn=255;mx=0;for(int i=0;i<16;i++){tex[i]=pal[idx3(v,i)];mn=min(mn,tex[i]);mx=max(mx,tex[i]);}
+#endif
 }
 uvec4 encode(int cem,int cq,int wq,int ep[32],int en,int w[32],int wn,bool dual){
     uvec4 b=uvec4(0);put(b,0,11,mode4(wq,dual));put(b,13,4,uint(cem));
@@ -90,7 +113,17 @@ uvec4 convert(uvec4 v){
         if(err<best){best=err;outb=encode(cem,cq,q,ep,cem==6?4:6,w,16,false);}
     }return outb;
 }
-#elif MC7_ASTC_MODE == 6
+#elif MC7_ASTC_MODE == 5
+uvec4 convert(uvec4 v){
+    int pal[8],tex[16],mn,mx;
+    decode(v.xy,true,pal,tex,mn,mx);
+    if(mn==mx)return solid(mn,0,0,255);
+    int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+    ep[0]=mn;ep[1]=mx;
+    for(int i=0;i<16;i++)w[i]=bestw(tex[i],mn,mx,W8);
+    return encode(8,C256,W8,ep,6,w,16,false);
+}
+#elif MC7_ASTC_MODE == 6 || MC7_ASTC_MODE == 7
 uvec4 onech(int tex[16],int mn,int mx,int cv,bool cr){
     const int wqs[3]=int[3](W8,W20,W32),cqs[3]=int[3](C256,C256,C192);
     int best=999;uvec4 outb=uvec4(0);
@@ -180,7 +213,7 @@ uvec4 convert(uvec4 v){
 #endif
 void main(){
     uvec3 g=gl_GlobalInvocationID;if(g.x>=pc.bw||g.y>=pc.bh)return;
-    const uint blk=MC7_ASTC_MODE==4?8u:16u;
+    const uint blk=(MC7_ASTC_MODE==4||MC7_ASTC_MODE==5)?8u:16u;
     uint s=(pc.src.x+g.z*pc.ss+g.y*pc.sr+g.x*blk)>>2u,d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
     uvec4 v=uvec4(scratch.data[s],scratch.data[s+1u],0,0);
     if(blk==16u){v.z=scratch.data[s+2u];v.w=scratch.data[s+3u];}
