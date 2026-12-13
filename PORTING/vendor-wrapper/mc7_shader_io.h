@@ -36,11 +36,10 @@ static int mc7_io_init(void){
     bool dump=d&&strcmp(d,"0")!=0;   /* 118.40.43: opt-in (MC7_SHADER_DUMP=1) */
     if(dump){mkdir(MC7_IO_DIR,0775);mkdir(MC7_IO_DIR "/dump",0775);
         struct stat st;if(!stat(MC7_IO_DIR "/dump",&st)&&S_ISDIR(st.st_mode))s|=1;
-        if(!strcmp(d,"2"))s|=4;
-        if(!strcmp(d,"3"))s|=8;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
-    struct stat ps;if(!mc7_w10_witcher(getenv("DM_BUILD_COMMIT"))&&!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
+        if(!strcmp(d,"2"))s|=4;}   /* 118.40.59: MC7_SHADER_DUMP=2 dumps compute modules only */
+    struct stat ps;if(!mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))&&!stat(MC7_IO_DIR "/patches",&ps)&&S_ISDIR(ps.st_mode))s|=2;
     atomic_store(&mc7_io_state,s);
-    LOGI("P40 shader io: dump=%d%s patches=%d (%s; MC7_SHADER_DUMP=0/1, 2 compute only)",s&1,(s&8)?" vertex+fragment+compute":(s&4)?" compute":"",(s>>1)&1,MC7_IO_DIR);
+    LOGI("P40 shader io: dump=%d%s patches=%d (%s; MC7_SHADER_DUMP=0/1, 2 compute only)",s&1,(s&4)?" compute":"",(s>>1)&1,MC7_IO_DIR);
     return s;
 }
 static int mc7_spv_stage(const uint32_t *w,size_t n){
@@ -62,52 +61,7 @@ static uint32_t *mc7_patch_load(uint64_t h,size_t *size){
     }
     close(fd);return b;
 }
-/* W14: bounded per-process capture. Deduplicate files by content hash,
- * preserve the original modules separately from vendor-accepted modules. */
-static size_t w14_dump_bytes;
-static unsigned w14_dump_files;
-static void mc7_w14_dump(uint64_t h,const uint32_t *w,size_t bytes,bool accepted){
-    if(!w||bytes<20||bytes>(8u<<20)||bytes%4)return;
-    char path[256];
-    snprintf(path,sizeof(path),MC7_IO_DIR "/W14/%s/%016llx.spv",accepted?"accepted":"input",(unsigned long long)h);
-    pthread_mutex_lock(&mc7_io_mu);
-    if(w14_dump_files>=12000||bytes>(128u<<20)-w14_dump_bytes){
-        pthread_mutex_unlock(&mc7_io_mu);return;
-    }
-    (void)mkdir(MC7_IO_DIR,0775);
-    (void)mkdir(MC7_IO_DIR "/W14",0775);
-    (void)mkdir(MC7_IO_DIR "/W14/input",0775);
-    (void)mkdir(MC7_IO_DIR "/W14/accepted",0775);
-    int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0664);
-    if(fd>=0){
-        size_t pos=0;
-        while(pos<bytes){
-            ssize_t n=write(fd,(const unsigned char *)w+pos,bytes-pos);
-            if(n<0&&errno==EINTR)continue;
-            if(n<=0)break;
-            pos+=(size_t)n;
-        }
-        close(fd);
-        if(pos==bytes){w14_dump_bytes+=bytes;w14_dump_files++;}
-        else (void)unlink(path);
-    }
-    pthread_mutex_unlock(&mc7_io_mu);
-}
-static _Thread_local uint64_t mc7_w14_input_hash;
-static void mc7_w14_accepted(const VkShaderModuleCreateInfo *ci,VkResult r){
-    if(r!=VK_SUCCESS||!ci||!ci->pCode||ci->codeSize<20||
-       ci->codeSize%4||!mc7_w14_witcher(getenv("DM_BUILD_COMMIT")))return;
-    uint64_t h=mc7_spv_hash(ci->pCode,ci->codeSize);
-    mc7_w14_dump(h,ci->pCode,ci->codeSize,true);
-    if(h!=mc7_w14_input_hash&&mc7_w14_input_hash){
-        static atomic_uint count;
-        if(atomic_fetch_add(&count,1)<2048)
-            LOGI("W14 module input=%016llx accepted=%016llx bytes=%zu",
-                (unsigned long long)mc7_w14_input_hash,(unsigned long long)h,ci->codeSize);
-    }
-}
 static void mc7_dump_module(uint64_t h,const uint32_t *w,size_t bytes){
-    if(mc7_w14_witcher(getenv("DM_BUILD_COMMIT"))){mc7_w14_dump(h,w,bytes,false);return;}
     if(atomic_load(&mc7_dumped)>=12000)return;
     char path[160];snprintf(path,sizeof(path),MC7_IO_DIR "/dump/%016llx.spv",(unsigned long long)h);
     int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);if(fd<0)return;
@@ -183,7 +137,7 @@ static uint32_t *mc7_shader_io_pre(const VkShaderModuleCreateInfo *ci,size_t *ne
     if(!ci||!ci->pCode||ci->codeSize<20||ci->codeSize%4||!nx_compat_mode())return NULL;
     int s=mc7_io_init();
     uint64_t h=mc7_spv_hash(ci->pCode,ci->codeSize);*hash=h;
-    if(s&1){int st=mc7_spv_stage(ci->pCode,ci->codeSize/4);if(mc7_w14_witcher(getenv("DM_BUILD_COMMIT"))||(s&8?(st==0||st==4||st==5):(s&4)?st==5:(st==0||st==4)))mc7_dump_module(h,ci->pCode,ci->codeSize);}
+    if(s&1){int st=mc7_spv_stage(ci->pCode,ci->codeSize/4);if((s&4)?st==5:(st==0||st==4))mc7_dump_module(h,ci->pCode,ci->codeSize);}
     if(s&2){uint32_t *p=mc7_patch_load(h,new_bytes);
         if(p){unsigned k=atomic_fetch_add(&mc7_patched,1)+1;if(k<=16)LOGI("P40 shader io: module %016llx replaced by its patch (%zu bytes)",(unsigned long long)h,*new_bytes);return p;}}
     return mc7_hl_fog_nop(h,new_bytes);
@@ -207,7 +161,7 @@ static void mc7_pipeline_note(const VkGraphicsPipelineCreateInfo *ci){
     if(n>=(int)sizeof(line)-2)n=sizeof(line)-2;
     line[n++]='\n';
     pthread_mutex_lock(&mc7_io_mu);
-    int fd=open(mc7_w14_witcher(getenv("DM_BUILD_COMMIT"))?MC7_IO_DIR "/W14/pipelines.txt":MC7_IO_DIR "/pipelines.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
+    int fd=open(MC7_IO_DIR "/pipelines.txt",O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0664);
     if(fd>=0){ssize_t r=write(fd,line,n);(void)r;close(fd);}
     pthread_mutex_unlock(&mc7_io_mu);
     atomic_fetch_add(&mc7_pipes_logged,1);

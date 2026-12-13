@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W14 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -509,7 +509,6 @@ static void p39_native_audit(VkPhysicalDevice pd,
 
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
-#include "mc7_w11_bindings.h"
 #include "mc7_peanut_gpt.h"
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
@@ -712,6 +711,7 @@ static bool p68_hold_on(void){
     return atomic_load(&st);
 }
 #include "mc7_shader_io.h"
+#include "mc7_w15.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
@@ -755,7 +755,7 @@ static bool p40_push_emu(void){
     if(o&&!strcmp(o,"0"))return false;
     const char *b=getenv("DM_BUILD_COMMIT"),*np=getenv("MC7_NATIVE_PUSH");
     if(np&&!strcmp(np,"1"))return false;
-    return nx_compat_mode()&&(p40_hogwarts_host(b)||p40_fc_etc_host(b)||mc7_w10_witcher(b));
+    return nx_compat_mode()&&(p40_hogwarts_host(b)||p40_fc_etc_host(b));
 }
 static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDeviceFeatures2 *f){
     PFN_vkGetPhysicalDeviceFeatures2 q=atomic_load(&p40_native_feat2);
@@ -884,24 +884,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(nx_compat_mode()){
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("W5 Witcher native projection, native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
-        if(mc7_w10_witcher(getenv("DM_BUILD_COMMIT"))){
-            setenv("DM_VK_ZEROLOG","256",0);
-            mc7_w11_bindings();
-            if(mc7_w14_witcher(getenv("DM_BUILD_COMMIT")))
-                LOGI("W14 full diagnostic: frame=%s storage/uniform/texture peeks, NaN scan=%s; shader byte budget 128 MiB/process",
-                    getenv("DM_VK_LOG_FROM"),getenv("DM_VK_NANSCAN"));
-            if(mc7_w13_witcher(getenv("DM_BUILD_COMMIT")))
-                LOGI("W13 histogram capture: SB_PEEK=%s WATCH=%s from frame=%s max lines=%s; host fence reread",
-                    getenv("DM_VK_SB_PEEK"),getenv("DM_VK_SB_WATCH"),getenv("DM_VK_LOG_FROM"),getenv("DM_VK_LOG_LINES"));
-            if(mc7_w12_witcher(getenv("DM_BUILD_COMMIT")))
-                LOGI("W12 texture fallback A/B: eager=%s; diagnostic only, may increase image residency",
-                    getenv("DM_VK_EAGER_TEX")?getenv("DM_VK_EAGER_TEX"):"host");
-            LOGI("W11 diagnostic: read-only shader reflection and zero-image logging; tex stats=%s encoder=%s",getenv("DM_VK_TEX_STATS"),getenv("DM_VK_ENC"));
-        }
-        if(mc7_w9_witcher(getenv("DM_BUILD_COMMIT"))&&!mc7_w10_witcher(getenv("DM_BUILD_COMMIT")))
-            LOGI("W9 REDengine 3 histogram candidate: serial dispatch=%s; W6 graphics path unchanged",getenv("MC7_SERIAL_DISPATCH"));
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
-            LOGI("W6 Witcher candidate: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
+            LOGI("W15 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         (void)mc7_display_prepare();
     }
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
@@ -1262,7 +1246,7 @@ static void init_android(void)
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
     nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process;
     p1_mc7_host=p30_mc7_process;
-    LOGI("W14 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
+    LOGI("W15 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
 }
 static bool nx_compat_mode(void)
 {
@@ -2452,8 +2436,13 @@ static uint32_t *p69_chain(VkDevice dev,uint64_t h,const uint32_t *w,size_t nw,s
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
     size_t bytes=0;uint64_t h=0;
+    const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
-    mc7_w14_input_hash=h;
+    bool w15=false;
+    if(!p&&ci&&mc7_w15_kind(h,ci->codeSize)&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))){
+        p=mc7_w15_apply(ci->pCode,ci->codeSize,h,&bytes);
+        w15=p!=NULL;
+    }
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
@@ -2622,6 +2611,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
+    if(w15){
+        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
+            LOGI("W15 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
+            ci=original;
+            r=r63_create_shader_inner(dev,ci,a,out);
+        }else if(r==VK_SUCCESS){
+            LOGI("W15 accepted %s %016llx",mc7_w15_kind(h,original->codeSize)==1?"histogram":"D16",(unsigned long long)h);
+        }
+    }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
     /* P69 (118.40.123): the stretch kept for the pipelines that draw into the 8-bit frame */
@@ -3006,7 +3004,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         if(gw){
             VkShaderModuleCreateInfo m=*ci;m.pCode=gw;m.codeSize=gn*4;
             VkResult r=fn(dev,&m,a,out);
-            mc7_w14_accepted(&m,r);
             free(gw);
             static atomic_uint_fast64_t modules,stores;
             uint64_t k=atomic_fetch_add_explicit(&modules,1,memory_order_relaxed)+1;
@@ -3016,7 +3013,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
             if(r==VK_SUCCESS)return r;
         }
     }
-    if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4){VkResult r=fn(dev,ci,a,out);mc7_w14_accepted(ci,r);return r;}
+    if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     size_t input_n=ci->codeSize/4;
     int opt=0;
@@ -3033,7 +3030,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
     }
     /* Non-graphics modules must go straight to the vendor, without
      * running the optimizer or touching its cache. */
-    if(!candidate){VkResult r=fn(dev,ci,a,out);mc7_w14_accepted(ci,r);return r;}
+    if(!candidate)return fn(dev,ci,a,out);
     /* P15: defer disk index setup until the first eligible graphics shader. */
     pthread_once(&r64_cache_once,r64_cache_init);
     static atomic_uint_fast64_t ram_hits,ram_negative;
@@ -3061,11 +3058,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         fresh=opt==1;
     }
     if(opt<0)atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
-    if(opt!=1){VkResult r=fn(dev,ci,a,out);mc7_w14_accepted(ci,r);return r;}
+    if(opt!=1)return fn(dev,ci,a,out);
     uint64_t k=atomic_fetch_add_explicit(&r63_shader_attempts,1,memory_order_relaxed)+1;
     VkShaderModuleCreateInfo tuned=*ci;tuned.pCode=words;tuned.codeSize=n*4;
     VkResult r=fn(dev,&tuned,a,out);
-    mc7_w14_accepted(&tuned,r);
     if(r==VK_SUCCESS){
         /* Publish optimized bytes only after successful native creation.
          * Existing validated cache entries retain their original namespace. */
@@ -3079,7 +3075,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         /* Do not retry resource exhaustion or device loss as if the
          * shader transform were responsible for the failure. */
         if(r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_DEVICE_LOST)
-            {r=fn(dev,ci,a,out);mc7_w14_accepted(ci,r);}
+            r=fn(dev,ci,a,out);
     }
     free(words);
     if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu mesa_index_skipped=%llu",
@@ -3487,14 +3483,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W14 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W15 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W14 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W15 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);

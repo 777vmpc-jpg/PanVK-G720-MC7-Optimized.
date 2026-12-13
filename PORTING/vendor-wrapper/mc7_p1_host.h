@@ -59,36 +59,6 @@ static inline bool mc7_w6_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W6");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
-/* W9: REDengine 3 exposure histogram clear/fill ordering, nxnative #3048.
- * Exact stock 0.2.1 Witcher title; the existing Vulkan wrapper orders
- * dispatches without rewriting the game or replacing shader arithmetic. */
-static inline bool mc7_w9_witcher(const char *build){
-    const char *opt=getenv("MC7_WITCHER_W9");
-    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
-}
-/* W10: capture actual lighting inputs, not another visual workaround. */
-static inline bool mc7_w10_witcher(const char *build){
-    const char *opt=getenv("MC7_WITCHER_W10");
-    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
-}
-/* W12: diagnostic A/B of the upstream eager texture fallback. This can
- * retain extra images, so do not enable it for any other title. */
-static inline bool mc7_w12_witcher(const char *build){
-    const char *opt=getenv("MC7_WITCHER_W12");
-    return mc7_w10_witcher(build)&&(!opt||strcmp(opt,"0"));
-}
-/* W13: host-owned, bounded inspection of histogram storage bindings
- * before recording and after the submission fence. No shader replacement. */
-static inline bool mc7_w13_witcher(const char *build){
-    const char *opt=getenv("MC7_WITCHER_W13");
-    return mc7_w12_witcher(build)&&(!opt||strcmp(opt,"0"));
-}
-/* W14 combines the upstream diagnostic paths for the exact observed host.
- * No capability spoofing, new shader transforms or global game defaults. */
-static inline bool mc7_w14_witcher(const char *build){
-    const char *opt=getenv("MC7_WITCHER_W14");
-    return mc7_w13_witcher(build)&&(!opt||strcmp(opt,"0"));
-}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -104,56 +74,13 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("MC7_TBUF_ATOMIC","0",1);
     /* Stock host sweep checks holds, ownership and completed fences. */
     setenv("DM_VK_IMG_DEAD","1",0);
+    /* Retain W12 texture availability while dropping the W9 serialization
+     * experiment, forced direct recording and all W10-W14 capture defaults. */
+    setenv("DM_VK_EAGER_TEX","1",0);
+    setenv("MC7_SERIAL_DISPATCH","0",0);
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
         setenv("MC7_NAN_BITS","1",0);
-    }
-    if(mc7_w9_witcher(build)){
-        /* Existing P41 full compute ordering diagnostic. The W7 log has
-         * clear 3ef5601ed7a5dc03, fill c03b77306aeca1c0, and reduce
-         * f71bce7ec8fe07b7 with only some dispatches ordered.
-         * Do not force all graphics pass breaks (W7) or dynamic rendering (W8). */
-        setenv("MC7_SERIAL_DISPATCH","1",0);
-    }
-    if(mc7_w10_witcher(build)){
-        /* The W9 full ordering experiment did not repair the picture.
-         * Preserve W6 rendering, collect original host modules and real input
-         * texture statistics. Push emulation is selected at enumeration. */
-        setenv("MC7_SERIAL_DISPATCH","0",1);
-        setenv("MC7_SHADER_DUMP","3",1);
-        setenv("DM_VK_TEX_STATS","7e064573d2f24090,095c5da84264dd65",1);
-        setenv("DM_VK_TEX_STATS_LINES","400",1);
-        setenv("DM_VK_TEX_STATS_DRAWS","1",1);
-        setenv("DM_VK_ENC","0",1);
-        setenv("DM_VK_PUSH_DESC","0",1);
-        if(mc7_w12_witcher(build))setenv("DM_VK_EAGER_TEX","1",0);
-        if(mc7_w13_witcher(build)){
-            /* The W12 texture stats show populated inputs by frame 3048.
-             * Use the host's own fence-completion reread, not unsynchronized
-             * reads of mapped memory in the Vulkan wrapper. Keep W12 rendering. */
-            setenv("DM_VK_SB_PEEK","3ef5601ed7a5dc03,c03b77306aeca1c0,f71bce7ec8fe07b7",0);
-            setenv("DM_VK_SB_WATCH","1",0);
-            setenv("DM_VK_LOG_FROM","3000",0);
-            setenv("DM_VK_LOG_LINES","1600",0);
-        }
-        if(mc7_w14_witcher(build)){
-            /* The host bounds the peek logs and samples one draw per frame.
-             * Do not dump arbitrary 64 MiB guest buffers or enable unbounded
-             * per-dispatch logging. Scan passes without splitting them. */
-            setenv("DM_VK_LOG_FROM","0",1);
-            setenv("DM_VK_LOG_LINES","12000",1);
-            setenv("DM_VK_SB_PEEK","3ef5601ed7a5dc03,c03b77306aeca1c0,f71bce7ec8fe07b7,7e064573d2f24090,095c5da84264dd65",1);
-            setenv("DM_VK_UB_PEEK","f71bce7ec8fe07b7,c03b77306aeca1c0,7e064573d2f24090,095c5da84264dd65",1);
-            setenv("DM_VK_TEX_PEEK","7e064573d2f24090,095c5da84264dd65,c03b77306aeca1c0,f71bce7ec8fe07b7",1);
-            setenv("DM_VK_TEX_STATS_LINES","2400",1);
-            setenv("DM_VK_NANSCAN","1",1);
-            setenv("DM_VK_ZEROLOG","512",1);
-            setenv("MC7_THERMAL_LOG","1",0);
-            /* Full raw-buffer dumps and per-dispatch logs have no suitable
-             * small total byte limit in this host. Keep them disabled. */
-            unsetenv("DM_VK_PEEK_DUMP");
-            setenv("DM_VK_DISPATCH_LOG","0",1);
-        }
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
