@@ -71,6 +71,29 @@ if dst.exists():
         if f.is_file(): merge(Path('dm/peanuts/third_party/bc_decoder')/f.relative_to(src),f)
 else:
     shutil.copytree(src,dst); report['added'].append('dm/peanuts/third_party/bc_decoder/')
+# Imported Cherry host files select vk_android_mali under NX_VK_MALI.
+# This port merges that backend into vk_android, so normalize the include
+# paths for all native sources, including the NVN and host bridges.
+fixed=[]
+missing=[]
+for sub in ('dm/host','dm/gfx','dm/peanuts','android'):
+    for f in sorted((p/sub).rglob('*')):
+        if not f.is_file() or f.suffix not in ('.c','.cpp','.h','.hpp','.inc','.S'): continue
+        if 'third_party' in f.parts: continue
+        data=f.read_bytes()
+        new=re.sub(rb'(?m)^([ \t]*#[ \t]*include[ \t]*")([^"\n]*vk_android_mali/[^"\n]+)(")',lambda m:m[1]+m[2].replace(b'vk_android_mali/',b'vk_android/')+m[3],data)
+        if new!=data:
+            f.write_bytes(new)
+            fixed.append(str(f.relative_to(p)))
+        for m in re.finditer(rb'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"\n]*vk_android/[^"\n]+)"',new):
+            name=m[1].decode()
+            if name.startswith('.') and not (f.parent/name).is_file():
+                missing.append(str(f.relative_to(p))+': '+name)
+report['normalized_mali_includes']=fixed
+report['missing_backend_includes']=missing
+if missing:
+    (o/'merge-report.json').write_text(json.dumps(report,indent=2))
+    sys.exit('Missing backend headers: '+'; '.join(missing))
 # Build wiring remains Peanuts 0.2.1, including its generic host and other features.
 f=p/'android/host/CMakeLists.txt'
 s=f.read_text()
