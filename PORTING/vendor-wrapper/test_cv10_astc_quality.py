@@ -4,6 +4,7 @@
 import io, math, random, struct, subprocess, sys
 from pathlib import Path
 from PIL import Image
+from cv11_astc_partitions import mask
 exe, mode_s, shader = sys.argv[1:4]
 mode=int(mode_s)
 rng=random.Random(710+mode)
@@ -52,12 +53,25 @@ def unpack(b):
     if bits&0x1ff==0x1fc:
         v=tuple((bits>>(64+16*c))&65535 for c in range(4))
         return [tuple((x+128)//257 for x in v)]*16
-    assert (bits>>11)&3==0
-    bm=bits&2047; cem=(bits>>13)&15
+    np=((bits>>11)&3)+1
+    assert np in (1,2)
+    bm=bits&2047
+    pm=0
+    if np==2:
+        assert ((bits>>23)&3)==0
+        pm=mask((bits>>13)&1023)
+        assert pm not in (0,65535)
+        cem=(bits>>25)&15
+    else: cem=(bits>>13)&15
     assert (bm,cem) in ((0x53,8),(0x42,8),(0x42,12)),(hex(bm),cem)
     channels=3 if cem==8 else 4
-    ep=[(bits>>(17+8*i))&255 for i in range(2*channels)]
-    assert sum(ep[0:6:2])<=sum(ep[1:6:2]),ep
+    if np==2:
+        assert (bm,cem) in ((0x53,8),(0x42,12))
+        ep=[17*((bits>>(29+4*i))&15) for i in range(4*channels)]
+    else: ep=[(bits>>(17+8*i))&255 for i in range(2*channels)]
+    for p in range(np):
+        k=p*channels*2
+        assert sum(ep[k:k+6:2])<=sum(ep[k+1:k+6:2]),ep
     table=(0,9,18,27,37,46,55,64) if bm==0x53 else (0,21,43,64)
     nb=3 if bm==0x53 else 2
     tex=[]
@@ -65,7 +79,8 @@ def unpack(b):
         q=0
         for k in range(nb): q|=((bits>>(127-nb*i-k))&1)<<k
         w=table[q]
-        vals=tuple((ep[2*c]*257*(64-w)+ep[2*c+1]*257*w+32)>>14 for c in range(channels))
+        off=((pm>>i)&1)*channels*2
+        vals=tuple((ep[off+2*c]*257*(64-w)+ep[off+2*c+1]*257*w+32)>>14 for c in range(channels))
         tex.append(vals+(255,) if channels==3 else vals)
     return tex
 sq=0;worst=0;black=0;opaque=0
@@ -82,5 +97,10 @@ for i,src in enumerate(original):
         worst=max(worst,max(abs(x-y) for x,y in zip(a,b)))
 psnr=99 if sq==0 else 10*math.log10(255**2*64*n/sq)
 print(f"CV10 candidate BC mode {mode}: {n} blocks; PSNR {psnr:.2f} dB; max error {worst}; opaque {opaque}; opaque-black {black}")
-# This intentionally reports quality without promoting a candidate to the
-# default runtime. One-partition fit is not sufficient for arbitrary BC7.
+# Random all-mode suite is demanding and not a visual game benchmark.
+# Fail closed at the runtime feature level, rather than publish a driver
+# with severely distorted textures or disable the entire stable build.
+floor=28.0 if mode==0 else 25.0
+qualified=psnr>=floor and worst<=96
+(path/f"cv11-{mode}-qualified.txt").write_text("1" if qualified else "0")
+print(f"CV11 mode {mode}: quality gate {qualified} (floor {floor} dB, max error <=96)")
