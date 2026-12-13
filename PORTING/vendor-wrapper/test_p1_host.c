@@ -4,6 +4,15 @@
 #include <stdio.h>
 #include "mc7_p1_host.h"
 int main(void){
+    assert(mc7_core2_candidate("dev.peanuts.app"));
+    assert(mc7_core2_candidate("dev.peanuts.app:game"));
+    assert(mc7_core2_candidate("dev.peanuts.app:pack"));
+    assert(!mc7_core2_candidate("dev.peanuts.application"));
+    assert(!mc7_core2_candidate("dev.peanuts.app.fake"));
+    assert(!mc7_core2_candidate("dev.nxnative.android.peanuts:game"));
+    assert(!mc7_core2_candidate(NULL));
+    assert(!p1_host_021("core-v2"));
+    puts("CV2P1 package isolation PASS");
     assert(setenv("DM_TEMP","/data/game/0100F2C0115B6000",1)==0);
     assert(p1_new_host("e446caefbb24"));
     assert(p1_new_host("ee7947e016f6"));
