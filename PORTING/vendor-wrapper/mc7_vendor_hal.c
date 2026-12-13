@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W2 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W5 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -880,7 +880,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
-    if(nx_compat_mode())(void)mc7_display_prepare();
+    if(nx_compat_mode()){
+        if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
+            LOGI("W5 Witcher native projection, native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+        (void)mc7_display_prepare();
+    }
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* Keep the older FC host's default after R107 mixed-copy rejections.
      * The 0.1.11 FC trial still requires the native feature and GPU probes. */
@@ -3983,7 +3987,7 @@ static void mc7_performance_defaults(void)
      * work reports, GPU floor and replay priority. They get FC 27's. MC7_ADPF_TITLES=0 keeps the old fallback. */
     const char *p55_opt=getenv("MC7_ADPF_TITLES");
     const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
-    bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55);
+    bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55||mc7_w5_witcher(build));
     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
         setenv("DM_VK_GPU_FLOOR","1",1);
         setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
@@ -4506,7 +4510,10 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
     /* Native rows are consumed before game-side device creation. */
-    if(nx_compat_mode())(void)mc7_display_prepare();
+    if(nx_compat_mode()){
+        (void)mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT"));
+        (void)mc7_display_prepare();
+    }
     /* Let update 655360 keep its native docked mode. */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
