@@ -181,5 +181,33 @@ int main(void){
         assert(!mc7_w5_witcher(h21));
         puts("W5 Witcher 0.2.1 scoped defaults PASS");
     }
+    /* CV2P6 opt-in host paths and exact revision/title isolation. */
+    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(!unsetenv("MC7_NAN_KEEP"));
+    assert(!unsetenv("MC7_NAN_BITS"));
+    assert(!unsetenv("MC7_TBUF_ATOMIC"));
+    assert(!setenv("DM_TEMP","/data/game/010035F022078000",1));
+    assert(!mc7_cv6_performance("unknown"));
+    assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(mc7_cv6_performance("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
+    assert(!strcmp(getenv("MC7_NAN_KEEP"),"0"));
+    assert(!strcmp(getenv("MC7_NAN_BITS"),"0"));
+    assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
+    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(!unsetenv("MC7_NAN_KEEP"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(mc7_cv6_performance("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
+    assert(!getenv("MC7_NAN_KEEP"));
+    assert(!strcmp(getenv("DM_VK_TEX_MEMO"),"1"));
+    assert(!strcmp(getenv("DM_VK_VIN_SKIP"),"1"));
+    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(mc7_cv6_performance("8d8214e74b60"));
+    assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
+    assert(!mc7_cv6_performance("8d8214e74b60"));
+    puts("CV2P6 exact-host performance policy PASS");
     return 0;
 }
