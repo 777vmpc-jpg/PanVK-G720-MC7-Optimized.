@@ -197,6 +197,7 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
     return m<8&&atomic_load(&r44_astc_device)==dev&&
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
 }
+#include "mc7_cv8_astc_chain.h"
 static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"));}
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only())return 0x5au;
@@ -702,7 +703,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     const bool strict=cv7_astc_only();
     if(strict&&(!r44_astc_format(ci->format)||!r45_astc_mode(dev,ci->format,false))){
         static atomic_uint denied;unsigned n=atomic_fetch_add(&denied,1);
-        if(n<32)LOGI("CV2P7 ASTC-only rejected BC format=%d (%ux%u): converter or hardware probe unavailable",ci->format,ci->extent.width,ci->extent.height);
+        if(n<32)LOGI("CV2P8 ASTC-only rejected BC format=%d (%ux%u): converter or hardware probe unavailable",ci->format,ci->extent.width,ci->extent.height);
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     }
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -764,6 +765,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
            props.maxMipLevels<ci->mipLevels||props.maxArrayLayers<ci->arrayLayers||
            !(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=VK_FORMAT_UNDEFINED;
     }
+    struct cv8_astc_chain astc_chain={0};
+    const void *astc_next=NULL;
     if(strict){
         etc=VK_FORMAT_UNDEFINED;
         VkFormat af=r44_astc_format(ci->format);
@@ -771,24 +774,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         bool compatible=af&&pd&&decoder->pipe[r45_astc_pipe(ci->format)]&&
             ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.depth==1&&
             (ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        if(ci->pNext){
-            const VkBaseInStructure *p=ci->pNext;
-            if(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext)compatible=false;
-            else{
-                const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)p;
-                if(list->viewFormatCount>32)compatible=false;
-                for(uint32_t j=0;compatible&&j<list->viewFormatCount;j++)
-                    if(!r44_astc_format(list->pViewFormats[j])||r42_etc_mode(list->pViewFormats[j])!=xc)compatible=false;
-            }
-        }
+        bool chain_ok=cv8_astc_chain_map(ci->pNext,ci->format,r44_astc_format,r42_etc_mode,&astc_chain,&astc_next);
         VkImageFormatProperties ap={0};
-        if(compatible&&bc_etc_caps_query(decoder,pd,af,ci,&ap)&&
+        bool caps_ok=compatible&&chain_ok&&bc_etc_caps_query(decoder,pd,af,ci,&ap);
+        if(caps_ok&&
            ap.maxExtent.width>=ci->extent.width&&ap.maxExtent.height>=ci->extent.height&&
            ap.maxMipLevels>=ci->mipLevels&&ap.maxArrayLayers>=ci->arrayLayers&&
            (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=af;
         if(!etc){
             static atomic_uint denied;unsigned n=atomic_fetch_add(&denied,1);
-            if(n<32)LOGI("CV2P7 ASTC-only rejected image shape/caps fmt=%d %ux%u layers=%u usage=0x%x",ci->format,ci->extent.width,ci->extent.height,ci->arrayLayers,ci->usage);
+            if(n<32){
+                LOGI("CV2P8 ASTC rejected fmt=%d %ux%ux%u levels=%u layers=%u usage=0x%x flags=0x%x type=%d chain=%d caps=%d shape=%d limits=%ux%ux%u/%u/%u",ci->format,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers,ci->usage,ci->flags,ci->imageType,chain_ok,caps_ok,compatible,ap.maxExtent.width,ap.maxExtent.height,ap.maxExtent.depth,ap.maxMipLevels,ap.maxArrayLayers);
+                const VkBaseInStructure *p=ci->pNext;
+                for(unsigned k=0;p&&k<4;k++,p=p->pNext){
+                    LOGI("CV2P8 ASTC rejected chain sType=%d",p->sType);
+                    if(p->sType==VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO){
+                        const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)p;
+                        for(uint32_t j=0;list->pViewFormats&&j<list->viewFormatCount&&j<32;j++)
+                            LOGI("CV2P8 ASTC rejected view[%u]=%d",j,list->pViewFormats[j]);
+                    }
+                }
+            }
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
         }
     }
@@ -797,7 +803,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     if(fc_copy_fallback)etc=VK_FORMAT_UNDEFINED;
     if(etc)mod.format=etc;
     VkImageFormatListCreateInfo fl;VkFormat formats[32];
-    if(ci->pNext){
+    if(strict)mod.pNext=astc_next;
+    else if(ci->pNext){
         const VkBaseInStructure *p=ci->pNext;
         if(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext)return VK_ERROR_FORMAT_NOT_SUPPORTED;
         fl=*(const VkImageFormatListCreateInfo *)p;if(fl.viewFormatCount>32)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -1312,7 +1319,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
         uint64_t done=atomic_fetch_add_explicit(&r32_etc_uploads,1,memory_order_relaxed)+1;
-        if(done<=8||done%1024==0)LOGI("R42 ETC runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",
+        if(done<=8||done%1024==0)LOGI("R42 %s runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",cv7_astc_only()?"ASTC-only":"compressed (ASTC/ETC)",
             (unsigned long long)done,(unsigned long long)atomic_load(&r32_etc_blocks),
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
             (unsigned long long)atomic_load(&r32_etc_rejected),
