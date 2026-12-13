@@ -140,8 +140,14 @@ int main(void){
         assert(!unsetenv("MC7_SERIAL_DISPATCH"));
         assert(!mc7_w5_witcher_defaults("24f42e1b109d"));
         assert(mc7_w5_witcher_defaults(h21));
-        assert(!strcmp(getenv("MC7_UW"),"0")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
-        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
+        assert(!strcmp(getenv("MC7_UW"),"1")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        assert(!strcmp(getenv("MC7_AUTO_20_9"),"1"));
+        assert(!setenv("DM_VK_PICTURE_ASPECT","16:9",1));
+        assert(!setenv("MC7_AUTO_20_9","0",1));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        assert(!strcmp(getenv("MC7_AUTO_20_9"),"1"));
         assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
         assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
         assert(mc7_w6_witcher(h21));
