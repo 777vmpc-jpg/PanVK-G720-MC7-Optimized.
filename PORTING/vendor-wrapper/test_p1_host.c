@@ -157,7 +157,7 @@ int main(void){
         assert(mc7_w5_witcher_defaults(h21));
         assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
         assert(!strcmp(getenv("MC7_AUTO_20_9"),"1"));
-        assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
+        assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"0"));
         assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
         assert(mc7_w6_witcher(h21));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
@@ -208,6 +208,16 @@ int main(void){
     assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
     assert(!mc7_cv6_performance("8d8214e74b60"));
-    puts("CV2P6 exact-host performance policy PASS");
+    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
+    assert(!unsetenv("MC7_TBUF_ATOMIC"));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(mc7_cv6_performance("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
+    assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
+    assert(!unsetenv("MC7_NAN_GUARD"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(mc7_cv6_performance("8d8214e74b60"));
+    assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
+    puts("CV2P11 exact-host stability policy PASS");
     return 0;
 }
