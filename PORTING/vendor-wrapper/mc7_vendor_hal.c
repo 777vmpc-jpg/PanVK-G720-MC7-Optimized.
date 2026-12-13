@@ -97,7 +97,14 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P4 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+#if MC7_SPLIT == 1
+#define SD_LABEL " D1A"
+#elif MC7_SPLIT == 2
+#define SD_LABEL " D1B"
+#else
+#define SD_LABEL ""
+#endif
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P4" SD_LABEL " | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3453,9 +3460,14 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
 /* P42 (118.40.78): the ultrawide squeeze sits in front of whatever the
  * bridge returns for pipeline and swapchain creation; 118.40.79: also for
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
+#ifdef MC7_SPLIT
+#include "mc7_split.h"
+#else
+#define sd_route(name,real,device) (real)
+#endif
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return mc7_uw_route(name,bridge_gdpa_inner(dev,name));
+    return sd_route(name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)),true);
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
@@ -3783,7 +3795,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         atomic_store(&native_extbuf,(PFN_vkGetPhysicalDeviceExternalBufferProperties)gipa(inst,"vkGetPhysicalDeviceExternalBufferProperties"));
         return (PFN_vkVoidFunction)bridge_create_device;
     }
-    return mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)))));
+    return sd_route(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))))),false);
 }
 
 struct bridge_device {
