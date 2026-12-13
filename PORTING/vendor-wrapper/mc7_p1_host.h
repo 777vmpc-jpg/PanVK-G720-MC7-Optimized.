@@ -77,6 +77,12 @@ static inline bool mc7_w12_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W12");
     return mc7_w10_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W13: host-owned, bounded inspection of histogram storage bindings
+ * before recording and after the submission fence. No shader replacement. */
+static inline bool mc7_w13_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W13");
+    return mc7_w12_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -115,6 +121,15 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
         setenv("DM_VK_ENC","0",1);
         setenv("DM_VK_PUSH_DESC","0",1);
         if(mc7_w12_witcher(build))setenv("DM_VK_EAGER_TEX","1",0);
+        if(mc7_w13_witcher(build)){
+            /* The W12 texture stats show populated inputs by frame 3048.
+             * Use the host's own fence-completion reread, not unsynchronized
+             * reads of mapped memory in the Vulkan wrapper. Keep W12 rendering. */
+            setenv("DM_VK_SB_PEEK","3ef5601ed7a5dc03,c03b77306aeca1c0,f71bce7ec8fe07b7",0);
+            setenv("DM_VK_SB_WATCH","1",0);
+            setenv("DM_VK_LOG_FROM","3000",0);
+            setenv("DM_VK_LOG_LINES","1600",0);
+        }
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
