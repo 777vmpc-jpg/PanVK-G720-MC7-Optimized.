@@ -170,7 +170,19 @@ int main(void){
         assert(!mc7_w5_witcher(h21));
         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
         assert(!mc7_w5_witcher(h21));
-        puts("W5 Witcher 0.2.1 scoped defaults PASS");
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(!unsetenv("DM_VK_SB_PEEK"));
+        assert(!unsetenv("DM_VK_UB_PEEK"));
+        assert(!unsetenv("DM_VK_LOG_FROM"));
+        assert(!unsetenv("DM_VK_LOG_LINES"));
+        assert(!unsetenv("MC7_WITCHER_W20"));
+        assert(mc7_w5_witcher_defaults(h21));
+        assert(strstr(getenv("DM_VK_SB_PEEK"),"2f72f6f7f568ecfa"));
+        assert(strstr(getenv("DM_VK_UB_PEEK"),"2e4e0a79c33a9fc5"));
+        assert(!strcmp(getenv("DM_VK_LOG_FROM"),"2900"));
+        assert(!strcmp(getenv("DM_VK_LOG_LINES"),"1800"));
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        puts("W20 scoped local-light trace PASS");
     }
     return 0;
 }
