@@ -1,0 +1,67 @@
+; Synthetic compute fixture, not game shader data. Numeric IDs match the
+; checked reduction locations to exercise the structured guard insertion.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %42 "main"
+OpExecutionMode %42 LocalSize 1 1 1
+OpDecorate %35 DescriptorSet 0
+OpDecorate %35 Binding 0
+%40 = OpTypeVoid
+%41 = OpTypeFunction %40
+%6 = OpTypeInt 32 1
+%1 = OpTypeInt 32 0
+%97 = OpTypeBool
+%4 = OpTypeFloat 32
+%5 = OpTypeVector %4 4
+%585 = OpTypeVector %6 2
+%32 = OpTypeImage %4 2D 0 0 0 2 R32f
+%33 = OpTypePointer UniformConstant %32
+%47 = OpTypePointer Function %6
+%35 = OpVariable %33 UniformConstant
+%252 = OpConstant %6 0
+%269 = OpConstant %6 256
+%534 = OpConstant %6 1
+%556 = OpConstant %6 0
+%396 = OpConstant %1 2
+%397 = OpConstant %1 264
+%251 = OpConstantFalse %97
+%412 = OpConstant %4 0
+%586 = OpConstantComposite %585 %252 %252
+%591 = OpConstantComposite %5 %412 %412 %412 %412
+%42 = OpFunction %40 None %41
+%43 = OpLabel
+%148 = OpVariable %47 Function
+%186 = OpVariable %47 Function
+OpStore %148 %252
+OpStore %186 %252
+OpControlBarrier %396 %396 %397
+OpBranch %450
+%450 = OpLabel
+OpLoopMerge %502 %499 None
+OpBranch %451
+%451 = OpLabel
+%452 = OpLoad %6 %148
+OpBranch %499
+%499 = OpLabel
+OpBranchConditional %251 %450 %502
+%502 = OpLabel
+OpBranch %503
+%503 = OpLabel
+OpLoopMerge %583 %580 None
+OpBranch %504
+%504 = OpLabel
+%505 = OpLoad %6 %186
+OpSelectionMerge %573 None
+OpBranchConditional %251 %554 %573
+%554 = OpLabel
+%559 = OpIAdd %6 %534 %556
+OpBranch %573
+%573 = OpLabel
+OpBranch %580
+%580 = OpLabel
+OpBranchConditional %251 %503 %583
+%583 = OpLabel
+%584 = OpLoad %32 %35
+OpImageWrite %584 %586 %591
+OpReturn
+OpFunctionEnd
