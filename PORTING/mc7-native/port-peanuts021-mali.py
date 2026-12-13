@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Port Cherry 347 Mali onto Peanuts 0.2.1 without replacing its launcher.
+Three-way source merge against the pinned Peanuts 0.2.0 common baseline.
+No silently resolved native conflicts. No APK is produced from a conflicted tree.
+"""
+from pathlib import Path
+import sys, subprocess, tempfile, shutil, json, re, copy
+import xml.etree.ElementTree as ET
+p,b,c,o=map(lambda x:Path(x).resolve(),sys.argv[1:5])
+o.mkdir(parents=True,exist_ok=True)
+c=c/'s1'
+report={'merged':[],'added':[],'conflicts':[],'preserved_newer':[]}
+def read(f): return f.read_bytes().replace(b'\r\n',b'\n') if f.is_file() else None
+def put(f,s): f.parent.mkdir(parents=True,exist_ok=True); f.write_bytes(s)
+def merge(rel, donor):
+    f=p/rel; orig=b/rel
+    a,base,d=read(f),read(orig),read(donor)
+    if d is None or d==base or d==a: return
+    if a==base:
+        put(f,d); report['added' if a is None else 'merged'].append(str(rel)); return
+    if base is None or a is None:
+        report['conflicts'].append(str(rel))
+        put(o/'conflicts'/rel,d); return
+    with tempfile.TemporaryDirectory() as td:
+        t=Path(td)
+        for n,v in [('current',a),('base',base),('cherry',d)]: put(t/n,v)
+        z=subprocess.run(['git','merge-file','-p','--diff3','-L','Peanuts 0.2.1','-L','Peanuts 0.2.0','-L','Cherry Mali 347',str(t/'current'),str(t/'base'),str(t/'cherry')],capture_output=True)
+        if z.returncode==0:
+            put(f,z.stdout); report['merged'].append(str(rel))
+        else:
+            report['conflicts'].append(str(rel)); put(o/'conflicts'/rel,z.stdout or z.stderr)
+# Mali backend and accompanying headers, compute shaders, helper sources.
+m=c/'dm/gfx/vk_android_mali'
+assert (m/'vka_bc_gpu.h').is_file() and (m/'vka_astc_gpu.h').is_file()
+for d in sorted(m.rglob('*')):
+    if d.is_file() and d.suffix in ('.c','.h','.cpp','.inc','.glsl','.comp','.frag','.vert','.spv','.spvasm','.tsv','.py','.sh','.md','.txt'):
+        merge(Path('dm/gfx/vk_android')/d.relative_to(m),d)
+# Host and NVN support added specifically for the Mali variant, not old launcher files.
+for sub in ('dm/host','dm/gfx/nvn','dm/gfx/tex','dm/peanuts'):
+    for d in sorted((c/sub).rglob('*')):
+        if d.is_file() and d.suffix in ('.c','.h','.cpp','.inc') and 'third_party' not in d.parts:
+            data=read(d)
+            if b'NX_VK_MALI' in data:
+                merge(Path(sub)/d.relative_to(c/sub),d)
+# The decoder is a separate dependency under its own license.
+src=c/'dm/peanuts/third_party/bc_decoder'
+assert (src/'bc_decoder.cpp').is_file()
+dst=p/'dm/peanuts/third_party/bc_decoder'
+if dst.exists():
+    for f in src.rglob('*'):
+        if f.is_file(): merge(Path('dm/peanuts/third_party/bc_decoder')/f.relative_to(src),f)
+else:
+    shutil.copytree(src,dst); report['added'].append('dm/peanuts/third_party/bc_decoder/')
+# Build wiring remains Peanuts 0.2.1, including its generic host and other features.
+f=p/'android/host/CMakeLists.txt'
+s=f.read_text()
+old='project(nxhost C ASM)'
+assert s.count(old)==1
+s=s.replace(old,'project(nxhost C CXX ASM)')
+line='file(GLOB GFX_C CONFIGURE_DEPENDS \${GFX}/*.c \${GFX}/nvn/*.c \${GFX}/tex/*.c \${GFX}/vk_android/*.c)'
+# These are CMake literals, not shell substitutions.
+line=line.replace('\\$','$')
+assert s.count(line)==1
+s=s.replace(line,line+'\nlist(APPEND GFX_C \${ROOT}/dm/peanuts/third_party/bc_decoder/bc_decoder.cpp \${GFX}/vk_android/vka_bc_dec.cpp)'.replace('\\$','$'))
+s=s.replace('\${HOST} \${NX_COOP_VENDOR_DIR})'.replace('\\$','$'),'\${HOST} \${NX_COOP_VENDOR_DIR} \${ROOT}/dm/peanuts/third_party/bc_decoder)'.replace('\\$','$'))
+s=s.replace('PRIVATE _GNU_SOURCE DM_NUP_ZSTD PN_AMIIBO','PRIVATE NX_VK_MALI _GNU_SOURCE DM_NUP_ZSTD PN_AMIIBO')
+s=s.replace('PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO','PRIVATE NX_VK_MALI _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO')
+assert s.count('PRIVATE NX_VK_MALI')==2
+f.write_text(s)
+# Translation: import only exact matching resource keys, kinds and format placeholders.
+# Do not overwrite Peanuts 0.2.1 default resources or Java layouts.
+res=p/'android/app/src/main/res'
+english=ET.parse(res/'values/strings.xml').getroot()
+donor=ET.parse(c.parent/'android/app/src/main/res/values-pt-rBR/strings.xml').getroot()
+trans={(x.tag,x.get('name')):x for x in donor}
+out=ET.Element('resources')
+fmt=re.compile(r'%(?:\d+\$)?[-#+ 0,(<]*\d*(?:\.\d+)?[a-zA-Z%]')
+def shape(x): return [(a.tag,sorted(fmt.findall(''.join(a.itertext())))) for a in x] if len(x) else sorted(fmt.findall(''.join(x.itertext())))
+for x in english:
+    y=trans.get((x.tag,x.get('name')))
+    if y is not None and shape(x)==shape(y): out.append(copy.deepcopy(y))
+dest=res/'values-pt-rBR/strings.xml'
+dest.parent.mkdir(parents=True,exist_ok=True)
+ET.ElementTree(out).write(dest,encoding='utf-8',xml_declaration=True)
+report['pt_BR_matching_resources']=len(out)
+report['pt_BR_unmatched_resources']=len(english)-len(out)
+# Defaults in the actual 0.2.1 game activity, no forced resolution change.
+f=p/'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+s=f.read_text()
+old='        if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");'
+assert s.count(old)==1
+s=s.replace(old,old+'''
+        // MC7 Mali: preserve complete texture detail; RAM saver controls allocations.
+        env.add("DM_VK_RAM_SAVER=1");
+        env.add("DM_VK_IMGMEM_BLOCK_MB=16");
+        env.add("DM_VK_IMG_HOLD=1");
+        env.add("DM_VK_COMPILER_BG_CORES=1");
+        if ("0100C49025D3E000".equals(id)) env.add("DM_MEM_FILEBACK_KINDS=shader");
+''')
+f.write_text(s)
+# Use the existing private key and independent application ID.
+f=p/'android/app/build.gradle'
+s=f.read_text()
+a='            signingConfig nxRelease ? signingConfigs.live : signingConfigs.debug'
+k='        if (nxRelease) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }'
+assert s.count(a)==1 and s.count(k)==1
+s=s.replace(k,k+'\n        mc7Stable { storeFile file(System.getenv("NX_SIGN_STORE")); storePassword System.getenv("NX_SIGN_PASS"); keyAlias "mc7native"; keyPassword System.getenv("NX_SIGN_PASS") }')
+s=s.replace(a,'            signingConfig signingConfigs.mc7Stable')
+f.write_text(s)
+(o/'merge-report.json').write_text(json.dumps(report,indent=2))
+print(json.dumps({k:len(v) if isinstance(v,list) else v for k,v in report.items()},indent=2))
+if report['conflicts']: sys.exit('Native source conflicts require explicit resolution; no incompatible APK will be built.')
