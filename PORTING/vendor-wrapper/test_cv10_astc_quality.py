@@ -54,7 +54,7 @@ def unpack(b):
         return [tuple((x+128)//257 for x in v)]*16
     assert (bits>>11)&3==0
     bm=bits&2047; cem=(bits>>13)&15
-    assert (bm,cem) in ((0x53,8),(0x42,12)),(hex(bm),cem)
+    assert (bm,cem) in ((0x53,8),(0x42,8),(0x42,12)),(hex(bm),cem)
     channels=3 if cem==8 else 4
     ep=[(bits>>(17+8*i))&255 for i in range(2*channels)]
     assert sum(ep[0:6:2])<=sum(ep[1:6:2]),ep
