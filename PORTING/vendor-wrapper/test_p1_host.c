@@ -2,7 +2,36 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
+#include <unistd.h>
 #include "mc7_p1_host.h"
+#include "mc7_witcher.h"
+static void test_witcher_cache(void){
+    char tmp[]="/tmp/mc7-witcher-cache-XXXXXX";
+    char actual[1024],legacy[1024],stamp[1028],keys[1024];
+    assert(mkdtemp(tmp));
+    assert(mc7_witcher_cache_path(actual,tmp)&&strstr(actual,"MC7-Witcher3-ID9-fp0.bin"));
+    snprintf(legacy,sizeof(legacy),"%s/vk_pipelines-MC7_Mali_Vendor_Bridge_118.40.132_Witcher_3_4.04b_-fp0.bin",tmp);
+    snprintf(stamp,sizeof(stamp),"%s.lib",legacy);
+    FILE *f=fopen(legacy,"wb");
+    assert(f&&fwrite((char[33]){0},33,1,f)==1&&!fclose(f));
+    assert(mc7_witcher_cache_path(actual,tmp)&&strcmp(actual,legacy));  /* unfinished save */
+    f=fopen(stamp,"wb");
+    assert(f&&fputs("stamp",f)>=0&&!fclose(f));
+    assert(mc7_witcher_cache_path(actual,tmp)&&!strcmp(actual,legacy));
+    assert(!setenv("DM_VK_PCACHE","0",1));
+    assert(!unsetenv("DM_VK_PREWARM_FILE"));
+    assert(!mc7_witcher_cache_defaults(tmp,true,false)&&!strcmp(getenv("DM_VK_PCACHE"),"0")&&!getenv("DM_VK_PREWARM_FILE"));
+    assert(!unsetenv("DM_VK_PCACHE"));
+    assert(mc7_witcher_cache_defaults(tmp,false,false)&&!strcmp(getenv("DM_VK_PCACHE"),legacy));
+    snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",tmp);
+    assert(!strcmp(getenv("DM_VK_PREWARM_FILE"),keys));
+    assert(!unsetenv("DM_VK_PCACHE")&&!unsetenv("DM_VK_PREWARM_FILE"));
+    assert(mc7_witcher_cache_defaults(tmp,true,false)&&strstr(getenv("DM_VK_PCACHE"),"MC7-Witcher3-r63-fp0.bin"));
+    assert(!strcmp(getenv("DM_VK_PREWARM_FILE"),keys));
+    assert(!unsetenv("DM_VK_PCACHE")&&!unsetenv("DM_VK_PREWARM_FILE"));
+    assert(mc7_witcher_cache_defaults(tmp,true,true)&&strstr(getenv("DM_VK_PCACHE"),"MC7-Witcher3-r63-deep-v1-fp0.bin"));
+    assert(!unlink(stamp)&&!unlink(legacy)&&!rmdir(tmp));
+}
 int main(void){
     assert(setenv("DM_TEMP","/data/game/0100F2C0115B6000",1)==0);
     assert(p1_new_host("e446caefbb24"));
@@ -103,5 +132,67 @@ int main(void){
         p1_mc7_host=false;
         puts("118.40.119 host 2.0 profile: family gates on, ETC2/EAC on the family, loop guard on the family but FC 27: PASS");
     }
+    {
+        const char *host="24f42e1b109d";
+        const char *main_id="4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000";
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+        assert(p72_witcher_host(host,main_id));
+        assert(!unsetenv("MC7_WITCHER_SHADER_OPT"));
+        assert(!p75_witcher_shader_opt(host,main_id));
+        assert(!setenv("MC7_WITCHER_SHADER_OPT","0",1));
+        assert(!p75_witcher_shader_opt(host,main_id));
+        assert(!setenv("MC7_WITCHER_SHADER_OPT","1",1));
+        assert(p75_witcher_shader_opt(host,main_id));
+        assert(!p75_witcher_shader_opt(host,NULL));
+        assert(!p75_witcher_shader_opt("663e598b3c93",main_id));
+        assert(p72_witcher_host(host,"4bc4a8a814fd46a4831b3aa8e689886b0104c339000000000000000000000000"));
+        assert(!p72_witcher_host("663e598b3c93",main_id));
+        assert(!p72_witcher_host(host,NULL));
+        assert(!p72_witcher_host(host,"4BC4A8A814FD46A4831B3AA8E689886B0"));
+        assert(!p72_witcher_host(host,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000001"));
+        assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
+        assert(!p72_witcher_host(host,main_id));
+        assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+        assert(!p72_witcher_host(host,main_id));
+        assert(!p75_witcher_shader_opt(host,main_id));
+        assert(!unsetenv("MC7_WITCHER_SHADER_OPT"));
+        assert(!unsetenv("DM_TEMP"));
+        assert(!p72_witcher_host(host,main_id));
+
+        assert(!unsetenv("MC7_WITCHER_SYNC"));
+        assert(!unsetenv("MC7_WITCHER_TRACE"));
+        assert(!unsetenv("DM_VK_BIND_LOG"));
+        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+        p72_witcher_defaults();
+        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+        assert(!getenv("DM_VK_BIND_LOG"));
+        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+        assert(!setenv("MC7_WITCHER_SYNC","0",1));
+        assert(!setenv("MC7_WITCHER_TRACE","1",1));
+        p72_witcher_defaults();
+        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
+        assert(!strcmp(getenv("DM_VK_BIND_LOG"),"7e064573d2f24090,095c5da84264dd65"));
+        assert(!setenv("DM_VK_BIND_LOG","1234567890abcdef",1));
+        p72_witcher_defaults();
+        assert(!strcmp(getenv("DM_VK_BIND_LOG"),"1234567890abcdef"));
+        puts("Witcher 3 4.04b profile, rollback and binding diagnosis: PASS");
+    }
+    test_witcher_cache();
+    puts("Witcher 3 cache reuse, stamp and explicit override: PASS");
+    assert(!unsetenv("MC7_FC_ASYNC_GIVEBACK"));
+    assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
+    p74_fc27_loading_defaults();
+    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
+    assert(!setenv("DM_VK_GIVEBACK_ASYNC","0",1));
+    p74_fc27_loading_defaults();
+    assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"0"));
+    assert(!unsetenv("MC7_WITCHER_TEXTURE_FILEBACK"));
+    assert(!unsetenv("DM_MEM_FILEBACK_KINDS"));
+    p74_witcher_loading_defaults();
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
+    assert(!setenv("DM_MEM_FILEBACK_KINDS","shader,texture",1));
+    p74_witcher_loading_defaults();
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader,texture"));
+    puts("FC27 async give-back and Witcher 3 loading policies preserve explicit choices: PASS");
     return 0;
 }

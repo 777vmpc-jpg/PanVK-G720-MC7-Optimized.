@@ -1,7 +1,9 @@
 #pragma once
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -13,16 +15,15 @@ static bool p1_mc7_host;
 static inline bool p1_is_0111_exact(const char *build){
     return (build&&!strcmp(build,"663e598b3c93"))||p1_mc7_host;
 }
-/* 118.40.117: Peanuts Native 0.2.0 ("2.0"), host revision 24f42e1b109d (seen
- * in the 115/116 logs). It takes the same profile as 0.1.11. Add the next
- * revision id here once its log is reviewed. */
-static inline bool p1_host_20(const char *build){
-    return build&&!strcmp(build,"24f42e1b109d");
+/* BuildConfig.NX_COMMIT is git rev-parse --short=12 HEAD, as exported by
+ * the launcher in DM_BUILD_COMMIT. Keep unknown revisions on fallback. */
+static inline bool p1_host_021(const char *build){
+    return build&&!strcmp(build,"8d8214e74b60"); /* v0.2.1-1 */
 }
-/* The 0.1.11 profile family: 0.1.11 and 2.0. Every gate that meant "0.1.11"
- * (FC 27 camera/20:9 fills, frame and memory profile, upload and ADPF tuning,
- * bindless, shader optimizer, loop guard) now holds for both. ETC2/EAC (P63)
- * is the one exception and stays on the exact 0.1.11 (p1_is_0111_exact). */
+static inline bool p1_host_20(const char *build){
+    return build&&(!strcmp(build,"24f42e1b109d")||p1_host_021(build));
+}
+/* Both reviewed 0.2.x builds use the 0.1.11 compatibility family. */
 static inline bool p1_is_0111(const char *build){
     return p1_is_0111_exact(build)||p1_host_20(build);
 }
@@ -46,11 +47,53 @@ static inline bool p1_reviewed_host(const char *build){
 static inline bool p40_fc_etc_host(const char *build){
     return p1_host_recognized(build)&&p1_title("/0100C49025D3E000");
 }
+#define MC7_FC_BUILD_655360 "731ae9feaa0c8856657f5123951cf2d2"
+/* Set after the FC27 readiness check verifies the local pack and camera words. */
+static atomic_bool mc7_fc27_verified_pack;
+static inline bool mc7_fc27_docked_655360(const char *build,const char *pack,const char *mode){
+    if(!p1_host_20(build)||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
+    if(!pack||!*pack)return atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
+    return !strcasecmp(pack,MC7_FC_BUILD_655360)||
+        !strcasecmp(pack,MC7_FC_BUILD_655360 "00000000000000000000000000000000");
+}
+static inline void p74_fc27_loading_defaults(void){
+    const char *async=getenv("MC7_FC_ASYNC_GIVEBACK");
+    if(!async||strcmp(async,"0"))setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+}
 static inline bool p40_totk_upload_host(const char *build){
     return p1_host_recognized(build)&&p1_title("/0100F2C0115B6000");
 }
 static inline bool p40_hogwarts_host(const char *build){
     return p1_host_recognized(build)&&p1_title("/0100F7E00C70E000");
+}
+static inline bool p72_witcher_host(const char *build,const char *main_id){
+    return p1_host_20(build)&&p1_title("/01003D100E9C6000")&&main_id&&
+        !strcasecmp(main_id,"4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000");
+}
+/* Peanuts 0.2.1 owns image lifetimes and checks pending fences, age
+ * and ownership. Keep the host defaults on other titles and revisions.
+ * In particular do not enable the placed-buffer deferred free on Mali. */
+static inline bool p79_image_defaults(const char *build){
+    if(!p1_host_021(build))return false;
+    const char *choice=getenv("MC7_IMAGE_REUSE"),*pack=getenv("PN_BUILD_ID");
+    if(choice&&!strcmp(choice,"0"))return false;
+    if(!mc7_fc27_docked_655360(build,pack,getenv("DM_OPMODE"))&&!p72_witcher_host(build,pack))return false;
+    return setenv("DM_VK_TEX_LINGER_FRESH","1",0)==0&&setenv("DM_VK_IMG_DEAD","1",0)==0;
+}
+static inline bool p75_witcher_shader_opt(const char *build,const char *main_id){
+    const char *opt=getenv("MC7_WITCHER_SHADER_OPT");
+    return opt&&!strcmp(opt,"1")&&p72_witcher_host(build,main_id);
+}
+/* Keep the launcher's original background policy available for A/B runs. */
+static inline void p72_witcher_defaults(void){
+    const char *sync=getenv("MC7_WITCHER_SYNC"),*trace=getenv("MC7_WITCHER_TRACE");
+    if(!sync||strcmp(sync,"0"))setenv("DM_VK_PSO_ASYNC","0",1);
+    if(trace&&!strcmp(trace,"1"))
+        setenv("DM_VK_BIND_LOG","7e064573d2f24090,095c5da84264dd65",0);
+}
+static inline void p74_witcher_loading_defaults(void){
+    const char *fileback=getenv("MC7_WITCHER_TEXTURE_FILEBACK");
+    if(!fileback||strcmp(fileback,"1"))setenv("DM_MEM_FILEBACK_KINDS","shader",0);
 }
 static inline bool p40_frame_host(const char *build){
     return p40_fc_etc_host(build)||p40_totk_upload_host(build)||p40_hogwarts_host(build);

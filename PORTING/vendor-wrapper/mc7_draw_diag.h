@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <time.h>
 /* P41 (118.40.53): draw list and draw hiding for finding FC 27's crowd on
  * the Mali-G720, with no host change. All opt-in through Extra environment:
@@ -12,7 +13,9 @@ static int mc7_dd_on=-1,mc7_dd_hooks,mc7_dd_plist,mc7_dd_every,mc7_dd_lo=-1,mc7_
 static const char *mc7_dd_fs,*mc7_dd_vs;
 static atomic_ullong mc7_dd_frame,mc7_dd_idx;
 static atomic_int mc7_dd_listed;
-struct mc7_dd_pipe{VkPipeline p;uint64_t v,f;int fmt,depth,dual;};
+struct mc7_dd_formats{VkFormat color,depth;uint32_t color_count;};
+static struct mc7_dd_formats mc7_nr_rp_formats(VkRenderPass rp,uint32_t subpass);
+struct mc7_dd_pipe{VkPipeline p;uint64_t v,f;struct mc7_dd_formats formats;uint32_t subpass;int dual,classic;};
 #define MC7_DD_N 8192
 static struct mc7_dd_pipe mc7_dd_tab[MC7_DD_N];
 static pthread_mutex_t mc7_dd_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -43,14 +46,18 @@ static int mc7_dd_in(const char *l,uint64_t k){
 }
 static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
     if(!p||!ci)return;
-    struct mc7_dd_pipe e={p,0,0,0,0,0};
+    struct mc7_dd_pipe e={.p=p,.subpass=ci->subpass,.classic=ci->renderPass!=VK_NULL_HANDLE};
     for(uint32_t i=0;i<ci->stageCount;i++){uint64_t h=mc7_mod_hash(ci->pStages[i].module);
         if(ci->pStages[i].stage==VK_SHADER_STAGE_VERTEX_BIT)e.v=h;
         if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)e.f=h;}
-    for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci->pNext;b;b=b->pNext)
+    if(e.classic)e.formats=mc7_nr_rp_formats(ci->renderPass,ci->subpass);
+    else for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci->pNext;b;b=b->pNext)
         if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
             const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
-            e.fmt=r->colorAttachmentCount?(int)r->pColorAttachmentFormats[0]:0;e.depth=(int)r->depthAttachmentFormat;}
+            e.formats=(struct mc7_dd_formats){
+                r->colorAttachmentCount&&r->pColorAttachmentFormats?r->pColorAttachmentFormats[0]:VK_FORMAT_UNDEFINED,
+                r->depthAttachmentFormat,r->colorAttachmentCount};
+        }
     const VkPipelineColorBlendStateCreateInfo *bs=ci->pColorBlendState;
     if(bs&&bs->pAttachments)for(uint32_t k=0;k<bs->attachmentCount;k++){const VkPipelineColorBlendAttachmentState *a=&bs->pAttachments[k];
         if(!a->blendEnable)continue;
@@ -59,10 +66,12 @@ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
     if(mc7_dd_plist){
         const VkPipelineDepthStencilStateCreateInfo *ds=ci->pDepthStencilState;
         const VkPipelineRasterizationStateCreateInfo *rs=ci->pRasterizationState;
-        char line[300];int l=snprintf(line,sizeof(line),"pipe vs %016llx fs %016llx stages %u colour fmt %d depth fmt %d dual %d depthtest %d write %d cmp %d bias %d cull %d\n",
-            (unsigned long long)e.v,(unsigned long long)e.f,ci->stageCount,e.fmt,e.depth,e.dual,ds?(int)ds->depthTestEnable:-1,ds?(int)ds->depthWriteEnable:-1,
-            ds?(int)ds->depthCompareOp:-1,rs?(int)rs->depthBiasEnable:-1,rs?(int)rs->cullMode:-1);
-        if(l>0){static int fd=-2;pthread_mutex_lock(&mc7_io_mu);
+        char line[384];int l=snprintf(line,sizeof(line),"pipe vs %016llx fs %016llx stages %u colour fmt %d depth fmt %d dual %d depthtest %d write %d cmp %d bias %d cull %d pass %s subpass %u colours %u\n",
+            (unsigned long long)e.v,(unsigned long long)e.f,ci->stageCount,e.formats.color,e.formats.depth,e.dual,
+            ds?(int)ds->depthTestEnable:-1,ds?(int)ds->depthWriteEnable:-1,
+            ds?(int)ds->depthCompareOp:-1,rs?(int)rs->depthBiasEnable:-1,rs?(int)rs->cullMode:-1,
+            e.classic?"classic":"dynamic",e.subpass,e.formats.color_count);
+        if(l>0&&(size_t)l<sizeof(line)){static int fd=-2;pthread_mutex_lock(&mc7_io_mu);
             if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/pipelines_list.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 pipeline list: on (Download/MC7/pipelines_list.txt)");}
             if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
             pthread_mutex_unlock(&mc7_io_mu);}
@@ -77,7 +86,7 @@ static void mc7_dd_notes(uint32_t n,const VkGraphicsPipelineCreateInfo *ci,const
     for(uint32_t i=0;i<n;i++)mc7_dd_note(out[i],&ci[i]);
 }
 static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
-    struct mc7_dd_pipe r={0,0,0,0,0,0};if(!p)return r;
+    struct mc7_dd_pipe r={0};if(!p)return r;
     unsigned k=(unsigned)(((uintptr_t)p^((uintptr_t)p>>12))%MC7_DD_N);
     pthread_mutex_lock(&mc7_dd_mu);
     for(int i=0;i<MC7_DD_N;i++){unsigned j=(k+i)%MC7_DD_N;if(!mc7_dd_tab[j].p)break;if(mc7_dd_tab[j].p==p){r=mc7_dd_tab[j];break;}}
@@ -98,9 +107,11 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
         if(now.tv_sec-t0.tv_sec>=dl&&atomic_load(&done)<mc7_dd_every){
             int k=atomic_fetch_add(&done,1);
             if(k<mc7_dd_every){
-                char line[220];int l=snprintf(line,sizeof(line),"draw %d vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s\n",
-                    k,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,pp.fmt,pp.depth,pp.dual,hide?" HIDDEN":"");
-                if(l>0){
+                char line[320];int l=snprintf(line,sizeof(line),"draw %d vs %016llx fs %016llx %s count %u instances %u colour fmt %d depth fmt %d dual %d%s present %llu pass %s subpass %u colours %u\n",
+                    k,(unsigned long long)pp.v,(unsigned long long)pp.f,kind,count,inst,
+                    pp.formats.color,pp.formats.depth,pp.dual,hide?" HIDDEN":"",
+                    atomic_load_explicit(&mc7_dd_frame,memory_order_relaxed),pp.classic?"classic":"dynamic",pp.subpass,pp.formats.color_count);
+                if(l>0&&(size_t)l<sizeof(line)){
                     pthread_mutex_lock(&mc7_io_mu);
                     if(fd==-2){mkdir(MC7_IO_DIR,0775);fd=open(MC7_IO_DIR "/draws.txt",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0664);LOGI("P41 draw list started (%d draws)",mc7_dd_every);}
                     if(fd>=0){ssize_t w=write(fd,line,l);(void)w;}
@@ -117,16 +128,20 @@ static VKAPI_ATTR void VKAPI_CALL mc7_dd_bind(VkCommandBuffer cb,VkPipelineBindP
     mc7_dd_bind_n(cb,bp,p);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_draw_f(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
-    if(mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
+    if(mc7_dd_draw("arrays",vc,ic))return;
+    mc7_dd_draw_n(cb,vc,ic,fv,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawi_f(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
-    if(mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
+    if(mc7_dd_draw("indexed",xc,ic))return;
+    mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawn_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
+    if(mc7_dd_draw("indirect",dc,0))return;
+    mc7_dd_drawn_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
+    if(mc7_dd_draw("indexed-indirect",dc,0))return;
+    mc7_dd_drawin_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);

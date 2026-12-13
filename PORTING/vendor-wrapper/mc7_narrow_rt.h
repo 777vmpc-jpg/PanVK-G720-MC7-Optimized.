@@ -115,7 +115,13 @@ fail:
 #undef FAIL
 }
 
-struct mc7_nr_entry { VkShaderModule m; uint32_t *w; size_t bytes; struct mc7_nr_entry *next; };
+struct mc7_nr_entry {
+    VkShaderModule m;
+    size_t bytes;
+    struct mc7_nr_entry *next;
+    atomic_uint refs;
+    uint32_t w[];
+};
 static struct mc7_nr_entry *mc7_nr_map[256];
 static pthread_mutex_t mc7_nr_mu=PTHREAD_MUTEX_INITIALIZER;
 static size_t mc7_nr_total;
@@ -130,30 +136,61 @@ static int mc7_nr_on(void){
     if(s)LOGI("P41 narrow integer RT wrapping: on (MC7_NARROW_RT=0/1; classic RP + dynamic)");
     return s;
 }
+/* P78 is independent of P41's integer conversion, especially on TW3.
+ * Never decide from the launcher's title-less readiness device. */
+enum { MC7_HDR_OFF, MC7_HDR_FC, MC7_HDR_TW };
+static atomic_int mc7_hdr_state=-1;
+static int mc7_hdr_profile(void){
+    int v=atomic_load(&mc7_hdr_state);
+    if(v>=0)return v;
+    const char *build=getenv("DM_BUILD_COMMIT"),*pack=getenv("PN_BUILD_ID");
+    if(!nx_compat_mode()||!build||!*build||!getenv("DM_TEMP"))return 0;
+    if((!pack||!*pack)&&(p1_title("/01003D100E9C6000")||
+        (p1_title("/0100C49025D3E000")&&!atomic_load(&mc7_fc27_verified_pack))))return 0;
+    const char *opt=getenv("MC7_HDR_FIX");
+    v=opt&&!strcmp(opt,"0")?0:mc7_fc27_docked_655360(build,pack,getenv("DM_OPMODE"))?MC7_HDR_FC:
+        p72_witcher_host(build,pack)?MC7_HDR_TW:0;
+    int uninitialized=-1;
+    if(atomic_compare_exchange_strong(&mc7_hdr_state,&uninitialized,v)&&v)
+        LOGI("P78 HDR profile=%s (MC7_HDR_FIX=0 disables)",v==MC7_HDR_FC?"FC27":"Witcher3");
+    return atomic_load(&mc7_hdr_state);
+}
 static unsigned mc7_nr_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&255u);}
 static void mc7_nr_remember(VkShaderModule m,const uint32_t *w,size_t bytes){
-    if(!mc7_nr_on()||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
-    struct mc7_nr_entry *e=malloc(sizeof(*e));uint32_t *c=malloc(bytes);
-    if(!e||!c){free(e);free(c);return;}
+    if((!mc7_nr_on()&&!mc7_hdr_profile())||!w||bytes<20||bytes%4||mc7_spv_stage(w,bytes/4)!=4)return;
+    const size_t limit=(mc7_hdr_profile()==MC7_HDR_TW?16u:96u)<<20;
+    if(bytes>limit)return;
+    struct mc7_nr_entry *e=malloc(sizeof(*e)+bytes);
+    if(!e)return;
+    e->m=m;e->bytes=bytes;atomic_init(&e->refs,1);
+    unsigned k=mc7_nr_key(m);
     pthread_mutex_lock(&mc7_nr_mu);
-    if(mc7_nr_total+bytes>(96u<<20)){pthread_mutex_unlock(&mc7_nr_mu);free(e);free(c);return;}
-    memcpy(c,w,bytes);e->m=m;e->w=c;e->bytes=bytes;unsigned k=mc7_nr_key(m);e->next=mc7_nr_map[k];mc7_nr_map[k]=e;mc7_nr_total+=bytes;
+    if(mc7_nr_total>limit-bytes){pthread_mutex_unlock(&mc7_nr_mu);free(e);return;}
+    memcpy(e->w,w,bytes);
+    e->next=mc7_nr_map[k];mc7_nr_map[k]=e;mc7_nr_total+=bytes;
     pthread_mutex_unlock(&mc7_nr_mu);
+}
+/* One immutable copy per live fragment module. Multiple pipeline workers
+ * can read it without copying the entire SPIR-V under the map lock. */
+static void mc7_nr_release(struct mc7_nr_entry *e){
+    if(e&&atomic_fetch_sub_explicit(&e->refs,1,memory_order_acq_rel)==1)free(e);
 }
 static void mc7_nr_forget(VkShaderModule m){
-    if(atomic_load(&mc7_nr_state)<=0)return;
+    if(atomic_load(&mc7_nr_state)<=0&&atomic_load(&mc7_hdr_state)<=0)return;
     pthread_mutex_lock(&mc7_nr_mu);
     struct mc7_nr_entry **p=&mc7_nr_map[mc7_nr_key(m)];while(*p&&(*p)->m!=m)p=&(*p)->next;
-    if(*p){struct mc7_nr_entry *e=*p;*p=e->next;mc7_nr_total-=e->bytes;free(e->w);free(e);}
+    struct mc7_nr_entry *e=*p;
+    if(e){*p=e->next;mc7_nr_total-=e->bytes;}
     pthread_mutex_unlock(&mc7_nr_mu);
+    mc7_nr_release(e);
 }
-/* A malloc'd copy of the kept words of a module, or NULL. */
-static uint32_t *mc7_nr_words(VkShaderModule m,size_t *bytes){
-    uint32_t *r=NULL;
+static struct mc7_nr_entry *mc7_nr_acquire(VkShaderModule m){
     pthread_mutex_lock(&mc7_nr_mu);
-    for(struct mc7_nr_entry *e=mc7_nr_map[mc7_nr_key(m)];e;e=e->next)if(e->m==m){r=malloc(e->bytes);if(r){memcpy(r,e->w,e->bytes);*bytes=e->bytes;}break;}
+    struct mc7_nr_entry *e=mc7_nr_map[mc7_nr_key(m)];
+    while(e&&e->m!=m)e=e->next;
+    if(e)atomic_fetch_add_explicit(&e->refs,1,memory_order_relaxed);
     pthread_mutex_unlock(&mc7_nr_mu);
-    return r;
+    return e;
 }
 /* Mode per colour location, 3 bits each: 1 UINT8, 2 UINT16, 3 SINT8, 4 SINT16. */
 static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
@@ -170,11 +207,15 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
     }
     return mask;
 }
-/* P68 (118.40.122): 1 when a colour target is a 32-bit float (FC 27's data targets: mc7_nan_hold.h). */
-static int mc7_nr_f32(const VkFormat *f,uint32_t n){
-    for(uint32_t i=0;i<n&&i<8;i++)
-        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)return 1;
-    return 0;
+static unsigned mc7_hdr_width(VkFormat f){
+    switch(f){
+    case VK_FORMAT_R16_SFLOAT:case VK_FORMAT_R16G16_SFLOAT:
+    case VK_FORMAT_R16G16B16_SFLOAT:case VK_FORMAT_R16G16B16A16_SFLOAT:return 16;
+    case VK_FORMAT_R32_SFLOAT:case VK_FORMAT_R32G32_SFLOAT:
+    case VK_FORMAT_R32G32B32_SFLOAT:case VK_FORMAT_R32G32B32A32_SFLOAT:return 32;
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32:return 11;
+    default:return 0;
+    }
 }
 /* P69 (118.40.123): 1 when every colour target is 8-bit UNORM / sRGB, at
  * least one (the frame FC 27's menus are drawn into: mc7_fc_bg_fill.h). */
@@ -191,20 +232,68 @@ static int mc7_nr_u8(const VkFormat *f,uint32_t n){
     return got;
 }
 static int mc7_bg69_on(void);   /* mc7_fc_bg_fill.h */
-/* Classic VkRenderPass support: remember narrow-RT masks per subpass so
- * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping
- * (and, 118.40.122, whether a subpass has a 32-bit float colour target). */
-struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; uint8_t f32[8]; uint8_t u8[8]; struct mc7_nr_rp *next; };
+/* Keep all pipeline selection data in one lookup. A compatibility pass
+ * describes formats only: it cannot prove the presence of history texels. */
+struct mc7_nr_target {
+    uint32_t mask;
+    struct mc7_dd_formats formats;
+    bool u8;
+};
+static struct mc7_nr_target mc7_nr_classify(const VkFormat *f,uint32_t n,VkFormat depth){
+    struct mc7_nr_target t={0};
+    if(!f||!n)return t;
+    if(mc7_nr_on())t.mask=mc7_nr_mask(f,n);
+    t.formats=(struct mc7_dd_formats){f[0],depth,n};
+    t.u8=mc7_bg69_on()>0&&mc7_nr_u8(f,n);
+    return t;
+}
+static unsigned mc7_hdr_channels(VkFormat f){
+    switch(f){
+    case VK_FORMAT_R16_SFLOAT:case VK_FORMAT_R32_SFLOAT:return 1;
+    case VK_FORMAT_R16G16_SFLOAT:case VK_FORMAT_R32G32_SFLOAT:return 2;
+    case VK_FORMAT_R16G16B16_SFLOAT:case VK_FORMAT_R32G32B32_SFLOAT:case VK_FORMAT_B10G11R11_UFLOAT_PACK32:return 3;
+    default:return 4;
+    }
+}
+enum mc7_hdr_action { MC7_HDR_SKIP, MC7_HDR_HOLD, MC7_HDR_GUARD };
+static enum mc7_hdr_action mc7_hdr_choose(const struct mc7_nr_target *t,int profile,bool hold,
+                                         const VkPipelineColorBlendStateCreateInfo *blend){
+    /* Discard affects all attachments, depth and stencil. Never use it for
+     * mixed targets, compositing, partially masked or depth-writing passes. */
+    if(t->mask||t->formats.color_count!=1||!blend||blend->logicOpEnable||
+       blend->attachmentCount!=1||!blend->pAttachments||blend->pAttachments[0].blendEnable)return MC7_HDR_SKIP;
+    VkFormat f=t->formats.color;
+    unsigned bits=mc7_hdr_width(f);
+    if(!bits)return MC7_HDR_SKIP;
+    const VkColorComponentFlags writes=blend->pAttachments[0].colorWriteMask;
+    if(!writes)return MC7_HDR_SKIP;
+    if(profile==MC7_HDR_TW){
+        if(bits==11&&t->formats.depth==VK_FORMAT_D24_UNORM_S8_UINT)return MC7_HDR_GUARD;
+        return MC7_HDR_SKIP;
+    }
+    if(!hold||t->formats.depth!=VK_FORMAT_UNDEFINED)return MC7_HDR_SKIP;
+    /* The FC data passes are unblended, depthless, single-attachment
+     * writes. Never discard from the ordinary packed-HDR scene pass. */
+    if(bits==32||(profile==MC7_HDR_FC&&bits==16)){
+        unsigned mask=(1u<<mc7_hdr_channels(f))-1u;
+        if((writes&mask)!=mask)return MC7_HDR_SKIP;
+        return MC7_HDR_HOLD;
+    }
+    return MC7_HDR_SKIP;
+}
+struct mc7_nr_rp {
+    VkRenderPass rp;
+    uint32_t nsub;
+    struct mc7_nr_target target[8];
+    struct mc7_nr_rp *next;
+};
 static atomic_int mc7_nr_rp_used;
 static struct mc7_nr_rp *mc7_nr_rpmap[128];
 static unsigned mc7_nr_rpkey(VkRenderPass rp){return (unsigned)(((uintptr_t)rp^((uintptr_t)rp>>9))&127u);}
-static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks,const uint8_t *f32,const uint8_t *u8){
-    if(!rp||!nsub)return;
-    uint32_t any=0;if(nsub>8)nsub=8;
-    for(uint32_t i=0;i<nsub;i++)any|=masks[i]|f32[i]|u8[i];
-    if(!any)return;
+static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const struct mc7_nr_target *targets){
+    if(!rp||!nsub||nsub>8)return;
     struct mc7_nr_rp *e=calloc(1,sizeof(*e));if(!e)return;
-    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));memcpy(e->f32,f32,nsub);memcpy(e->u8,u8,nsub);
+    e->rp=rp;e->nsub=nsub;memcpy(e->target,targets,nsub*sizeof(*targets));
     unsigned k=mc7_nr_rpkey(rp);
     pthread_mutex_lock(&mc7_nr_mu);
     e->next=mc7_nr_rpmap[k];mc7_nr_rpmap[k]=e;
@@ -220,39 +309,34 @@ static void mc7_nr_rp_del(VkRenderPass rp){
     if(*p){struct mc7_nr_rp *e=*p;*p=e->next;free(e);}
     pthread_mutex_unlock(&mc7_nr_mu);
 }
-static uint32_t mc7_nr_rp_mask(VkRenderPass rp,uint32_t subpass){
-    if(!rp||subpass>=8)return 0;
-    uint32_t m=0;
+static struct mc7_nr_target mc7_nr_get(VkRenderPass rp,uint32_t subpass){
+    struct mc7_nr_target t={0};
+    if(!rp||subpass>=8||!atomic_load(&mc7_nr_rp_used))return t;
     pthread_mutex_lock(&mc7_nr_mu);
     for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
-        if(e->rp==rp){if(subpass<e->nsub)m=e->mask[subpass];break;}
+        if(e->rp==rp){if(subpass<e->nsub)t=e->target[subpass];break;}
     pthread_mutex_unlock(&mc7_nr_mu);
-    return m;
+    return t;
 }
-static int mc7_nr_rp_f32(VkRenderPass rp,uint32_t subpass){
-    if(!rp||subpass>=8)return 0;
-    int f=0;
-    pthread_mutex_lock(&mc7_nr_mu);
-    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
-        if(e->rp==rp){if(subpass<e->nsub)f=e->f32[subpass];break;}
-    pthread_mutex_unlock(&mc7_nr_mu);
-    return f;
+static struct mc7_dd_formats mc7_nr_rp_formats(VkRenderPass rp,uint32_t subpass){
+    return mc7_nr_get(rp,subpass).formats;
 }
-/* P69: 1 when every colour target of the subpass is 8-bit UNORM / sRGB */
-static int mc7_nr_rp_u8(VkRenderPass rp,uint32_t subpass){
-    if(!rp||subpass>=8||!atomic_load(&mc7_nr_rp_used))return 0;
-    int f=0;
-    pthread_mutex_lock(&mc7_nr_mu);
-    for(struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
-        if(e->rp==rp){if(subpass<e->nsub)f=e->u8[subpass];break;}
-    pthread_mutex_unlock(&mc7_nr_mu);
-    return f;
+static struct mc7_nr_target mc7_nr_pipeline(const VkGraphicsPipelineCreateInfo *ci){
+    if(ci->renderPass)return mc7_nr_get(ci->renderPass,ci->subpass);
+    for(const VkBaseInStructure *b=ci->pNext;b;b=b->pNext)
+        if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+            const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
+            return mc7_nr_classify(r->pColorAttachmentFormats,r->colorAttachmentCount,
+                r->depthAttachmentFormat?r->depthAttachmentFormat:r->stencilAttachmentFormat);
+        }
+    return (struct mc7_nr_target){0};
 }
 static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
-    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0;
-    if(!nr&&!fill)return;
-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0},u8[8]={0};
+    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0,diag=mc7_dd_init()>0;
+    if(!nr&&!fill&&!diag&&!mc7_hdr_profile())return;
+    uint32_t nsub=ci->subpassCount<8?ci->subpassCount:8;
+    struct mc7_nr_target targets[8]={0};
     for(uint32_t s=0;s<nsub;s++){
         const VkSubpassDescription *sp=&ci->pSubpasses[s];
         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
@@ -260,16 +344,17 @@ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
+        const uint32_t depth=sp->pDepthStencilAttachment?sp->pDepthStencilAttachment->attachment:VK_ATTACHMENT_UNUSED;
+        targets[s]=mc7_nr_classify(fmts,nc,depth<ci->attachmentCount?ci->pAttachments[depth].format:VK_FORMAT_UNDEFINED);
     }
-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
+    mc7_nr_rp_put(rp,nsub,targets);
 }
 static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
-    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0;
-    if(!nr&&!fill)return;
-    uint32_t masks[8]={0},nsub=ci->subpassCount<8?ci->subpassCount:8;uint8_t f32[8]={0},u8[8]={0};
+    const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0,diag=mc7_dd_init()>0;
+    if(!nr&&!fill&&!diag&&!mc7_hdr_profile())return;
+    uint32_t nsub=ci->subpassCount<8?ci->subpassCount:8;
+    struct mc7_nr_target targets[8]={0};
     for(uint32_t s=0;s<nsub;s++){
         const VkSubpassDescription2 *sp=&ci->pSubpasses[s];
         VkFormat fmts[8];uint32_t nc=sp->colorAttachmentCount<8?sp->colorAttachmentCount:8;
@@ -277,8 +362,8 @@ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
             uint32_t att=sp->pColorAttachments?sp->pColorAttachments[i].attachment:VK_ATTACHMENT_UNUSED;
             fmts[i]=(att<ci->attachmentCount)?ci->pAttachments[att].format:VK_FORMAT_UNDEFINED;
         }
-        if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
-        if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
+        const uint32_t depth=sp->pDepthStencilAttachment?sp->pDepthStencilAttachment->attachment:VK_ATTACHMENT_UNUSED;
+        targets[s]=mc7_nr_classify(fmts,nc,depth<ci->attachmentCount?ci->pAttachments[depth].format:VK_FORMAT_UNDEFINED);
     }
-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
+    mc7_nr_rp_put(rp,nsub,targets);
 }

@@ -37,55 +37,43 @@
 #include <stdbool.h>
 #include <math.h>
 #include <sys/prctl.h>
-#include "mc7_fc_native_camera.h"
-#include "mc7_fc_console.h"
+#include "mc7_display.h"
 
 enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 #ifndef MC7_UW_BUILD
 #define MC7_UW_BUILD 0
 #endif
-/* 118.40.118: FC 27 on the 0.1.11 family without the native 20:9 camera
- * (its plan holds main build 464512b3 only; update 655360 is 731ae9fe, so
- * the host kept 16:9 and stretched it: "aspect rows are for another game
- * version") got this squeeze by default, when the picture is stretched to
- * the screen (DM_VK_STRETCH=1, the launcher's "Stretch to screen").
- * 118.40.119: off by default again (MC7_UW=1 turns it on). On the 118 test
- * the players' shadows were wrong. FC 27 also works the scene target in
- * compute shaders, in 8x8 tiles (117's GPU profile: 18952 workgroups over
- * 1472x824); those take a pixel back to the world from where it is and get
- * no 1/k like the fragment shaders, so in a squeezed picture their shadows
- * and occlusion land beside the players. This function now only names the
- * case in the log. */
-static bool mc7_uw_fc_default(void){
-    const char *st=getenv("DM_VK_STRETCH");
-    return p1_title("/0100C49025D3E000")&&p1_is_0111(getenv("DM_BUILD_COMMIT"))&&st&&!strcmp(st,"1");
-}
+/* P79: Decide only after the game environment is available. The
+ * launcher's Vulkan check has no title and must not cache a decision. */
 static int mc7_uw_on(void){
-    /* Dedicated native-camera edition never applies a second shader squeeze. */
-    if(mc7_fc_camera_selected()||mc7_fc_camera_plan_active())return 0;
-    static atomic_int on=-1;int v=atomic_load(&on);
+    static atomic_int on=-1;
+    int v=atomic_load_explicit(&on,memory_order_acquire);
     if(v>=0)return v;
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_UW");
-    /* 118.40.118: without MC7_UW the default needs the title (DM_TEMP); the
-     * readiness device has none and must not decide for the game's. */
-    if(!e&&!getenv("DM_TEMP"))return 0;
-    bool fc=!e&&mc7_uw_fc_default();
-    v=e?strcmp(e,"0")!=0:MC7_UW_BUILD;
-    atomic_store(&on,v);
-    LOGI("P42 ultrawide (3D view squeezed for Stretch to screen): %s (%s; MC7_UW=0/1)",v?"on":"off",
-         e?"MC7_UW":fc?"FC 27: off by default since 118.40.119, the squeeze moved the players' shadows":"default");
-    return v;
+    const char *tmp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
+    if((!tmp||!*tmp||!build||!*build)&&!e)return 0;
+    enum mc7_display_mode mode=mc7_display_prepare();
+    if(mode==MC7_DISPLAY_NATIVE||mode==MC7_DISPLAY_FC||
+       mc7_fc_camera_selected()||mc7_fc_camera_plan_active())v=0;
+    else v=e?strcmp(e,"0")!=0:(mode==MC7_DISPLAY_SHADER||MC7_UW_BUILD);
+    int pending=-1;
+    if(atomic_compare_exchange_strong(&on,&pending,v)){
+        const char *shape=getenv("DM_VK_PICTURE_ASPECT");
+        LOGI("P79 display shape=%s route=%s host=%.12s (MC7_AUTO_20_9=0 uses launcher defaults)",
+            shape?shape:"host",v?"shader":mode==MC7_DISPLAY_NATIVE?"native":
+            mode==MC7_DISPLAY_FC?"FC27 camera unverified":"host",build?build:"unknown");
+    }
+    return atomic_load(&on);
 }
-/* the 2D layers too (see above): FC 27 by default */
 static int mc7_uw_ui_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
     if(mc7_uw_on()<=0)return 0;
     const char *e=getenv("MC7_UW_UI");
-    v=e?strcmp(e,"0")!=0:p1_title("/0100C49025D3E000");
+    v=e?strcmp(e,"0")!=0:mc7_display_20_9(getenv("DM_VK_PICTURE_ASPECT"));
     atomic_store(&on,v);
-    LOGI("P42 ultrawide 2D layers (HUD, menus, markers) squeezed on screen-shaped targets: %s (MC7_UW_UI=0/1)",v?"on":"off");
+    LOGI("P42 ultrawide 2D layers (HUD, menus, markers) on screen-shaped targets: %s (MC7_UW_UI=0/1)",v?"on":"off");
     return v;
 }
 static _Atomic uint32_t mc7_uw_aspect_bits;   /* float bits of the screen's long / short side */
@@ -104,6 +92,8 @@ static float mc7_uw_k_calc(void){
     float a=0.0f;
     const char *e=getenv("MC7_UW_ASPECT");int w=0,h=0;
     if(e&&sscanf(e,"%d:%d",&w,&h)==2&&w>0&&h>0)a=(float)w/(float)h;
+    /* The fitted picture can differ from the physical panel (e.g. 21:9). */
+    if(a<=0.0f&&mc7_display_20_9(getenv("DM_VK_PICTURE_ASPECT")))a=20.0f/9.0f;
     if(a<=0.0f){uint32_t b=atomic_load(&mc7_uw_aspect_bits);memcpy(&a,&b,4);}
     if(!(a>0.5f))a=20.0f/9.0f;
     if(a<1.0f)a=1.0f/a;
@@ -377,6 +367,16 @@ static void mc7_uw_forget(VkShaderModule m){
 static VkPipeline mc7_uw_pk[MC7_UW_PAIRS],mc7_uw_pv[MC7_UW_PAIRS];
 static atomic_uint mc7_uw_npairs;
 static pthread_mutex_t mc7_uw_pmu=PTHREAD_MUTEX_INITIALIZER;
+/* A game can bind the same pipeline hundreds of times per frame.
+ * Cache both hits and misses per recording thread. Invalidate the slot
+ * on insert and removal, including when Vulkan recycles a handle. */
+enum { MC7_UW_MEMO=64 };
+static atomic_uint_fast64_t mc7_uw_epoch[MC7_UW_MEMO];
+struct mc7_uw_memo { VkPipeline p,twin;uint64_t epoch; };
+static _Thread_local struct mc7_uw_memo mc7_uw_recent[MC7_UW_MEMO];
+static unsigned mc7_uw_slot(VkPipeline p){
+    return mc7_uw_hash((uint64_t)(uintptr_t)p,MC7_UW_MEMO);
+}
 static bool mc7_uw_pair_put(VkPipeline p,VkPipeline v){
     bool ok=false;pthread_mutex_lock(&mc7_uw_pmu);
     if(atomic_load(&mc7_uw_npairs)<MC7_UW_PAIRS*3/4){
@@ -384,13 +384,19 @@ static bool mc7_uw_pair_put(VkPipeline p,VkPipeline v){
         for(unsigned i=0;i<MC7_UW_PAIRS;i++,h=(h+1)&(MC7_UW_PAIRS-1))
             if(!mc7_uw_pk[h]||mc7_uw_pk[h]==p){if(!mc7_uw_pk[h])atomic_fetch_add(&mc7_uw_npairs,1);mc7_uw_pk[h]=p;mc7_uw_pv[h]=v;ok=true;break;}
     }
+    if(ok)atomic_fetch_add_explicit(&mc7_uw_epoch[mc7_uw_slot(p)],1,memory_order_release);
     pthread_mutex_unlock(&mc7_uw_pmu);return ok;
 }
 static VkPipeline mc7_uw_twin(VkPipeline p){
     if(!p||!atomic_load_explicit(&mc7_uw_npairs,memory_order_relaxed))return VK_NULL_HANDLE;
+    const unsigned slot=mc7_uw_slot(p);
+    struct mc7_uw_memo *entry=&mc7_uw_recent[slot];
+    if(entry->p==p&&entry->epoch==atomic_load_explicit(&mc7_uw_epoch[slot],memory_order_acquire))
+        return entry->twin;
     VkPipeline r=VK_NULL_HANDLE;pthread_mutex_lock(&mc7_uw_pmu);
     unsigned h=mc7_uw_hash((uint64_t)(uintptr_t)p,MC7_UW_PAIRS);
     for(unsigned i=0;i<MC7_UW_PAIRS;i++,h=(h+1)&(MC7_UW_PAIRS-1)){if(!mc7_uw_pk[h])break;if(mc7_uw_pk[h]==p){r=mc7_uw_pv[h];break;}}
+    *entry=(struct mc7_uw_memo){p,r,atomic_load_explicit(&mc7_uw_epoch[slot],memory_order_relaxed)};
     pthread_mutex_unlock(&mc7_uw_pmu);return r;
 }
 static VkPipeline mc7_uw_pair_take(VkPipeline p){
@@ -409,6 +415,7 @@ static VkPipeline mc7_uw_pair_take(VkPipeline p){
             break;
         }
     }
+    if(r)atomic_fetch_add_explicit(&mc7_uw_epoch[mc7_uw_slot(p)],1,memory_order_release);
     pthread_mutex_unlock(&mc7_uw_pmu);return r;
 }
 /* ---------- classic render passes that draw into 16-bit depth ----------
@@ -756,6 +763,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
      * 118.40.82: also pipelines whose fragment shader rebuilds a position from
      * the pixel (1 / k there), and the twin is made beside the pipeline. */
     float k=mc7_uw_k();
+    if(k>=1.0f)return next(dev,cache,n,ci,a,out);
     static atomic_uint_fast64_t twins,failed,shadow;
     struct mc7_uw_job *jobs[16]={0};
     bool gate[16]={0};
@@ -793,7 +801,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_uw_pipelines(VkDevice dev,VkPipelineCa
         j->next=next;j->dev=dev;j->cache=cache;j->a=a;j->r=VK_ERROR_UNKNOWN;
         jobs[i]=j;
     }
-    bool wait=mc7_uw_waiting_thread();
+    /* Avoid a new thread per variant on the automatic path. A caller's
+     * externally synchronized pipeline cache and allocation callbacks
+     * must never be raced by a second creation. */
+    bool wait=!cache&&!a&&getenv("MC7_UW")&&mc7_uw_waiting_thread();
     if(wait)for(uint32_t i=0;i<n;i++)if(jobs[i])jobs[i]->threaded=pthread_create(&jobs[i]->th,NULL,mc7_uw_job_run,jobs[i])==0;
     VkResult r=next(dev,cache,n,ci,a,out);
     for(uint32_t i=0;i<n;i++){

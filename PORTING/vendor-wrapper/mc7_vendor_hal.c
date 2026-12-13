@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.139 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -465,8 +465,13 @@ struct tracked_memory {
     struct tracked_memory *next;
 };
 static void bc_destroy_device(VkDevice dev);
-/* P71 (118.40.123): the device whose BC/ETC decoder is being made in the background */
-static _Atomic(VkDevice) p71_bg_dev;
+/* P71: protect the device's lifetime until its background compiler exits. */
+static pthread_mutex_t p71_bg_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t p71_bg_idle=PTHREAD_COND_INITIALIZER;
+static VkDevice p71_bg_dev;
+static void p71_bc_early(VkDevice dev);
+#include "mc7_witcher.h"
+static atomic_bool p73_witcher_trace;
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
 static void mc7_performance_defaults(void);
 static void p39_fc_defaults_fallback(void);
@@ -582,6 +587,8 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     return m; /* Vulkan requires external synchronization for this memory. */
 }
 static bool nx_compat_mode(void);
+static bool p3_shader_deep_requested(void);
+static bool r63_opt_enabled(void);
 /* P5: report native extension availability and actual enablement separately.
  * Never add a name to the advertised extension list. Only query once per
  * successful reviewed-host device; an unavailable inventory is not support. */
@@ -707,7 +714,7 @@ static bool p68_hold_on(void){
     v=e?strcmp(e,"0")!=0:p40_nan_guard_on();
     int u=-1;
     if(atomic_compare_exchange_strong(&st,&u,v)&&(v||e))
-        LOGI("P68 NaN hold on 32-bit float colour targets (a NaN written keeps the texel's last value): %s (MC7_NAN_HOLD=0/1)",v?"on":"off");
+        LOGI("P68 float hold for eligible data targets: %s (MC7_NAN_HOLD=0/1)",v?"on":"off");
     return atomic_load(&st);
 }
 #include "mc7_shader_io.h"
@@ -724,6 +731,7 @@ static bool p68_hold_on(void){
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
 #include "mc7_fc_camera_scan.h"
+#include "mc7_witcher_camera.h"
 /* 118.40.118: P42's match gate also opens while P47 refreshes the crowd's rows
  * (the pack Peanuts Native 2.0 made has another crowd shader hash). */
 static unsigned long long p65_crowd_refreshes(void){
@@ -880,6 +888,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
+    if(nx_compat_mode())(void)mc7_display_prepare();
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* Keep the older FC host's default after R107 mixed-copy rejections.
      * The 0.1.11 FC trial still requires the native feature and GPU probes. */
@@ -1159,6 +1168,53 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->next = devices;
     devices = d;
     pthread_mutex_unlock(&memory_lock);
+    if(d->bc_enabled&&p79_image_defaults(host_build)){
+        LOGI("P79 Peanuts 0.2.1 texture policy fresh=%s dead=%s (MC7_IMAGE_REUSE=0 keeps the game profile)",
+            getenv("DM_VK_TEX_LINGER_FRESH"),getenv("DM_VK_IMG_DEAD"));
+    }
+    const char *camera_probe=getenv("MC7_WITCHER_CAMERA_PROBE");
+    if(camera_probe&&!strcmp(camera_probe,"1")&&nx_compat_mode()&&
+       p1_host_20(host_build)&&p1_title("/01003D100E9C6000")){
+        static atomic_bool probed;
+        if(!atomic_exchange_explicit(&probed,true,memory_order_relaxed)){
+            struct mc7_w3_camera_report report;
+            const int status=mc7_w3_camera_probe(&report);
+            if(status){
+                const char *reason=status==-1?"profile path or variant":status==-2?"pack metadata or build ID":"pack text unreadable";
+                LOGI("P77 Witcher camera probe: stopped (%s)",reason);
+            }else{
+                LOGI("P77 Witcher camera probe: EU 4.04b reference=0x%x scanned=%u constants=%u load_matches=%u fov_matches=%u candidates=%u",
+                    report.reference,report.scanned,report.constants,report.with_load,report.with_fov,report.count);
+                for(unsigned i=0;i<report.count&&i<sizeof report.candidates/sizeof report.candidates[0];i++)
+                    LOGI("P77 Witcher camera candidate: main+0x%x load_delta=%d",
+                        report.candidates[i].site,report.candidates[i].load_delta);
+            }
+        }
+    }
+    /* The Witcher 3 log shows 352 draws skipped waiting for a pipeline.
+     * Keep prewarm and caches. Only a pipeline missing at use waits now. */
+    if(d->bc_enabled&&p72_witcher_host(host_build,getenv("PN_BUILD_ID"))){
+        p72_witcher_defaults();
+        /* Both captures scanned three empty texture pools at creation.
+         * Keep launcher/user choices and file-back shader code by default. */
+        p74_witcher_loading_defaults();
+        const char *fileback=getenv("DM_MEM_FILEBACK_KINDS");
+        LOGI("P74 Witcher loading pool kinds=%s (MC7_WITCHER_TEXTURE_FILEBACK=1 keeps the original default)",fileback?fileback:"host");
+        const char *async=getenv("DM_VK_PSO_ASYNC"),*bindings=getenv("DM_VK_BIND_LOG");
+        LOGI("P72 Witcher 3 4.04b: pipelines async=%s, lighting bindings=%s (MC7_WITCHER_SYNC=0, MC7_WITCHER_TRACE=1 for bindings)",
+            async?async:"host",bindings?bindings:"off");
+        const bool shader_opt=r63_opt_enabled();
+        LOGI("P75 Witcher graphics optimizer=%d (MC7_WITCHER_SHADER_OPT=1 enables R63)",shader_opt);
+        if(mc7_witcher_cache_defaults(getenv("DM_TEMP"),shader_opt,p3_shader_deep_requested()))
+            LOGI("P73 Witcher pipeline cache: %s",getenv("DM_VK_PCACHE"));
+        const char *trace=getenv("MC7_WITCHER_TRACE");
+        /* Pipeline creation only: get the pool readers in a regular run.
+         * A trace of actual draw bindings still needs explicit opt-in. */
+        if(!trace||strcmp(trace,"0"))atomic_store(&p73_witcher_trace,true);
+        /* Its first BC1 image spent 369 ms initializing the decoder.
+         * If ETC probing is pending, its existing path owns decoder init. */
+        if(!d->probe_etc_pending)p71_bc_early(*out);
+    }
     /* Launcher readiness may open the HAL before the real host environment
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
@@ -1171,7 +1227,9 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
     PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vendor_device_proc(dev, "vkDestroyDevice");
-    for(int k=0;k<5000&&atomic_load(&p71_bg_dev)==dev;k++)usleep(1000);   /* P71: its background decoder made first */
+    pthread_mutex_lock(&p71_bg_mu);
+    while(p71_bg_dev==dev)pthread_cond_wait(&p71_bg_idle,&p71_bg_mu);
+    pthread_mutex_unlock(&p71_bg_mu);
     VkDevice fc_etc_dev=dev;
     atomic_compare_exchange_strong(&p40_fc_etc_device,&fc_etc_dev,VK_NULL_HANDLE);
     VkDevice p63_dev=dev;
@@ -2216,6 +2274,12 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
  * startup frame of 1.3 s). Once the texture probe has chosen the decoders,
  * they are made on a thread of their own; the first texture finds them
  * ready, or waits only for the rest. MC7_BC_EARLY=0 off. */
+static void p71_bg_finished(void){
+    pthread_mutex_lock(&p71_bg_mu);
+    p71_bg_dev=VK_NULL_HANDLE;
+    pthread_cond_broadcast(&p71_bg_idle);
+    pthread_mutex_unlock(&p71_bg_mu);
+}
 static void *p71_bg_main(void *arg){
     VkDevice dev=(VkDevice)arg;
     struct timespec a,b;clock_gettime(CLOCK_MONOTONIC,&a);
@@ -2223,18 +2287,20 @@ static void *p71_bg_main(void *arg){
     clock_gettime(CLOCK_MONOTONIC,&b);
     LOGI("P71 BC/ETC decoder made ahead of the first compressed texture: %s in %.1f ms (MC7_BC_EARLY=0 off)",
          d?"ready":"not made",(double)(b.tv_sec-a.tv_sec)*1e3+(double)(b.tv_nsec-a.tv_nsec)/1e6);
-    atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
+    p71_bg_finished();
     return NULL;
 }
 static void p71_bc_early(VkDevice dev){
     const char *e=getenv("MC7_BC_EARLY");
     if((e&&!strcmp(e,"0"))||!bc_device_enabled(dev))return;
-    VkDevice none=VK_NULL_HANDLE;
-    if(!atomic_compare_exchange_strong(&p71_bg_dev,&none,dev))return;
+    pthread_mutex_lock(&p71_bg_mu);
+    if(p71_bg_dev){pthread_mutex_unlock(&p71_bg_mu);return;}
+    p71_bg_dev=dev;
+    pthread_mutex_unlock(&p71_bg_mu);
     pthread_attr_t at;pthread_t t;
-    if(pthread_attr_init(&at)){atomic_store(&p71_bg_dev,VK_NULL_HANDLE);return;}
-    pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
-    if(pthread_create(&t,&at,p71_bg_main,dev))atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
+    if(pthread_attr_init(&at)){p71_bg_finished();return;}
+    if(pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED)||pthread_create(&t,&at,p71_bg_main,dev))
+        p71_bg_finished();
     pthread_attr_destroy(&at);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
@@ -2314,7 +2380,8 @@ static void r64_cache_init(void){
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(!opt||strcmp(opt,"0"))&&
+        (p1_reviewed_host(host)||p75_witcher_shader_opt(host,getenv("PN_BUILD_ID")));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2417,6 +2484,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     const VkAllocationCallbacks *a,VkShaderModule *out){
     size_t bytes=0;uint64_t h=0;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    bool pool_trace=h&&atomic_load(&p73_witcher_trace);
+    int pool_reads=0;
+    if(pool_trace){
+        int model=mc7_spv_stage(ci->pCode,ci->codeSize/4);
+        if(model>=0&&model<4)pool_reads=vka_spv_pool_read_sites(ci->pCode,ci->codeSize/4,1,0);
+    }
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
@@ -2595,7 +2668,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);
-    if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&h&&out&&(pool_trace||mc7_hdr_audit_on()||(atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))
+        mc7_mod_remember(*out,h,pool_reads);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
@@ -2705,6 +2779,22 @@ static bool p41_fork_hooks(void){
     const char *e=getenv("MC7_FORK_HOOKS");
     return p30_mali_process&&(!e||strcmp(e,"0"));
 }
+static void p73_pool_pipeline_note(const VkGraphicsPipelineCreateInfo *ci){
+    static atomic_uint printed;
+    if(atomic_load(&printed)>=64)return;
+    uint64_t fs=0;
+    for(uint32_t i=0;i<ci->stageCount;i++){
+        if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci->pStages[i].module);
+    }
+    for(uint32_t i=0;i<ci->stageCount;i++){
+        const VkPipelineShaderStageCreateInfo *s=&ci->pStages[i];
+        int reads;
+        uint64_t h=mc7_mod_info(s->module,&reads);
+        if(reads>0&&atomic_fetch_add(&printed,1)<64)
+            LOGI("P73 Witcher texture pool: stage=0x%x module=%016llx reads=%d fragment=%016llx pass=%s subpass=%u",
+                (unsigned)s->stage,(unsigned long long)h,reads,(unsigned long long)fs,ci->renderPass?"classic":"dynamic",ci->subpass);
+    }
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
@@ -2712,6 +2802,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
+    if(dr==VK_SUCCESS&&atomic_load(&p73_witcher_trace))
+        for(uint32_t i=0;i<n;i++)p73_pool_pipeline_note(&ci[i]);
     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
     return dr;
 }
@@ -2737,54 +2829,55 @@ static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp
     PFN_vkDestroyRenderPass fn=(PFN_vkDestroyRenderPass)r56_cached_proc(dev,"vkDestroyRenderPass");
     if(fn)fn(dev,rp,a);
 }
-/* P68: the module the game made, with DenormPreserve and P66 as in the
- * module hook, then the NaN hold. NULL: not taken. */
-static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,unsigned *held,unsigned *sites){
+/* Query the underlying device, never the bridge's advertised BC emulation.
+ * This runs only during creation of a candidate pipeline. */
+static bool mc7_hdr_supported(VkDevice dev,VkFormat format){
+    VkPhysicalDevice pd=VK_NULL_HANDLE;
+    PFN_vkGetPhysicalDeviceFormatProperties q=atomic_load(&bc_native_format);
+    (void)r32_etc_device(dev,&pd);
+    if(!pd||!q)return false;
+    VkFormatProperties p={0};q(pd,format,&p);
+    return (p.optimalTilingFeatures&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)!=0;
+}
+static uint32_t *mc7_hdr_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,
+        unsigned *held,unsigned *sites,enum mc7_hdr_action action,VkFormat format,bool finite){
     uint32_t *dn=NULL,*nk=NULL;size_t dn_n=0,kn=0;
     const uint32_t *cur=w;size_t cn=nw;
     if(mc7_dn_on()&&(dn=mc7_dn_inject(cur,cn,&dn_n))){cur=dn;cn=dn_n;}
-    if(p66_on(dev)){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
-    uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
+    const bool keep=p66_on(dev);
+    if(keep){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
+    uint32_t *o=action==MC7_HDR_HOLD?
+        mc7_nan_hold_lanes(cur,cn,on,held,sites,finite,mc7_hdr_channels(format)):
+        mc7_nan_guard_ex(cur,cn,on,held,true);
     free(nk);free(dn);
+    if(o&&!keep){
+        /* TW3 leaves float controls at the game's defaults. Prevent a
+         * fast-math compiler from folding our FP32 validity checks. */
+        unsigned count=0;size_t n=0;uint32_t *bits=mc7_nan_bits(o,*on,&n,&count);
+        if(bits){free(o);o=bits;*on=n;}
+    }
     return o;
 }
-/* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
- * with an 8/16-bit integer colour target are replaced by a rewritten copy
- * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
- * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). 118.40.122: also the P68
- * NaN hold, for pipelines with a 32-bit float colour target (not those with
- * a dual-source blend, whose module P45 makes). 118.40.123: also P69, the
- * vertex module of a pipeline drawing into 8-bit UNORM / sRGB targets only. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
-    if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
+    const int hdr=mc7_hdr_profile();
+    if((!nr_on&&!fill_on&&!hdr)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
     const bool hold_on=nr_on&&p68_hold_on();
-    uint32_t held=0,filled=0;uint64_t fill_last=0;
+    uint32_t held=0,guarded=0,filled=0;uint64_t fill_last=0;
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     uint32_t made=0;
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
-        uint32_t mask=0;int f32=0,u8=0;
-        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
-            if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
-                const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
-                if(r->pColorAttachmentFormats){
-                    if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
-                        f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
-                    u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
-            }
-        if(!mask&&!f32&&!u8&&ci[i].renderPass){
-            if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
-            u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
-        }
-        /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
-         * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
-        const bool fill=fill_on&&u8&&!mask&&!f32;
-        const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
-        if(!mask&&!hold&&!fill)continue;
+        struct mc7_nr_target target=mc7_nr_pipeline(&ci[i]);
+        uint32_t mask=target.mask;
+        const bool fill=fill_on&&target.u8&&!mask;
+        enum mc7_hdr_action action=mc7_hdr_choose(&target,hdr,hold_on,ci[i].pColorBlendState);
+        if(action!=MC7_HDR_SKIP&&(p40_dual_any(1,ci+i)||!mc7_hdr_supported(dev,target.formats.color)))action=MC7_HDR_SKIP;
+        const bool hold=action==MC7_HDR_HOLD;
+        if(!mask&&action==MC7_HDR_SKIP&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
             if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
             size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
@@ -2793,17 +2886,23 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
                 if(!o)break;
             }else{
-                size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
-                if(!w)break;
+                struct mc7_nr_entry *entry=mc7_nr_acquire(ci[i].pStages[k].module);
+                if(!entry)break;
+                const uint32_t *w=entry->w;size_t bytes=entry->bytes;
                 char err[96]="";unsigned hv=0,hs=0;
-                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
-                free(w);
-                if(!o)break;
-                if(hold){
+                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):
+                    mc7_hdr_words(dev,w,bytes/4,&on,&hv,&hs,action,target.formats.color,hdr!=0);
+                if(!mask&&mc7_hdr_audit_on()){
                     static atomic_uint nlog;
-                    if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
-                        LOGI("P68 NaN hold: fs=%016llx, %u float outputs checked before %u returns",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+                    if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<96){
+                        unsigned types=mc7_hdr_output_widths(w,bytes/4);
+                        LOGI("P78 candidate fs=%016llx color=%d depth=%d pass=%s fp16=%u fp32=%u action=%s checked=%u returns=%u",
+                            (unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),target.formats.color,target.formats.depth,
+                            ci[i].renderPass?"classic":"dynamic",types&1,(types>>1)&1,!o?"kept":hold?"hold":"guard",hv,hs);
+                    }
                 }
+                mc7_nr_release(entry);
+                if(!o)break;
             }
             if(!c){c=malloc(n*sizeof(*c));st=malloc((size_t)n*6*sizeof(*st));tmp=calloc(n,sizeof(*tmp));
                 if(!c||!st||!tmp){free(c);free(st);free(tmp);free(o);c=NULL;st=NULL;tmp=NULL;break;}
@@ -2813,7 +2912,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                 st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
-                if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
+                if(fill){filled++;fill_last=vh;}else if(hold)held++;else if(action==MC7_HDR_GUARD)guarded++;else made++;
             }
             free(o);break;
         }
@@ -2825,13 +2924,15 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
         LOGI("P41/P68/P69 pipeline copy refused by the driver (%d, %u pipelines), made again as asked",r,n);
         r=p40_dual_create2(next,dev,cache,n,ci,a,out);
-        made=held=filled=0;
+        made=held=guarded=filled=0;
     }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
-    if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
-        if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
+    if(guarded&&r==VK_SUCCESS){static atomic_uint gc;unsigned k=atomic_fetch_add(&gc,guarded)+guarded;
+        if(k<=8||!(k&63u))LOGI("P78 packed HDR: %u pipelines accepted with per-channel finite checks",k);}
+    if(held&&r==VK_SUCCESS){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
+        if(k<=8||!(k&63u))LOGI("P78 float hold: %u single-color pipelines accepted (last result %d)",k,r);}
     if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
         if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
     return r;
@@ -3819,6 +3920,13 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=reviewed&&p1_is_0111(build);
+    if(mc7_fc27_docked_655360(build,getenv("PN_BUILD_ID"),getenv("DM_OPMODE"))){
+        /* The 133 log has 1.175 s in give-back around the initial menu.
+         * Peanuts' existing worker serializes releases that overlap. */
+        p74_fc27_loading_defaults();
+        const char *giveback=getenv("DM_VK_GIVEBACK_ASYNC");
+        LOGI("P74 FC27 pool give-back async=%s (MC7_FC_ASYNC_GIVEBACK=0 keeps the original default)",giveback?giveback:"host");
+    }
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
@@ -3927,8 +4035,9 @@ static void p58_wide_upload(const char *build){
  * hitch every 15 s, and the profile has been read (112). */
 static void p59_gpu_prof(const char *build){
     const char *o=getenv("MC7_GPU_PROF");
-    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
-        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    bool on=nx_compat_mode()&&o&&atoi(o)>0&&
+        ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
+         p72_witcher_host(build,getenv("PN_BUILD_ID")));
     if(on)setenv("DM_VK_GPUPROF",o,0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
@@ -3949,7 +4058,11 @@ static void mc7_performance_defaults(void)
      * through ADPF: off"; Hogwarts GPU-bound at 20-25 ms a frame, Sparking! ZERO's scenes at 5-37 fps) while FC 27 runs with the host's ADPF
      * work reports, GPU floor and replay priority. They get FC 27's. MC7_ADPF_TITLES=0 keeps the old fallback. */
     const char *p55_opt=getenv("MC7_ADPF_TITLES");
-    const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    /* On 0.2.0 TW3 otherwise gets the fallback that disables ADPF timing
+     * every launch. Keep the exact main/build gate and the thermal cap. */
+    const bool tw=p72_witcher_host(build,getenv("PN_BUILD_ID"));
+    const bool p55=boost&&(!p55_opt||strcmp(p55_opt,"0"))&&
+        (tw||(p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55);
     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
         setenv("DM_VK_GPU_FLOOR","1",1);
@@ -3958,7 +4071,7 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_ADPF_GPU","1",1);
         setenv("DM_VK_ADPF_SPAN","100",1);
         setenv("DM_VK_REPLAY_NICE","-8",0);
-        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",p1_title("/010035F022078000")?"Sparking! ZERO":"Hogwarts Legacy");
+        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",tw?"Witcher 3 EU 4.04b":p1_title("/010035F022078000")?"Sparking! ZERO":"Hogwarts Legacy");
     }
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
@@ -3982,8 +4095,8 @@ static void mc7_performance_defaults(void)
         }
         setenv("DM_THERMAL_CAP","1",0);
         setenv("DM_VK_PACE_LOG","5000",0);
-        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
-             build?build:"unknown",!profile||strcmp(profile,"performance"));
+        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; title ADPF=%d balanced power=%d",
+             build?build:"unknown",p55,!p55&&(!profile||strcmp(profile,"performance")));
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
@@ -4481,6 +4594,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    /* Native rows are consumed before game-side device creation. */
+    if(nx_compat_mode())(void)mc7_display_prepare();
     /* P65 (118.40.118): FC 27 in handheld mode, as 0.1.11 started it (mc7_fc_console.h). */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
@@ -4494,20 +4609,20 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(nx_compat_mode()&&!mc7_fc_camera_selected()){
         static atomic_int p67_once;
         struct mc7_fcs_report rep={0};
-        /* once, at the first open that names the game's build */
-        const char *pb=getenv("PN_BUILD_ID");
-        const int st=pb&&strlen(pb)>=32&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
+        const char *pb=mc7_fcs_build_hint();
+        const int st=pb&&!atomic_exchange(&p67_once,1)?mc7_fcs_prepare(&rep):0;
         static const char *const why[]={"the camera code found and its rows set","",
             "a DM_ASPECT_PLAN already there kept","started too late (the modules may be loaded)",
             "another picture shape asked (DM_VK_PICTURE_ASPECT)","environment failure","no pack folder found (MC7_FC_PACK=<dir> names it)",
             "the pack is of another build","the camera code is not in this build","the camera code is in more than one place",
             "the pack's main could not be read"};
-        if(st==1)
+        if(st==1){
+            if(rep.from_profile)LOGI("P76 FC27 camera: pack %s verified using the launcher profile (PN_BUILD_ID absent)",rep.build);
             LOGI("P67 FC 27 camera of 114 on main build %.8s: found at main+0x%llx (%s; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs; %.0f ms over %llu MiB): 20:9 picture with the game's own 3D view, the players' shadows as on 114; DM_ASPECT_PLAN set (host log: \"main: aspect plan: 5 words\"; MC7_FC_NATIVE_CAMERA=0 off)",
                  rep.build,rep.at_bytes,rep.level==1?"the 464512b3 words":"their shape, other registers",rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
-        else if(st&&st>=-8&&(st!=-4&&st!=-5?true:mc7_fc27_build()))
+        }else if(st&&st>=-8&&(rep.from_profile||(st!=-4&&st!=-5)||mc7_fc27_build()))
             LOGI("P67 FC 27 camera of 114 on main build %.8s: %s (status %d; %u places with the 464512b3 words, %u with their shape, %llu float 16/9 pairs, %.0f ms over %llu MiB); the picture stays as the launcher sets it, P42 stays off (MC7_UW=1 squeezes)",
-                 rep.build[0]?rep.build:getenv("PN_BUILD_ID")?getenv("PN_BUILD_ID"):"?",why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
+                 rep.build[0]?rep.build:pb,why[st==2?2:2-st],st,rep.exact,rep.shape,rep.pairs,rep.ms,rep.scanned>>20);
         fc_camera=st==1;
     }
     if(nx_compat_mode()&&(fc_camera||mc7_fc_camera_selected())){

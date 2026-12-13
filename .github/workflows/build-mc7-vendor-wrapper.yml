@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: [codex/mc7-128-fc27-1080]
+    branches: ['codex/mc7-*']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -347,6 +347,49 @@ jobs:
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 /tmp/test-tbuf-mirror 0
           env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1
+          fc_env=(DM_TEMP=/t/0100C49025D3E000 DM_BUILD_COMMIT=24f42e1b109d PN_BUILD_ID=731AE9FEAA0C8856657F5123951CF2D200000000000000000000000000000000)
+          env "${fc_env[@]}" /tmp/test-tbuf-mirror 1 15 restore
+          env "${fc_env[@]}" DM_BUILD_COMMIT=8d8214e74b60 /tmp/test-tbuf-mirror 1 15 restore
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7 restore
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 /tmp/test-tbuf-mirror 1 7
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_SPAN_MERGE=0 /tmp/test-tbuf-mirror 1 6
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_PROFILE=0 /tmp/test-tbuf-mirror 1 5
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TBUF_BATCH=0 /tmp/test-tbuf-mirror 1 3
+          env "${fc_env[@]}" MC7_TBUF_RESTORE_MERGE=0 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1 7
+          env "${fc_env[@]}" DM_OPMODE=0 /tmp/test-tbuf-mirror 1 0
+          env "${fc_env[@]}" DM_BUILD_COMMIT=663e598b3c93 /tmp/test-tbuf-mirror 1 0
+          env "${fc_env[@]}" PN_BUILD_ID=731AE9FEAA0C8856657F5123951CF2D210000000000000000000000000000000 /tmp/test-tbuf-mirror 1 0
+      - name: Test classic and dynamic render pass diagnostics
+        run: |
+          set -euxo pipefail
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -pthread -Iheaders/include PORTING/vendor-wrapper/test_render_pass_diag.c -o /tmp/test-render-pass-diag
+          MC7_DRAW_LIST=1 MC7_NARROW_RT=0 /tmp/test-render-pass-diag
+          python3 PORTING/vendor-wrapper/test_hdr_outputs.py
+          glslangValidator -V --target-env vulkan1.1 PORTING/vendor-wrapper/test_hdr_lvp.frag -o /tmp/hdr.spv
+          glslangValidator -V --target-env vulkan1.1 -DHALF_OUTPUT=1 PORTING/vendor-wrapper/test_hdr_lvp.frag -o /tmp/hdr-half.spv
+          export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)"
+          for frag in /tmp/hdr.spv /tmp/hdr-half.spv; do
+            spirv-val --target-env vulkan1.1 "$frag"
+            for fmt in 76 83 90 97 122; do
+              /tmp/test-bg-lvp /tmp/test_uw_2d.spv "$frag" "$fmt"
+            done
+          done
+      - name: Test the Witcher 3 camera probe
+        run: |
+          set -euxo pipefail
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_witcher_camera.c -o /tmp/test-witcher-camera
+          /tmp/test-witcher-camera
+      - name: Check Peanuts 0.2.1 and automatic 20x9
+        run: |
+          set -euxo pipefail
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_display.c -o /tmp/test-display
+          /tmp/test-display
+          /tmp/test-uw auto
+          VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" /tmp/test-bg-lvp /tmp/test_uw_2d.spv /tmp/test_bg_pull.spv /tmp/test_bg_3d.spv /tmp/test_bg_frag.spv wide
+          git clone --filter=blob:none --depth=1 --sparse --branch v0.2.1-1 https://github.com/igawa6/peanuts-native.git peanuts-021
+          test "$(git -C peanuts-021 rev-parse HEAD)" = 8d8214e74b6050cc23cee4f8eccc7d1855d674d4
+          git -C peanuts-021 sparse-checkout set --no-cone '/dm/games/*/game.tsv' '/dm/host/aspect_plan.h' '/dm/host/fpslocker_plan.h' '/dm/gfx/vk_android/vka_present_fit.h'
+          python3 PORTING/vendor-wrapper/test_peanuts_display.py peanuts-021
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -365,7 +408,7 @@ jobs:
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -O2 -flto=thin -fPIC -fvisibility=hidden \
             -c PORTING/vendor-wrapper/vka_spvpatch.c -o /tmp/mc7-spvpatch.o
           "$tool/aarch64-linux-android31-clang++" -shared -flto=thin -static-libstdc++ \
-            -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
+            -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,--exclude-libs,ALL -Wl,-soname,libvulkan_mc7_vendor.so \
             /tmp/mc7-hal.o /tmp/mc7-opt.o /tmp/mc7-mesa-hash.o /tmp/mc7-spvpatch.o \
             spirv-android/source/opt/libSPIRV-Tools-opt.a spirv-android/source/libSPIRV-Tools.a \
             -ldl -llog -o dist/package/libvulkan_mc7_vendor.so
@@ -420,13 +463,12 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.128 (MaliPeanutGPT + G720 MC7 8GB v7)",
-                      description="Vendor-native Vulkan bridge for Mali-G720 MC7 (8GB RAM) on Peanuts Native 0.1.11 and MaliPeanutGPT. The v6 defaults (DM_VK_TBUF_GW=0, DM_VK_CLASSIC_RP=1, narrow integer RT, ultrawide off) plus a P46 line in the driver log with the MC7_ and DM_VK_ switches in use. MC7_TBUF_REFRESH is ignored unless MC7_TBUF_REFRESH_FORCE=1: it re-copied recycled scratch memory over FC27's crowd. P47 (FC 27): the GPU buffer copies that write the crowd's buffer textures are also copied into the host's row images before each render pass; the storage is found from the host's own uploads and guest memory, for images of up to 24 MiB of rows (the crowd's main image is 8.5 MiB); fills and inline updates into it are mirrored too; an image the host makes again over a storage found before is followed from its first upload (one matching probe is enough), with the whole storage copied into it once; every remembered GPU copy is looked for in the host's upload in one pass (the upload is several frames behind the newest copies); the log says per image whether it is mapped; an image uploaded in parts takes the one known storage of its shape at once and checks it at the first part with data; images of few distinct values (indices) are found from smaller GPU writes too after every upload of the host into a followed image the rows it uploaded are copied back from the GPU's own bytes before the next pass, and the table holds 24 GPU copies per image instead of 8 (the game's ring is longer), so a stale upload no longer leaves the crowd thin in alternate frames a remade image takes the one known storage of its shape at its first upload even when the host's older bytes disagree, and lets it go only after three disagreeing uploads, so the crowd is not thin for the frames before it is found (MC7_TBUF_MIRROR=0 turns it off).",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.128-NC3-L1",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.139 (Peanuts 0.2.1 + 20x9)",
+                      description="Android ARM64 ID9 for Peanuts Native 0.2.1 and 0.2.0. Default 20:9 presentation, native camera plans including FC27, shader fallback for other games. Native scale, HDR and image reuse.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.139",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
-          # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
-          # this package keeps the v6 name family, which must not select the FC27 native camera plan.
+          # Mirror DriverZip.safe and keep the imported name outside the FC27 native camera plan.
           import re
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
           assert not installed.startswith("FC27_NATIVE_CAMERA"), installed
@@ -434,16 +476,16 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.128-NC3-L1.zip
+          archive=MC7-118.40.139-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - id: upload
         uses: actions/upload-artifact@v4
-        continue-on-error: true
+        continue-on-error: ${{ github.event.repository.private == true }}
         with:
-          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.128-NC3-L1
+          name: MC7-118.40.139-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
@@ -454,12 +496,12 @@ jobs:
       # prerelease of this private repository; release files are not
       # artifact storage.
       - name: Publish the driver as a prerelease when the artifact storage is full
-        if: steps.upload.outcome == 'failure'
+        if: github.event.repository.private == true && steps.upload.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
-          archive=$(ls dist/MC7-Mali-Vendor-Bridge-*.zip)
+          archive=$(ls dist/MC7-*-ID9.zip)
           test "$(printf '%s\n' $archive | wc -l)" = 1
           ver=$(python3 -c 'import json; print(json.load(open("dist/package/meta.json"))["packageVersion"])')
           tag="mc7-${ver}-run${GITHUB_RUN_ID}"

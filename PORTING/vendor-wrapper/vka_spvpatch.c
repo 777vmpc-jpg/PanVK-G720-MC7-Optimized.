@@ -1453,6 +1453,10 @@ static int pf_pass(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_bind
     }
     if (!nsites) { free(psc); free(rt); free(dset); free(dbind); free(ity); free(bi); free(vsc); free(pool); return 0; }
     if (model == UINT32_MAX || first_fn == nw) FAIL("no entry point or function");
+    if (!o) {   // Inspect the reads without adding any storage access.
+        free(psc); free(rt); free(dset); free(dbind); free(ity); free(bi); free(vsc); free(pool);
+        return nsites;
+    }
     if (vtx && !(flags & VKA_PFB_VTX_STORES)) FAIL("a vertex-pipeline stage on a device without vertexPipelineStoresAndAtomics");
     int exports = depth_mode;
     for (uint32_t id = 1; id < bound; id++) if (bi[id] && vsc[id] == SCOutput + 1 && (bi[id] - 1 == PF_BIFragDepth || bi[id] - 1 == PF_BISampleMask || bi[id] - 1 == PF_BIStencilRef)) exports = 1;
@@ -1537,6 +1541,10 @@ fail:
     free(psc); free(rt); free(dset); free(dbind); free(ity); free(bi); free(vsc); free(pool);
     return -1;
 #undef FAIL
+}
+int vka_spv_pool_read_sites(const uint32_t *w, size_t nw, uint32_t set, uint32_t binding) {
+    if (!w || nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > (1u << 20)) return -1;
+    return pf_pass(w, nw, set, binding, 0, 0, 0, UINT32_MAX, NULL, NULL, NULL, NULL, NULL, NULL, 0);
 }
 uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t fb_set, uint32_t fb_binding, unsigned flags, uint32_t alpha_spec, size_t *out_nw, int *sites, int *early, char *err, size_t errn) {
     int s0 = 0, e0 = 0; if (!sites) sites = &s0; if (!early) early = &e0;

@@ -93,6 +93,7 @@ static atomic_uint_fast64_t r52_scratch_retained;
 static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
 static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
+#include "mc7_hdr_audit.h"
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
 static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
 static _Atomic(PFN_vkCmdBindPipeline) bc_native_bind;
@@ -570,8 +571,12 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     if(format!=VK_FORMAT_UNDEFINED)mc7_image_memo_invalidate(r67_image_epochs,bucket);
     pthread_mutex_unlock(&r47_image_mu);
 }
+/* Monotonic until process exit. Avoid locks and table scans for every
+ * view, memory query and teardown when 3D diagnostics are unused. */
+static atomic_bool mc7_flat3d_used,mc7_pad3d_used;
 static VkImage mc7_flat3d[256];
 static bool mc7_is_flat3d(VkImage img){
+    if(!atomic_load_explicit(&mc7_flat3d_used,memory_order_acquire))return false;
     bool f=false;pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
     pthread_mutex_unlock(&r47_image_mu);return f;
@@ -597,18 +602,19 @@ static void mc7_pad3d_note(VkImage img,const VkImageCreateInfo *ci){
     if(!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_STORAGE_BIT)||!mc7_pad3d_on())return;
     uint32_t bpp=ci->format==VK_FORMAT_R16G16B16A16_SFLOAT?8:ci->format==VK_FORMAT_R32G32B32A32_SFLOAT?16:4;
     pthread_mutex_lock(&r47_image_mu);
+    atomic_store_explicit(&mc7_pad3d_used,true,memory_order_release);
     for(int k=0;k<256;k++)if(!mc7_pad3d_tab[k].img){mc7_pad3d_tab[k]=(struct mc7_pad3d){img,ci->extent.width,ci->extent.height,ci->extent.depth,
         (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};break;}
     pthread_mutex_unlock(&r47_image_mu);
 }
 static void mc7_pad3d_forget(VkImage img){
-    if(!img)return;
+    if(!img||!atomic_load_explicit(&mc7_pad3d_used,memory_order_acquire))return;
     pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img)mc7_pad3d_tab[k].img=VK_NULL_HANDLE;
     pthread_mutex_unlock(&r47_image_mu);
 }
 static void mc7_pad3d_req(VkImage img,VkMemoryRequirements *r){
-    if(!r||!img)return;
+    if(!r||!img||!atomic_load_explicit(&mc7_pad3d_used,memory_order_acquire))return;
     struct mc7_pad3d p={0};
     pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){p=mc7_pad3d_tab[k];break;}
@@ -668,8 +674,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                     ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
         }
         VkResult r=fn(dev,ci,a,out);
+        mc7_hdr_image(dev,ci,ci->format,r);
         if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
+            atomic_store_explicit(&mc7_flat3d_used,true,memory_order_release);
             for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
             pthread_mutex_unlock(&r47_image_mu);}
         /* 118.40.63: diagnostic: 3D images and 32-bit float images with
@@ -694,7 +702,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
         return r;
     }
-    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT){
+        mc7_hdr_image(dev,ci,VK_FORMAT_UNDEFINED,VK_ERROR_FORMAT_NOT_SUPPORTED);
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
     struct bc_device *decoder=bc_init(dev);
     if(!decoder)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
@@ -790,6 +801,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
             formats[j]=mc7_bc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
         r=fn(dev,&mod,a,out);
     }
+    mc7_hdr_image(dev,ci,mod.format,r);
     if(r){free(i);return r;}
     if(fc_copy_fallback){
         uint64_t n=atomic_fetch_add_explicit(&p40_fc_etc_decoded_images,1,memory_order_relaxed)+1;
@@ -807,7 +819,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
     mc7_pad3d_forget(img);mc7_fs_forget(img);
-    if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
+    if(img&&atomic_load_explicit(&mc7_flat3d_used,memory_order_acquire)){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
     if(*p){struct bc_image *i=*p;*p=i->next;

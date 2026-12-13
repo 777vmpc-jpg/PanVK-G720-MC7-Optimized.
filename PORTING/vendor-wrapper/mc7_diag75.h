@@ -123,16 +123,20 @@ static uint32_t mc7_fs_bpp(uint32_t fmt){
     default:return 0;
     }
 }
+/* Creation publishes the first registered entry before the handle escapes.
+ * Until then the disabled probe has no entries to remove. */
+static atomic_bool mc7_fs_used;
 static void mc7_fs_note(VkDevice dev,VkImage img,const VkImageCreateInfo *ci){
     if(!img||!ci||ci->imageType!=VK_IMAGE_TYPE_3D||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
        !mc7_fs_bpp((uint32_t)ci->format)||!mc7_fs_on())return;
     pthread_mutex_lock(&mc7_fs_mu);
     for(int k=0;k<MC7_FS_N;k++)if(!mc7_fs_tab[k].img){
+        atomic_store_explicit(&mc7_fs_used,true,memory_order_release);
         mc7_fs_tab[k]=(struct mc7_fs_img){img,dev,ci->extent.width,ci->extent.height,ci->extent.depth,(uint32_t)ci->format,ci->usage};break;}
     pthread_mutex_unlock(&mc7_fs_mu);
 }
 static void mc7_fs_forget(VkImage img){
-    if(!img)return;
+    if(!img||!atomic_load_explicit(&mc7_fs_used,memory_order_acquire))return;
     pthread_mutex_lock(&mc7_fs_mu);
     for(int k=0;k<MC7_FS_N;k++)if(mc7_fs_tab[k].img==img)mc7_fs_tab[k].img=VK_NULL_HANDLE;
     pthread_mutex_unlock(&mc7_fs_mu);

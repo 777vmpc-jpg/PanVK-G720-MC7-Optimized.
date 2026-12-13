@@ -28,7 +28,7 @@ static bool nx_compat_mode(void){return true;}
 #define CHECK(c) do{if(!(c)){printf("%s:%d: %s\n",__FILE__,__LINE__,#c);return 1;}}while(0)
 /* ---- the vendor's side: what the wrappers call ---- */
 static int n_up,n_bar,n_cbuf,n_begin;
-static struct{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[3];} up_log[1024];
+static struct{VkBuffer buf;VkImage img;VkImageLayout layout;uint32_t n;VkBufferImageCopy r[48];} up_log[1024];
 static uint64_t g_next=0x1000;
 static VkResult f_alloc(VkDevice d,const VkMemoryAllocateInfo *ai,const VkAllocationCallbacks *a,VkDeviceMemory *out){
     (void)d;(void)ai;(void)a;g_next+=0x100;*out=(VkDeviceMemory)(uintptr_t)g_next;return VK_SUCCESS;
@@ -62,6 +62,67 @@ static void f_bar(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags
     (void)cb;(void)s;(void)d;(void)f;(void)nm;(void)m;(void)nb;(void)b;(void)ni;(void)i;n_bar++;
 }
 static void f_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){(void)cb;(void)ri;n_begin++;}
+static int check_copy_batch(void){
+    struct mc7_tm_job j[6];
+    for(unsigned i=0;i<6;i++){
+        j[i]=(struct mc7_tm_job){.buf=(VkBuffer)1,.img=(VkImage)2,.layout=VK_IMAGE_LAYOUT_GENERAL,.n=1};
+        CHECK(mc7_tm_regions(j[i].r,4*i,4*i,4,4,1,VK_IMAGE_ASPECT_COLOR_BIT)==1);
+    }
+    j[2].r[0].imageOffset.x=1;                  /* overlaps the second region */
+    j[3].buf=(VkBuffer)3;                      /* a different buffer */
+    j[4].img=(VkImage)4;                       /* a different image */
+    j[5].img=(VkImage)4;
+    j[5].layout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    CHECK(mc7_tm_emit_copies(VK_NULL_HANDLE,f_up,j,6,true)==5);
+    CHECK(up_log[0].n==2&&up_log[0].r[0].bufferOffset==0&&up_log[0].r[1].bufferOffset==4);
+    CHECK(up_log[1].n==1&&up_log[1].r[0].bufferOffset==8);
+    CHECK(up_log[2].buf==j[3].buf&&up_log[3].img==j[4].img&&up_log[4].layout==j[5].layout);
+    n_up=0;
+    CHECK(mc7_tm_emit_copies(VK_NULL_HANDLE,f_up,j,6,false)==6);
+    n_up=0;
+    return 0;
+}
+static int check_restore_merge(bool enabled){
+    const uint64_t pitch=MC7_TM_ROW*4u;
+    const struct mc7_tm_img info={.h=2,.layout=VK_IMAGE_LAYOUT_GENERAL,
+        .aspect=VK_IMAGE_ASPECT_COLOR_BIT,.bpt=4,.rows=8};
+    struct mc7_tm_job jobs[6];
+    mc7_tm_job_init(&jobs[0],&info,1,4*pitch,pitch,2*pitch);
+    mc7_tm_job_init(&jobs[1],&info,1,3*pitch,0,2*pitch);
+    mc7_tm_job_init(&jobs[2],&info,1,9*pitch,pitch,pitch); /* writes different bytes */
+    mc7_tm_job_init(&jobs[3],&info,1,4*pitch,pitch,pitch); /* must stay after that write */
+    mc7_tm_job_init(&jobs[4],&info,2,4*pitch,pitch,pitch);
+    mc7_tm_job_init(&jobs[5],&info,2,7*pitch,4*pitch,pitch); /* gap in destination */
+    uint64_t saved=0;
+    CHECK(mc7_tm_merge_jobs(jobs,6,&saved)==5&&saved==pitch);
+    CHECK(jobs[0].n==1&&jobs[0].r[0].bufferOffset==3*pitch&&jobs[0].r[0].imageExtent.height==3);
+    CHECK(jobs[1].boff==9*pitch&&jobs[2].boff==4*pitch);
+    CHECK(jobs[3].buf==(VkBuffer)2&&jobs[4].io==4*pitch);
+
+    mc7_tm_imgs[0]=info;
+    mc7_tm_imgs[0].r[0]=(struct mc7_tm_range){.buf=1,.boff=3*pitch,.n=2*pitch};
+    mc7_tm_imgs[0].r[1]=(struct mc7_tm_range){.buf=1,.boff=4*pitch,.io=pitch,.n=2*pitch};
+    mc7_tm_imgs[0].nr=2;
+    mc7_tm_imgs[0].pending[0]=mc7_tm_imgs[0].pending[1]=1;
+    mc7_tm_nimg=1;
+    mc7_tm_n_up=f_up;
+    mc7_tm_n_bar=f_bar;
+    atomic_store(&mc7_tm_dirty,1);
+    mc7_tm_replay(VK_NULL_HANDLE);
+    CHECK(n_up==(enabled?1:2)&&n_bar==2&&!atomic_load(&mc7_tm_dirty));
+    CHECK(up_log[0].n==1&&up_log[0].r[0].bufferOffset==3*pitch);
+    CHECK(up_log[0].r[0].imageExtent.height==(enabled?3u:2u));
+    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_BYTES])==(enabled?3u:4u)*pitch);
+    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_RESTORE_MERGED])==(unsigned)enabled);
+    CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_RESTORE_SAVED_BYTES])==(enabled?pitch:0));
+    puts("P47 restore ranges and replay counters: PASS");
+    return 0;
+}
+static uint32_t uploaded_regions(int from){
+    uint32_t count=0;
+    for(int n=from;n<n_up&&n<1024;n++)count+=up_log[n].n;
+    return count;
+}
 static void f_rp(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,VkSubpassContents c){(void)cb;(void)bi;(void)c;n_begin++;}
 /* ---- helpers ---- */
 static void *wrap(const char *name,void *f){return (void *)mc7_tm_wrap(name,(PFN_vkVoidFunction)f);}
@@ -108,6 +169,34 @@ int main(int argc,char **argv){
     CHECK(mc7_tm_wrap("vkCmdPipelineBarrier",dummy)==dummy);
     CHECK(mc7_tm_wrap("vkCmdDraw",dummy)==dummy);
     if(!want_on){puts("buffer-texture mirror (off): PASS");return 0;}
+    const int experiment=mc7_tm_experiment();
+    if(argc>2)CHECK(experiment==atoi(argv[2]));
+    CHECK(check_copy_batch()==0);
+    if(argc>3&&!strcmp(argv[3],"restore"))return check_restore_merge(experiment&MC7_TM_RESTORE_MERGE);
+    if(experiment&MC7_TM_MERGE){
+        const uint64_t pitch=MC7_TM_ROW*4u;
+        struct mc7_tm_img im={.base=(const uint8_t *)&im,.sbuf=1,.bpt=4,.sn=16*pitch};
+        mc7_tm_span(&im,1,2);mc7_tm_span(&im,6,2);mc7_tm_span(&im,2,4);
+        CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==7*pitch);
+        mc7_tm_span(&im,3,1);
+        CHECK(im.nsp==1&&im.spn[0]==7*pitch);
+        mc7_tm_span(&im,15,2);
+        CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
+        im.nsp=0;
+        for(unsigned i=0;i<4;i++)mc7_tm_span(&im,i*2,1);
+        CHECK(im.nsp==4);                                      /* gaps stay untouched */
+        mc7_tm_span(&im,1,1);
+        CHECK(im.nsp==3);                                      /* merge before checking the limit */
+        mc7_tm_span(&im,8,1);mc7_tm_span(&im,10,1);
+        CHECK(im.nsp==1&&im.spio[0]==0&&im.spn[0]==im.sn);      /* five disjoint spans */
+        mc7_tm_span(&im,9,1);
+        CHECK(im.nsp==1&&im.spio[0]==0&&im.spn[0]==im.sn);
+        if(experiment&MC7_TM_PROFILE){
+            CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_MERGE])==6);
+            CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_FULL])==1);
+        }
+        atomic_store(&mc7_tm_dirty,0);
+    }
 
     /* the region list: every byte range of an image of 16384-texel rows, several texel sizes */
     CHECK(check_regions(0x24000,0x4000,0x10000,4,4,2));          /* from the middle of row 0 into row 1 */
@@ -204,6 +293,14 @@ int main(int argc,char **argv){
     CHECK(pu||(up_log[up0+3].buf==PB&&up_log[up0+3].n==1&&up_log[up0+3].r[0].bufferOffset==G&&up_log[up0+3].r[0].imageExtent.height==4));
     CHECK(up_log[up0].img==I&&up_log[up0].layout==VK_IMAGE_LAYOUT_GENERAL);
     CHECK(mc7_tm_imgs[0].nr==2);                                                  /* the whole storage was for once */
+    if(experiment&MC7_TM_PROFILE){
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_REFRESH])==1);
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_CALL])==(unsigned long long)(pu?3:4));
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_REGION])==(unsigned long long)(pu?4:5));
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_BYTES])==0x18000u+IMG_SZ*(pu?1u:2u));
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_POOL_CALL])==2u*(unsigned)pu);
+        CHECK(atomic_load(&mc7_tm_stats[MC7_TM_STAT_POOL_BYTES])==2u*IMG_SZ*(unsigned)pu);
+    }
     /* 5. clean again: another pass copies nothing */
     up0=n_up;bar0=n_bar;
     begin(cb,NULL);
@@ -221,8 +318,10 @@ int main(int argc,char **argv){
     updb(cb,PB,0x31000,16,inl);
     fillb(cb,PB,0x31000,VK_WHOLE_SIZE,0);                                   /* a whole-size fill is not a known range */
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_up==up0+2&&up_log[up0].r[0].bufferOffset==0x30000&&up_log[up0].r[0].imageExtent.width==1024&&up_log[up0+1].r[0].bufferOffset==0x31000&&
-          up_log[up0+1].r[0].imageExtent.width==4);
+    const bool batched=(experiment&MC7_TM_BATCH)!=0;
+    const VkBufferImageCopy *inl_region=batched?&up_log[up0].r[1]:&up_log[up0+1].r[0];
+    CHECK(n_up==up0+(batched?1:2)&&uploaded_regions(up0)==2&&up_log[up0].r[0].bufferOffset==0x30000&&
+          up_log[up0].r[0].imageExtent.width==1024&&inl_region->bufferOffset==0x31000&&inl_region->imageExtent.width==4);
     /* 7. a GPU copy that lands outside the storage, and one into scratch: nothing */
     up0=n_up;
     VkBufferCopy c4={0,0x100000,0x1000};cbuf(cb,STG,PB,1,&c4);
@@ -233,14 +332,14 @@ int main(int argc,char **argv){
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;
     rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(n_up==up0+(pu?0:6));                                               /* read from the pool buffer: nothing older to put back */
+    CHECK(uploaded_regions(up0)==(pu?0u:7u));                               /* read from the pool buffer: nothing older to put back */
     /* 9. a pass that resumes a suspended render pass is left alone */
     VkRenderingInfo ri;memset(&ri,0,sizeof(ri));ri.sType=VK_STRUCTURE_TYPE_RENDERING_INFO;ri.flags=VK_RENDERING_RESUMING_BIT;
     up(cb,SC,I,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     up0=n_up;begin(cb,&ri);
     CHECK(n_up==up0);
     ri.flags=0;begin(cb,&ri);
-    CHECK(n_up==up0+(pu?0:6));
+    CHECK(uploaded_regions(up0)==(pu?0u:7u));
     /* 9b. the host makes the image of the same texture again, over the same storage: its first upload is what guest memory holds, the storage
      *     is known at once, the whole of it goes into the rows */
     VkImage I2;CHECK(cimg(dev,&ci,NULL,&I2)==VK_SUCCESS);
@@ -440,7 +539,14 @@ int main(int argc,char **argv){
         CHECK(m->nr>=20);
         int u0=n_up;
         rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);
-        CHECK(n_up>=u0+20);
+        unsigned copies=0,copy_regions=0;
+        for(int q=u0;q<n_up&&q<1024;q++){
+            if(up_log[q].img!=R||up_log[q].buf!=PB2)continue;
+            copies++;
+            copy_regions+=up_log[q].n;
+        }
+        CHECK(copy_regions>=20);
+        CHECK((experiment&MC7_TM_BATCH)?copies<copy_regions:copies==copy_regions);
         up(cb,SC,R,VK_IMAGE_LAYOUT_GENERAL,1,&host);rp(cb,NULL,VK_SUBPASS_CONTENTS_INLINE);   /* a whole upload first: nothing left to check */
         VkBufferImageCopy part=host;part.imageOffset.y=1;part.imageExtent.height=2;
         u0=n_up;                                                                /* with P53 the upload itself reads those rows from the pool buffer */
