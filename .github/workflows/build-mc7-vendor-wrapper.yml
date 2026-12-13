@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p5-visual']
+    branches: ['mali/mc7-cv2p6-performance']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -451,9 +451,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P5 ID9",
-                      description="MC7 Core v2 Preview 05. Peanuts 0.2.1 ID9. Witcher EU 4.04b projected shadow coordinates, FC 27 tile decode, Sparking float control, flat EAC masks. Original scale.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P5",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P6 ID9",
+                      description="MC7 Core v2 Preview 06. Peanuts 0.2.1 ID9. Async pool give-back for FC and Sparking, state memo and upload helpers, Sparking float rollback and native texel atomics. Retains Witcher projection and original scale. Performance and graphics require real-device validation.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P6",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -465,7 +465,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-CV2P5-ID9.zip
+          archive=MC7-118.40.123-N021-CV2P6-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -473,7 +473,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-CV2P5-ID9
+          name: MC7-118.40.123-N021-CV2P6-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
