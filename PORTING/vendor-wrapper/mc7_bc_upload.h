@@ -525,10 +525,11 @@ static bool p40_fc_etc_copy_needs_decoded_image(const VkImageCreateInfo *ci,unsi
             (w==256&&h==256&&levels==9)||(w==1024&&h==1024&&levels==11));
     case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC3_SRGB_BLOCK:
-        /* Multi-mip tiles are copied in both directions. The single-mip
-         * tile is only read in the trace and can use the decode blit. */
+        /* FC 27 also copies single-mip BC3 tiles into decoded atlases.
+         * Decode the original block once, without ETC2 recompression and
+         * a second decode blit on these tiles. */
         return (levels==3&&((w==1024&&h==1024)||(w==128&&h==128)||(w==256&&h==256)))||
-            (!can_blit&&levels==1&&w==256&&h==256);
+            (levels==1&&w==256&&h==256);
     default:
         return false;
     }

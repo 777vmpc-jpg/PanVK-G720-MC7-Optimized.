@@ -560,6 +560,13 @@ eac_value(int kind, int base, int mult, int mod)
    return clamp(base * 8 + mod * mult * 8, -1023, 1023);
 }
 
+/* Flat masks and normal channels. A zero multiplier gives constant
+ * alpha, but a unit (not eight-unit) modifier on EAC R11/RG11.
+ * Index by residual + 7. Each byte stores table * 8 + selector. */
+CARR(int, CV5_EAC, 15)
+   9, 1, 17, 25, 0, 16, 104, 108, 20, 4, 52, 77, 5, 13, 62
+CEND
+
 void
 eac_encode(int kind, uint opts)
 {
@@ -567,6 +574,22 @@ eac_encode(int kind, uint opts)
    for (int p = 1; p < 16; p++) {
       lo = min(lo, g_v[p]);
       hi = max(hi, g_v[p]);
+   }
+
+   if (lo == hi) {
+      if (kind == 0) {
+         g_w0 = U(lo);
+         g_w1 = 0u;
+      } else {
+         int b = kind == 1 ? (lo >> 3) : clamp((lo + 4) >> 3, -127, 127);
+         int residual = lo - b * 8 - (kind == 1 ? 4 : 0);
+         int code = CV5_EAC[residual + 7];
+         uint row = U(code & 7) * 0x249249u;
+         g_w0 = (U(b) & 255u) | (U(code >> 3) << 8) |
+                ((row >> 16) << 16) | (((row >> 8) & 255u) << 24);
+         g_w1 = bswap32((row << 24) | row);
+      }
+      return;
    }
 
    int scale = kind == 0 ? 1 : 8;
