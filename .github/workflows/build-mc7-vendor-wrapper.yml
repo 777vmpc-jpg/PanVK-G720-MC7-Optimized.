@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-witcher-w16-local-lights']
+    branches: ['mali/mc7-witcher-w17-exposure-bounds']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -314,6 +314,11 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w16.c -o /tmp/test-w16
           /tmp/test-w16
+          spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_w17.spvasm -o /tmp/w17-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/w17-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w17.c -o /tmp/test-w17
+          /tmp/test-w17 /tmp/w17-in.spv /tmp/w17-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/w17-out.spv
       - name: Test P38 frame and memory budget policy
         run: |
           set -euxo pipefail
@@ -434,9 +439,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 W16 ID9",
-                      description="Witcher 3 EU on Peanuts 0.2.1. Synchronize tiled light lists, reduce depth on native 16-lane compute subgroups and extend direct shadow comparisons. Includes the W15 histogram fix. Original resolution and native ID9. No diagnostic captures.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-W16",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 W17 ID9",
+                      description="Witcher 3 EU on Peanuts 0.2.1. Synchronize tiled light lists, reduce depth on native 16-lane compute subgroups and extend direct shadow comparisons. Includes the W15 histogram fix and W17 bounds/zero-population guards on the exact exposure reduction shader. Original resolution and native ID9. No diagnostic captures.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-W17",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -448,7 +453,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-W16-ID9.zip
+          archive=MC7-118.40.123-N021-W17-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -456,7 +461,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-W16-ID9
+          name: MC7-118.40.123-N021-W17-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
