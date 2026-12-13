@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P5 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P6 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -686,7 +686,7 @@ static bool p40_nan_guard_on(void){
     int u=-1;
     if(atomic_compare_exchange_strong(&st,&u,v)&&(fc||o))
         LOGI("P40 NaN guard on fragment outputs (a NaN component written becomes 0): %s (%s; MC7_NAN_GUARD=0/1)",
-             v?"on":"off",o?"MC7_NAN_GUARD":"FC 27 / Sparking 0.2.1 float profile");
+             v?"on":"off",o?"MC7_NAN_GUARD":"FC 27 float profile");
     return atomic_load(&st);
 }
 #include "mc7_nan_hold.h"
@@ -887,8 +887,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     bool robust=false;
     if(nx_compat_mode()){
+        if(mc7_cv6_performance(getenv("DM_BUILD_COMMIT")))
+            LOGI("CV2P6 host policy giveback=%s texture_memo=%s vin=%s stamp=%s upload_helpers=%s; native resolution and fences retained",
+                 getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
+                 getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
-            LOGI("CV2P5 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("CV2P6 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         (void)mc7_display_prepare();
@@ -1252,7 +1256,7 @@ static void init_android(void)
     core2_candidate=mc7_core2_candidate(name);
     nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process&&!core2_candidate;
     p1_mc7_host=p30_mc7_process;
-    LOGI("CV2P5 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
+    LOGI("CV2P6 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
 }
 static bool nx_compat_mode(void)
 {
@@ -2399,8 +2403,7 @@ static atomic_int p66_state=-1;
 static atomic_uint p66_mods,p66_modes,p66_minmax,p66_relaxed_mods,p66_relaxed,p66_f16,p66_refused;
 static bool cv5_float_profile(void){
     const char *host=getenv("DM_BUILD_COMMIT");
-    return (p1_title("/0100C49025D3E000")&&p1_is_0111(host))||
-           (p1_host_021(host)&&p1_title("/010035F022078000"));
+    return p1_title("/0100C49025D3E000")&&p1_is_0111(host);
 }
 static int p66_on(VkDevice dev){
     int s=atomic_load(&p66_state);
@@ -2422,7 +2425,7 @@ static int p66_on(VkDevice dev){
     int v=want&&keeps==1,expect=-1;
     if(!atomic_compare_exchange_strong(&p66_state,&expect,v))return atomic_load(&p66_state);
     LOGI("P66 NaN, infinity and signed zero kept in every shader (SignedZeroInfNanPreserve 32, min / max / clamp NaN-exact): %s (%s; device %s; MC7_NAN_KEEP=0/1)",
-         v?"on":"off",e?"MC7_NAN_KEEP":want?"FC 27 / Sparking 0.2.1 float profile":"default off for this title",
+         v?"on":"off",e?"MC7_NAN_KEEP":want?"FC 27 float profile":"default off for this title",
          keeps<0?"not asked":keeps?"keeps fp32 NaN when asked":"does not keep fp32 NaN");
     return v;
 }
@@ -2525,7 +2528,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             on=e?strcmp(e,"0")!=0:   /* 118.40.52: opt-in; it did not fix Hogwarts' shadows */
                 cv5_float_profile();
             atomic_store(&nb_on,on);
-            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 / Sparking 0.2.1 float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
+            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
     }
     uint32_t *nb=NULL;
@@ -2676,7 +2679,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(w18_previous&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&
        r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
-        LOGI("CV2P5 specialization %016llx rejected (%d), retrying previous module",(unsigned long long)h,r);
+        LOGI("CV2P6 specialization %016llx rejected (%d), retrying previous module",(unsigned long long)h,r);
         ci=&w18_retry;
         r=r63_create_shader_inner(dev,ci,a,out);
         witcher_patch="previous-fallback";
@@ -2687,7 +2690,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             ci=original;
             r=r63_create_shader_inner(dev,ci,a,out);
         }else if(r==VK_SUCCESS){
-            LOGI("CV2P5 accepted %s %016llx",witcher_patch,(unsigned long long)h);
+            LOGI("CV2P6 accepted %s %016llx",witcher_patch,(unsigned long long)h);
         }
     }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
@@ -3553,14 +3556,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 CV2P5 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 CV2P6 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 CV2P5 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 CV2P6 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
@@ -3653,7 +3656,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL core2_create_device(
     PFN_vkCreateDevice create=atomic_load(&native_create_device);
     if(!create)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=create(pd,ci,a,out);
-    LOGI("CV2P5 native device create result=%d; caller owns configuration",r);
+    LOGI("CV2P6 native device create result=%d; caller owns configuration",r);
     static atomic_uint reports;
     if(r!=VK_SUCCESS||atomic_fetch_add(&reports,1)>=2)return r;
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
@@ -3669,11 +3672,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL core2_create_device(
         const VkSubgroupFeatureFlags required=VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
         const int reduce16=sub.subgroupSize==16&&(sub.supportedStages&VK_SHADER_STAGE_COMPUTE_BIT)&&
             (sub.supportedOperations&required)==required;
-        LOGI("CV2P5 computeReduce16=%d ballot=%d shuffle=%d maxStorageRange=%u storageAlignment=%llu",
+        LOGI("CV2P6 computeReduce16=%d ballot=%d shuffle=%d maxStorageRange=%u storageAlignment=%llu",
             reduce16,!!(sub.supportedOperations&VK_SUBGROUP_FEATURE_BALLOT_BIT),
             !!(sub.supportedOperations&VK_SUBGROUP_FEATURE_SHUFFLE_BIT),p.properties.limits.maxStorageBufferRange,
             (unsigned long long)p.properties.limits.minStorageBufferOffsetAlignment);
-        LOGI("CV2P5 native vendor=%04x device=%04x subgroup=%u stages=0x%x ops=0x%x maxComputeShared=%u maxComputeInvocations=%u",
+        LOGI("CV2P6 native vendor=%04x device=%04x subgroup=%u stages=0x%x ops=0x%x maxComputeShared=%u maxComputeInvocations=%u",
             p.properties.vendorID,p.properties.deviceID,sub.subgroupSize,sub.supportedStages,sub.supportedOperations,
             p.properties.limits.maxComputeSharedMemorySize,p.properties.limits.maxComputeWorkGroupInvocations);
     }
@@ -3681,7 +3684,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL core2_create_device(
     if(q){
         VkPhysicalDeviceFeatures2 f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         q(pd,&f);
-        LOGI("CV2P5 native BC=%u ETC2=%u ASTC_LDR=%u vertexAtomics=%u fragmentAtomics=%u geometry=%u tessellation=%u",
+        LOGI("CV2P6 native BC=%u ETC2=%u ASTC_LDR=%u vertexAtomics=%u fragmentAtomics=%u geometry=%u tessellation=%u",
             f.features.textureCompressionBC,f.features.textureCompressionETC2,f.features.textureCompressionASTC_LDR,
             f.features.vertexPipelineStoresAndAtomics,f.features.fragmentStoresAndAtomics,
             f.features.geometryShader,f.features.tessellationShader);
@@ -4671,8 +4674,9 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
-    /* Native rows are consumed before game-side device creation. */
+    /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
+        (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         (void)mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT"));
         (void)mc7_display_prepare();
     }
