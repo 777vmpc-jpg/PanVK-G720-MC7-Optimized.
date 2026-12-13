@@ -114,6 +114,11 @@ static inline bool p30_process_matches(const char *name,const char *pkg){
     size_t n=strlen(pkg);
     return name&&!strncmp(name,pkg,n)&&(name[n]=='\0'||name[n]==':');
 }
+/* MC7 APK has the complete Mali replay. Its driver must not replay the
+ * legacy NXNative shader, texture or aspect transformations a second time. */
+static inline bool mc7_integrated_package(const char *name){
+    return p30_process_matches(name,"dev.nxnative.android.mc7native");
+}
 static inline bool p30_mali_package(const char *name){
     return p30_process_matches(name,"dev.nxnative.peanutmali.gpt")||
            p30_process_matches(name,"dev.nxnative.peanutmali.lab")||
