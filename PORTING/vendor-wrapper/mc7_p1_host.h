@@ -59,6 +59,13 @@ static inline bool mc7_w6_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W6");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W9: REDengine 3 exposure histogram clear/fill ordering, nxnative #3048.
+ * Exact stock 0.2.1 Witcher title; the existing Vulkan wrapper orders
+ * dispatches without rewriting the game or replacing shader arithmetic. */
+static inline bool mc7_w9_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W9");
+    return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -77,6 +84,13 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
         setenv("MC7_NAN_BITS","1",0);
+    }
+    if(mc7_w9_witcher(build)){
+        /* Existing P41 full compute ordering diagnostic. The W7 log has
+         * clear 3ef5601ed7a5dc03, fill c03b77306aeca1c0, and reduce
+         * f71bce7ec8fe07b7 with only some dispatches ordered.
+         * Do not force all graphics pass breaks (W7) or dynamic rendering (W8). */
+        setenv("MC7_SERIAL_DISPATCH","1",0);
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
