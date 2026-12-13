@@ -81,6 +81,19 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
      * experiment, forced direct recording and all W10-W14 capture defaults. */
     setenv("DM_VK_EAGER_TEX","1",0);
     setenv("MC7_SERIAL_DISPATCH","0",0);
+    /* W20: targeted local-light data tracing on the exact stock host.
+     * Unlike W14, no push emulation, texture GPU scans, SPIR-V dumps,
+     * forced direct recording, or per-dispatch trace. Host records
+     * bounded CPU-visible storage/uniform windows and rereads them after
+     * its submission completion; this is not a complete GPU readback. */
+    const char *w20=getenv("MC7_WITCHER_W20");
+    if(!w20||strcmp(w20,"0")){
+        setenv("DM_VK_SB_PEEK","2f72f6f7f568ecfa,36560cd6ada9529d,11130a61f4a6f3ec,7ed45629bd295923,7e064573d2f24090,2e4e0a79c33a9fc5",0);
+        setenv("DM_VK_SB_WATCH","1",0);
+        setenv("DM_VK_UB_PEEK","7e064573d2f24090,2e4e0a79c33a9fc5,095c5da84264dd65,2f72f6f7f568ecfa,36560cd6ada9529d,11130a61f4a6f3ec",0);
+        setenv("DM_VK_LOG_FROM","2900",0);
+        setenv("DM_VK_LOG_LINES","1800",0);
+    }
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
         setenv("MC7_NAN_BITS","1",0);
