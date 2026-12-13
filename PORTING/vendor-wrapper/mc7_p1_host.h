@@ -66,6 +66,12 @@ static inline bool mc7_w7_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W7");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* W8: compare the upstream dynamic-rendering path against W7's classic
+ * imageless passes, keeping all other W7 settings for an A/B test. */
+static inline bool mc7_w8_witcher(const char *build){
+    const char *opt=getenv("MC7_WITCHER_W8");
+    return mc7_w7_witcher(build)&&(!opt||strcmp(opt,"0"));
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -93,6 +99,11 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
         setenv("DM_VK_OQ_SPLIT_PASS","1",0);
         setenv("DM_VK_DEPTH_FEEDBACK_SPLIT","1",0);
         setenv("DM_VK_DLOOP_KEEP","0",0);
+    }
+    if(mc7_w8_witcher(build)){
+        /* Set before V.dev and vka_classic_rp() decide the pipeline/pass ABI.
+         * No rewriting of framebuffer attachments or graphics shaders. */
+        setenv("DM_VK_CLASSIC_RP","0",1);
     }
     const char *boost=getenv("MC7_BOOST");
     if(!boost||strcmp(boost,"0")){
