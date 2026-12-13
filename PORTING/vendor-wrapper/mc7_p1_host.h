@@ -64,11 +64,14 @@ static inline bool mc7_w6_witcher(const char *build){
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
 static inline bool mc7_w5_witcher_defaults(const char *build){
     if(!mc7_w5_witcher(build))return false;
-    /* Do not apply a second projection to screen-space lighting. */
-    setenv("MC7_AUTO_20_9","0",1);
-    setenv("MC7_UW","0",1);
+    /* User's permanent 20:9 preference. The existing display path selects
+     * a verified native camera plan first; otherwise its shader fallback.
+     * Do not change render scale or request the launcher's Stretch mode.
+     * Do not reset the aspect to 16:9 in later lighting experiments. */
+    setenv("MC7_AUTO_20_9","1",1);
+    setenv("MC7_UW","1",1);
     setenv("DM_VK_STRETCH","0",1);
-    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
+    setenv("DM_VK_PICTURE_ASPECT","20:9",1);
     /* The old split is not atomic under concurrent writes. Native may
      * still show the vendor erratum; do not claim the erratum is solved. */
     setenv("MC7_TBUF_ATOMIC","0",1);
