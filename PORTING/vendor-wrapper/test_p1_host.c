@@ -143,7 +143,11 @@ int main(void){
         assert(!unsetenv("DM_VK_GPU_FLOOR_VIA"));
         assert(!unsetenv("MC7_BOOST"));
         assert(!mc7_w5_witcher_defaults("24f42e1b109d"));
+        assert(!unsetenv("MC7_WITCHER_W8"));
+        assert(!setenv("DM_VK_CLASSIC_RP","1",1));
         assert(mc7_w5_witcher_defaults(h21));
+        assert(mc7_w8_witcher(h21));
+        assert(!strcmp(getenv("DM_VK_CLASSIC_RP"),"0"));
         assert(!strcmp(getenv("MC7_UW"),"0")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
         assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
         assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
@@ -173,7 +177,8 @@ int main(void){
         assert(!mc7_w5_witcher(h21));
         assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
         assert(!mc7_w5_witcher(h21));
-        puts("W5 Witcher 0.2.1 scoped defaults PASS");
+        assert(!mc7_w8_witcher(h21));
+        puts("W8 Witcher 0.2.1 scoped defaults PASS");
     }
     return 0;
 }
