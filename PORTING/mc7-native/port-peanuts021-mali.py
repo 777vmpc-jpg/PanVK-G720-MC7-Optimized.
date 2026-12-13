@@ -10,7 +10,10 @@ p,b,c,o=map(lambda x:Path(x).resolve(),sys.argv[1:5])
 o.mkdir(parents=True,exist_ok=True)
 c=c/'s1'
 report={'merged':[],'added':[],'conflicts':[],'preserved_newer':[]}
-def read(f): return f.read_bytes().replace(b'\r\n',b'\n') if f.is_file() else None
+def read(f):
+    if not f.is_file(): return None
+    data=f.read_bytes()
+    return data if f.suffix=='.spv' or b'\0' in data else data.replace(b'\r\n',b'\n')
 def put(f,s): f.parent.mkdir(parents=True,exist_ok=True); f.write_bytes(s)
 def merge(rel, donor):
     f=p/rel; orig=b/rel
@@ -18,7 +21,7 @@ def merge(rel, donor):
     if d is None or d==base or d==a: return
     if a==base:
         put(f,d); report['added' if a is None else 'merged'].append(str(rel)); return
-    if base is None or a is None:
+    if base is None or a is None or rel.suffix=='.spv' or any(b'\0' in v for v in (a,base,d)):
         report['conflicts'].append(str(rel))
         put(o/'conflicts'/rel,d); return
     with tempfile.TemporaryDirectory() as td:
