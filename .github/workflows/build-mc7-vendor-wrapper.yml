@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p10-astc-rgb-bc7']
+    branches: ['mali/mc7-cv2p11-stability-astc']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -271,6 +271,8 @@ jobs:
             spirv-val --target-env vulkan1.1 dist/research/mc7_cv10_astc$mode.spv
             VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" python3 PORTING/vendor-wrapper/test_cv10_astc_quality.py /tmp/test-cv10-astc-lvp "$mode" dist/research/mc7_cv10_astc$mode.spv
           done
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
+          grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Test MC7 M6G memory and CPU pressure budget
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
@@ -464,9 +466,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P10 ID9",
-                      description="MC7 Core v2 Preview 10: BC1 RGB and BC7 ASTC shader candidates compiled and quality-tested in CI, not enabled in runtime pending quality validation. Logs native ASTC HDR support. Existing BC1 RGBA, BC2/3, BC4/5 UNORM after GPU probes. SNORM, BC6H and candidate modes remain unsupported at runtime. No ETC or expanded BC fallback.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P10",
+          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P11 ID9",
+                      description="MC7 Core v2 Preview 11: native sliced ASTC volume capability path, four-game stability profiles, improved BC1 RGB and BC7 candidates gated by quality and hardware probes. HDR BC6H and SNORM unsupported. Strict ASTC with no ETC or expanded BC fallback. Real-device validation required.",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P11",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
@@ -478,7 +480,7 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-CV2P10-ID9.zip
+          archive=MC7-118.40.123-N021-CV2P11-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -486,7 +488,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-CV2P10-ID9
+          name: MC7-118.40.123-N021-CV2P11-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
