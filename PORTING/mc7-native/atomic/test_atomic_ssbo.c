@@ -31,8 +31,13 @@ static int execute(const uint32_t *w,size_t n){
     VkBuffer buf;OK(vkCreateBuffer(dev,&bi,NULL,&buf));
     VkMemoryRequirements mr;vkGetBufferMemoryRequirements(dev,buf,&mr);
     VkPhysicalDeviceMemoryProperties mp;vkGetPhysicalDeviceMemoryProperties(pd,&mp);
-    uint32_t mt=0;while(mt<mp.memoryTypeCount&&(!(mr.memoryTypeBits&(1u<<mt))||
-        (mp.memoryTypes[mt].propertyFlags&6)!=6))mt++;assert(mt<mp.memoryTypeCount);
+    uint32_t mt=0;
+    const VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    while(mt<mp.memoryTypeCount&&(!(mr.memoryTypeBits&(1u<<mt))||
+        (mp.memoryTypes[mt].propertyFlags&required)!=required)){
+        ++mt;
+    }
+    assert(mt<mp.memoryTypeCount);
     VkMemoryAllocateInfo mi={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=mr.size,.memoryTypeIndex=mt};
     VkDeviceMemory mem;OK(vkAllocateMemory(dev,&mi,NULL,&mem));OK(vkBindBufferMemory(dev,buf,mem,0));
     uint32_t *map;OK(vkMapMemory(dev,mem,0,VK_WHOLE_SIZE,0,(void**)&map));memset(map,0,(size_t)bytes);
