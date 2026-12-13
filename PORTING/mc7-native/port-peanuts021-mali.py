@@ -31,6 +31,23 @@ def merge(rel, donor):
         if z.returncode==0:
             put(f,z.stdout); report['merged'].append(str(rel))
         else:
+            # Two inspected conflicts are independent additions at the same anchor.
+            # Keep both sides, and require exactly the reviewed empty-base conflict.
+            reviewed={
+                'dm/gfx/vk_android/vka_mem.c': (b'static int defer_free_on(void)', b'static void seg_free_defer_cb(void *arg)', b'static void mali_seg_destroy(void *arg)'),
+                'dm/gfx/vk_android/vka_tex.c': (b'#include "vka_linger.h"', b'// PEANUTS', b'#include "vka_lowram.h"'),
+            }
+            checks=reviewed.get(str(rel))
+            rx=rb'^<<<<<<< Peanuts 0\.2\.1\n(.*?)^\|\|\|\|\|\|\| Peanuts 0\.2\.0\n(.*?)^=======\n(.*?)^>>>>>>> Cherry Mali 347\n'
+            matches=list(re.finditer(rx,z.stdout,re.M|re.S))
+            if checks and z.returncode==1 and len(matches)==1:
+                k=matches[0]; left,common,right=k.groups()
+                if not common.strip() and checks[0] in left and checks[1] in left and checks[2] in right:
+                    joined=z.stdout[:k.start()]+left+right+z.stdout[k.end():]
+                    if not re.search(rb'^(<<<<<<< |\|\|\|\|\|\|\| |>>>>>>> )',joined,re.M):
+                        put(f,joined); report['merged'].append(str(rel))
+                        report.setdefault('resolved_reviewed',[]).append(str(rel))
+                        return
             report['conflicts'].append(str(rel)); put(o/'conflicts'/rel,z.stdout or z.stderr)
 # Mali backend and accompanying headers, compute shaders, helper sources.
 m=c/'dm/gfx/vk_android_mali'
@@ -73,7 +90,14 @@ f.write_text(s)
 # Translation: import only exact matching resource keys, kinds and format placeholders.
 # Do not overwrite Peanuts 0.2.1 default resources or Java layouts.
 res=p/'android/app/src/main/res'
-english=ET.parse(res/'values/strings.xml').getroot()
+# Include all default resource files, not just the small shared strings.xml.
+english_by_key={}
+for directory in (res/'values',p/'android/app/src/peanuts/res/values'):
+    for xml in sorted(directory.glob('*.xml')):
+        for item in ET.parse(xml).getroot():
+            if item.tag in ('string','string-array','plurals') and item.get('translatable')!='false':
+                english_by_key[item.tag,item.get('name')]=item
+english=list(english_by_key.values())
 donor=ET.parse(c.parent/'android/app/src/main/res/values-pt-rBR/strings.xml').getroot()
 trans={(x.tag,x.get('name')):x for x in donor}
 out=ET.Element('resources')
