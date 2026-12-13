@@ -25,3 +25,18 @@ Do not claim the upstream Rust crates, ShadowBufferPool, LSFG dummy image, slab 
 6. Preserve the W19 comparison baseline and track the unresolved Witcher torch/specular issue independently. No new APK in this repository.
 
 This is a preparation branch and is not a validated Core v2 port.
+
+## Preview 02
+
+The proposed shell keeps native device dispatch. The startup report also
+queries the KHR aliases when core queries are absent, avoids chaining
+subgroup properties on Vulkan 1.0 devices, and distinguishes 16-wide
+compute arithmetic from ballot and shuffle flags. It reports storage
+limits without reserving memory or changing device creation.
+
+For the separate stock 0.2.1 Witcher EU path only, two matching deferred
+lighting variants receive an experimental RGB shoulder above unit peak.
+Compare torch on/off, skin, sky, daytime and interiors against W19 at the
+same exposure and resolution. The histogram may adapt to the new inputs.
+Neither the upstream cause of clipping nor real-device performance is
+established. The Core v2 native path never uses this rewrite.
