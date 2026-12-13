@@ -27,7 +27,8 @@ static void mc7_w12_original(int fd,uint64_t total,const unsigned char *h,
            off>bs||stored>bs-off)continue;
         unsigned char *data=malloc(stored);if(!data)continue;
         if(!w11_read(fd,total,blob+off,data,stored)){free(data);continue;}
-        const char *dir="/storage/emulated/0/Download/MC7";
+        const char *dir=mc7_w14_witcher(getenv("DM_BUILD_COMMIT"))?"/storage/emulated/0/Download/MC7/W14":"/storage/emulated/0/Download/MC7";
+        (void)mkdir("/storage/emulated/0/Download/MC7",0775);
         (void)mkdir(dir,0775);
         char path[256];
         snprintf(path,sizeof(path),"%s/hist_original_%016llx_v%u_c%u_n%u_%llu.bin",
@@ -95,7 +96,7 @@ static void mc7_w11_bindings(void){
             if(key<keys[k])lo=mid+1;else hi=mid;
         }
         if(!found){LOGI("W11 shader %016llx not found",(unsigned long long)keys[k]);continue;}
-        if(k>=2&&mc7_w12_witcher(getenv("DM_BUILD_COMMIT")))mc7_w12_original(fd,total,h,e,keys[k]);
+        if((k>=2||mc7_w14_witcher(getenv("DM_BUILD_COMMIT")))&&mc7_w12_witcher(getenv("DM_BUILD_COMMIT")))mc7_w12_original(fd,total,h,e,keys[k]);
         uint64_t first=w11_u32(e+24),num=w11_u16(e+28);
         if(first>bc||num>bc-first||num>4096){LOGI("W11 shader binding range invalid");continue;}
         LOGI("W11 shader %016llx stage=%u local=%u,%u,%u bindings=%llu",
