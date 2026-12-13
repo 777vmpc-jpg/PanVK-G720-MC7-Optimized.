@@ -395,7 +395,7 @@ static struct bc_device *bc_init(VkDevice dev){
     unsigned count=atomic_load(&r44_astc_device)==dev?9:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6};
     for(unsigned i=0;i<count;i++){
-        if(i==4&&cv7_astc_only())continue;
+        if(i<5&&cv7_astc_only())continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
@@ -1187,6 +1187,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     struct bc_device *d=c->decoder;
     if(!d)c->decoder=d=bc_init(c->dev);
     if(!d){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
+    if(cv7_astc_only()&&(!astc||!r45_astc_pipe(fmt)||!d->pipe[r45_astc_pipe(fmt)])){
+        bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;
+    }
     PFN_vkCmdCopyBuffer copy=d->copy;
     PFN_vkCmdPipelineBarrier bar=d->bar;
     PFN_vkCmdBindPipeline bind=d->bind;
