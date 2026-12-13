@@ -86,8 +86,15 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool fc=p1_title("/0100C49025D3E000");
     const bool db=p1_title("/010035F022078000");
     const bool w3=p1_title("/01003D100E9C6000");
-    if(!fc&&!db&&!w3)return false;
-    if(fc||db)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+    const bool hog=p1_title("/0100F7E00C70E000");
+    if(!fc&&!db&&!w3&&!hog)return false;
+    if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+    /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
+     * load/op/store emulation. Logs show missing textures independently;
+     * these rollbacks are stability experiments, not proven lighting fixes.
+     * Preserve the native camera, native resolution and existing fences. */
+    if(fc)setenv("MC7_NAN_GUARD","0",0);
+    if(hog)setenv("MC7_TBUF_ATOMIC","0",0);
     setenv("DM_VK_VIN_SKIP","1",0);
     setenv("DM_VK_VB_FILTER","1",0);
     setenv("DM_VK_DYN_FILTER","1",0);
@@ -122,7 +129,11 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
      * still show the vendor erratum; do not claim the erratum is solved. */
     setenv("MC7_TBUF_ATOMIC","0",1);
     /* Stock host sweep checks holds, ownership and completed fences. */
-    setenv("DM_VK_IMG_DEAD","1",0);
+    /* W3 CV2P10 SIGSEGV immediately followed a 65-image (141 MiB)
+     * dead-image sweep. Keep the stock host's other fence-aware pruning
+     * and its memory budget. Temporarily retain GPU-written images rather
+     * than force this sweep; retention can increase RAM pressure. */
+    setenv("DM_VK_IMG_DEAD","0",0);
     /* Retain W12 texture availability while dropping the W9 serialization
      * experiment, forced direct recording and all W10-W14 capture defaults. */
     setenv("DM_VK_EAGER_TEX","1",0);
