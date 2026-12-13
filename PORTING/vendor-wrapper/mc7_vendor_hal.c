@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W15 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W16 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -712,6 +712,7 @@ static bool p68_hold_on(void){
 }
 #include "mc7_shader_io.h"
 #include "mc7_w15.h"
+#include "mc7_w16.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
@@ -885,7 +886,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("W5 Witcher native projection, native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
-            LOGI("W15 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
+            LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         (void)mc7_display_prepare();
     }
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
@@ -1246,7 +1247,7 @@ static void init_android(void)
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
     nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process;
     p1_mc7_host=p30_mc7_process;
-    LOGI("W15 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
+    LOGI("W16 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
 }
 static bool nx_compat_mode(void)
 {
@@ -2431,6 +2432,19 @@ static uint32_t *p69_chain(VkDevice dev,uint64_t h,const uint32_t *w,size_t nw,s
     if(p66_on(dev)){struct mc7_nk_stats ks;if((t=mc7_nk_apply(cur,n,&tn,&ks))){free(cur);cur=t;n=tn;}}
     (void)h;*on=n;return cur;
 }
+/* Queried only when creating the two tiled reduction modules. */
+static bool mc7_w16_native16(VkDevice dev){
+    VkPhysicalDevice pd=VK_NULL_HANDLE;
+    (void)r32_etc_device(dev,&pd);
+    PFN_vkGetPhysicalDeviceProperties2 fn=atomic_load(&native_props2);
+    if(!pd||!fn)return false;
+    VkPhysicalDeviceSubgroupProperties sg={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&sg};
+    fn(pd,&p2);
+    const VkSubgroupFeatureFlags need=VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+    return sg.subgroupSize==16 && (sg.supportedStages&VK_SHADER_STAGE_COMPUTE_BIT) &&
+           (sg.supportedOperations&need)==need;
+}
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2438,10 +2452,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     size_t bytes=0;uint64_t h=0;
     const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
-    bool w15=false;
-    if(!p&&ci&&mc7_w15_kind(h,ci->codeSize)&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))){
-        p=mc7_w15_apply(ci->pCode,ci->codeSize,h,&bytes);
-        w15=p!=NULL;
+    const char *witcher_patch=NULL;
+    if(!p&&ci){
+        int old=mc7_w15_kind(h,ci->codeSize);
+        const struct mc7_w16_rule *rule=mc7_w16_find(h,ci->codeSize);
+        if((old||rule)&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))){
+            if(old){
+                p=mc7_w15_apply(ci->pCode,ci->codeSize,h,&bytes);
+                if(p)witcher_patch=old==1?"histogram":"D16";
+            }else{
+                bool native16=rule->kind==W16_REDUCE && mc7_w16_native16(dev);
+                p=mc7_w16_apply(ci->pCode,ci->codeSize,h,native16,&bytes);
+                if(p)witcher_patch=rule->kind==W16_TILE?"tile-sync":native16?"depth16":"D16";
+            }
+        }
     }
     VkShaderModuleCreateInfo m;
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
@@ -2611,13 +2635,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(w15){
+    if(witcher_patch){
         if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
-            LOGI("W15 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
+            LOGI("W16 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
             ci=original;
             r=r63_create_shader_inner(dev,ci,a,out);
         }else if(r==VK_SUCCESS){
-            LOGI("W15 accepted %s %016llx",mc7_w15_kind(h,original->codeSize)==1?"histogram":"D16",(unsigned long long)h);
+            LOGI("W16 accepted %s %016llx",witcher_patch,(unsigned long long)h);
         }
     }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
@@ -3483,14 +3507,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W15 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W15 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
