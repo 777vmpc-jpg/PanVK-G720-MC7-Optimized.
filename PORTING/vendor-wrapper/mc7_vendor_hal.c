@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W16 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-W17 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -713,6 +713,7 @@ static bool p68_hold_on(void){
 #include "mc7_shader_io.h"
 #include "mc7_w15.h"
 #include "mc7_w16.h"
+#include "mc7_w17.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_denorm.h"
@@ -1247,7 +1248,7 @@ static void init_android(void)
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
     nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process;
     p1_mc7_host=p30_mc7_process;
-    LOGI("W16 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
+    LOGI("W17 dispatch process=%s Asterwake=%d path=%d nx=%d",name,aw,aw_path,nx_process);
 }
 static bool nx_compat_mode(void)
 {
@@ -2456,8 +2457,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(!p&&ci){
         int old=mc7_w15_kind(h,ci->codeSize);
         const struct mc7_w16_rule *rule=mc7_w16_find(h,ci->codeSize);
-        if((old||rule)&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))){
-            if(old){
+        int exposure=mc7_w17_kind(h,ci->codeSize);
+        if((old||rule||exposure)&&mc7_w5_witcher(getenv("DM_BUILD_COMMIT"))){
+            if(exposure){
+                p=mc7_w17_apply(ci->pCode,ci->codeSize,h,&bytes);
+                if(p)witcher_patch="exposure-bounds";
+            }else if(old){
                 p=mc7_w15_apply(ci->pCode,ci->codeSize,h,&bytes);
                 if(p)witcher_patch=old==1?"histogram":"D16";
             }else{
@@ -2637,11 +2642,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
     if(witcher_patch){
         if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
-            LOGI("W16 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
+            LOGI("W17 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
             ci=original;
             r=r63_create_shader_inner(dev,ci,a,out);
         }else if(r==VK_SUCCESS){
-            LOGI("W16 accepted %s %016llx",witcher_patch,(unsigned long long)h);
+            LOGI("W17 accepted %s %016llx",witcher_patch,(unsigned long long)h);
         }
     }
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
@@ -3507,14 +3512,14 @@ static VKAPI_ATTR void VKAPI_CALL bridge_props2(VkPhysicalDevice pd, VkPhysicalD
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
             VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W17 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
         } else if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
             VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)p;
             char suffix[160];
-            snprintf(suffix,sizeof(suffix)," [MC7 W16 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
+            snprintf(suffix,sizeof(suffix)," [MC7 W17 P%d/E%d X%d/R%d/N%u S%d/R%d/C%x A%d]",atomic_load(&placed_stage),atomic_load(&placed_errno),atomic_load(&export_stage),atomic_load(&export_result),atomic_load(&export_count),atomic_load(&standalone_stage),atomic_load(&standalone_result),atomic_load(&standalone_caps),atomic_load(&ahb_stage));
             size_t n = strnlen(d->driverInfo, sizeof(d->driverInfo));
             if (n + strlen(suffix) + 1 <= sizeof(d->driverInfo))
                 memcpy(d->driverInfo + n, suffix, strlen(suffix) + 1);
