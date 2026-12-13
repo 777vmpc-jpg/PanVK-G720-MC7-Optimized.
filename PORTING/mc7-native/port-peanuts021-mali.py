@@ -182,6 +182,140 @@ dest.parent.mkdir(parents=True,exist_ok=True)
 ET.ElementTree(out).write(dest,encoding='utf-8',xml_declaration=True)
 report['pt_BR_matching_resources']=len(out)
 report['pt_BR_unmatched_resources']=len(english)-len(out)
+# Peanuts 0.2.1's launcher mostly uses literal Java strings rather than XML.
+# Translate at the display boundary only: never change preference keys,
+# command arguments, title IDs, filenames, or strings used by native replay.
+java=p/'android/app/src/main/java'
+en=ET.parse(c.parent/'android/app/src/main/res/values/strings.xml').getroot()
+pt={(x.tag,x.get('name')):x for x in donor}
+def display_text(x):
+    return ''.join(x.itertext()).strip().replace("\\'","'").replace('\\"','"').replace('\\n','\n')
+pairs={}
+ambiguous=set()
+def add_pair(a,z):
+    if not a or not z or a==z: return
+    if a in pairs and pairs[a]!=z: ambiguous.add(a)
+    else: pairs[a]=z
+for x in en:
+    y=pt.get((x.tag,x.get('name')))
+    if y is None: continue
+    if x.tag=='string' and not len(x) and not len(y):
+        add_pair(display_text(x),display_text(y))
+    elif x.tag=='string-array' and len(x)==len(y):
+        for a,z in zip(x,y): add_pair(display_text(a),display_text(z))
+for a in ambiguous: pairs.pop(a,None)
+# Reviewed labels that differ from the donor or are exclusive to 0.2.1.
+pairs.update({
+    'Settings':'Configurações','App settings':'Configurações do aplicativo',
+    'Game settings':'Configurações do jogo','Check for updates':'Verificar atualizações',
+    'Questions and answers':'Perguntas e respostas','Appearance':'Aparência',
+    'Display':'Tela','Controls':'Controles','Controllers':'Controles físicos',
+    'On-screen controller':'Controle na tela','Screen rotation':'Rotação da tela',
+    'Controller: in-game panel':'Controle: painel durante o jogo',
+    'Open the in-game panel with a controller':'Abrir o painel do jogo com um controle',
+    'Resolution':'Resolução','Frame rate cap':'Limite de FPS','Use fast cores':'Usar núcleos rápidos',
+    'Upscaler':'Escalonamento de imagem','FSR sharpness':'Nitidez do FSR',
+    'CRT filter':'Filtro CRT','CRT filter on the bottom screen':'Filtro CRT na tela inferior',
+    'Dynamic resolution':'Resolução dinâmica','Frame generation':'Geração de quadros',
+    'GPU driver':'Driver da GPU','Time of day':'Hora do dia','Users':'Usuários',
+    'Advanced':'Avançado','Folders':'Pastas','Game, pack and save folders':'Pastas de jogos, pacotes e saves',
+    'Storage':'Armazenamento','Remove leftovers and old files; never saves':'Remover arquivos antigos e resíduos, sem apagar saves',
+    'Keep the screen on while preparing':'Manter a tela ligada durante a preparação',
+    'Readiness check':'Verificação de compatibilidade','Graphics self-test':'Autoteste gráfico',
+    'Needs no game':'Não requer um jogo','Share log':'Compartilhar log','The newest log':'Log mais recente',
+    'Tester settings':'Configurações de teste','Defaults for all games':'Padrões para todos os jogos',
+    'System':'Sistema','Help':'Ajuda','About':'Sobre','Overlay':'Sobreposição',
+    'Games':'Jogos','Library':'Biblioteca','Play':'Jogar','Prepare':'Preparar',
+    'Import':'Importar','Add games':'Adicionar jogos','Updates':'Atualizações',
+    'Update':'Atualizar','Cancel':'Cancelar','Close':'Fechar','Back':'Voltar',
+    'Save':'Salvar','Delete':'Excluir','Remove':'Remover','Search':'Pesquisar',
+    'Done':'Concluído','Ready':'Pronto','Not ready':'Não está pronto','Not Supported Yet':'Ainda não suportado',
+    'Details':'Detalhes','Hide details':'Ocultar detalhes','Show details':'Mostrar detalhes',
+    'On':'Ativado','Off':'Desativado','Default':'Padrão','Automatic':'Automático',
+    'Performance':'Desempenho','Quality':'Qualidade','Balanced':'Equilibrado',
+    'Handheld':'Portátil','Docked':'Dock','Console mode':'Modo do console',
+    'Classic render passes':'Passagens de renderização clássicas',
+    'RAM saver':'Economia de RAM','Texture quality':'Qualidade das texturas',
+    'Experimental':'Experimental','Language':'Idioma','System default':'Padrão do sistema',
+})
+# Use exact strings only, preserve spans and unrecognized/dynamic text.
+import json
+def jstr(x): return json.dumps(x,ensure_ascii=True)
+chunks=[list(sorted(pairs.items()))[i:i+180] for i in range(0,len(pairs),180)]
+cls='''package dev.nxnative.android;
+import android.content.Context;
+import android.os.LocaleList;
+import java.util.HashMap;
+import java.util.Map;
+public final class Mc7Text {
+    private Mc7Text() {}
+    private static final Map<String,String> PT = new HashMap<>();
+    static {
+'''
+cls+=''.join('        load'+str(i)+'();\n' for i in range(len(chunks)))+'    }\n'
+for i,chunk in enumerate(chunks):
+    cls+='    private static void load'+str(i)+'() {\n'
+    cls+=''.join('        PT.put('+jstr(a)+','+jstr(z)+');\n' for a,z in chunk)
+    cls+='    }\n'
+cls+='''
+    public static CharSequence tr(Context c, CharSequence s) {
+        if (!(s instanceof String) || c == null) return s;
+        LocaleList list=c.getResources().getConfiguration().getLocales();
+        if (list.isEmpty() || !"pt".equals(list.get(0).getLanguage())) return s;
+        String v=PT.get(s.toString());
+        return v == null ? s : v;
+    }
+    public static CharSequence[] items(Context c, CharSequence[] a) {
+        if (a == null) return null;
+        CharSequence[] b=a.clone();
+        for(int i=0;i<b.length;i++) b[i]=tr(c,b[i]);
+        return b;
+    }
+}
+'''
+# Avoid String[] array covariance when a caller supplies an array of strings.
+cls=cls.replace('CharSequence[] b=a.clone();','CharSequence[] b=new CharSequence[a.length];')
+cls=cls.replace('b[i]=tr(c,b[i]);','b[i]=tr(c,a[i]);')
+(java/'dev/nxnative/android/Mc7Text.java').write_text(cls)
+f=java/'dev/nxnative/android/Ui.java'
+s=f.read_text()
+for old,new in [
+    ('t.setText(s);','t.setText(Mc7Text.tr(t.getContext(),s));'),
+    ('b.setText(s);','b.setText(Mc7Text.tr(b.getContext(),s));'),
+    ('label.setText(s);','label.setText(Mc7Text.tr(label.getContext(),s));'),
+    ('value.setText(s);','value.setText(Mc7Text.tr(value.getContext(),s));'),
+    ('status.setText(s);','status.setText(Mc7Text.tr(status.getContext(),s));'),
+    ('note.setText(s);','note.setText(Mc7Text.tr(note.getContext(),s));'),
+    ('tag.setText(s);','tag.setText(Mc7Text.tr(tag.getContext(),s));'),
+]:
+    assert old in s,old
+    # Match identifier boundaries, not e.g. text.setText or badge.setText.
+    s,n=re.subn(r'(?<![\w.])'+re.escape(old),lambda _:new,s)
+    assert n,old
+f.write_text(s)
+f=java/'dev/peanuts/ui/Sheet.java'
+s=f.read_text()
+for a,z in [
+    ('title = t; return this;', 'title = dev.nxnative.android.Mc7Text.tr(getContext(),t); return this;'),
+    ('message = m; return this;', 'message = dev.nxnative.android.Mc7Text.tr(getContext(),m); return this;'),
+    ('super.setPositiveButton(s, Feel.confirm(l))','super.setPositiveButton(dev.nxnative.android.Mc7Text.tr(getContext(),s), Feel.confirm(l))'),
+    ('super.setNegativeButton(s, l)','super.setNegativeButton(dev.nxnative.android.Mc7Text.tr(getContext(),s), l)'),
+    ('super.setNeutralButton(s, l)','super.setNeutralButton(dev.nxnative.android.Mc7Text.tr(getContext(),s), l)'),
+    ('super.setItems(items, l)','super.setItems(dev.nxnative.android.Mc7Text.items(getContext(),items), l)'),
+    ('super.setSingleChoiceItems(items, checked, l)','super.setSingleChoiceItems(dev.nxnative.android.Mc7Text.items(getContext(),items), checked, l)'),
+    ('super.setMultiChoiceItems(items, checked, l)','super.setMultiChoiceItems(dev.nxnative.android.Mc7Text.items(getContext(),items), checked, l)'),
+]:
+    s=replace_once(s,a,z)
+f.write_text(s)
+# Android 13+ system app-language picker; keep the original launcher layout.
+f=p/'android/app/src/main/AndroidManifest.xml'
+s=f.read_text()
+s=replace_once(s,'        android:name=".NxApp"','        android:name=".NxApp"\n        android:localeConfig="@xml/mc7_locales"')
+f.write_text(s)
+(res/'xml').mkdir(exist_ok=True)
+(res/'xml/mc7_locales.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<locale-config xmlns:android="http://schemas.android.com/apk/res/android"><locale android:name="en"/><locale android:name="pt-BR"/></locale-config>\n')
+report['pt_BR_display_dictionary_entries']=len(pairs)
+report['pt_BR_limit']='Exact static labels at Ui and Sheet display boundaries; dynamic and other direct Java UI strings may remain English.'
 # Defaults in the actual 0.2.1 game activity, no forced resolution change.
 f=p/'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
 s=f.read_text()
