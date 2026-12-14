@@ -369,10 +369,17 @@ astc_metric_weights(bool optimize)
    float total = 0.0;
    for (int p = 0; p < 16; p++) {
       float target[3], target_log[3];
+#if defined(MC7_ASTC_MODE) && (MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11)
+      float opposite[3], original[3];
+#endif
       for (int ch = 0; ch < 3; ch++) {
          float v = astc_half_value(g_h[3 * p + ch]);
          target[ch] = v / scale;
          target_log[ch] = log2(1.0 + v);
+#if defined(MC7_ASTC_MODE) && (MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11)
+         opposite[ch] = astc_half_value(g_other_h[3 * p + ch]);
+         original[ch] = v;
+#endif
       }
       float best = 1e30;
       int bestw = g_wi[p];
@@ -389,16 +396,14 @@ astc_metric_weights(bool optimize)
             // Signed planes must not leak enough energy to reverse the
             // other plane's sign. Keep the objective bounded and use the
             // same score for weight selection and endpoint trials.
-            float opposite = astc_half_value(g_other_h[3 * p + ch]);
             float physical = values[3 * w + ch] * scale;
-            if (opposite > 0.001) {
-               float leakage = physical / max(opposite, 0.001);
+            if (opposite[ch] > 0.001) {
+               float leakage = physical / opposite[ch];
                float excess = max(0.0, leakage - 0.125);
                error += 16.0 * sqf(min(excess, 16.0));
             } else if (g_h[3 * p + ch] != 0) {
-               float original = target[ch] * scale;
-               if (original > 0.001) {
-                  float deficit = max(0.0, 0.5 - physical / original);
+               if (original[ch] > 0.001) {
+                  float deficit = max(0.0, 0.5 - physical / original[ch]);
                   error += 16.0 * deficit * deficit;
                }
             }
@@ -628,7 +633,13 @@ astc_encode_block()
             dist += sqf(g_L[3 * p + ch] - g_L[3 * q + ch]);
          if (dist > far) { far = dist; pa = p; pb = q; }
       }
-   for (int seed = 0; seed < 3; seed++) {
+   int seed_count = 3;
+#if defined(MC7_ASTC_MODE) && (MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11)
+   // A zero-anchored endpoint candidate can suppress leakage into the
+   // opposite plane. Retain it only under the same signed metric.
+   seed_count = 4;
+#endif
+   for (int seed = 0; seed < seed_count; seed++) {
       if (seed == 0) {
          if (!astc_ls_endpoints())
             continue;
@@ -636,10 +647,12 @@ astc_encode_block()
       } else if (seed == 1) {
          m11_encode(low[0] * k, low[1] * k, low[2] * k,
                     high[0] * k, high[1] * k, high[2] * k);
-      } else {
+      } else if (seed == 2) {
          m11_encode(g_L[3 * pa] * k, g_L[3 * pa + 1] * k,
                     g_L[3 * pa + 2] * k, g_L[3 * pb] * k,
                     g_L[3 * pb + 1] * k, g_L[3 * pb + 2] * k);
+      } else {
+         m11_encode(0.0, 0.0, 0.0, high[0] * k, high[1] * k, high[2] * k);
       }
       metric = astc_metric_weights(true);
       if (metric < best_metric) {

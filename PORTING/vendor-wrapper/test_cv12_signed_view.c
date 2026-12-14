@@ -36,5 +36,22 @@ int main(void){
     assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_MAX,false,true));
     assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,true,true));
     assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,false));
+    struct cv12_plane_view pair;
+    const float first[4]={0.25f,2.0f,4.0f,0.0f};
+    const float second[4]={0.875f,3.0f,1.0f,0.0f};
+    assert(cv12_plane_view_plan(VK_FORMAT_BC5_SNORM_BLOCK,id,&pair));
+    cv12_plane_view_restore(&pair,first,second,v);
+    assert(v[0]==-0.5f&&v[1]==0.75f&&v[2]==0&&v[3]==1);
+    assert(cv12_plane_view_plan(VK_FORMAT_BC6H_SFLOAT_BLOCK,id,&pair));
+    cv12_plane_view_restore(&pair,first,second,v);
+    assert(v[0]==-0.625f&&v[1]==-1&&v[2]==3&&v[3]==1);
+    assert(cv12_plane_view_plan(VK_FORMAT_BC6H_SFLOAT_BLOCK,sw,&pair));
+    cv12_plane_view_restore(&pair,first,second,v);
+    assert(v[0]==-1&&v[1]==-0.625f&&v[2]==1&&v[3]==0);
+    assert(!cv12_plane_view_plan(VK_FORMAT_BC6H_UFLOAT_BLOCK,id,&pair));
+    assert(!cv12_plane_view_plan(VK_FORMAT_BC5_SNORM_BLOCK,id,0));
+    assert(cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,true,true));
+    assert(!cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,true,false));
+    assert(!cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_MIN,false,true,true));
     return 0;
 }

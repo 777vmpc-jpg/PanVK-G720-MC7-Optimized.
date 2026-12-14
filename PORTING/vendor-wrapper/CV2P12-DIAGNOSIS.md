@@ -63,3 +63,8 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## Candidate CI 49202690360 and signed plane leakage
 - ARM64 syntax and exact BC6 half decoding passed. Physical HDR fitting reduced UFLOAT log RMSE from .449273 to .383037 and SFLOAT from .499841 to .356925, but SFLOAT wrong-sign count increased from 137 to 419. Both HDR gates remain failed. BC4 mode 5 and split BC5 mode 12 remain compressor-qualified only; BC1/BC7 LDR mask is still zero.
 - Add an experimental signed-only objective using exact opposite-plane magnitude to penalize cross-plane leakage and excessive attenuation. Unsigned HDR and the strict independent gate are unchanged. This candidate needs CI measurement and Mali device validation; it does not integrate signed descriptors or enable a new runtime path.
+
+## Candidate CI 49203928501 and plane integration preparation
+- Signed leakage objective reduced wrong-sign samples 419 -> 196 but regressed log RMSE .356925 -> .397705. Unsigned remains .383037; exact half decode and ARM64 syntax still pass. Neither HDR mode qualifies. Do not claim that this improves overall HDR quality.
+- Decode BC6 once per texel in each encoder invocation, precompute opposite-plane magnitudes outside the weight loop, and test a zero-anchored endpoint seed for signed HDR only. Candidate throughput and independent quality remain unverified.
+- Add and exercise an explicit split BC5 / dual BC6 signed swizzle and reconstruction contract. No live descriptor allocation, image mapping or shader rewriting is enabled by this helper. The conservative sampler contract rejects non-matched sampling, compare/reduction and unsupported border handling. Existing release gates remain unchanged.

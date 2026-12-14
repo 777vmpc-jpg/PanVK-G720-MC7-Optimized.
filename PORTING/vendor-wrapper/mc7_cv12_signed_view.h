@@ -51,3 +51,49 @@ static inline bool cv12_dual_hdr_sampler_ok(VkSamplerReductionMode mode,
     return mode==VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE&&
         !compare_enable&&same_coordinates_and_lod;
 }
+
+/* Explicit contract for the qualified split BC5 compressor (mode 12)
+ * and candidate dual HDR representation. This only describes sampling;
+ * allocation, descriptor lifetime and SPIR-V integration are separate. */
+enum cv12_plane_kind { CV12_SPLIT_BC5=1, CV12_DUAL_BC6=2 };
+struct cv12_plane_view {
+    uint8_t logical[4]; /* 0..3 logical RGBA, 4 zero, 5 one */
+    enum cv12_plane_kind kind;
+};
+static inline bool cv12_plane_view_plan(VkFormat f,VkComponentMapping map,
+    struct cv12_plane_view *out){
+    if(!out||(f!=VK_FORMAT_BC5_SNORM_BLOCK&&f!=VK_FORMAT_BC6H_SFLOAT_BLOCK))return false;
+    struct cv12_plane_view plan={{0,0,0,0},
+        f==VK_FORMAT_BC5_SNORM_BLOCK?CV12_SPLIT_BC5:CV12_DUAL_BC6};
+    const VkComponentSwizzle sw[4]={map.r,map.g,map.b,map.a};
+    for(unsigned i=0;i<4;i++){
+        switch(sw[i]){
+        case VK_COMPONENT_SWIZZLE_IDENTITY:plan.logical[i]=i;break;
+        case VK_COMPONENT_SWIZZLE_R:plan.logical[i]=0;break;
+        case VK_COMPONENT_SWIZZLE_G:plan.logical[i]=1;break;
+        case VK_COMPONENT_SWIZZLE_B:plan.logical[i]=2;break;
+        case VK_COMPONENT_SWIZZLE_A:plan.logical[i]=3;break;
+        case VK_COMPONENT_SWIZZLE_ZERO:plan.logical[i]=4;break;
+        case VK_COMPONENT_SWIZZLE_ONE:plan.logical[i]=5;break;
+        default:return false;
+        }
+    }
+    *out=plan;return true;
+}
+static inline void cv12_plane_view_restore(const struct cv12_plane_view *p,
+    const float first[4],const float second[4],float out[4]){
+    float logical[6]={0,0,0,1,0,1};
+    if(p->kind==CV12_SPLIT_BC5){
+        logical[0]=2.0f*first[0]-1.0f;
+        logical[1]=2.0f*second[0]-1.0f;
+    }else{
+        for(unsigned c=0;c<3;c++)logical[c]=first[c]-second[c];
+    }
+    for(unsigned i=0;i<4;i++)out[i]=logical[p->logical[i]];
+}
+/* Conservative common subset until per-plane reduction and border
+ * color handling are implemented. Both samples must share LOD/filter. */
+static inline bool cv12_plane_sampler_ok(VkSamplerReductionMode mode,
+    bool compare_enable,bool matched_sampling,bool border_emulated){
+    return cv12_dual_hdr_sampler_ok(mode,compare_enable,matched_sampling)&&border_emulated;
+}
