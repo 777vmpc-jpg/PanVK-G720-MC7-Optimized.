@@ -70,5 +70,13 @@ int main(void){
     r.imageOffset.z=1;r.imageExtent.depth=2;base.depth=4;
     assert(cv12_upload_region(base,3,1,VK_IMAGE_TYPE_3D,&r));
     assert(!cv12_upload_region(base,3,1,VK_IMAGE_TYPE_2D,&r));
+    struct cv12_pack_plan pack;
+    assert(cv12_pack_upload(64,64,1,16,32768,524288,&pack));
+    assert(pack.row==256&&pack.slice==4096&&pack.bytes==4096&&pack.rows==16&&pack.count==16);
+    assert(cv12_pack_upload(64,64,4,16,32768,524288,&pack)&&pack.count==64&&pack.bytes==16384);
+    assert(!cv12_pack_upload(64,64,1,16,256,4096,&pack));
+    assert(!cv12_pack_upload(64,64,17,16,32768,524288,&pack));
+    assert(!cv12_pack_upload(64,64,1,16,32768,1,&pack));
+    assert(!cv12_pack_upload(64,64,0,16,32768,524288,&pack));
     return 0;
 }

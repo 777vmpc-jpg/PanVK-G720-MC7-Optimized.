@@ -1316,6 +1316,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     const uint32_t dst_block=astc?16:block;
     VkBufferCopy copies[256];VkBufferImageCopy decoded[256];struct panvk_bc_decode_push pc[256];
     uint32_t etcpc[256][14];
+    struct cv12_pack_plan compact={0};
+    uint64_t source_row=0,source_slice=0;
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
         uint64_t w=r->imageExtent.width,h=r->imageExtent.height,z=(uint64_t)r->imageExtent.depth*r->imageSubresource.layerCount;
@@ -1324,6 +1326,10 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
            !cv12_upload_pitch((uint32_t)w,(uint32_t)h,r->bufferRowLength,r->bufferImageHeight,block,&row,&slice)||
            r->bufferOffset%4||r->imageSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t in=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*block;
+        if(etc&&n==1&&cv12_pack_upload((uint32_t)w,(uint32_t)h,z,block,row,slice,&compact)){
+            source_row=row;source_slice=slice;
+            row=compact.row;slice=compact.slice;in=compact.bytes;
+        }
         uint64_t dst_row=etc?((w+3)/4)*dst_block:mc7_bc_row(w,texel);
         uint64_t rows=etc?(h+3)/4:h,out=dst_row*rows*z;
         /* Exact matching tight pitches only; never overwrite guest memory.
@@ -1375,7 +1381,18 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     /* pc/decoded already hold offsets for compressed mode. Merge only
      * adjacent source AND scratch ranges, never copy across padding.
      * Expanded decoders still consume the original copies[] below. */
-    uint32_t nc=etc?mc7_coalesce_copies(copies,n):n;
+    uint32_t nc=n;
+    if(compact.count){
+        const VkBufferImageCopy *region=regions;
+        for(uint32_t k=0;k<compact.count;k++){
+            uint64_t z=k/compact.rows,y=k%compact.rows;
+            copies[k]=(VkBufferCopy){
+                .srcOffset=region->bufferOffset+z*source_slice+y*source_row,
+                .dstOffset=(uint64_t)k*compact.row,.size=compact.row};
+        }
+        nc=compact.count;
+    }
+    if(etc)nc=mc7_coalesce_copies(copies,nc);
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
@@ -1487,6 +1504,10 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         }
         uint64_t input=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*blk;
         if(r->bufferOffset>UINT64_MAX-input){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
+        struct cv12_pack_plan compact={0};
+        if(etc&&n==1&&cv12_pack_upload((uint32_t)w,(uint32_t)h,z,blk,row,slice,&compact)){
+            row=compact.row;slice=compact.slice;input=compact.bytes;
+        }
         uint64_t output=etc?((w+3)/4)*dst_blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
         bool inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt))&&
             row==((w+3)/4)*dst_blk&&slice==row*((h+3)/4)&&input==output;

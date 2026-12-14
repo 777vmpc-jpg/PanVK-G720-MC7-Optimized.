@@ -110,3 +110,21 @@ static inline bool cv12_upload_region(VkExtent3D base,uint32_t mips,uint32_t lay
         return r->imageSubresource.baseArrayLayer==0&&r->imageSubresource.layerCount==1;
     return type==VK_IMAGE_TYPE_2D&&r->imageOffset.z==0&&r->imageExtent.depth==1;
 }
+
+/* Pack heavily padded uploads into private scratch, never guest memory.
+ * Bound the number of regions and require substantial bandwidth savings
+ * to avoid trading a small copy for excessive CPU-side work. */
+struct cv12_pack_plan { uint64_t row,slice,bytes; uint32_t rows,count; };
+static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned block,
+    uint64_t source_row,uint64_t source_slice,struct cv12_pack_plan *out){
+    if(!out||!w||!h||!z||(block!=8&&block!=16))return false;
+    uint64_t row=(((uint64_t)w+3)/4)*block,rows=((uint64_t)h+3)/4;
+    if(rows>256||z>256/rows||source_row<row||
+       source_row>UINT32_MAX||source_slice>UINT32_MAX||
+       source_slice<source_row*rows)return false;
+    uint64_t slice=row*rows,bytes=slice*z;
+    uint64_t input=(z-1)*source_slice+(rows-1)*source_row+row;
+    if(input<2*bytes||input-bytes<262144u)return false;
+    *out=(struct cv12_pack_plan){row,slice,bytes,(uint32_t)rows,(uint32_t)(rows*z)};
+    return true;
+}
