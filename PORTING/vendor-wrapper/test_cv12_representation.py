@@ -57,3 +57,16 @@ for h in range(0x7c00):
     assert abs(half(p)-h)<=1,(h,p,half(p))
     last=p
 print("SNORM representation and positive FP16/LNS inverse checks PASS")
+
+# SFLOAT positive/negative planes preserve sign without a huge offset.
+# Linear sampling commutes with subtraction, but min/max reduction and
+# descriptor swizzles need explicit host handling.
+def split(v):
+    return max(v,0),max(-v,0)
+for a,b in [(-65504.,65504.),(-3.,.001),(-.00001,8.),(-4.,-9.),(0.,0.)]:
+    ap,an=split(a);bp,bn=split(b)
+    for i in range(65):
+        w=i/64
+        reconstructed=(ap*(1-w)+bp*w)-(an*(1-w)+bn*w)
+        assert math.isclose(reconstructed,a*(1-w)+b*w,rel_tol=1e-10,abs_tol=1e-10)
+print("SFLOAT dual positive/negative ASTC HDR plane representation PASS")
