@@ -44,7 +44,7 @@ static std::vector<float> decode(const std::vector<uint8_t>& data,unsigned n,boo
 // CPU reference only: encode the exact same BC6 corpus with Arm's
 // thorough HDR encoder, in the same one-/two-plane representation.
 // Compare using the identical independent decoder and quality thresholds.
-static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool negative,const char* output){
+static std::vector<uint8_t> reference_hdr_blocks(const std::vector<uint8_t>& bc,bool signed_bc,bool negative,int channel=-1){
     check(!bc.empty()&&bc.size()%16==0,"BC6 reference input size");
     unsigned n=bc.size()/16;
     std::vector<float> pixels(64ull*n);
@@ -54,7 +54,7 @@ static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool neg
         for(unsigned i=0;i<16;i++){
             auto pos=(size_t(i/4)*4*n+4*k+i%4)*4;
             for(unsigned c=0;c<3;c++){
-                float v=ref[3*i+c];
+                float v=ref[3*i+(channel<0?c:channel)];
                 check(std::isfinite(v),"nonfinite BC6 reference");
                 pixels[pos+c]=std::max(0.0f,negative?-v:v);
             }
@@ -71,11 +71,56 @@ static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool neg
     std::vector<uint8_t> blocks(16ull*n);
     check(astcenc_compress_image(ctx,&img,&sw,blocks.data(),blocks.size(),0)==ASTCENC_SUCCESS,"HDR reference compress");
     astcenc_context_free(ctx);
+    return blocks;
+}
+static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool negative,const char* output){
+    auto blocks=reference_hdr_blocks(bc,signed_bc,negative);
     std::ofstream out(output,std::ios::binary);
     out.write(reinterpret_cast<const char*>(blocks.data()),blocks.size());
     check(bool(out),"HDR reference output");
 }
+// Explore independent scalar HDR channels, removing shared RGB weights.
+// This remains compressed ASTC, but costs 3 or 6 blocks per logical block.
+// Do not activate this representation without host integration and budget tests.
+static void reference_scalar_hdr(const std::vector<uint8_t>& bc,bool signed_bc){
+    check(!bc.empty()&&bc.size()%16==0,"scalar BC6 reference input");
+    unsigned n=bc.size()/16;
+    std::vector<float> positive[3],negative[3];
+    for(int c=0;c<3;c++){
+        positive[c]=decode(reference_hdr_blocks(bc,signed_bc,false,c),n,true);
+        if(signed_bc)negative[c]=decode(reference_hdr_blocks(bc,true,true,c),n,true);
+    }
+    double sq=0,log_sq=0,energy=0,maxerr=0;
+    unsigned wrong_sign=0;
+    for(unsigned k=0;k<n;k++){
+        float ref[48]={};
+        bcdec_bc6h_float(bc.data()+16*k,ref,12,signed_bc);
+        for(unsigned i=0;i<16;i++){
+            size_t pos=(size_t(i/4)*4*n+4*k+i%4)*4;
+            for(int c=0;c<3;c++){
+                double x=ref[3*i+c],y=positive[c][pos];
+                if(signed_bc)y-=negative[c][pos];
+                check(std::isfinite(x)&&std::isfinite(y),"nonfinite scalar HDR");
+                double e=y-x;
+                sq+=e*e;energy+=x*x;maxerr=std::max(maxerr,std::abs(e));
+                double l=std::copysign(std::log1p(std::abs(y)),y)-
+                    std::copysign(std::log1p(std::abs(x)),x);
+                log_sq+=l*l;
+                if(std::abs(x)>1e-3&&x*y<0)wrong_sign++;
+            }
+        }
+    }
+    double logrmse=std::sqrt(log_sq/(48.*n));
+    std::printf("CV12 scalar HDR reference signed=%d blocks=%u bytes_per_block=%u relative_RMSE=%g maxerr=%g HDR_log_RMSE=%g wrong_sign=%u sign_gate=%d error_gate=%d runtime_ready=0\n",
+        int(signed_bc),n,signed_bc?96u:48u,std::sqrt(sq/std::max(energy,1e-30)),maxerr,logrmse,wrong_sign,int(wrong_sign==0),int(logrmse<=0.10));
+}
 int main(int argc,char** argv){
+    if(argc==4&&std::strcmp(argv[1],"--scalar-reference")==0){
+        int mode=std::atoi(argv[2]);
+        check(mode==9||mode==10,"scalar reference mode");
+        reference_scalar_hdr(read(argv[3]),mode==10);
+        return 0;
+    }
     if(argc>=2&&std::strcmp(argv[1],"--reference")==0){
         check(argc==5||argc==6,"usage: quality --reference 9|10 bc.bin positive.astcbin [negative.astcbin]");
         int mode=std::atoi(argv[2]);

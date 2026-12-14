@@ -167,6 +167,8 @@ jobs:
           /tmp/cv12-quality 9 "$p/cv12-input-9.bin" "$p/cv12-ref-hdr9.bin" | tee "$p/cv12-ref-hdr9.txt"
           echo "CV12 Arm thorough HDR reference mode 10 (not runtime candidate)"
           /tmp/cv12-quality 10 "$p/cv12-input-9.bin" "$p/cv12-ref-hdr10.bin" "$p/cv12-ref-hdr11.bin" | tee "$p/cv12-ref-hdr10.txt"
+          /tmp/cv12-quality --scalar-reference 9 "$p/cv12-input-9.bin" | tee "$p/cv12-ref-scalar9.txt"
+          /tmp/cv12-quality --scalar-reference 10 "$p/cv12-input-9.bin" | tee "$p/cv12-ref-scalar10.txt"
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
