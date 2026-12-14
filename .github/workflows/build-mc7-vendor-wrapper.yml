@@ -532,6 +532,8 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
           /tmp/test-csf-state
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -Iheaders/include -pthread PORTING/vendor-wrapper/test_alt021_defer.c -o /tmp/test-alt021-defer
+          /tmp/test-alt021-defer
           /tmp/test-p1-host
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w15.c -o /tmp/test-w15
           /tmp/test-w15
@@ -693,14 +695,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Alternative 0.2.1 R1",
-                      description="Alternative 0.2.1 R1: CV2P18 reference runtime, retain compatible b2 pipeline cache, bounded background preparation and private scratch efficiency. ID9, original quality and 20:9. Device validation pending.",
-                      author="MC7", packageVersion="MC7 Alternative 0.2.1 R1",
+          meta = dict(schemaVersion=1, name="MC7 Alternative 0.2.1 R2",
+                      description="Alternative 0.2.1 R2: preserve R1, amortized deferred image FIFO and no advancement after failed submits. ID9, original quality and 20:9. Device validation pending.",
+                      author="MC7", packageVersion="MC7 Alternative 0.2.1 R2",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-Alternative-0.2.1-R1-ID9.zip
+          archive=MC7-Alternative-0.2.1-R2-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -709,7 +711,7 @@ jobs:
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-Alternative-0.2.1-R1-ID9
+          name: MC7-Alternative-0.2.1-R2-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

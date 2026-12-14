@@ -12,7 +12,8 @@
 struct mc7_df_item { int kind; VkDevice dev; uint64_t h; uint64_t stamp; };
 struct mc7_df_mem { VkDeviceMemory m; uint64_t size; int mapped; struct mc7_df_mem *next; };
 static pthread_mutex_t mc7_df_mu=PTHREAD_MUTEX_INITIALIZER;
-static struct mc7_df_item *mc7_df_q;static size_t mc7_df_n,mc7_df_cap;
+static struct mc7_df_item *mc7_df_q;static size_t mc7_df_n,mc7_df_cap,mc7_df_head;
+static atomic_uint_fast64_t mc7_df_compacts,mc7_df_released,mc7_df_enqueue_oom;
 static struct mc7_df_mem *mc7_df_mem[2048];
 static uint64_t mc7_df_stamp;
 static atomic_int mc7_df_state=-1;
@@ -44,8 +45,27 @@ static int mc7_df_on(void){
 static unsigned mc7_df_key(VkDeviceMemory m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>11))&2047u);}
 static void mc7_df_push(int kind,VkDevice dev,uint64_t h){
     pthread_mutex_lock(&mc7_df_mu);
-    if(mc7_df_n==mc7_df_cap){size_t c=mc7_df_cap?mc7_df_cap*2:1024;struct mc7_df_item *p=realloc(mc7_df_q,c*sizeof(*p));
-        if(!p){pthread_mutex_unlock(&mc7_df_mu);return;}mc7_df_q=p;mc7_df_cap=c;}
+    /* Amortized FIFO: compact only when the tail is full and at
+     * least half the capacity has been consumed. Otherwise grow.
+     * Preserve the old release order and hold; never release early. */
+    if(mc7_df_head==mc7_df_n)mc7_df_head=mc7_df_n=0;
+    if(mc7_df_n==mc7_df_cap){
+        if(mc7_df_head&&mc7_df_head>=mc7_df_cap/2){
+            size_t live=mc7_df_n-mc7_df_head;
+            memmove(mc7_df_q,mc7_df_q+mc7_df_head,live*sizeof(*mc7_df_q));
+            mc7_df_n=live;mc7_df_head=0;
+            atomic_fetch_add_explicit(&mc7_df_compacts,1,memory_order_relaxed);
+        }else{
+            size_t c=mc7_df_cap?mc7_df_cap*2:1024;
+            struct mc7_df_item *p=(c>mc7_df_cap&&c<=SIZE_MAX/sizeof(*p))?realloc(mc7_df_q,c*sizeof(*p)):NULL;
+            if(!p){
+                uint64_t n=atomic_fetch_add_explicit(&mc7_df_enqueue_oom,1,memory_order_relaxed)+1;
+                if(n==1||!(n&1023u))LOGI("P41 deferred destroy queue OOM: retained resources=%llu (no early free)",(unsigned long long)n);
+                pthread_mutex_unlock(&mc7_df_mu);return;
+            }
+            mc7_df_q=p;mc7_df_cap=c;
+        }
+    }
     mc7_df_q[mc7_df_n++]=(struct mc7_df_item){kind,dev,h,mc7_df_stamp};
     pthread_mutex_unlock(&mc7_df_mu);
 }
@@ -54,9 +74,14 @@ static void mc7_df_flush(void){
         struct mc7_df_item it;int have=0;
         pthread_mutex_lock(&mc7_df_mu);
         /* oldest first: the queue is in stamp order */
-        if(mc7_df_n&&mc7_df_q[0].stamp+(uint64_t)mc7_df_hold<=mc7_df_stamp){it=mc7_df_q[0];memmove(mc7_df_q,mc7_df_q+1,(mc7_df_n-1)*sizeof(*mc7_df_q));mc7_df_n--;have=1;}
+        if(mc7_df_head<mc7_df_n&&mc7_df_stamp-mc7_df_q[mc7_df_head].stamp>=(uint64_t)mc7_df_hold){
+            it=mc7_df_q[mc7_df_head++];have=1;
+            if(mc7_df_head==mc7_df_n)mc7_df_head=mc7_df_n=0;
+        }
         pthread_mutex_unlock(&mc7_df_mu);
         if(!have)return;
+        uint64_t released=atomic_fetch_add_explicit(&mc7_df_released,1,memory_order_relaxed)+1;
+        if(released==1||!(released&4095u))LOGI("P41 deferred FIFO released=%llu compactions=%llu",(unsigned long long)released,(unsigned long long)atomic_load(&mc7_df_compacts));
         switch(it.kind){
         case 0:if(mc7_df_bv_n)mc7_df_bv_n(it.dev,(VkBufferView)(uintptr_t)it.h,NULL);break;
         case 1:if(mc7_df_iv_n)mc7_df_iv_n(it.dev,(VkImageView)(uintptr_t)it.h,NULL);break;
@@ -109,10 +134,10 @@ static VKAPI_ATTR void VKAPI_CALL mc7_df_fr(VkDevice d,VkDeviceMemory m,const Vk
     if(defer)mc7_df_push(3,d,(uint64_t)(uintptr_t)m);else mc7_df_fr_n(d,m,a);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_df_sub(VkQueue q,uint32_t n,const VkSubmitInfo *si,VkFence f){
-    VkResult r=mc7_df_sub_n(q,n,si,f);mc7_df_tick();return r;
+    VkResult r=mc7_df_sub_n(q,n,si,f);if(r==VK_SUCCESS)mc7_df_tick();return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_df_sub2(VkQueue q,uint32_t n,const void *si,VkFence f){
-    VkResult r=mc7_df_sub2_n(q,n,si,f);mc7_df_tick();return r;
+    VkResult r=mc7_df_sub2_n(q,n,si,f);if(r==VK_SUCCESS)mc7_df_tick();return r;
 }
 static PFN_vkVoidFunction mc7_df_wrap(const char *name,PFN_vkVoidFunction f){
     if(!f||!name||!mc7_df_on())return f;
