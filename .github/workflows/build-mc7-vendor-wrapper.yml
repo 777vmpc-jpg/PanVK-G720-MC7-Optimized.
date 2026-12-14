@@ -694,8 +694,8 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Vendor Bridge CV2P12 Cherry Compat ID9",
-                      description="CV2P18: FC exposure hold bitwise NaN checks, targeted 16F recognition, coalesced dirty row spans; validated conservative Witcher shader optimization. G720 signed/HDR compute passed, sampling pending. No ETC; full resolution.",
-                      author="MC7", packageVersion="118.40.123-CV2P18-FC-EXPOSURE-WITCHER-OPT-TEST",
+                      description="CV2P19: recognize unblended single float data pipelines by actual format/state rather than historical hash; merge exact adjacent ASTC dispatches, revert unproductive Witcher optimizer, sparse GPU pass timing. No ETC; full resolution. Device validation pending.",
+                      author="MC7", packageVersion="118.40.123-CV2P19-FC-EXPOSURE-ASTC-BATCH-TEST",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")

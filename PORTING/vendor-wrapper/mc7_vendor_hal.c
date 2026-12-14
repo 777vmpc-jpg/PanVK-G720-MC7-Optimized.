@@ -2371,10 +2371,10 @@ static void r64_cache_init(void){
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
-     * existing conservative validated graphics-only optimizer, not deep
-     * mode, fast math, precision changes or shader skipping. */
-    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_021(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
+    /* CV2P18 Witcher optimizer showed no positive optimization records
+     * in the supplied run. Restore previous shader path; do not add
+     * repeated CPU work to game startup. */
+    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2935,19 +2935,30 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
         const bool fill=fill_on&&u8&&!mask&&!f32;
-        bool hold16=false;
-        if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
-            /* Historical Mali capture identified this fragment writing
-             * NaNs to a 256x1 RGBA16F exposure target. Do not extend
-             * discard behavior to every ordinary HDR color target. */
-            for(uint32_t k=0;k<ci[i].stageCount;k++)
-                if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&
-                   mc7_mod_hash(ci[i].pStages[k].module)==UINT64_C(0xb8e5d704c13cb6e0))hold16=true;
+        bool data_pass=false;
+        if((f32&4)&&hold_on&&p1_host_021(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000")){
+            const VkPipelineColorBlendStateCreateInfo *bs=ci[i].pColorBlendState;
+            const VkPipelineDepthStencilStateCreateInfo *ds=ci[i].pDepthStencilState;
+            /* Only single RGBA16F/32F targets with no blending,
+             * no depth/stencil tests or writes. The prior host shader
+             * key is not a driver FNV hash. Do not depend on it. */
+            data_pass=bs&&bs->attachmentCount==1&&bs->pAttachments&&
+                !bs->logicOpEnable&&!bs->pAttachments[0].blendEnable&&
+                (!ds||(!ds->depthTestEnable&&!ds->depthWriteEnable&&!ds->stencilTestEnable&&!ds->depthBoundsTestEnable));
         }
-        const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
+        const bool hold=!mask&&hold_on&&!p40_dual_any(1,ci+i)&&
+            (p1_host_021(getenv("DM_BUILD_COMMIT"))?data_pass:(f32&1)!=0);
         if(hold_on&&f32){
-            static atomic_uint seen;
-            if(atomic_fetch_add(&seen,1)<16)LOGI("CV2P18 exposure pipeline float_kinds=%d narrow_mask=%x hold=%d historical_16f=%d stages=%u",f32,mask,hold,hold16,ci[i].stageCount);
+            static atomic_uint seen,eligible;
+            unsigned k=atomic_fetch_add(&seen,1);
+            unsigned q=hold?atomic_fetch_add(&eligible,1):UINT_MAX;
+            if(k<16||q<16){
+                uint64_t fs=0;
+                for(uint32_t j=0;j<ci[i].stageCount;j++)
+                    if(ci[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci[i].pStages[j].module);
+                LOGI("CV2P19 exposure candidate fs=%016llx float_kinds=%d narrow_mask=%x hold=%d data_pass=%d",
+                    (unsigned long long)fs,f32,mask,hold,data_pass);
+            }
         }
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
@@ -2966,7 +2977,11 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 char err[96]="";unsigned hv=0,hs=0;
                 o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
                 free(w);
-                if(!o)break;
+                if(!o){
+                    if(hold){static atomic_uint skip;if(atomic_fetch_add(&skip,1)<16)
+                        LOGI("CV2P19 exposure rewrite unavailable fs=%016llx",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module));}
+                    break;
+                }
                 if(hold){
                     static atomic_uint nlog;
                     if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<16)
