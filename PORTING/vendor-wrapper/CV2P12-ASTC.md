@@ -18,3 +18,9 @@ A separate shader-validation workflow exercises candidate compilation and repres
 - The manual Android build for this branch can select only qualifying candidates into the existing runtime probe header. It retains the previous gate when no new candidate qualifies. No new candidate is exposed without the actual Mali probe.
 - The existing RAM/disk shader cache and command-local scratch reuse remain in use. No unverified external shader-v3 throughput or PanVK lazy raw-store port is claimed.
 - Signed sampling and HDR representation remain not integrated. The full Android workflow explicitly blocks a CV2P12 ZIP until that work is completed. No automatic full build is requested by this change.
+
+## Follow-up: generator and signed quality
+- Fix literal newline handling in the generated ScarletNX include block and add the generated include directory explicitly to both workflows.
+- BC4 SNORM candidate now tests a 32-level weight, direct luminance ASTC encoding. Only its logical R is meaningful; this does not change descriptor mapping or enable signed runtime support.
+- Signed/HDR measurements print separate experimental error and sign gates. These are screening thresholds, not device conformance or release approval.
+- Prior full candidate run 49196669770 failed at GLSL compilation; these corrections require a fresh CI result.

@@ -119,9 +119,13 @@ uvec4 convert(uvec4 v){
     decode(v.xy,true,pal,tex,mn,mx);
     if(mn==mx)return solid(mn,0,0,255);
     int ep[32],w[32];for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+    // Signed BC4 is logically one channel. LDR luminance direct (CEM 0)
+    // permits 32 weight levels and 8-bit endpoints in a 128-bit block.
+    // Consumers must still map G/B to zero and recover signed R.
+    // Constant blocks above retain their original representation.
     ep[0]=mn;ep[1]=mx;
-    for(int i=0;i<16;i++)w[i]=bestw(tex[i],mn,mx,W8);
-    return encode(8,C256,W8,ep,6,w,16,false);
+    for(int i=0;i<16;i++)w[i]=bestw(tex[i],mn,mx,W32);
+    return encode(0,C256,W32,ep,2,w,16,false);
 }
 #elif MC7_ASTC_MODE == 6 || MC7_ASTC_MODE == 7
 uvec4 onech(int tex[16],int mn,int mx,int cv,bool cr){

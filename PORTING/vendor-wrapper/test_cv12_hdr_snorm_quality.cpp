@@ -86,6 +86,11 @@ int main(int argc,char** argv){
     double logrmse=std::sqrt(log_sq/(16.*n*channels));
     std::printf("CV12 mode %d blocks=%u RMSE=%g maxerr=%g relative_RMSE=%g HDR_log_RMSE=%g negative_samples=%u wrong_sign=%u\n",
         mode,n,rmse,maxerr,std::sqrt(sq/std::max(refenergy,1e-30)),logrmse,negative,sign_errors);
+    // Deliberately report the representation gate separately from the
+    // process exit code: all formats are measured in a single CI run.
+    bool sign_gate=sign_errors==0;
+    bool error_gate=hdr?(logrmse<=0.10):(rmse<=0.025&&maxerr<=0.08);
+    std::printf("CV12 candidate mode %d sign_gate=%d error_gate=%d runtime_ready=0\\n",mode,int(sign_gate),int(error_gate));
     // This is a measurement, not automatic activation. Signed descriptor
     // tracking and native HDR feature enablement are still required.
     return 0;

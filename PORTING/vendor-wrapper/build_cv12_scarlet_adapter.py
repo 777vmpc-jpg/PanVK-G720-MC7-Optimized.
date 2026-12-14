@@ -26,7 +26,13 @@ generic=generic.replace(old, """            AsTryTwo(part, false);
 (out.parent/"cv12_astc_encode_exhaustive.glsl").write_text(generic)
 old='#include "astc_encode.glsl"'
 assert body.count(old)==1
-body=body.replace(old, '#if MC7_SCARLET_VENDOR == 3\\n#include "cv12_astc_encode_exhaustive.glsl"\\n#else\\n'+old+'\\n#endif')
+body=body.replace(old, chr(10).join((
+    '#if MC7_SCARLET_VENDOR == 3',
+    '#include "cv12_astc_encode_exhaustive.glsl"',
+    '#else',
+    old,
+    '#endif',
+)))
 preamble="""#version 450
 #extension GL_GOOGLE_include_directive : require
 #define SNX_TC_ASTC 1
@@ -42,6 +48,7 @@ preamble="""#version 450
 // Keep the quality search active for difficult blocks. Do not alter the
 // independent acceptance thresholds or advertise support on this basis.
 #define SNX_ASTC_ARM_GOOD 16
+#define SNX_ASTC_GOOD 16
 #define SNX_ASTC_HINT_ENOUGH 16
 #define SNX_ASTC_PASS 0
 #define SNX_BC7_DOT 0
@@ -120,4 +127,6 @@ void main(){
     scratch.data[d+2u]=result.z;scratch.data[d+3u]=result.w;
 }
 """
-out.write_text(preamble+body+main)
+generated=preamble+body+main
+assert chr(92)+"n" not in next(line for line in generated.splitlines() if line.startswith("#if MC7_SCARLET_VENDOR == 3"))
+out.write_text(generated)

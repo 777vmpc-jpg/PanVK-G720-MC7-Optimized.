@@ -70,7 +70,7 @@ jobs:
           for vendor in 1 0 3; do
             for mode in 0 8; do
               echo "CV12 ASTC search vendor=$vendor mode=$mode"
-              glslangValidator -V --target-env vulkan1.1 -S comp -I"$up" -DMC7_SCARLET_VENDOR=$vendor -DMC7_ASTC_MODE=$mode dist/research/cv12-scarlet.comp -o dist/research/cv12-scarlet-$vendor-$mode.spv
+              glslangValidator -V --target-env vulkan1.1 -S comp -I"$up" -Idist/research -DMC7_SCARLET_VENDOR=$vendor -DMC7_ASTC_MODE=$mode dist/research/cv12-scarlet.comp -o dist/research/cv12-scarlet-$vendor-$mode.spv
               spirv-val --target-env vulkan1.1 dist/research/cv12-scarlet-$vendor-$mode.spv
               /usr/bin/python3 "$p/test_cv12_scarlet_quality.py" /tmp/cv12-vk "$mode" dist/research/cv12-scarlet-$vendor-$mode.spv
               for suffix in qualified.txt input.bin output.bin; do
