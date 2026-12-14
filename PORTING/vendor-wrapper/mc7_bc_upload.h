@@ -1286,15 +1286,17 @@ static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size
     /* Each scratch allocation is private to one recorded command buffer.
      * Sequential decodes can safely reuse it with a transfer/compute barrier.
      * Keep old allocations until reset because earlier commands reference them. */
-    struct bc_temp *best=NULL;
-    for(struct bc_temp *t=c->temps;t;t=t->next){
-        if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
-        if(best&&best->capacity==size)break; /* P22: exact minimum */
-    }
-    if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     uint64_t capacity=4096;
     while(capacity<size&&capacity<BC_MAX_BYTES)capacity*=2;
     if(capacity<size)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    struct bc_temp *best=NULL;
+    for(struct bc_temp *t=c->temps;t;t=t->next){
+        if(t->capacity>=size&&(!best||t->capacity<best->capacity))best=t;
+        /* Every allocation in this list uses the same power-of-two
+         * sizing rule. The rounded minimum is already the best fit. */
+        if(best&&best->capacity==capacity)break;
+    }
+    if(best){*out=best;atomic_fetch_add_explicit(&bc_reuse,1,memory_order_relaxed);return VK_SUCCESS;}
     VkDevice dev=c->dev;
     BC_FN(PFN_vkCreateBuffer,cb,"vkCreateBuffer",dev);BC_FN(PFN_vkDestroyBuffer,db,"vkDestroyBuffer",dev);
     BC_FN(PFN_vkGetBufferMemoryRequirements,req,"vkGetBufferMemoryRequirements",dev);
@@ -1432,7 +1434,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         .srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-        .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
+        .buffer=t->buf,.offset=0,.size=total};
+    /* Only this upload's private scratch footprint is overwritten.
+     * Retain every source alias and execution dependency. */
     VkMemoryBarrier mb={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
     VkPipelineStageFlags dst=VK_PIPELINE_STAGE_TRANSFER_BIT;

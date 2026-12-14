@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -88,6 +89,31 @@ static inline bool mc7_w6_witcher(const char *build){
  * Keep synchronization, image quality, game timing and thermal protection.
  * The FC/Sparking logs showed expensive pool give-back; Witcher did not.
  * No legacy command hook or Core v2 ABI assumption. */
+/* Alternative 0.2.1 R1: restore the measured CV2P18 runtime. Keep
+ * native engine async scheduling, working-set policy, texture formats,
+ * and shader behavior. Only constrain background compilation at startup
+ * and carry the compatible b2 pipeline/key cache across package labels.
+ * Do not force a new cache identity or override explicit host settings. */
+static inline bool mc7_alt021_start(const char *build,unsigned avail){
+    if(!p1_host_021(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
+    const char *off=getenv("MC7_ALT021_PERF");
+    if(off&&!strcmp(off,"0"))return false;
+    bool ok=true;
+    if(setenv("DM_VK_PSO_SLOTS",avail&&avail<2048u?"1":"2",0))ok=false;
+    /* Native prewarm and frame-path policy remain unchanged. The engine
+     * has its own live memory gate; do not remove pixel-input cover pairs. */
+    if(setenv("DM_VK_PREWARM_MEM_MB","2048",0))ok=false;
+    if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2048",0))ok=false;
+    if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
+        const char *temp=getenv("DM_TEMP");
+        char cache[1024];
+        if(temp&&temp[0]=='/'){
+            int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_b2-fp0.bin",temp);
+            if(n<=0||(size_t)n>=sizeof(cache)||setenv("DM_VK_PCACHE",cache,0))ok=false;
+        }
+    }
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
