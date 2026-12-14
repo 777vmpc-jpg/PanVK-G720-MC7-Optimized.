@@ -24,6 +24,16 @@ else:
             b[0]=(b[0]&~((1<<(m+1))-1))|(1<<m)
             blocks.append(bytes(b))
     blocks.append(bytes(16))
+# Deterministic BC1 RGB cases: opaque index 3, mixed black, equal
+# endpoints, and each possible pair of palette indices.
+regression_start=len(blocks)
+if mode==0:
+    for a,b in [(0,0),(0x07e0,0xf800),(0xf800,0x07e0),(0xffff,0xffff),(0x001f,0xffff)]:
+        for x in range(4):
+            blocks.append(struct.pack("<HHI",a,b,x*0x55555555))
+            for y in range(x+1,4):
+                ix=sum((x if j%2==0 else y)<<(2*j) for j in range(16))
+                blocks.append(struct.pack("<HHI",a,b,ix))
 n=len(blocks)
 def bc1(b):
     a,z,ix=struct.unpack("<HHI",b)
@@ -60,9 +70,12 @@ decoded=Image.open(png).convert("RGBA")
 assert decoded.size==(4*n,4)
 sq=0;worst=0;black_error=0;alpha_error=0;opaque_error=0
 mode_errors={}
+regression_error=0
 for i,src in enumerate(original):
     dst=[decoded.getpixel((4*i+j%4,j//4)) for j in range(16)]
     err=sum((x-y)**2 for a,b in zip(src,dst) for x,y in zip(a,b))
+    if i>=regression_start:
+        regression_error=max(regression_error,max(abs(x-y) for a,b in zip(src,dst) for x,y in zip(a,b)))
     sq+=err
     m=(blocks[i][0]&-blocks[i][0]).bit_length()-1 if mode==8 else 0
     pair=mode_errors.setdefault(m,[0,0]);pair[0]+=err;pair[1]+=64
@@ -78,6 +91,9 @@ for m,(err,count) in sorted(mode_errors.items()):
     db=99 if err==0 else 10*math.log10(255**2*count/err)
     print(f"CV12 Scarlet source mode {m}: PSNR {db:.2f} dB")
 floor=28.0 if mode==0 else 25.0
-qualified=psnr>=floor and worst<=96 and opaque_error==0 and black_error==0
+qualified=psnr>=floor and worst<=96 and opaque_error==0 and black_error==0 and (mode!=0 or regression_error<=8)
+if mode==0:
+    print(f'CV12 exact BC1 RGB regression: blocks={n-regression_start}, max_error={regression_error}')
+    assert regression_error<=8, 'BC1 solid/two-color regression'
 print(f"CV12 Scarlet format {mode}: blocks={n}, PSNR={psnr:.2f}, max_error={worst}, opaque_error={opaque_error}, black_error={black_error}, alpha_error={alpha_error}, quality_gate={qualified}")
 (path/f"cv12-scarlet-{mode}-qualified.txt").write_text("1" if qualified else "0")
