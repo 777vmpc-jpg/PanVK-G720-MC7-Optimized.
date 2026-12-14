@@ -1,0 +1,32 @@
+; Two entry points, one FClamp, one RelaxedPrecision decoration (P66 test)
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Vertex %vs "vs" %pos
+               OpEntryPoint Fragment %fs "fs" %col
+               OpExecutionMode %fs OriginUpperLeft
+               OpDecorate %pos BuiltIn Position
+               OpDecorate %col Location 0
+               OpDecorate %r RelaxedPrecision
+       %void = OpTypeVoid
+          %3 = OpTypeFunction %void
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+     %ptr_o4 = OpTypePointer Output %v4float
+        %pos = OpVariable %ptr_o4 Output
+        %col = OpVariable %ptr_o4 Output
+    %float_0 = OpConstant %float 0
+    %float_1 = OpConstant %float 1
+         %c0 = OpConstantComposite %v4float %float_0 %float_0 %float_0 %float_1
+         %c1 = OpConstantComposite %v4float %float_1 %float_1 %float_1 %float_1
+         %vs = OpFunction %void None %3
+          %5 = OpLabel
+               OpStore %pos %c0
+               OpReturn
+               OpFunctionEnd
+         %fs = OpFunction %void None %3
+          %6 = OpLabel
+          %r = OpExtInst %v4float %1 FClamp %c1 %c0 %c1
+               OpStore %col %r
+               OpReturn
+               OpFunctionEnd

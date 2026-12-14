@@ -4,10 +4,32 @@
 #include <spirv-tools/optimizer.hpp>
 #include <spirv-tools/libspirv.hpp>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 #include <new>
+/* P64 (118.40.115): a module one of our passes rewrote, still valid? The
+ * universal SPIR-V 1.6 rules (every version up to 1.6): structured control
+ * flow, dominance and types; the buffer layouts are the module's own and
+ * not checked. 1 valid; 0 not (msg: the first error); -1 no memory. */
+extern "C" int mc7_spv_validate(const uint32_t *words,size_t n,char *msg,size_t msg_size){
+    if(msg&&msg_size)msg[0]=0;
+    try {
+        spvtools::SpirvTools val(SPV_ENV_UNIVERSAL_1_6);
+        std::string first;
+        val.SetMessageConsumer([&first](spv_message_level_t level,const char *,const spv_position_t &,const char *m){
+            if(first.empty()&&level<=SPV_MSG_ERROR&&m)first=m;
+        });
+        spvtools::ValidatorOptions options;
+        options.SetSkipBlockLayout(true);
+        options.SetAllowLocalSizeId(true);
+        const bool ok=val.Validate(words,n,options);
+        if(!ok&&msg&&msg_size)std::snprintf(msg,msg_size,"%s",first.c_str());
+        return ok?1:0;
+    }catch(const std::bad_alloc&){return -1;}
+}
 extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep) {
     *out=nullptr;*out_n=0;
     if(!words||n<256||n>16384||words[0]!=0x07230203u||words[3]>32768)return 0;

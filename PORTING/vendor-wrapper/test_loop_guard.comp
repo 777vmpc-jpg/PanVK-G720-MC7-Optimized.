@@ -1,0 +1,59 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+// P64 (118.40.115): loop shapes for the loop guard test (test_loop_guard.c).
+// d[0] n, d[1..3] the values loops 2-4 stop at (unreachable: they never end
+// without the guard), d[4] outer and d[5] inner trip count, d[6] a factor.
+#extension GL_EXT_control_flow_attributes : require
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer B { uint d[]; };
+void main()
+{
+   uint n = d[0];
+   // 1. for
+   uint r1 = 0u;
+   for (uint i = 0u; i < n; i++)
+      r1 += i;
+   d[16] = r1;
+   // 2. while, ends only at d[1]
+   uint x = 1u, r2 = 0u;
+   while (x != d[1]) {
+      x = x * 1664525u + 1013904223u;
+      r2++;
+   }
+   d[17] = r2;
+   // 3. do-while, ends only at d[2]
+   uint y = 7u, r3 = 0u;
+   do {
+      y = y * 22695477u + 1u;
+      r3++;
+   } while (y != d[2]);
+   d[18] = r3;
+   // 4. for(;;) with a break in the middle, ends only at d[3]
+   uint z = 3u, r4 = 0u;
+   for (;;) {
+      z = z * 69069u + 1u;
+      if (z == d[3])
+         break;
+      r4++;
+   }
+   d[19] = r4;
+   // 5. nested: more passes in all than the cap, each loop far fewer
+   uint r5 = 0u;
+   for (uint a = 0u; a < d[4]; a++)
+      for (uint b = 0u; b < d[5]; b++)
+         r5 += (a ^ b) & 1u;
+   d[20] = r5;
+   // 6. continue
+   uint r6 = 0u;
+   for (uint i = 0u; i < n; i++) {
+      if ((i & 3u) == 0u)
+         continue;
+      r6 += i;
+   }
+   d[21] = r6;
+   // 7. marked unroll: left as it is
+   uint r7 = 0u;
+   [[unroll]] for (int i = 0; i < 4; i++)
+      r7 += uint(i) * d[6];
+   d[22] = r7;
+}

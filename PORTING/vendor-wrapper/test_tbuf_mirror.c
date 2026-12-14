@@ -455,6 +455,55 @@ int main(int argc,char **argv){
         CHECK(n_up==u0);                                                       /* and then nothing again */
     }
     dimg(dev,R,NULL);
+    /* 14i. 118.40.122: the guest-memory pass in slices. One search looks at 64 addresses at most here (on the phone: 3 ms); a copy at the
+     *      start of the storage puts the window's 961 addresses below it, the storage start last. The pass goes on where the last search
+     *      stopped, answers when it ends, and a second pass must agree. The upload's first 16 KiB are the host's overlay of a pending copy
+     *      and the copy's source is not what it wrote, so only the pass can tell. */
+    CHECK(mc7_tm_slice_us()==(getenv("MC7_TM_SEARCH_US")?0u:3000u));
+    {
+        mc7_tm_nrecent=0;mc7_tm_nkn=0;mc7_tm_ndst=0;mc7_tm_slice_steps=64;
+        const uint64_t G3=0x100000;
+        VkImage S1;CHECK(cimg(dev,&ci,NULL,&S1)==VK_SUCCESS);
+        fill(pool+G3,IMG_SZ,501);
+        fill(pool+0x180000,0x4000,502);
+        VkBufferCopy cs1={0,G3,0x4000};cbuf(cb,STG,PB2,1,&cs1);
+        memcpy(scr+0x100,pool+G3,IMG_SZ);fill(scr+0x100,0x4000,503);
+        struct mc7_tm_img *m=mc7_tm_img_find((uint64_t)(uintptr_t)S1);
+        CHECK(m);m->skip=0;
+        unsigned u=0;
+        for(;u<15;u++)up(cb,SC,S1,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+        CHECK(!m->base&&!m->cand&&m->ps_at>(uintptr_t)(pool+G3-0x3c000)&&m->ps_at<=(uintptr_t)(pool+G3));   /* fifteen slices: under way */
+        up(cb,SC,S1,VK_IMAGE_LAYOUT_GENERAL,1,&host);u++;
+        CHECK(!m->base&&m->cand==pool+G3&&!m->ps_at);                                                       /* the first pass ends: one answer */
+        for(;u<40&&!m->base;u++)up(cb,SC,S1,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+        CHECK(m->base==pool+G3&&u==32);                                                                     /* the second agrees */
+        dimg(dev,S1,NULL);
+        /* 14j. two places fit in one pass, in different slices (a copy of the storage's first half 128 KiB below it): no answer, ever */
+        mc7_tm_nrecent=0;mc7_tm_nkn=0;mc7_tm_ndst=0;
+        VkImage S2;CHECK(cimg(dev,&ci,NULL,&S2)==VK_SUCCESS);
+        fill(pool+G3,IMG_SZ,511);
+        memcpy(pool+G3-0x20000,pool+G3,0x20000);
+        VkBufferCopy cs2={0,G3,0x4000};cbuf(cb,STG,PB2,1,&cs2);
+        memcpy(scr+0x100,pool+G3,IMG_SZ);fill(scr+0x100,0x4000,513);
+        m=mc7_tm_img_find((uint64_t)(uintptr_t)S2);
+        CHECK(m);m->skip=0;
+        for(u=0;u<120;u++)up(cb,SC,S2,VK_IMAGE_LAYOUT_GENERAL,1,&host);
+        CHECK(!m->base&&!m->cand&&m->tries>=2);
+        dimg(dev,S2,NULL);
+        mc7_tm_slice_steps=0;
+    }
+    /* CV2P18: exact union of adjacent/overlapping dirty spans.
+     * Keep holes, never copy beyond the mapped storage. */
+    {
+        struct mc7_tm_img im={.base=pool,.sbuf=1,.bpt=4,.rows=16,.sn=(uint64_t)16*MC7_TM_ROW*4};
+        const uint64_t pitch=(uint64_t)MC7_TM_ROW*4;
+        mc7_tm_span(&im,2,2);mc7_tm_span(&im,4,1);mc7_tm_span(&im,1,2);
+        CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==4*pitch);
+        mc7_tm_span(&im,7,1);CHECK(im.nsp==2);
+        mc7_tm_span(&im,5,2);CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==7*pitch);
+        mc7_tm_span(&im,15,5);CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
+        atomic_store(&mc7_tm_dirty,0);
+    }
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     memset(pool,0,0x10000);

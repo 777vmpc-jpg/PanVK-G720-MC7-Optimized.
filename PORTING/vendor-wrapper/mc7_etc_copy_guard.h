@@ -9,33 +9,45 @@ static _Atomic(PFN_vkCmdCopyBufferToImage2) r32_native_upload2;
 static _Atomic(PFN_vkCmdCopyImageToBuffer2) r32_native_readback2;
 static _Atomic(PFN_vkCmdCopyImage2) r32_native_copy_image2;
 static _Atomic(PFN_vkCmdBlitImage2) r32_native_blit2;
+/* P63 (118.40.115): a transfer the ETC2/EAC copy of a BC texture cannot
+ * take is left out on its own. Until 114 it failed the whole command
+ * buffer (vkEndCommandBuffer error): NXNative 0.1.11 then drops that part
+ * of the frame and its fence never comes. MC7_ETC_STRICT=1 restores it. */
+static bool p63_etc_strict(void){
+    static atomic_int on=-1;
+    int o=atomic_load_explicit(&on,memory_order_relaxed);
+    if(o<0){const char *e=getenv("MC7_ETC_STRICT");o=e&&!strcmp(e,"1");atomic_store(&on,o);}
+    return o!=0;
+}
 static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage dst){
     uint64_t n=atomic_fetch_add(&r32_etc_rejected,1)+1;
-    if(n<=32)LOGE("R42 ETC incompatible %s src=%p dst=%p rejected=%llu",op,
-      (void *)(uintptr_t)src,(void *)(uintptr_t)dst,(unsigned long long)n);
     VkFormat fmt=dst?bc_find_image(dst):VK_FORMAT_UNDEFINED;
     if(!fmt&&src)fmt=bc_find_image(src);
-    bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);
+    const bool strict=p63_etc_strict();
+    if(n<=32||!(n&1023u))LOGE("R42 ETC incompatible %s src=%p dst=%p fmt=%d rejected=%llu: %s",op,
+      (void *)(uintptr_t)src,(void *)(uintptr_t)dst,fmt,(unsigned long long)n,
+      strict?"command buffer failed":"this transfer skipped");
+    if(strict)bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);
     return n;
 }
-static VkFormat r32_etc_copy_format(VkFormat format){
-    /* Image copies transfer encoded blocks, so the sRGB twin has the
-     * same bytes and block extent as the corresponding UNORM format. */
-    switch(format){
-    case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
-    case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
-    default:return format;
-    }
+#include "mc7_cv12_copy.h"
+static bool cv12_expanded_image(VkImage image){
+    return cv7_astc_only()&&cv12_active_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
+    if(cv12_expanded_image(src)||cv12_expanded_image(dst))
+        return bc_find_image(src)==bc_find_image(dst);
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
-    if(r32_etc_copy_format(a)!=r32_etc_copy_format(b))return false;
+    unsigned am=9u,bm=9u;
+    if(r44_is_astc(a)&&r44_is_astc(b)){
+        am=r45_astc_codec(bc_find_image(src));bm=r45_astc_codec(bc_find_image(dst));
+    }
+    if(!cv12_copy_compatible(a,b,am,bm))return false;
     if(a!=b){
         static atomic_uint reports;
         if(atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)<8)
-            LOGI("P40 ETC2 compatible block copy src_native=%d dst_native=%d",a,b);
+            LOGI("CV2P12 compatible encoded block copy src_native=%d dst_native=%d",a,b);
     }
-    if(r44_is_astc(a))return r42_etc_mode(bc_find_image(src))==r42_etc_mode(bc_find_image(dst));
     return true;
 }
 static struct bc_image r32_copy_image_info(VkDevice dev,VkImage image){
@@ -61,7 +73,8 @@ static bool p40_fc_decode_blit(VkCommandBuffer cb,VkImage src,VkImageLayout sl,
        (sl!=VK_IMAGE_LAYOUT_GENERAL&&sl!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)||
        (dl!=VK_IMAGE_LAYOUT_GENERAL&&dl!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))return false;
     const struct bc_cmd *cmd=bc_find_cmd(cb);
-    if(!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)!=cmd->dev)return false;
+    if(!cmd||(atomic_load_explicit(&p40_fc_etc_device,memory_order_acquire)!=cmd->dev&&
+              atomic_load_explicit(&p63_blit_device,memory_order_acquire)!=cmd->dev))return false;
     pthread_mutex_lock(&r47_image_mu);
     struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
     pthread_mutex_unlock(&r47_image_mu);
@@ -91,7 +104,8 @@ static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImag
     VkImageLayout sl,VkImageLayout dl,uint32_t count,const VkImageCopy *first){
     uint64_t rejected=r32_reject(cb,op,src,dst);
     const struct bc_cmd *cmd=bc_find_cmd(cb);
-    if(rejected>256||!cmd||atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)!=cmd->dev)return;
+    if(rejected>256||!cmd||(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)!=cmd->dev&&
+                            atomic_load_explicit(&p63_blit_device,memory_order_relaxed)!=cmd->dev))return;
     pthread_mutex_lock(&r47_image_mu);
     struct bc_image a=r32_copy_image_info(cmd->dev,src),b=r32_copy_image_info(cmd->dev,dst);
     pthread_mutex_unlock(&r47_image_mu);
@@ -108,6 +122,7 @@ static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImag
         first->dstSubresource.baseArrayLayer,first->dstSubresource.layerCount,first->dstSubresource.aspectMask);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,VkImageLayout layout,VkBuffer dst,uint32_t n,const VkBufferImageCopy *regions){
+    if(cv12_expanded_image(src)){bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,bc_find_image(src));return;}
     if(r32_image_etc(src)){r32_reject(cb,"readback",src,VK_NULL_HANDLE);return;}
     PFN_vkCmdCopyImageToBuffer fn=atomic_load(&r32_native_readback);if(fn)fn(cb,src,layout,dst,n,regions);
 }
@@ -118,7 +133,7 @@ static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,Vk
  * so the plain image copy wrote raw block bits into it: black ground with
  * blue noise and yellow squares. The blocks are read back into scratch and
  * go through the same GPU decoder as a buffer upload. */
-static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts;
+static atomic_uint_fast64_t mc7_bcimg_copies,mc7_bcimg_parts,p63_bcimg_etc;
 /* P56 (118.40.107): DRAGON BALL Sparking! ZERO's 4488x4488 virtual texture
  * went through P42 in ten 2 MiB parts, each behind a drain of all commands,
  * and its decoder's source barriers drained all commands again (about 4 s
@@ -139,8 +154,11 @@ static bool p56_p42_fast(void){
     return o!=0;
 }
 static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
+    /* P63 (118.40.115): into an ETC2/EAC (or ASTC) texture too. The blocks
+     * read back are guest BC blocks either way; bc_copy then transcodes
+     * them on the GPU exactly as for a buffer upload into that texture. */
     VkFormat etc=VK_FORMAT_UNDEFINED,fmt=bc_find_image_pair(dst,&etc);
-    if(!panvk_format_is_bc(fmt)||etc!=VK_FORMAT_UNDEFINED)return false;
+    if(!panvk_format_is_bc(fmt))return false;
     if(panvk_format_is_bc(bc_find_image(src))||r32_image_etc(src)!=VK_FORMAT_UNDEFINED)return false;
     struct bc_cmd *c=bc_find_cmd(cb);
     if(!c||!n||!regions)return false;
@@ -149,9 +167,48 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
     if(!rb)rb=(PFN_vkCmdCopyImageToBuffer)r56_cached_proc(c->dev,"vkCmdCopyImageToBuffer");
     struct bc_device *d=c->decoder;if(!d)c->decoder=d=bc_init(c->dev);
     if(!rb||!d||!d->bar){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return true;}
-    pthread_mutex_lock(&r47_image_mu);struct bc_image di=r32_copy_image_info(c->dev,dst);pthread_mutex_unlock(&r47_image_mu);
+    pthread_mutex_lock(&r47_image_mu);
+    struct bc_image si=r32_copy_image_info(c->dev,src),di=r32_copy_image_info(c->dev,dst);
+    pthread_mutex_unlock(&r47_image_mu);
     const bool fast=p56_p42_fast();
-    const uint64_t blk=panvk_bc_block_size(fmt),stage=fast?BC_MAX_BYTES:2ull<<20;
+    const uint64_t blk=panvk_bc_block_size(fmt),limit=fast?BC_MAX_BYTES:2ull<<20;
+    uint64_t stage=limit;
+    if(cv7_astc_only()){
+        if(cv12_alias_block_bytes(si.native_format)!=blk||
+           !(si.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
+           !(di.usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return true;
+        }
+        stage=0;
+        for(uint32_t i=0;i<n;i++){
+            const VkImageCopy *g=regions+i;
+            uint32_t sm=g->srcSubresource.mipLevel,dm=g->dstSubresource.mipLevel;
+            uint32_t layers=g->srcSubresource.layerCount;
+            uint32_t sa=g->srcSubresource.baseArrayLayer,da=g->dstSubresource.baseArrayLayer;
+            uint64_t need=cv12_alias_stage((uint64_t)g->extent.width*blk,g->extent.height,limit);
+            if(!need||sm>=si.mip_levels||dm>=di.mip_levels||!layers||
+               layers!=g->dstSubresource.layerCount||
+               sa>=si.array_layers||layers>si.array_layers-sa||
+               da>=di.array_layers||layers>di.array_layers-da||
+               (g->extent.depth>1&&layers>1)||
+               si.type!=di.type||
+               !cv12_alias_shape(si.type,g->srcSubresource,g->srcOffset,g->extent.depth)||
+               !cv12_alias_shape(di.type,g->dstSubresource,g->dstOffset,g->extent.depth)||
+               !cv12_alias_offsets_fit(g->srcOffset,g->extent,false)||
+               !cv12_alias_offsets_fit(g->dstOffset,g->extent,true)||
+               g->srcSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+               g->dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+               !cv12_alias_axis(si.extent.width,sm,g->srcOffset.x,g->extent.width)||
+               !cv12_alias_axis(si.extent.height,sm,g->srcOffset.y,g->extent.height)||
+               !cv12_alias_axis(si.extent.depth,sm,g->srcOffset.z,g->extent.depth)||
+               !cv12_alias_dst_axis(di.extent.width,dm,g->dstOffset.x,g->extent.width)||
+               !cv12_alias_dst_axis(di.extent.height,dm,g->dstOffset.y,g->extent.height)||
+               !cv12_alias_axis(di.extent.depth,dm,g->dstOffset.z,g->extent.depth)){
+                bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return true;
+            }
+            if(need>stage)stage=need;
+        }
+    }
     struct bc_temp *t=NULL;
     VkResult r=bc_temp_alloc(c,d,stage,&t);
     if(r){bc_record_error(c,r,fmt);return true;}
@@ -166,8 +223,11 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
            g->dstOffset.x<0||g->dstOffset.y<0||g->dstOffset.x%4||g->dstOffset.y%4||(uint64_t)bw*blk>stage){
             bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);break;}
         uint32_t mip=g->dstSubresource.mipLevel;
-        uint64_t mw=di.extent.width?(di.extent.width>>mip?di.extent.width>>mip:1):(uint64_t)bw*4;
-        uint64_t mh=di.extent.height?(di.extent.height>>mip?di.extent.height>>mip:1):(uint64_t)bh*4;
+        if(mip>=32u||(di.mip_levels&&mip>=di.mip_levels)){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);break;
+        }
+        uint64_t mw=di.extent.width?cv12_mip_dim(di.extent.width,mip):(uint64_t)bw*4;
+        uint64_t mh=di.extent.height?cv12_mip_dim(di.extent.height,mip):(uint64_t)bh*4;
         uint64_t row=(uint64_t)bw*blk,step=stage/row;
         for(uint32_t l=0;l<layers&&!c->error;l++)for(uint32_t z=0;z<bd&&!c->error;z++)for(uint64_t y=0;y<bh&&!c->error;y+=step){
             uint32_t h=(uint32_t)(bh-y<step?bh-y:step);
@@ -202,8 +262,9 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
     t->next=c->temps;c->temps=t;
     uint64_t k=atomic_fetch_add_explicit(&mc7_bcimg_copies,1,memory_order_relaxed)+1;
     uint64_t pt=atomic_fetch_add_explicit(&mc7_bcimg_parts,parts,memory_order_relaxed)+parts;
-    if(k<=4||!(k&255u))LOGI("P42 integer image into a BC texture decoded on the GPU: %llu copies, %llu parts (fmt %d, last %u regions)",
-        (unsigned long long)k,(unsigned long long)pt,fmt,n);
+    uint64_t ke=etc?atomic_fetch_add_explicit(&p63_bcimg_etc,1,memory_order_relaxed)+1:atomic_load_explicit(&p63_bcimg_etc,memory_order_relaxed);
+    if(k<=4||!(k&255u))LOGI("P42 integer image into a BC texture decoded on the GPU: %llu copies (%llu into ETC2/EAC), %llu parts (fmt %d, last %u regions)",
+        (unsigned long long)k,(unsigned long long)ke,(unsigned long long)pt,fmt,n);
     return true;
 }
 static VKAPI_ATTR void VKAPI_CALL r32_copy_image(VkCommandBuffer cb,VkImage src,VkImageLayout sl,VkImage dst,VkImageLayout dl,uint32_t n,const VkImageCopy *regions){
@@ -241,6 +302,7 @@ static VKAPI_ATTR void VKAPI_CALL r32_upload2(VkCommandBuffer cb,const VkCopyBuf
 }
 static VKAPI_ATTR void VKAPI_CALL r32_readback2(VkCommandBuffer cb,const VkCopyImageToBufferInfo2 *info){
     if(!info)return;
+    if(cv12_expanded_image(info->srcImage)){bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,bc_find_image(info->srcImage));return;}
     if(r32_image_etc(info->srcImage)){r32_reject(cb,"readback2",info->srcImage,VK_NULL_HANDLE);return;}
     PFN_vkCmdCopyImageToBuffer2 fn=atomic_load(&r32_native_readback2);if(fn)fn(cb,info);
 }

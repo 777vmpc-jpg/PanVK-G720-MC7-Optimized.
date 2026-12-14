@@ -7,6 +7,12 @@
  * flipped viewport; a narrower panel, a box short of the frame's height, a
  * box outside the band, the full frame and 3D with vertex attributes must
  * stay as drawn.
+ * P69 (118.40.123): the same shaders with the P69 band. The 113 menu's tilted
+ * picture (sides at 0.7928 at the top, 0.8107 at the bottom, also with w
+ * changing from top to bottom) must cover every column of the top, middle
+ * and bottom rows once patched (P62 leaves it with its bars); a narrower
+ * panel, a box outside the band, short of the frame's height or far beyond
+ * it, the full frame and 3D with vertex attributes stay as drawn.
  * argv: test_bg_2d.spv test_bg_pull.spv test_bg_3d.spv test_bg_frag.spv
  * (test_uw_2d.vert, test_bg_pull.vert, test_bg_3d.vert, test_bg.frag). */
 #include <stdatomic.h>
@@ -72,10 +78,11 @@ static VkPipeline mkpipe(VkShaderModule vs,int kind){
         .layout=pl,.renderPass=rp};
     VkPipeline p;CK(vkCreateGraphicsPipelines(dev,VK_NULL_HANDLE,1,&ci,NULL,&p));return p;
 }
-/* draw a box x0..x1, y0..y1 at w (clip = ndc * w); returns covered columns of row 45 and rows of column 80 */
-static void draw(VkPipeline p,int kind,float x0,float x1,float y0,float y1,float wv,bool flip,int *cols,int *rows){
-    float v[6][6];float c[6][2]={{x0,y0},{x1,y0},{x1,y1},{x0,y0},{x1,y1},{x0,y1}};
-    for(int i=0;i<6;i++){v[i][0]=c[i][0]*wv;v[i][1]=c[i][1]*wv;v[i][2]=0.5f*wv;v[i][3]=wv;v[i][4]=0;v[i][5]=0;}
+/* draw a quad: its top side x xt0..xt1 at y y0 and w wt, its bottom side xb0..xb1 at y1 and w wb (clip = ndc * w);
+ * returns covered columns of rows 2, 45 and 87 and rows of column 80 */
+static void draw4(VkPipeline p,int kind,float xt0,float xt1,float xb0,float xb1,float y0,float y1,float wt,float wb,bool flip,int cols[3],int *rows){
+    float v[6][6];float c[6][3]={{xt0,y0,wt},{xt1,y0,wt},{xb1,y1,wb},{xt0,y0,wt},{xb1,y1,wb},{xb0,y1,wb}};
+    for(int i=0;i<6;i++){const float wv=c[i][2];v[i][0]=c[i][0]*wv;v[i][1]=c[i][1]*wv;v[i][2]=0.5f*wv;v[i][3]=wv;v[i][4]=0;v[i][5]=0;}
     memcpy(vmap,v,sizeof v);
     float pcv[24];for(int i=0;i<6;i++)memcpy(pcv+4*i,v[i],16);
     float ident[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
@@ -101,10 +108,13 @@ static void draw(VkPipeline p,int kind,float x0,float x1,float y0,float y1,float
     VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};
     CK(vkQueueSubmit(q,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(q));
     vkFreeCommandBuffers(dev,cp,1,&cb);
-    const uint8_t *px=rmap;int nc=0,nr=0;
-    for(int x=0;x<W;x++)if(px[(45*W+x)*4]>128)nc++;
+    const uint8_t *px=rmap;int nr=0;const int ry[3]={2,45,87};
+    for(int k=0;k<3;k++){int nc=0;for(int x=0;x<W;x++)if(px[(ry[k]*W+x)*4]>128)nc++;cols[k]=nc;}
     for(int y=0;y<H;y++)if(px[(y*W+80)*4]>128)nr++;
-    *cols=nc;*rows=nr;
+    *rows=nr;
+}
+static void draw(VkPipeline p,int kind,float x0,float x1,float y0,float y1,float wv,bool flip,int *cols,int *rows){
+    int c3[3];draw4(p,kind,x0,x1,x0,x1,y0,y1,wv,wv,flip,c3,rows);*cols=c3[1];
 }
 int main(int argc,char **argv){
     if(argc<5)return 2;
@@ -149,13 +159,15 @@ int main(int argc,char **argv){
     CK(vkCreateCommandPool(dev,&pci,NULL,&cp));
     size_t fn=0;uint32_t *fw=load(argv[4],&fn);fsm=mkmod(fw,fn);
     const char *names[3]={argv[1],argv[2],argv[3]};
-    VkPipeline po[3],pp2[3];int cls[3];
+    VkPipeline po[3],pp2[3],p69[3];int cls[3],cls69[3];
     for(int k=0;k<3;k++){
-        size_t wn=0,on=0;uint32_t *w=load(names[k],&wn);
+        size_t wn=0,on=0,on69=0;uint32_t *w=load(names[k],&wn);
         uint32_t *o=mc7_bg_vs(w,wn,&on,&cls[k]);
+        uint32_t *o69=mc7_bg_vs_ex(w,wn,&on69,&cls69[k],&mc7_bg_band_p69);
         po[k]=mkpipe(mkmod(w,wn),k);
         pp2[k]=o?mkpipe(mkmod(o,on),k):po[k];
-        printf("%s: class %d\n",names[k],cls[k]);
+        p69[k]=o69?mkpipe(mkmod(o69,on69),k):po[k];
+        printf("%s: class %d (P69 %d)\n",names[k],cls[k],cls69[k]);
     }
     struct { const char *what;int kind;float x0,x1,y0,y1,w;bool flip;int want_o,want_p; } t[]={
         {"2D picture fitted 16:9 in 20:9 (x +-0.8, full height)",S_2D,-0.8f,0.8f,-1,1,1,false,128,160},
@@ -180,7 +192,39 @@ int main(int argc,char **argv){
         printf("%-58s original %3d cols %2d rows, patched %3d cols %2d rows: %s\n",t[i].what,co,ro,cp_,rp_,ok?"ok":"FAIL");
     }
     if(cls[S_2D]!=2||cls[S_PULL]!=1||cls[S_3D]!=0){printf("FAIL: classes %d %d %d\n",cls[0],cls[1],cls[2]);fails++;}
+    if(cls69[S_2D]!=2||cls69[S_PULL]!=1||cls69[S_3D]!=0){printf("FAIL: P69 classes %d %d %d\n",cls69[0],cls69[1],cls69[2]);fails++;}
+    /* P69: fill = every column of rows 2, 45 and 87 covered once patched; else the patched draw = the original */
+    struct { const char *what;int kind;float xt,xb,y,wt,wb;bool flip,fill,p62_fills; } u[]={
+        {"113 menu picture, tilted (top +-0.7928, bottom +-0.8107)",S_2D,0.7928f,0.8107f,1,1,1,false,true,false},
+        {"same, viewport flipped",S_2D,0.7928f,0.8107f,1,1,1,true,true,false},
+        {"same, pulled projected, w 2 at the top, 1.2 at the bottom",S_PULL,0.7928f,0.8107f,1,2,1.2f,false,true,false},
+        {"same, pulled projected, w 1",S_PULL,0.7928f,0.8107f,1,1,1,false,true,false},
+        {"tilted the other way (top +-0.82, bottom +-0.78)",S_2D,0.82f,0.78f,1,1,1,false,true,false},
+        {"flat 16:9 picture (+-0.8)",S_2D,0.8f,0.8f,1,1,1,false,true,true},
+        {"flat, its corners 1 % past the frame (y +-1.01)",S_PULL,0.8f,0.8f,1.01f,1,1,false,true,false},
+        {"panel +-0.5, full height (stays)",S_2D,0.5f,0.5f,1,1,1,false,false,false},
+        {"panel +-0.86, full height (outside the band: stays)",S_2D,0.86f,0.86f,1,1,1,false,false,false},
+        {"panel +-0.76, full height (outside the band: stays)",S_PULL,0.76f,0.76f,1,1,1,false,false,false},
+        {"box +-0.8, y +-0.9 (short of the frame: stays)",S_2D,0.8f,0.8f,0.9f,1,1,false,false,false},
+        {"box +-0.8 reaching y +-1.2 (far past the frame: stays)",S_PULL,0.8f,0.8f,1.2f,1,1,false,false,false},
+        {"full frame (stays)",S_2D,1,1,1,1,1,false,false,false},
+        {"3D with attributes, tilted picture (stays)",S_3D,0.7928f,0.8107f,1,1,1,false,false,false},
+    };
+    for(size_t i=0;i<sizeof u/sizeof u[0];i++){
+        int co[3],cp_[3],c62[3],ro,rp_,r62;
+        draw4(po[u[i].kind],u[i].kind,-u[i].xt,u[i].xt,-u[i].xb,u[i].xb,-u[i].y,u[i].y,u[i].wt,u[i].wb,u[i].flip,co,&ro);
+        draw4(p69[u[i].kind],u[i].kind,-u[i].xt,u[i].xt,-u[i].xb,u[i].xb,-u[i].y,u[i].y,u[i].wt,u[i].wb,u[i].flip,cp_,&rp_);
+        draw4(pp2[u[i].kind],u[i].kind,-u[i].xt,u[i].xt,-u[i].xb,u[i].xb,-u[i].y,u[i].y,u[i].wt,u[i].wb,u[i].flip,c62,&r62);
+        bool ok=ro==rp_;
+        for(int k=0;k<3;k++)ok=ok&&(u[i].fill?cp_[k]==W&&co[k]<W:cp_[k]==co[k]);
+        /* P62 (the 122 build) leaves a tilted picture with its bars */
+        if(u[i].fill&&!u[i].p62_fills&&u[i].kind!=S_3D)ok=ok&&(c62[0]<W||c62[2]<W);
+        if(!ok)fails++;
+        printf("P69 %-58s original %3d/%3d/%3d, P62 %3d/%3d/%3d, P69 %3d/%3d/%3d cols, rows %d %d: %s\n",u[i].what,
+               co[0],co[1],co[2],c62[0],c62[1],c62[2],cp_[0],cp_[1],cp_[2],ro,rp_,ok?"ok":"FAIL");
+    }
     if(fails)printf("FAIL (%d)\n",fails);else printf("PASS\n");
     (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;(void)mc7_uw_vs;(void)mc7_uw_fs;(void)mc7_bg_note;
+    (void)mc7_bg69_on;(void)mc7_bg69_put;(void)mc7_bg69_forget;(void)mc7_bg69_words;
     return fails?1:0;
 }

@@ -35,7 +35,7 @@ static int p40_bl_on(void){
      * bindless fill and no guard, the FC 27 crowd's old fault (slots holding
      * an unwritten or destroyed view: no nullDescriptor on this Mali). */
     o=e?strcmp(e,"0")!=0:(p40_hogwarts_host(getenv("DM_BUILD_COMMIT"))||p1_title("/0100C49025D3E000")||
-        (p1_is_0111(getenv("DM_BUILD_COMMIT"))&&p1_title("/010035F022078000")));
+        (p1_host_recognized(getenv("DM_BUILD_COMMIT"))&&p1_title("/010035F022078000")));
     atomic_store(&on,o);
     LOGI("P40 bindless fill: %s (MC7_BINDLESS_FILL=0/1)",o?"on":"off");
     return o;
