@@ -19,5 +19,5 @@ decode_fn="uvec3 cv12_bc6_half(uvec4 payload,int linear_pixel,bool signed_mode){
 # Avoid macro / function collisions with the LDR encoder.
 anchor="#if MC7_ASTC_MODE == 4"
 assert base.count(anchor)==1
-base=base.replace(anchor,"#if MC7_ASTC_MODE == 9\n"+decoder+"\n"+decode_fn+"\n"+fit+"\n#elif MC7_ASTC_MODE == 4")
+base=base.replace(anchor,"#if MC7_ASTC_MODE == 9 || MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11\n"+decoder+"\n"+decode_fn+"\n"+fit+"\n#elif MC7_ASTC_MODE == 4")
 Path(sys.argv[4]).write_text(base)
