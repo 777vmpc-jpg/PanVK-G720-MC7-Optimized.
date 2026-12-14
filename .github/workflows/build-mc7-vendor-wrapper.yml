@@ -693,14 +693,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b3",
-                      description="MC7 b3: CV2P18 runtime baseline, exact adjacent ASTC dispatch batching, Cherry-inspired low-memory pipeline compile gate for stock 0.2.1. ID9, full resolution, no ETC. Device validation pending.",
-                      author="MC7", packageVersion="MC7 b3",
+          meta = dict(schemaVersion=1, name="MC7 b4",
+                      description="MC7 b4: CV2P18 baseline, exact ASTC batching, Cherry-style decoded BC7 for FC/Witcher, signed/HDR fallback and low-memory compile gate. ID9, full resolution, no ETC. Device validation pending.",
+                      author="MC7", packageVersion="MC7 b4",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b3-ID9.zip
+          archive=MC7-b4-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -709,7 +709,7 @@ jobs:
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b3-ID9
+          name: MC7-b4-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

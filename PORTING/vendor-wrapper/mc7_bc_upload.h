@@ -218,16 +218,23 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
 }
 #include "mc7_cv8_astc_chain.h"
 static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"));}
-static bool cv12_sparking_compat(void){
-    return cv7_astc_only()&&p1_title("/010035F022078000");
+/* MC7 b4: Cherry-style decoded BC7 for the two measured games,
+ * alongside the established Sparking exception. Keep other qualified
+ * LDR ASTC formats. The choice is made before format queries. */
+static bool mc7_b4_decoded_bc7(void){
+    if(!cv7_astc_only())return false;
+    if(p1_title("/010035F022078000"))return true;
+    const char *e=getenv("MC7_CHERRY_BC7");
+    return (!e||strcmp(e,"0"))&&(p1_title("/0100C49025D3E000")||
+        p1_title("/01003D100E9C6000"));
 }
 static VkFormat cv12_active_compat_format(VkFormat f){
-    return cv12_title_compat_format(f,cv12_sparking_compat());
+    return cv12_title_compat_format(f,mc7_b4_decoded_bc7());
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
         unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
-        return cv12_sparking_compat()?mask&~(1u<<8):mask;
+        return mc7_b4_decoded_bc7()?mask&~(1u<<8):mask;
     }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
@@ -443,7 +450,7 @@ static struct bc_device *bc_init(VkDevice dev){
     unsigned count=atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6,2,0,8,9};
     for(unsigned i=0;i<count;i++){
-        if(i<5&&cv7_astc_only()&&i!=1&&i!=2&&!(i==3&&cv12_sparking_compat()))continue;
+        if(i<5&&cv7_astc_only()&&i!=1&&i!=2&&!(i==3&&mc7_b4_decoded_bc7()))continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
