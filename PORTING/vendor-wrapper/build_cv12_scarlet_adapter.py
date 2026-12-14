@@ -13,6 +13,20 @@ src=(up/"texconv.glsl").read_text()
 marker="/* a BC block at word at of the input"
 assert src.count(marker)==1
 body=src.split(marker)[0]
+# Keep the pinned upstream source and notices intact in the generated copy.
+# Candidate 3 extends the generic opaque partition search; it is never
+# selected merely because the shader compiles.
+generic=(up/"astc_encode.glsl").read_text()
+old="            AsTryTwo(part, false);"
+assert generic.count(old)==1
+generic=generic.replace(old, """            AsTryTwo(part, false);
+            for (uint candidate = 0u; candidate < 64u; candidate++) {
+                if (candidate != part) AsTryTwo(candidate, false);
+            }""")
+(out.parent/"cv12_astc_encode_exhaustive.glsl").write_text(generic)
+old='#include "astc_encode.glsl"'
+assert body.count(old)==1
+body=body.replace(old, '#if MC7_SCARLET_VENDOR == 3\\n#include "cv12_astc_encode_exhaustive.glsl"\\n#else\\n'+old+'\\n#endif')
 preamble="""#version 450
 #extension GL_GOOGLE_include_directive : require
 #define SNX_TC_ASTC 1
@@ -20,7 +34,11 @@ preamble="""#version 450
 #ifndef MC7_SCARLET_VENDOR
 #define MC7_SCARLET_VENDOR 1
 #endif
+#if MC7_SCARLET_VENDOR == 3
+#define SNX_ASTC_VENDOR 0
+#else
 #define SNX_ASTC_VENDOR MC7_SCARLET_VENDOR
+#endif
 // Keep the quality search active for difficult blocks. Do not alter the
 // independent acceptance thresholds or advertise support on this basis.
 #define SNX_ASTC_ARM_GOOD 16

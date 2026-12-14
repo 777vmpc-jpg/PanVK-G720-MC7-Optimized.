@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools mesa-vulkan-drivers python3-pil
+          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools mesa-vulkan-drivers python3-pil astcenc
           python3 PORTING/vendor-wrapper/build_bc_ssbo.py bc-upstream/src/compat/bc bc-upstream/src/compat/bc
           for name in s3tc rgtc bc6 bc7; do
             test -s "bc-upstream/src/compat/bc/mc7_${name}.spv"
@@ -273,6 +273,44 @@ jobs:
           done
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
           grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
+      - name: Fetch pinned ScarletNX and independent BC reference
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          set -euxo pipefail
+          git init scarlet-upstream
+          git -C scarlet-upstream remote add origin https://github.com/scarletnx/ScarletNX.git
+          git -C scarlet-upstream fetch --depth=1 origin 72b4fcd1e0db5125fa312ed92947627098396143
+          git -C scarlet-upstream checkout --detach FETCH_HEAD
+          test "$(git -C scarlet-upstream rev-parse HEAD)" = 72b4fcd1e0db5125fa312ed92947627098396143
+          git init bcdec-reference
+          git -C bcdec-reference remote add origin https://github.com/iOrange/bcdec.git
+          git -C bcdec-reference fetch --depth=1 origin 80859ed3b7afb1c527a2a99d70c61457bea72d0c
+          git -C bcdec-reference checkout --detach FETCH_HEAD
+          test "$(git -C bcdec-reference rev-parse HEAD)" = 80859ed3b7afb1c527a2a99d70c61457bea72d0c
+      - name: Compile and measure CV2P12 ASTC encoder port
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          set -euxo pipefail
+          p=PORTING/vendor-wrapper
+          up=scarlet-upstream/src/nx/gpu/texture
+          python3 "$p/build_cv12_scarlet_adapter.py" "$up" dist/research/cv12-scarlet.comp
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include "$p/test_cv10_astc_lvp.c" -o /tmp/cv12-vk -l:libvulkan.so.1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          # Compare both searches with identical blocks and acceptance gates.
+          # This is candidate validation, not two driver builds.
+          for vendor in 1 0 3; do
+            for mode in 0 8; do
+              echo "CV12 ASTC search vendor=$vendor mode=$mode"
+              glslangValidator -V --target-env vulkan1.1 -S comp -I"$up" -DMC7_SCARLET_VENDOR=$vendor -DMC7_ASTC_MODE=$mode dist/research/cv12-scarlet.comp -o dist/research/cv12-scarlet-$vendor-$mode.spv
+              spirv-val --target-env vulkan1.1 dist/research/cv12-scarlet-$vendor-$mode.spv
+              /usr/bin/python3 "$p/test_cv12_scarlet_quality.py" /tmp/cv12-vk "$mode" dist/research/cv12-scarlet-$vendor-$mode.spv
+              for suffix in qualified.txt input.bin output.bin; do
+                cp "dist/research/cv12-scarlet-$mode-$suffix" "dist/research/cv12-scarlet-$vendor-$mode-$suffix"
+              done
+            done
+          done
+          python3 "$p/select_cv12_ldr.py" dist/research --install
+          python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Test MC7 M6G memory and CPU pressure budget
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
@@ -460,6 +498,11 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
+      - name: Enforce CV2P12 all-format release readiness
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          echo "::error::CV2P12 is not ready for a complete ZIP: signed/HDR runtime image and sampling integration is not implemented. LDR quality and real Mali probes are also required."
+          exit 1
       - name: Package experimental driver
         run: |
           set -euxo pipefail

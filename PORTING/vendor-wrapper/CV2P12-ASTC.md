@@ -12,3 +12,9 @@ Base: CV2P11 stability. Its Actions run 49175989920 succeeded, but neither BC1 R
 The sixteen BC format variants are counted separately. No ETC2/EAC or expanded RGBA fallback on strict host. ASTC applies to BC sampled images, not native framebuffer/depth/storage formats. Preserve ID9, 20:9, original resolution, and existing game stability changes. Do not package the final all-format ZIP before actual runtime integration and validation of all required formats. No APK changes in this branch.
 
 A separate shader-validation workflow exercises candidate compilation and representation math only; it does not package a driver or indicate runtime support.
+
+## Consolidated LDR integration path
+- The candidate workflow measures Mali, generic, and exhaustive generic opaque partition search with identical independent decode gates. It preserves candidate-specific vectors.
+- The manual Android build for this branch can select only qualifying candidates into the existing runtime probe header. It retains the previous gate when no new candidate qualifies. No new candidate is exposed without the actual Mali probe.
+- The existing RAM/disk shader cache and command-local scratch reuse remain in use. No unverified external shader-v3 throughput or PanVK lazy raw-store port is claimed.
+- Signed sampling and HDR representation remain not integrated. The full Android workflow explicitly blocks a CV2P12 ZIP until that work is completed. No automatic full build is requested by this change.
