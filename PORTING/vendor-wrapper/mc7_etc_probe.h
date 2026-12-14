@@ -101,6 +101,14 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
       !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
         LOGI("R42 ETC probe skipped: missing native entry points");return;
     }
+    const bool strict=cv7_astc_only();
+    VkPipeline keep[13]={0};
+    if(strict){
+        pthread_mutex_lock(&bc_mu);
+        cv12_probe_pipeline_device=dev;
+        cv12_probe_active=true;
+        pthread_mutex_unlock(&bc_mu);
+    }
     /* P63: nine STRIDE regions per half, the ninth for BC7 (mode 8), which
      * only the runtime stage below tests: its failure turns off BC7 alone. */
     enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=9*STRIDE,TOTAL=2*HALF };
@@ -136,9 +144,9 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
     VkDescriptorSetLayoutBinding bindings[2]={
         {.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT},
         {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT}};
-    VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=2,.pBindings=bindings};
+    VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=strict?1u:2u,.pBindings=bindings};
     if((result=sl(dev,&si,NULL,&layout)))goto done;
-    VkDescriptorPoolSize ps={.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=2};
+    VkDescriptorPoolSize ps={.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=strict?1u:2u};
     VkDescriptorPoolCreateInfo pi={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=1,.pPoolSizes=&ps};
     if((result=dp(dev,&pi,NULL,&pool)))goto done;
     VkDescriptorSetAllocateInfo di={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&layout};
@@ -147,11 +155,11 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
     VkWriteDescriptorSet wr[2]={
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&infos[0]},
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=ds,.dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&infos[1]}};
-    uds(dev,2,wr,0,NULL);
+    if(strict)infos[0].range=TOTAL;
+    uds(dev,strict?1u:2u,wr,0,NULL);
     VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=sizeof(struct r31_etc_push)};
     VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if((result=pl(dev,&li,NULL,&pipeline_layout)))goto done;
-    const bool strict=cv7_astc_only();
     VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(r31_etc_spv),.pCode=r31_etc_spv};
     const uint32_t local[2]={16,4};
     VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
@@ -267,7 +275,10 @@ inplace_done:
             const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input,mc7_astc0_input,mc7_astc8_input,mc7_astc9_input};
             const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected,mc7_astc0_expected,mc7_astc8_expected,mc7_astc9_expected};
             unsigned passed=0,ipassed=0,cv12_native_passed=0;
-            const unsigned extra_count=strict?MC7_CV12_NATIVE_PROBE_COUNT:0u;
+            /* Signed/HDR research is not used by the compatibility
+             * renderer. Run it only on an explicitly forced probe. */
+            const char *research=getenv("MC7_ETC_PROBE");
+            const unsigned extra_count=strict&&research&&!strcmp(research,"1")?MC7_CV12_NATIVE_PROBE_COUNT:0u;
             for(unsigned k=0;k<8+extra_count;k++){
                 const bool extra=k>=8;
                 const struct mc7_cv12_native_probe_entry *e=extra?&mc7_cv12_native_probes[k-8]:NULL;
@@ -318,7 +329,10 @@ inplace_done:
                 if(block==16)for(unsigned j=5*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
                 if(!bad&&!guard){
                     if(extra){if(!ibad)cv12_native_passed|=1u<<(k-8);}
-                    else{passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
+                    else{
+                        passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;
+                        if(strict){keep[5+k]=astc_pipeline;astc_pipeline=VK_NULL_HANDLE;}
+                    }
                 }
 astc_done:
                 clock_gettime(CLOCK_MONOTONIC,&cv12_end);
@@ -330,7 +344,11 @@ astc_done:
                      mode,ar,BLOCKS,bad,guard,ibad,(passed&(1u<<mode))!=0);
                 if(astc_pipeline){dcp(dev,astc_pipeline,NULL);astc_pipeline=VK_NULL_HANDLE;}
                 if(astc_shader){dsm(dev,astc_shader,NULL);astc_shader=VK_NULL_HANDLE;}
-                if(ar==VK_ERROR_DEVICE_LOST){passed=ipassed=cv12_native_passed=0;break;}
+                if(ar==VK_ERROR_DEVICE_LOST){
+                    passed=ipassed=cv12_native_passed=0;
+                    for(unsigned j=5;j<13;j++)if(keep[j]){dcp(dev,keep[j],NULL);keep[j]=VK_NULL_HANDLE;}
+                    break;
+                }
             }
             if(extra_count)LOGI("CV2P12 multi-plane encoder native probe passed_mask=0x%x count=%u runtime_ready=0",cv12_native_passed,extra_count);
             if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
@@ -354,4 +372,13 @@ done:
     if(ptr)unmap(dev,mem);
     if(buffer)db(dev,buffer,NULL);
     if(mem)fr(dev,mem,NULL);
+    if(strict){
+        /* Queue idle and command pool destroyed before transferring
+         * pipeline ownership. The independently recreated production
+         * descriptor/push layouts are identically defined. */
+        pthread_mutex_lock(&bc_mu);
+        memcpy(cv12_probe_pipelines,keep,sizeof keep);
+        cv12_probe_active=false;
+        pthread_mutex_unlock(&bc_mu);
+    }
 }

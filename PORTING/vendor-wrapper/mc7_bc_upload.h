@@ -72,6 +72,13 @@ struct bc_etc_caps {
 };
 struct bc_device { struct bc_etc_caps etc_caps[16]; unsigned etc_caps_next; VkDevice dev; VkPhysicalDeviceMemoryProperties memory; VkPipelineLayout layout; VkDescriptorSetLayout set_layout; VkPipeline pipe[13]; PFN_vkCmdCopyBuffer copy; PFN_vkCmdPipelineBarrier bar; PFN_vkCmdBindPipeline bind; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdBindDescriptorSets sets; bool ready; struct bc_device *next; };
 static pthread_mutex_t bc_mu=PTHREAD_MUTEX_INITIALIZER;
+/* Strict ASTC probe and production layout are identical (one SSBO,
+ * 56-byte compute push range). Keep successful pipeline handles on
+ * their original logical device, then transfer ownership to bc_init.
+ * Protected by bc_mu; never reuse across devices. */
+static VkDevice cv12_probe_pipeline_device;
+static VkPipeline cv12_probe_pipelines[13];
+static bool cv12_probe_active;
 /* Image metadata never needs the decoder/command allocation mutex. */
 static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
 #include "mc7_image_memo.h"
@@ -361,7 +368,16 @@ static void bc_destroy_device(VkDevice dev){
     pthread_mutex_lock(&bc_mu);
     struct bc_device **p=&bc_devices;while(*p&&(*p)->dev!=dev)p=&(*p)->next;
     struct bc_device *d=*p;if(d){*p=d->next;atomic_fetch_add_explicit(&r69_decoder_epoch,1,memory_order_release);}
+    VkPipeline unused[13]={0};
+    if(cv12_probe_pipeline_device==dev){
+        memcpy(unused,cv12_probe_pipelines,sizeof unused);
+        memset(cv12_probe_pipelines,0,sizeof cv12_probe_pipelines);
+        cv12_probe_pipeline_device=VK_NULL_HANDLE;
+        cv12_probe_active=false;
+    }
     pthread_mutex_unlock(&bc_mu);
+    BC_FN(PFN_vkDestroyPipeline,unused_dp,"vkDestroyPipeline",dev);
+    if(unused_dp)for(unsigned j=0;j<13;j++)if(unused[j])unused_dp(dev,unused[j],NULL);
     if(d){
         BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);
         BC_FN(PFN_vkDestroyPipelineLayout,dl,"vkDestroyPipelineLayout",dev);
@@ -386,6 +402,7 @@ static struct bc_device *bc_init(VkDevice dev){
     uint64_t epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_acquire);
     if(r69_decoder_memo.d&&r69_decoder_memo.dev==dev&&r69_decoder_memo.epoch==epoch)return r69_decoder_memo.d;
     pthread_mutex_lock(&bc_mu);
+    if(cv12_probe_active&&cv12_probe_pipeline_device==dev){pthread_mutex_unlock(&bc_mu);return NULL;}
     struct bc_device *d=bc_devices;while(d&&d->dev!=dev)d=d->next;
     if(d){if(d->ready){r69_decoder_memo.dev=dev;r69_decoder_memo.d=d;r69_decoder_memo.epoch=atomic_load_explicit(&r69_decoder_epoch,memory_order_relaxed);}pthread_mutex_unlock(&bc_mu);return d->ready?d:NULL;}
     d=calloc(1,sizeof(*d));if(!d){pthread_mutex_unlock(&bc_mu);return NULL;}
@@ -419,6 +436,12 @@ static struct bc_device *bc_init(VkDevice dev){
     for(unsigned i=0;i<count;i++){
         if(i<5&&cv7_astc_only()&&i!=1&&i!=2)continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
+        if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
+            d->pipe[i]=cv12_probe_pipelines[i];
+            cv12_probe_pipelines[i]=VK_NULL_HANDLE;
+            LOGI("CV2P12 reuse validated ASTC pipeline mode=%u (no recompilation)",astc_modes[i-5]);
+            continue;
+        }
         VkShaderModule m=VK_NULL_HANDLE;
         VkShaderModuleCreateInfo mi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=shaders[i].size,.pCode=shaders[i].code};
         if((r=sm(dev,&mi,NULL,&m))){if(i<4)goto done;LOGI("R62 compressed shader unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
