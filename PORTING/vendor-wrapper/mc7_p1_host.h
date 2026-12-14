@@ -94,6 +94,25 @@ static inline bool mc7_cherry_compile_budget(const char *build,unsigned avail){
     setenv("DM_VK_PREWARM_MEM_MB","2560",0);
     return true;
 }
+/* MC7 b8: portable subset of MaliPeanutGPT G5B and Cherry 349.
+ * All keys below are consumed by the exact stock host. Do not set
+ * fork-only Mali staging/hash/vertex memo knobs on an unrelated ABI.
+ * The stock host's pass splitting stores/reloads tile attachments;
+ * keep the known MC7 no-split default, with 600 available for a
+ * controlled comparison (not a G720-validated performance gain). */
+static inline bool mc7_b8_portable(const char *build){
+    if(!p1_host_021(build))return false;
+    if(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")&&
+       !p1_title("/0100F7E00C70E000")&&!p1_title("/010035F022078000"))return false;
+    setenv("DM_VK_ENC_SPIN","20",0);
+    /* Stock vka_pso.c checks this floor before each program during
+     * preparation; do not confuse it with a background thread wait. */
+    setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2560",0);
+    setenv("DM_VK_PREWARM_MEM_MB","2560",0);
+    const char *split=getenv("MC7_G5B_SPLIT");
+    if(split&&!strcmp(split,"1"))setenv("DM_VK_CHUNK_PASS","600",1);
+    return true;
+}
 /* CV2P6: stock 0.2.1 only. Use actual host implementations of async
  * pool return, equality-checked state memoization and parallel deswizzle.
  * Keep synchronization, image quality, game timing and thermal protection.
@@ -106,18 +125,18 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
+    (void)mc7_b8_portable(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc){
-        /* P68 was inadvertently disabled with the global output guard.
-         * The prior device capture identified NaN bursts in float
-         * exposure data. Retain last valid float-target output rather
-         * than zeroing ordinary fragment colors. */
+        /* Earlier broad output-discard builds worsened the visual
+         * result. Neither reference project documents a confirmed FC
+         * exposure fix. Preserve original finite/HDR output by default. */
         setenv("MC7_NAN_GUARD","0",0);
-        setenv("MC7_NAN_HOLD","1",0);
+        setenv("MC7_NAN_HOLD","0",0);
         /* Keep the host's exact first-use texture-table preparation and
          * feedback active. Never eagerly allocate all registered slots. */
         setenv("DM_VK_POOL_FB","1",0);

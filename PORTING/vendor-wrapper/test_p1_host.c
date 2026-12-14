@@ -225,7 +225,7 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
-    assert(!strcmp(getenv("MC7_NAN_HOLD"),"1"));
+    assert(!strcmp(getenv("MC7_NAN_HOLD"),"0"));
     assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
     assert(!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
     assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"2"));
@@ -252,5 +252,28 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
     assert(!mc7_cherry_compile_budget("8d8214e74b60",2000));
     puts("MC7 b3 Cherry-inspired low-memory compile policy PASS");
+    assert(!unsetenv("DM_VK_ENC_SPIN"));
+    assert(!unsetenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"));
+    assert(!unsetenv("DM_VK_PREWARM_MEM_MB"));
+    assert(!unsetenv("MC7_G5B_SPLIT"));
+    assert(!setenv("DM_VK_CHUNK_PASS","0",1));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(!mc7_b8_portable("unknown")&&!getenv("DM_VK_ENC_SPIN"));
+    assert(mc7_b8_portable("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_ENC_SPIN"),"20"));
+    assert(!strcmp(getenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"),"2560"));
+    assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),"2560"));
+    assert(!strcmp(getenv("DM_VK_CHUNK_PASS"),"0"));
+    assert(!setenv("DM_VK_ENC_SPIN","25",1));
+    assert(!setenv("MC7_G5B_SPLIT","1",1));
+    assert(mc7_b8_portable("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_ENC_SPIN"),"25"));
+    assert(!strcmp(getenv("DM_VK_CHUNK_PASS"),"600"));
+    assert(!unsetenv("MC7_G5B_SPLIT"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(mc7_b8_portable("8d8214e74b60"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
+    assert(!mc7_b8_portable("8d8214e74b60"));
+    puts("MC7 b8 portable G5B / Cherry profile PASS");
     return 0;
 }
