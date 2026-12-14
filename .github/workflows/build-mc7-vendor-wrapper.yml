@@ -658,14 +658,43 @@ jobs:
           mkdir -p dist/link-preflight
           cp dist/elf-header.txt dist/elf-dynamic.txt dist/elf-symbols.txt dist/link-preflight/
           sha256sum dist/package/libvulkan_mc7_vendor.so > dist/link-preflight/elf.sha256
-          printf '%s\n' 'ARM64 link and ELF validation only. No installable ZIP. Signed/HDR runtime image and sampling integration and Mali game validation remain required.' > dist/link-preflight/STATUS.txt
-          echo "::notice::CV2P12 release remains blocked. Only ARM64 link preflight reports will be uploaded."
+          printf '%s\n' 'ARM64 link and ELF validation only. Strict ASTC multi-plane sampling and Mali game validation remain required. Separate compatibility test package uses native signed/HDR formats.' > dist/link-preflight/STATUS.txt
+          echo "::notice::CV2P12 definitive release remains blocked. A clearly labeled compatibility test artifact may follow."
       - name: Upload CV2P12 link preflight reports
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
           name: CV2P12-ARM64-link-preflight-NOT-A-DRIVER
           path: dist/link-preflight/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package CV2P12 Cherry compatibility test driver
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          set -euxo pipefail
+          python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --require-complete
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          meta = dict(schemaVersion=1, name="MC7 Vendor Bridge CV2P12 Cherry Compat ID9",
+                      description="Compatibility test: ASTC for qualified LDR BC; native R/RG SNORM and RGBA16F for signed/HDR BC. No ETC. Full resolution. G720 game validation pending.",
+                      author="MC7", packageVersion="118.40.123-CV2P12-CHERRY-COMPAT-TEST",
+                      vendor="MC7 vendor bridge", driverVersion="vendor-native",
+                      minApi=31, libraryName="libvulkan_mc7_vendor.so")
+          Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
+          PY
+          archive=MC7-CV2P12-CHERRY-COMPAT-ID9-TEST.zip
+          (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
+          unzip -tq "dist/$archive"
+          test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
+          sha256sum "dist/$archive"
+      - name: Upload single CV2P12 compatibility test ZIP
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MC7-CV2P12-CHERRY-COMPAT-ID9-TEST
+          path: dist/package/
+          compression-level: 9
           if-no-files-found: error
           retention-days: 14
       - name: Package experimental driver
