@@ -104,3 +104,6 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 
 ## GPU scalar HDR candidate
 - Add diagnostic scalar ASTC HDR CEM2/3 luminance encoder, with 32 independently selected weights, four legal endpoint layouts, bounded endpoint neighborhood search and signed leakage scoring. The existing three-channel runtime shader is unchanged unless the scalar diagnostic macro is compiled. Endpoint interpretation follows the Khronos DataFormat ASTC specification; independent Arm decoding and unchanged quality metrics are required. Run 3 unsigned and 6 signed planes on the existing corpus. No scalar runtime allocation, descriptor integration or device-performance validation is claimed.
+
+## Scalar HDR sign preservation
+- Checked the CEM2/CEM3 endpoint packing against Arm astcenc's luminance unpack functions and format enum. The signed scalar candidate now requires an exact zero endpoint when the opposing magnitude is present and strongly penalizes nonzero leakage or loss of a meaningful magnitude. This is valid for separate scalar channels, not the existing coupled RGB encoder. Independent reconstruction quality and runtime integration remain unverified; the same quality gates apply.

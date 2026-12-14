@@ -60,7 +60,7 @@ uvec3 cv12_plane_half(uvec4 v,int i){
 uvec4 cv12_scalar_hdr(uvec4 v){
     int halfs[16];float target[16],logs[16],opposite[16];
     float low=65535.0,high=0.0,scale=1.0;
-    bool same=true;
+    bool same=true, require_zero=false;
     for(int p=0;p<16;p++){
         uint raw=cv12_bc6_half(v,p,MC7_ASTC_MODE!=9)[MC7_CV12_SCALAR_CHANNEL];
         uint mag=min(raw&32767u,0x7bffu);
@@ -69,6 +69,7 @@ uvec4 cv12_scalar_hdr(uvec4 v){
         halfs[p]=int(keep?mag:0u);
         target[p]=astc_half_value(halfs[p]);
         opposite[p]=keep?0.0:astc_half_value(int(mag));
+        require_zero=require_zero||opposite[p]>0.001;
         logs[p]=log2(1.0+target[p]);
         scale=max(scale,target[p]);
         float l=halfs[p]==0?0.0:astc_h_to_lns(halfs[p]);
@@ -103,7 +104,10 @@ uvec4 cv12_scalar_hdr(uvec4 v){
                 else{v0=128|(qa&127);v1=((qa>>7)<<5)|qb;}
                 cem=3;
             }
-            if(hi<lo)continue;
+            // A signed magnitude plane needs exact zero wherever the
+            // opposite sign exists. Keep a legal zero endpoint rather
+            // than attempting to correct leakage after interpolation.
+            if(hi<lo||(require_zero&&lo!=0))continue;
             float value[32],lg[32];
             for(int k=0;k<32;k++){
                 int wt=uw(W32,k);
@@ -118,10 +122,13 @@ uvec4 cv12_scalar_hdr(uvec4 v){
                 for(int k=0;k<32;k++){
                     float dl=lg[k]-logs[p],dv=(value[k]-target[p])/scale;
                     float e=dl*dl+4.0*dv*dv;
-                    if(opposite[p]>0.001){
-                        float leak=max(0.0,value[k]/opposite[p]-0.125);
-                        e+=16.0*sqf(min(leak,16.0));
-                    }
+                    // Exact zero for the opposite sign and nonzero
+                    // output for a meaningful same-sign magnitude. The
+                    // zero-anchored direct layout always offers both
+                    // when its high endpoint is nonzero. Score failure
+                    // separately from ordinary reconstruction error.
+                    if(opposite[p]>0.001&&value[k]!=0.0)e+=1000000.0;
+                    if(target[p]>0.001&&value[k]==0.0)e+=1000000.0;
                     if(e<least){least=e;wi[p]=k;}
                 }
                 total+=least;
