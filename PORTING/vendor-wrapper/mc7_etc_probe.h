@@ -5,7 +5,6 @@
  */
 #include "bc/mc7_etc_probe_spv.h"
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;
-static atomic_bool r31_etc_tested;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family){
     PFN_vkGetPhysicalDeviceQueueFamilyProperties queue_props=atomic_load(&r31_queue_props);
@@ -44,7 +43,11 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
     if(family>=nq||!(qprops[family].queueFlags&VK_QUEUE_COMPUTE_BIT)){
         LOGI("R42 ETC probe skipped: queue lacks compute");return;
     }
-    if(atomic_exchange(&r31_etc_tested,true))return;
+    VkDevice no_owner=VK_NULL_HANDLE;
+    if(!atomic_compare_exchange_strong(&r31_probe_owner,&no_owner,dev)){
+        LOGI("R42 texture probe skipped: a live device already owns the probe");
+        return;
+    }
     const VkFormat formats[]={VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,
       VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK,
       VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK,VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,
@@ -271,7 +274,9 @@ inplace_done:
                 VkCommandBuffer at=VK_NULL_HANDLE;
                 memset(ptr,0xcd,TOTAL);
                 memcpy(ptr,inputs[k],BLOCKS*block);
-                if(block==16)memcpy((char *)ptr+2*STRIDE,inputs[k],BLOCKS*block);
+                // Separate input, output and in-place areas by guard
+                // regions. An overrun cannot be hidden by a later dispatch.
+                if(block==16)memcpy((char *)ptr+4*STRIDE,inputs[k],BLOCKS*block);
                 VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizes[k],.pCode=codes[k]};
                 if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
                 ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
@@ -280,11 +285,11 @@ inplace_done:
                 bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
                 bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
                 sets(at,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
-                struct r31_etc_push ap={.src={0,0},.dst={STRIDE,0},.src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,
+                struct r31_etc_push ap={.src={0,0},.dst={2*STRIDE,0},.src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,
                     .dst_row_B=SIDE*16,.dst_slice_B=BLOCKS*16,.bw=SIDE,.bh=SIDE,.mode=mode};
                 push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);dispatch(at,SIDE/16,SIDE/4,1);
                 if(block==16){
-                    ap.src[0]=ap.dst[0]=2*STRIDE;
+                    ap.src[0]=ap.dst[0]=4*STRIDE;
                     push(at,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ap),&ap);dispatch(at,SIDE/16,SIDE/4,1);
                 }
                 bar(at,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
@@ -293,12 +298,13 @@ inplace_done:
                 if((ar=submit(q,1,&asub,VK_NULL_HANDLE))||(ar=idle(q)))goto astc_done;
                 atomic_thread_fence(memory_order_seq_cst);
                 for(unsigned j=0;j<BLOCKS;j++){
-                    if(memcmp((char *)ptr+STRIDE+j*16,gold[k]+j*4,16))bad++;
-                    if(block==16&&memcmp((char *)ptr+2*STRIDE+j*16,gold[k]+j*4,16))ibad++;
+                    if(memcmp((char *)ptr+2*STRIDE+j*16,gold[k]+j*4,16))bad++;
+                    if(block==16&&memcmp((char *)ptr+4*STRIDE+j*16,gold[k]+j*4,16))ibad++;
                 }
                 if(memcmp(ptr,inputs[k],BLOCKS*block))guard++;
-                for(unsigned j=BLOCKS*block/4;j<STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
-                for(unsigned j=(block==16?3:2)*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+                for(unsigned j=BLOCKS*block/4;j<2*STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+                for(unsigned j=3*STRIDE/4;j<(block==16?4*STRIDE:TOTAL)/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
+                if(block==16)for(unsigned j=5*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
                 if(!bad&&!guard){passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
 astc_done:
                 LOGI("R47 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",

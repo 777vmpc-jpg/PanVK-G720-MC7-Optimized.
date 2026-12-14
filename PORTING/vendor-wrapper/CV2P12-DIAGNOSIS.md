@@ -93,3 +93,7 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## LDR quality milestone — CI 49206191370 (82abab3)
 - Constrained candidate 3 passed both unchanged independent quality gates: BC1 RGB 1074 blocks, 31.88 dB, max error 95, black/opaque/alpha errors 0; BC7 1025 blocks, 27.36 dB, max error 92, opaque error 0, alpha error 81. LDR mask 0x101; generated headers and ARM64 syntax check passed. No native Mali test has run.
 - Enforce that mask in subsequent candidate CI and the Android packaging workflow, so a regression cannot produce a green candidate result or proceed with an incomplete LDR selection. Existing selected shaders, vectors, runtime device probes and final release block remain in place. HDR compression and signed runtime are still incomplete.
+
+## Device recreation and native ASTC probe coverage
+- Replace the process-lifetime probe latch with live-device ownership, released only after device destruction and mode-mask cleanup. A replacement logical device must run its own probe; concurrent multi-device use remains conservative (single owner).
+- Separate native ASTC probe input, output and in-place regions with sentinel gaps; compare the full guard areas. Select 1024 aligned reference pairs across the entire independent corpus, including the final regression vectors, without increasing the dispatch size. Real Mali execution is still required. No release gate relaxed.

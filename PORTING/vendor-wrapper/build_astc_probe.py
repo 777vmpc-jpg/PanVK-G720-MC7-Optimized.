@@ -69,6 +69,16 @@ for i in range(1024):
     elif i%7==1: ix=(i%4)*0x55555555
     data.extend(struct.pack("<QHHI",alpha,a,b,ix))
 header+=arr("mc7_astc2_input",bytes(data))+arr("mc7_astc2_expected",golden("bc2_to_astc",bytes(data)))+arr("mc7_astc2_spv",Path(sys.argv[3]+"2.spv").read_bytes())
+# Retain a fixed 32x32 probe dispatch but spread its vectors across
+# the complete screened corpus, including regression cases at the end.
+def probe_subset(raw,coded,blk):
+    assert len(raw)%blk==0
+    n=len(raw)//blk
+    assert n>=1024 and len(coded)==n*16
+    indices=[i*(n-1)//1023 for i in range(1024)]
+    assert indices[0]==0 and indices[-1]==n-1 and len(set(indices))==1024
+    return (b"".join(raw[i*blk:(i+1)*blk] for i in indices),
+            b"".join(coded[i*16:(i+1)*16] for i in indices))
 # CV2P11 append only the candidate binaries and vectors produced by the
 # independent quality suite. The mask is zero for failed quality gates.
 if len(sys.argv)>5:
@@ -79,8 +89,10 @@ if len(sys.argv)>5:
             qualified|=1<<mode
         blk=8 if mode==0 else 16
         prefix="mc7_astc"+str(mode)
-        header+=arr(prefix+"_input",(candidate/f"cv10-{mode}-input.bin").read_bytes()[:1024*blk])
-        header+=arr(prefix+"_expected",(candidate/f"cv10-{mode}-output.bin").read_bytes()[:1024*16])
+        raw,coded=probe_subset((candidate/f"cv10-{mode}-input.bin").read_bytes(),
+            (candidate/f"cv10-{mode}-output.bin").read_bytes(),blk)
+        header+=arr(prefix+"_input",raw)
+        header+=arr(prefix+"_expected",coded)
         header+=arr(prefix+"_spv",(candidate/f"mc7_cv10_astc{mode}.spv").read_bytes())
     header+=f"\n#define MC7_CV11_QUALIFIED_MASK 0x{qualified:x}u\n"
 else:
@@ -97,7 +109,8 @@ if len(sys.argv)>5:
         shader=(root/"hdr-9.spv").read_bytes()
         assert len(raw)==len(coded) and len(raw)>=1024*16
         assert len(shader)%4==0 and shader[:4]==bytes.fromhex("03022307")
-        header+=arr("mc7_astc9_input",raw[:1024*16])+arr("mc7_astc9_expected",coded[:1024*16])+arr("mc7_astc9_spv",shader)
+        raw,coded=probe_subset(raw,coded,16)
+        header+=arr("mc7_astc9_input",raw)+arr("mc7_astc9_expected",coded)+arr("mc7_astc9_spv",shader)
         hdr=True
 if not hdr:
     for name in ("input","expected","spv"):

@@ -524,6 +524,9 @@ static _Atomic(VkDevice) p63_blit_device;
 static _Atomic(VkDevice) r35_etc_inplace_device;
 static atomic_uint r42_etc_runtime_modes;
 static _Atomic(VkDevice) r44_astc_device;
+/* The texture probe owns the global mode masks for one live device.
+ * Release ownership on destruction so a recreated device is probed too. */
+static _Atomic(VkDevice) r31_probe_owner;
 static atomic_uint r45_astc_modes,r45_astc_inplace;
 static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue queue,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family);
@@ -1240,6 +1243,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(thermal_user)r115_telemetry_put();
     atomic_fetch_add_explicit(&r56_proc_epoch,1,memory_order_release);
     if (destroy) destroy(dev, alloc);
+    VkDevice probe_owner=dev;
+    atomic_compare_exchange_strong(&r31_probe_owner,&probe_owner,VK_NULL_HANDLE);
 }
 /* Native BLOB import for NXNative host-coherent guest allocations. Keep the
  * original memory type, flags and size; never accept a metadata fd as data.
