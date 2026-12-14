@@ -143,7 +143,28 @@ static inline VkFormat cv12_compat_format(VkFormat f){
     default:return VK_FORMAT_UNDEFINED;
     }
 }
-static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
+static inline unsigned cv12_compat_mode(VkFormat f){
+    switch(f){
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+    case VK_FORMAT_BC2_SRGB_BLOCK:return VK_FORMAT_BC2_UNORM_BLOCK;
+    case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_BC3_UNORM_BLOCK;
+    case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_BC7_UNORM_BLOCK;
+    default:return (unsigned)f;
+    }
+}
+/* The host sees NVN sparse/alias ownership, the bridge only Vulkan
+ * creation properties. Never treat a storage, linear, sparse or
+ * non-2D image as a color ASTC candidate. */
+static inline bool mc7_b7_astc_shape(VkImageType type,VkImageTiling tiling,
+    VkImageUsageFlags usage,VkImageCreateFlags flags,VkSampleCountFlagBits samples){
+    return type==VK_IMAGE_TYPE_2D&&tiling==VK_IMAGE_TILING_OPTIMAL&&
+        samples==VK_SAMPLE_COUNT_1_BIT&&
+        (usage&(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))==
+        (VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)&&
+        !(usage&~(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT))&&
+        !(flags&~(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT|VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT));
+}
 
 /* Both reference engines default MALI_TEX_OUTPUT to decoded, with
  * optional ASTC for eligible color images. This driver retains the

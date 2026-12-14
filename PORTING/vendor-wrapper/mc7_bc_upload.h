@@ -217,15 +217,17 @@ static bool mc7_b4_decoded_bc7(void){
     if(!cv7_astc_only())return false;
     if(p1_title("/010035F022078000"))return true;
     const char *e=getenv("MC7_CHERRY_BC7");
-    return (!e||strcmp(e,"0"))&&(p1_title("/0100C49025D3E000")||
+    return e&&!strcmp(e,"1")&&(p1_title("/0100C49025D3E000")||
         p1_title("/01003D100E9C6000"));
 }
 static bool mc7_b6_color_astc(void){
     const char *v=getenv("MC7_CHERRY_ASTC");
-    return v&&!strcmp(v,"1");
+    return !v||strcmp(v,"0");
 }
 static VkFormat cv12_active_compat_format(VkFormat f){
-    return mc7_cherry_texture_format(f,mc7_b6_color_astc(),mc7_b4_decoded_bc7());
+    /* Decoded output is always available as a fallback. Actual image
+     * representation is chosen once, at creation, and recorded. */
+    return mc7_cherry_texture_format(f,false,false);
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
@@ -450,9 +452,9 @@ static struct bc_device *bc_init(VkDevice dev){
     unsigned count=atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6,2,0,8,9};
     for(unsigned i=0;i<count;i++){
-        if(i<5&&cv7_astc_only()&&(i==4||
-            (mc7_b6_color_astc()&&i==0)||
-            (mc7_b6_color_astc()&&i==3&&!mc7_b4_decoded_bc7())))continue;
+        /* All four native decoders are needed even in hybrid mode,
+         * because a color image may fail the ASTC eligibility gate. */
+        if(i==4&&cv7_astc_only())continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
@@ -836,41 +838,52 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         return r;
     }
     const bool strict=cv7_astc_only();
-    VkFormat compat=strict?cv12_active_compat_format(ci->format):VK_FORMAT_UNDEFINED;
-    if(compat){
-        /* Limited compatibility fallback: no ETC and no global change
-         * to LDR ASTC. Use the native format with real signed/HDR
-         * sampling instead of exposing an unimplemented plane ABI. */
-        if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||
+    if(strict){
+        /* MC7 b7: choose qualified ASTC for eligible color images,
+         * otherwise decode to the matching native representation.
+         * Do not advertise storage/sparse emulation or change mips. */
+        VkFormat compat=cv12_active_compat_format(ci->format);
+        if(!compat||!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||
            ci->samples!=VK_SAMPLE_COUNT_1_BIT||
            !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT))
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
         struct bc_device *decoder=bc_init(dev);
         if(!decoder||!decoder->pipe[panvk_bc_shader_index(ci->format)])return VK_ERROR_FORMAT_NOT_SUPPORTED;
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
-        VkImageFormatProperties ap={0};
-        if(!pd||!bc_etc_caps_query(decoder,pd,compat,ci,&ap)||
-           ap.maxExtent.width<ci->extent.width||ap.maxExtent.height<ci->extent.height||
-           ap.maxExtent.depth<ci->extent.depth||ap.maxMipLevels<ci->mipLevels||
-           ap.maxArrayLayers<ci->arrayLayers||!(ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))
-            return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        struct cv8_astc_chain chain={0};const void *next=NULL;
-        if(!cv8_astc_chain_map(ci->pNext,ci->format,cv12_active_compat_format,cv12_compat_mode,&chain,&next))
-            return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        VkImageCreateInfo mod=*ci;mod.format=compat;mod.pNext=next;
+        if(!pd)return VK_ERROR_FORMAT_NOT_SUPPORTED;
         struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        VkResult r=fn(dev,&mod,a,out);
-        if(r){free(i);return r;}
-        bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat);
-        static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
-        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (MC7 b6 Cherry decoded policy; no ETC)",
-            ci->format,compat,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
-        return VK_SUCCESS;
-    }
-    if(strict&&(!r44_astc_format(ci->format)||!r45_astc_mode(dev,ci->format,false))){
-        static atomic_uint denied;unsigned n=atomic_fetch_add(&denied,1);
-        if(n<32)LOGI("CV2P11 ASTC-only rejected BC format=%d (%ux%u): converter or hardware probe unavailable",ci->format,ci->extent.width,ci->extent.height);
-        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        VkFormat af=r44_astc_format(ci->format);
+        bool prefer=af&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
+            decoder->pipe[r45_astc_pipe(ci->format)]&&
+            mc7_b7_astc_shape(ci->imageType,ci->tiling,ci->usage,ci->flags,ci->samples)&&
+            ci->extent.depth==1;
+        /* These FC copy shapes were previously traced into decoded
+         * atlases. The bridge cannot see the host's full alias graph. */
+        if(p1_title("/0100C49025D3E000")&&p40_fc_etc_copy_needs_decoded_image(ci,0))prefer=false;
+        VkResult r=VK_ERROR_FORMAT_NOT_SUPPORTED;
+        for(unsigned attempt=0;attempt<(prefer?2u:1u);attempt++){
+            bool astc=prefer&&attempt==0;
+            VkFormat target=astc?af:compat;
+            struct cv8_astc_chain chain={0};const void *next=NULL;
+            VkImageFormatProperties ap={0};
+            if(!cv8_astc_chain_map(ci->pNext,ci->format,astc?r44_astc_format:cv12_active_compat_format,
+                astc?r45_astc_codec:cv12_compat_mode,&chain,&next)||
+               !bc_etc_caps_query(decoder,pd,target,ci,&ap)||
+               ap.maxExtent.width<ci->extent.width||ap.maxExtent.height<ci->extent.height||
+               ap.maxExtent.depth<ci->extent.depth||ap.maxMipLevels<ci->mipLevels||
+               ap.maxArrayLayers<ci->arrayLayers||!(ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))continue;
+            VkImageCreateInfo mod=*ci;mod.format=target;mod.pNext=next;
+            r=fn(dev,&mod,a,out);
+            if(r==VK_ERROR_FORMAT_NOT_SUPPORTED&&astc)continue;
+            if(r!=VK_SUCCESS)break;
+            bc_register_image(i,dev,*out,ci,ci->format,astc?target:VK_FORMAT_UNDEFINED,target);
+            if(astc)atomic_fetch_add(&r32_etc_images,1);
+            static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
+            if(k<32||!(k&255u))LOGI("MC7 b7 hybrid texture guest=%d native=%d astc=%d %ux%ux%u mips=%u layers=%u",
+                ci->format,target,astc,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
+            return VK_SUCCESS;
+        }
+        free(i);return r;
     }
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     struct bc_device *decoder=bc_init(dev);
@@ -1046,7 +1059,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base)
+    if(cv7_astc_only()&&!etc&&cv12_compat_mode(ci->format)!=cv12_compat_mode(base))
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if(etc&&(r44_is_astc(etc)?r45_astc_codec(base)!=r45_astc_codec(ci->format):
         r42_etc_mode(base)!=r42_etc_mode(ci->format)))return VK_ERROR_FORMAT_NOT_SUPPORTED;

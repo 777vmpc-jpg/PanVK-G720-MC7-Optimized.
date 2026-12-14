@@ -102,6 +102,16 @@ int main(void){
     assert(mc7_cherry_texture_format(VK_FORMAT_BC7_SRGB_BLOCK,false,false)==VK_FORMAT_R8G8B8A8_SRGB);
     assert(!mc7_cherry_texture_format(VK_FORMAT_BC3_UNORM_BLOCK,true,false));
     assert(!mc7_cherry_texture_format(VK_FORMAT_ASTC_4x4_UNORM_BLOCK,false,false));
+    assert(cv12_compat_mode(VK_FORMAT_BC7_UNORM_BLOCK)==cv12_compat_mode(VK_FORMAT_BC7_SRGB_BLOCK));
+    assert(cv12_compat_mode(VK_FORMAT_BC4_UNORM_BLOCK)!=cv12_compat_mode(VK_FORMAT_BC4_SNORM_BLOCK));
+    VkImageUsageFlags usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    assert(mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,0,VK_SAMPLE_COUNT_1_BIT));
+    assert(mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT,VK_SAMPLE_COUNT_1_BIT));
+    assert(!mc7_b7_astc_shape(VK_IMAGE_TYPE_3D,VK_IMAGE_TILING_OPTIMAL,usage,0,VK_SAMPLE_COUNT_1_BIT));
+    assert(!mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_LINEAR,usage,0,VK_SAMPLE_COUNT_1_BIT));
+    assert(!mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage|VK_IMAGE_USAGE_STORAGE_BIT,0,VK_SAMPLE_COUNT_1_BIT));
+    assert(!mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,VK_IMAGE_CREATE_SPARSE_BINDING_BIT,VK_SAMPLE_COUNT_1_BIT));
+    assert(!mc7_b7_astc_shape(VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,0,VK_SAMPLE_COUNT_4_BIT));
     struct cv12_pack_plan pack;
     assert(cv12_pack_upload(64,64,1,16,32768,524288,&pack));
     assert(pack.row==256&&pack.slice==4096&&pack.bytes==4096&&pack.rows==16&&pack.count==16);
