@@ -11,3 +11,8 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 - Historical measured max image creation 331.3–343.7 ms and allocation 114.9–119.5 ms. Cumulative CPU times are not GPU frame times. Investigate allocation/texture upload stalls, then measure per-frame GPU/CPU durations, p95/p99, thermal state and RSS.
 - CV2P4 log shows accepted exposure, histogram, local atomics, filmic and D16 patches; acceptance by shader creation does not establish visual correctness. Do not generalize hash-specific shader rewrites across games.
 - Keep ID9, ASTC-only BC backing, original render resolution and existing native aspect policy. No full ZIP until signed/HDR runtime integration, all quality/device gates and per-game test requirements are satisfied. Do not advertise 60 FPS until measured.
+
+## Candidate CI 49196895518
+- GLSL/SPIR-V and independent decoder execution succeeded. No LDR candidate qualified (mask 0x0). Exhaustive search reached BC1 30.94 dB and BC7 26.05 dB, but peak and black/alpha errors remain.
+- BC4 SNORM RMSE improved from 0.061686 to 0.0233572, with 49 wrong-sign samples. BC5 still had 404 wrong-sign samples. This change adds experimental sign-aware weight selection for nonconstant BC4 and dual-plane BC5, using the original signed palette numerator. All quality gates and runtime blocks remain unchanged. The new candidate is not yet validated.
+- The lightweight candidate CI now runs the same ASTC copy compatibility unit test as the Android workflow.

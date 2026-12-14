@@ -20,6 +20,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers astcenc libastcenc-dev python3-pil
+      - name: Test encoded image copy compatibility
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
+          /tmp/test-cv12-copy
       - name: Fetch pinned BC6 decoder
         run: |
           set -euxo pipefail

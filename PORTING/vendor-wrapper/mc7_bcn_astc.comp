@@ -58,6 +58,34 @@ int lerp8(int a,int b,int w){return (a*257*(64-w)+b*257*w+32)>>14;}
 uint mode4(int q,bool dual){int h=q>=6?1:0,r=q+2-6*h;return uint((r>>1)|((r&1)<<4)|64|(h<<9)|(dual?1024:0));}
 uvec4 solid(int r,int g,int b,int a){return uvec4(0xfffffdfcu,0xffffffffu,uint(r*257)|(uint(g*257)<<16u),uint(b*257)|(uint(a*257)<<16u));}
 int idx3(uvec2 v,int i){uint n=uint(16+3*i);if(n>=32u)return int((v.y>>(n-32u))&7u);uint k=v.x>>n;if(n>29u)k|=v.y<<(32u-n);return int(k&7u);}
+#if MC7_ASTC_MODE == 5 || MC7_ASTC_MODE == 7
+// Use the original signed palette numerator, not rounded UNORM bytes,
+// to distinguish negative, zero and positive samples near the midpoint.
+int cv12_signed_num(uvec2 v,int k){
+    int a=max(-127,bitfieldExtract(int(v.x),0,8));
+    int b=max(-127,bitfieldExtract(int(v.x),8,8));
+    if(k==0)return a;
+    if(k==1)return b;
+    if(a>b)return (8-k)*a+(k-1)*b;
+    if(k<6)return (6-k)*a+(k-1)*b;
+    return k==6?-127:127;
+}
+int cv12_signed_weight(int value,int numerator,int lo,int hi,int q,out int score){
+    int count=q==W32?32:q==W20?20:q==W8?8:q==W6?6:5;
+    int best=0;score=2147483647;
+    for(int i=0;i<count;i++){
+        int w=uw(q,i);
+        int sample=lo*(64-w)+hi*w;
+        int wrong=(numerator<0&&sample>=8160)||(numerator>0&&sample<=8160)?1:0;
+        // Prefer sign preservation, then minimize error to the biased
+        // reference. The independent test still checks both actual sign
+        // and decoded precision; do not change either acceptance gate.
+        int cost=wrong*32768+abs(sample-value*64);
+        if(cost<score){score=cost;best=i;}
+    }
+    return best;
+}
+#endif
 void decode(uvec2 v,bool exact_palette,out int pal[8],out int tex[16],out int mn,out int mx){
 #if MC7_ASTC_MODE == 5 || MC7_ASTC_MODE == 7
     // Exact signed endpoint ordering and palette, followed by the biased
@@ -124,7 +152,9 @@ uvec4 convert(uvec4 v){
     // Consumers must still map G/B to zero and recover signed R.
     // Constant blocks above retain their original representation.
     ep[0]=mn;ep[1]=mx;
-    for(int i=0;i<16;i++)w[i]=bestw(tex[i],mn,mx,W32);
+    int weights_by_index[8];int score;
+    for(int k=0;k<8;k++)weights_by_index[k]=cv12_signed_weight(pal[k],cv12_signed_num(v.xy,k),mn,mx,W32,score);
+    for(int i=0;i<16;i++)w[i]=weights_by_index[idx3(v.xy,i)];
     return encode(0,C256,W32,ep,2,w,16,false);
 }
 #elif MC7_ASTC_MODE == 6 || MC7_ASTC_MODE == 7
@@ -141,8 +171,15 @@ uvec4 onech(int tex[16],int mn,int mx,int cv,bool cr){
 }
 int fit2(uvec4 v,int pr[8],int pg[8],int ru,int gu,int er0,int er1,int eg0,int eg1,int q,out int w[32]){
     int wr[8],wg[8],err=0;for(int k=0;k<8;k++){wr[k]=0;wg[k]=0;
+#if MC7_ASTC_MODE == 7
+        int cost;
+        if((ru&(1<<k))!=0){wr[k]=cv12_signed_weight(pr[k],cv12_signed_num(v.xy,k),er0,er1,q,cost);err=max(err,(cost>=32768?512:0)+abs(lerp8(er0,er1,uw(q,wr[k]))-pr[k]));}
+        if((gu&(1<<k))!=0){wg[k]=cv12_signed_weight(pg[k],cv12_signed_num(v.zw,k),eg0,eg1,q,cost);err=max(err,(cost>=32768?512:0)+abs(lerp8(eg0,eg1,uw(q,wg[k]))-pg[k]));}
+#else
         if((ru&(1<<k))!=0){wr[k]=bestw(pr[k],er0,er1,q);err=max(err,abs(lerp8(er0,er1,uw(q,wr[k]))-pr[k]));}
-        if((gu&(1<<k))!=0){wg[k]=bestw(pg[k],eg0,eg1,q);err=max(err,abs(lerp8(eg0,eg1,uw(q,wg[k]))-pg[k]));}}
+        if((gu&(1<<k))!=0){wg[k]=bestw(pg[k],eg0,eg1,q);err=max(err,abs(lerp8(eg0,eg1,uw(q,wg[k]))-pg[k]));}
+#endif
+    }
     for(int i=0;i<16;i++){w[2*i]=wr[idx3(v.xy,i)];w[2*i+1]=wg[idx3(v.zw,i)];}return err;
 }
 uvec4 convert(uvec4 v){
