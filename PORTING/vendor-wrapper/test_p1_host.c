@@ -146,6 +146,7 @@ int main(void){
         assert(!unsetenv("DM_VK_GPU_FLOOR_VIA"));
         assert(!unsetenv("MC7_BOOST"));
         assert(!unsetenv("DM_VK_EAGER_TEX"));
+        assert(!unsetenv("DM_VK_POOL_FB"));
         assert(!unsetenv("MC7_SERIAL_DISPATCH"));
         assert(!mc7_w5_witcher_defaults("24f42e1b109d"));
         assert(mc7_w5_witcher_defaults(h21));
@@ -161,6 +162,7 @@ int main(void){
         assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
         assert(mc7_w6_witcher(h21));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
+        assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
         assert(!strcmp(getenv("MC7_SERIAL_DISPATCH"),"0"));
         assert(!getenv("DM_VK_SB_PEEK")&&!getenv("DM_VK_UB_PEEK")&&!getenv("DM_VK_TEX_STATS"));
         assert(!getenv("DM_VK_NANSCAN")&&!getenv("MC7_SHADER_DUMP"));
@@ -216,9 +218,17 @@ int main(void){
     assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"1"));
     assert(!unsetenv("MC7_TBUF_ATOMIC"));
     assert(!unsetenv("MC7_NAN_GUARD"));
+    assert(!unsetenv("MC7_NAN_HOLD"));
+    assert(!unsetenv("DM_VK_POOL_FB"));
+    assert(!unsetenv("DM_VK_TABLE_PREMAKE"));
+    assert(!unsetenv("DM_VK_PRUNE_MS"));
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
+    assert(!strcmp(getenv("MC7_NAN_HOLD"),"1"));
+    assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
+    assert(!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
+    assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"2"));
     assert(mc7_mali_tbuf_writeback_default(true,false));
     assert(mc7_mali_tbuf_writeback_default(false,true));
     assert(!mc7_mali_tbuf_writeback_default(false,false));

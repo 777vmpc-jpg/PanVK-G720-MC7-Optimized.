@@ -2881,6 +2881,13 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     if(p66_on(dev)){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
     uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
     free(nk);free(dn);
+    if(o){
+        char err[160]="";
+        if(mc7_spv_validate(o,*on,err,sizeof err)!=1){
+            LOGI("CV2P15 P68 float target patch refused: %s",err);
+            free(o);o=NULL;
+        }
+    }
     return o;
 }
 /* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
@@ -4081,10 +4088,16 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(p1_host_021(build)){
-            /* Bound the encoder tail without changing waits or cadence. */
-            setenv("DM_VK_ENC_BATCH","4096",1);
-            setenv("DM_VK_ENC_TAIL","8192",1);
-            LOGI("CV2P14 FC bounded encoder batches: %s/%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"));
+            /* CV2P14 reduced batch size without an observed improvement.
+             * Restore the earlier values; preserve real waits and cadence.
+             * Limit only fence-aware cache pruning, not pool finalization. */
+            setenv("DM_VK_ENC_BATCH","8192",1);
+            setenv("DM_VK_ENC_TAIL","32768",1);
+            LOGI("CV2P15 FC encoder=%s/%s prune_ms=%s table_premake=%s pool_feedback=%s",
+                getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
+                getenv("DM_VK_PRUNE_MS")?getenv("DM_VK_PRUNE_MS"):"host",
+                getenv("DM_VK_TABLE_PREMAKE")?getenv("DM_VK_TABLE_PREMAKE"):"host",
+                getenv("DM_VK_POOL_FB")?getenv("DM_VK_POOL_FB"):"host");
         }
         /* 118.40.23: the crowd test (DM_VK_BAR_KEEP=0, one GPU-timed frame
          * in 600) did not restore the stands; both cost frame time, so the

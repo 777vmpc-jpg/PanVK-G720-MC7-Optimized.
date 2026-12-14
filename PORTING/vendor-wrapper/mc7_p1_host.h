@@ -100,7 +100,19 @@ static inline bool mc7_cv6_performance(const char *build){
      * load/op/store emulation. Logs show missing textures independently;
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
-    if(fc)setenv("MC7_NAN_GUARD","0",0);
+    if(fc){
+        /* P68 was inadvertently disabled with the global output guard.
+         * The prior device capture identified NaN bursts in float
+         * exposure data. Retain last valid float-target output rather
+         * than zeroing ordinary fragment colors. */
+        setenv("MC7_NAN_GUARD","0",0);
+        setenv("MC7_NAN_HOLD","1",0);
+        /* Keep the host's exact first-use texture-table preparation and
+         * feedback active. Never eagerly allocate all registered slots. */
+        setenv("DM_VK_POOL_FB","1",0);
+        setenv("DM_VK_TABLE_PREMAKE","1",0);
+        setenv("DM_VK_PRUNE_MS","2",0);
+    }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
      * light-grid cells have single writers. Do not enable it for FC/DB. */
@@ -146,10 +158,11 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("DM_VK_IMG_DEAD","0",0);
     /* Retain W12 texture availability while dropping the W9 serialization
      * experiment, forced direct recording and all W10-W14 capture defaults. */
-    setenv("DM_VK_EAGER_TEX","1",1);
-    /* 1803 feedback readbacks, no images created by them in this trace.
-     * Retain eager pool population; exact Witcher profile only. */
-    if(p1_host_021(build))setenv("DM_VK_POOL_FB","0",1);
+    /* Revert CV2P14 experiment: feedback also stamps live pool
+     * images, so zero new images did not mean it was redundant.
+     * Return to the CV2P13 texture availability policy. */
+    setenv("DM_VK_EAGER_TEX","1",0);
+    if(p1_host_021(build))setenv("DM_VK_POOL_FB","1",0);
     setenv("MC7_SERIAL_DISPATCH","0",0);
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
