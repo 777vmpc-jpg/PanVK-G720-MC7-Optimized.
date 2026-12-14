@@ -146,7 +146,10 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("DM_VK_IMG_DEAD","0",0);
     /* Retain W12 texture availability while dropping the W9 serialization
      * experiment, forced direct recording and all W10-W14 capture defaults. */
-    setenv("DM_VK_EAGER_TEX","1",0);
+    setenv("DM_VK_EAGER_TEX","1",1);
+    /* 1803 feedback readbacks, no images created by them in this trace.
+     * Retain eager pool population; exact Witcher profile only. */
+    if(p1_host_021(build))setenv("DM_VK_POOL_FB","0",1);
     setenv("MC7_SERIAL_DISPATCH","0",0);
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);

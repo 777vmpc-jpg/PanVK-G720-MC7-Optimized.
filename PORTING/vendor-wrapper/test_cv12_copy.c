@@ -1,7 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "mc7_cv12_copy.h"
+#include "mc7_cv14_pipeline_cache.h"
 #include <assert.h>
 int main(void){
+    VkPhysicalDeviceProperties device={.vendorID=0x13b5,.deviceID=720};
+    device.pipelineCacheUUID[0]=42;
+    uint32_t cache_header[8]={32,VK_PIPELINE_CACHE_HEADER_VERSION_ONE,0x13b5,720,42,0,0,0};
+    assert(cv14_cache_valid(cache_header,sizeof cache_header,&device));
+    assert(!cv14_cache_valid(cache_header,31,&device));
+    cache_header[3]=721;
+    assert(!cv14_cache_valid(cache_header,sizeof cache_header,&device));
+    cache_header[3]=720;cache_header[4]=0;
+    assert(!cv14_cache_valid(cache_header,sizeof cache_header,&device));
     VkFormat u=VK_FORMAT_ASTC_4x4_UNORM_BLOCK,s=VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
     assert(cv12_copy_compatible(u,s,1,1));
     assert(cv12_copy_compatible(s,u,8,8));

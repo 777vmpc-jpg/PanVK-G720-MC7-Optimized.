@@ -4,6 +4,79 @@
  * Runs once before host use of a single compute-capable queue.
  */
 #include "bc/mc7_etc_probe_spv.h"
+#include "mc7_cv14_pipeline_cache.h"
+#include <sys/stat.h>
+#include <fcntl.h>
+static int p63_app_cache_dir(void);
+#define CV14_ASTC_CACHE "mc7-astc-pipelines-v1.bin"
+static bool cv14_cache_io(int fd,void *data,size_t n,bool write_data){
+    unsigned char *p=data;
+    while(n){
+        ssize_t k=write_data?write(fd,p,n):read(fd,p,n);
+        if(k<0&&errno==EINTR)continue;
+        if(k<=0)return false;
+        p+=k;n-=(size_t)k;
+    }
+    return true;
+}
+static VkPipelineCache cv14_cache_open(VkDevice dev,VkPhysicalDevice pd,int *dir,
+                                     VkPhysicalDeviceProperties *props){
+    *dir=-1;
+    PFN_vkGetPhysicalDeviceProperties query=atomic_load(&p35_native_props);
+    PFN_vkCreatePipelineCache create=(PFN_vkCreatePipelineCache)vendor_device_proc(dev,"vkCreatePipelineCache");
+    PFN_vkDestroyPipelineCache destroy=(PFN_vkDestroyPipelineCache)vendor_device_proc(dev,"vkDestroyPipelineCache");
+    if(!query||!create||!destroy)return VK_NULL_HANDLE;
+    query(pd,props);
+    *dir=p63_app_cache_dir();
+    void *data=NULL;size_t size=0;
+    if(*dir>=0){
+        int fd=openat(*dir,CV14_ASTC_CACHE,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+        if(fd>=0){
+            struct stat st;
+            if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==getuid()&&
+                st.st_size>=32&&st.st_size<=CV14_PCACHE_MAX){
+                size=(size_t)st.st_size;data=malloc(size);
+                if(!data||!cv14_cache_io(fd,data,size,false)||!cv14_cache_valid(data,size,props)){
+                    free(data);data=NULL;size=0;
+                }
+            }
+            close(fd);
+        }
+    }
+    VkPipelineCacheCreateInfo ci={.sType=VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+        .initialDataSize=size,.pInitialData=data};
+    VkPipelineCache out=VK_NULL_HANDLE;
+    VkResult r=create(dev,&ci,NULL,&out);
+    if(r!=VK_SUCCESS&&size){
+        ci.initialDataSize=0;ci.pInitialData=NULL;out=VK_NULL_HANDLE;
+        r=create(dev,&ci,NULL,&out);
+    }
+    LOGI("CV2P14 ASTC persistent pipeline cache input=%zu result=%d",size,r);
+    free(data);return r==VK_SUCCESS?out:VK_NULL_HANDLE;
+}
+static void cv14_cache_close(VkDevice dev,VkPipelineCache cache,int dir,
+                            const VkPhysicalDeviceProperties *props,bool save){
+    PFN_vkGetPipelineCacheData get=(PFN_vkGetPipelineCacheData)vendor_device_proc(dev,"vkGetPipelineCacheData");
+    PFN_vkDestroyPipelineCache destroy=(PFN_vkDestroyPipelineCache)vendor_device_proc(dev,"vkDestroyPipelineCache");
+    size_t n=0;
+    if(cache&&save&&dir>=0&&get&&get(dev,cache,&n,NULL)==VK_SUCCESS&&n>=32&&n<=CV14_PCACHE_MAX){
+        void *data=malloc(n);
+        if(data&&get(dev,cache,&n,data)==VK_SUCCESS&&cv14_cache_valid(data,n,props)){
+            char tmp[80];snprintf(tmp,sizeof tmp,".mc7-astc-cache-%ld.tmp",(long)getpid());
+            int fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+            if(fd>=0){
+                bool ok=cv14_cache_io(fd,data,n,true);
+                if(close(fd))ok=false;
+                if(ok)ok=renameat(dir,tmp,dir,CV14_ASTC_CACHE)==0;
+                if(!ok)unlinkat(dir,tmp,0);
+                LOGI("CV2P14 ASTC persistent pipeline cache output=%zu published=%d",n,ok);
+            }
+        }
+        free(data);
+    }
+    if(cache&&destroy)destroy(dev,cache,NULL);
+    if(dir>=0)close(dir);
+}
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family){
@@ -103,6 +176,8 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
     }
     const bool strict=cv7_astc_only();
     VkPipeline keep[13]={0};
+    int cache_dir=-1;VkPhysicalDeviceProperties cache_props={0};
+    VkPipelineCache cache=VK_NULL_HANDLE;bool cache_save=false;
     if(strict){
         pthread_mutex_lock(&bc_mu);
         cv12_probe_pipeline_device=dev;
@@ -269,6 +344,7 @@ inplace_done:
         for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;hdr=d->astc_hdr_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
         if(want){
+            if(strict)cache=cv14_cache_open(dev,pd,&cache_dir,&cache_props);
             const unsigned modes[]={1,3,4,6,2,0,8,9};
             const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv,mc7_astc2_spv,mc7_astc0_spv,mc7_astc8_spv,mc7_astc9_spv};
             const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv),sizeof(mc7_astc0_spv),sizeof(mc7_astc8_spv),sizeof(mc7_astc9_spv)};
@@ -302,7 +378,7 @@ inplace_done:
                 VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=size,.pCode=code};
                 if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
                 ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
-                if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
+                if((ar=cp(dev,cache,1,&ci,NULL,&astc_pipeline)))goto astc_done;
                 if((ar=ac(dev,&ca,&at))||(ar=begin(at,&cbeg)))goto astc_done;
                 bar(at,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
                 bind(at,VK_PIPELINE_BIND_POINT_COMPUTE,astc_pipeline);
@@ -351,6 +427,7 @@ astc_done:
                 }
             }
             if(extra_count)LOGI("CV2P12 multi-plane encoder native probe passed_mask=0x%x count=%u runtime_ready=0",cv12_native_passed,extra_count);
+            cache_save=(passed&r47_astc_mask())==r47_astc_mask();
             if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
             LOGI("R47 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x requested_mask=0x%x",passed,ipassed,r47_astc_mask());
         }
@@ -359,6 +436,7 @@ done:
     if(!cv7_astc_only()&&stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
         atomic_store(&r32_etc_passed_device,dev);
     LOGI("R42 texture probe stage=%u result=%d ETC_blocks=%u mismatches=%u ASTC_only=%d",stage,result,checked,mismatches,cv7_astc_only());
+    cv14_cache_close(dev,cache,cache_dir,&cache_props,cache_save);
     if(commands)dpc(dev,commands,NULL);
     if(astc_pipeline)dcp(dev,astc_pipeline,NULL);
     if(astc_shader)dsm(dev,astc_shader,NULL);

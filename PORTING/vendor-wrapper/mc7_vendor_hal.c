@@ -4080,6 +4080,12 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
+        if(p1_host_021(build)){
+            /* Bound the encoder tail without changing waits or cadence. */
+            setenv("DM_VK_ENC_BATCH","4096",1);
+            setenv("DM_VK_ENC_TAIL","8192",1);
+            LOGI("CV2P14 FC bounded encoder batches: %s/%s",getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"));
+        }
         /* 118.40.23: the crowd test (DM_VK_BAR_KEEP=0, one GPU-timed frame
          * in 600) did not restore the stands; both cost frame time, so the
          * host defaults are back (BAR_KEEP=1 from the reviewed-host block).
