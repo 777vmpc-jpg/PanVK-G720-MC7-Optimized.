@@ -291,9 +291,24 @@ uvec4 convert(uvec4 v){
 #endif
 void main(){
     uvec3 g=gl_GlobalInvocationID;if(g.x>=pc.bw||g.y>=pc.bh)return;
+#ifdef MC7_CV12_BC5_PLANE
+    // Read the original interleaved BC5 block, without a CPU split or
+    // extra deinterleave pass. The qualified BC4 fitter consumes one
+    // signed component; the second half remains untouched.
+    const uint blk=16u;
+#else
     const uint blk=(MC7_ASTC_MODE==4||MC7_ASTC_MODE==5)?8u:16u;
+#endif
     uint s=(pc.src.x+g.z*pc.ss+g.y*pc.sr+g.x*blk)>>2u,d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
     uvec4 v=uvec4(scratch.data[s],scratch.data[s+1u],0,0);
     if(blk==16u){v.z=scratch.data[s+2u];v.w=scratch.data[s+3u];}
+#ifdef MC7_CV12_BC5_PLANE
+#if MC7_ASTC_MODE != 5 || MC7_CV12_BC5_PLANE < 0 || MC7_CV12_BC5_PLANE > 1
+#error invalid BC5 scalar plane configuration
+#endif
+#if MC7_CV12_BC5_PLANE == 1
+    v.xy=v.zw;
+#endif
+#endif
     uvec4 b=convert(v);scratch.data[d]=b.x;scratch.data[d+1u]=b.y;scratch.data[d+2u]=b.z;scratch.data[d+3u]=b.w;
 }

@@ -138,9 +138,9 @@ if len(sys.argv)>5:
     root=Path(sys.argv[5])
     if gate_ok(root/"cv12-snorm-5-quality.txt","CV12 candidate mode 5 "):
         add_native_probe("snorm5",5,8,root/"cv12-input-5.bin",root/"cv12-output-5.bin",root/"snorm-5.spv")
-    if gate_ok(root/"cv12-split-quality.txt","CV12 candidate mode 12 "):
+    if gate_ok(root/"cv12-bc5-direct-quality.txt","CV12 candidate mode 12 "):
         for c in (0,1):
-            add_native_probe(f"split5_{c}",5,8,root/f"cv12-split-{c}.bin",root/f"cv12-split-{c}.astcbin",root/"snorm-5.spv")
+            add_native_probe(f"split5_{c}",7,16,root/"cv12-input-7.bin",root/f"bc5-direct-{c}.bin",root/f"bc5-direct-{c}.spv")
     for mode in (9,10,11):
         signed=int(mode!=9)
         if gate_ok(root/f"cv12-gpu-scalar{10 if signed else 9}.txt",f"CV12 scalar HDR GPU signed={signed} "):

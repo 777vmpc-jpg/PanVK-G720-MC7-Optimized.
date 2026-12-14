@@ -373,6 +373,14 @@ jobs:
             /tmp/cv12-vk dist/research/snorm-5.spv 5 dist/research/cv12-split-$c.bin dist/research/cv12-split-$c.astcbin
           done
           /tmp/cv12-quality 12 dist/research/cv12-input-7.bin dist/research/cv12-split-0.astcbin dist/research/cv12-split-1.astcbin | tee dist/research/cv12-split-quality.txt
+          for c in 0 1; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=5 -DMC7_CV12_BC5_PLANE=$c PORTING/vendor-wrapper/mc7_bcn_astc.comp -o "dist/research/bc5-direct-$c.spv"
+            spirv-val --target-env vulkan1.1 "dist/research/bc5-direct-$c.spv"
+            /tmp/cv12-vk "dist/research/bc5-direct-$c.spv" 7 dist/research/cv12-input-7.bin "dist/research/bc5-direct-$c.bin"
+            cmp "dist/research/bc5-direct-$c.bin" "dist/research/cv12-split-$c.astcbin"
+          done
+          /tmp/cv12-quality 12 dist/research/cv12-input-7.bin dist/research/bc5-direct-0.bin dist/research/bc5-direct-1.bin | tee dist/research/cv12-bc5-direct-quality.txt
+          grep -q 'CV12 candidate mode 12 sign_gate=1 error_gate=1' dist/research/cv12-bc5-direct-quality.txt
           for mode in 9 10 11; do
             /tmp/cv12-vk dist/research/hdr-$mode.spv "$mode" dist/research/cv12-input-9.bin dist/research/cv12-output-$mode.bin
           done
