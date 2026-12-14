@@ -2,11 +2,10 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p11-stability-astc', 'mali/mc7-cv2p12-astc-complete-work']
+    branches: [p40-82-nc3-light-atomic]
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
-# Artifact-only build; no Releases.
 permissions:
   contents: read
 jobs:
@@ -15,8 +14,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
@@ -68,7 +65,7 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools mesa-vulkan-drivers python3-pil astcenc libastcenc-dev
+          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools mesa-vulkan-drivers
           python3 PORTING/vendor-wrapper/build_bc_ssbo.py bc-upstream/src/compat/bc bc-upstream/src/compat/bc
           for name in s3tc rgtc bc6 bc7; do
             test -s "bc-upstream/src/compat/bc/mc7_${name}.spv"
@@ -84,23 +81,6 @@ jobs:
           /tmp/test-nan-guard /tmp/ng-in.spv /tmp/ng-out.spv
           spirv-val --target-env vulkan1.1 /tmp/ng-out.spv
           spirv-dis /tmp/ng-out.spv | grep -c OpIsNan
-          # 118.40.121: on by default for FC 27, after P66 on the same module
-          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_keep.frag -o /tmp/nc-frag.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_chain.c -o /tmp/test-nan-chain
-          /tmp/test-nan-chain /tmp/ng-in.spv /tmp/nc-ng.spv /tmp/nc-frag.spv /tmp/nc-frag-out.spv
-          for f in nc-ng nc-frag-out; do spirv-val --target-env vulkan1.1 /tmp/$f.spv; done
-          test "$(spirv-dis /tmp/nc-ng.spv | grep -c 'SignedZeroInfNanPreserve 32')" = 1
-          test "$(spirv-dis /tmp/nc-ng.spv | grep -c OpIsNan)" -ge 4
-          # 118.40.122 (P68): NaN hold for 32-bit float colour targets, after P66, as the bridge makes it per pipeline
-          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_hold.frag -o /tmp/nh-in.spv
-          glslangValidator -V --target-env vulkan1.3 -S frag PORTING/vendor-wrapper/test_nan_hold.frag -o /tmp/nh-in16.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_hold.c -o /tmp/test-nan-hold
-          /tmp/test-nan-hold /tmp/nh-in.spv /tmp/nh-out.spv 2 3
-          /tmp/test-nan-hold /tmp/nh-in16.spv /tmp/nh-out16.spv 2 3
-          spirv-val --target-env vulkan1.1 /tmp/nh-out.spv
-          spirv-val --target-env vulkan1.3 /tmp/nh-out16.spv
-          test "$(spirv-dis /tmp/nh-out.spv | grep -c OpKill)" = 3
-          test "$(spirv-dis /tmp/nh-out16.spv | grep -c OpTerminateInvocation)" = 3
       - name: Test the NaN bit tests (P40)
         run: |
           set -euxo pipefail
@@ -110,24 +90,6 @@ jobs:
           /tmp/test-nan-bits /tmp/nb-out /tmp/nb-in.spv
           spirv-val --target-env vulkan1.1 /tmp/nb-out/nb-in.spv
           ! spirv-dis /tmp/nb-out/nb-in.spv | grep -q 'OpIsNan\|OpIsInf'
-      - name: Test NaN, infinity and signed zero kept (P66)
-        run: |
-          set -euxo pipefail
-          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_nan_keep.frag -o /tmp/nk-frag.spv
-          glslangValidator -V --target-env vulkan1.3 -S frag PORTING/vendor-wrapper/test_nan_keep.frag -o /tmp/nk-frag16.spv
-          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/test_nan_keep.comp -o /tmp/nk-comp.spv
-          spirv-as --target-env vulkan1.1 PORTING/vendor-wrapper/test_nan_keep2.spvasm -o /tmp/nk-two.spv
-          spirv-val --target-env vulkan1.1 /tmp/nk-two.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_nan_keep.c -o /tmp/test-nan-keep
-          mkdir -p /tmp/nk-out
-          /tmp/test-nan-keep /tmp/nk-out /tmp/nk-frag.spv /tmp/nk-frag16.spv /tmp/nk-comp.spv /tmp/nk-two.spv
-          for f in nk-frag nk-comp nk-two nk-frag.dn nk-comp.dn nk-two.dn; do spirv-val --target-env vulkan1.1 /tmp/nk-out/$f.spv; done
-          for f in nk-frag16 nk-frag16.dn; do spirv-val --target-env vulkan1.3 /tmp/nk-out/$f.spv; done
-          for f in nk-frag nk-frag16 nk-comp; do test "$(spirv-dis /tmp/nk-out/$f.spv | grep -c 'OpExecutionMode %main SignedZeroInfNanPreserve 32')" = 1; done
-          test "$(spirv-dis /tmp/nk-out/nk-two.spv | grep -c 'SignedZeroInfNanPreserve 32')" = 2
-          for f in nk-frag nk-frag16 nk-comp nk-two; do ! spirv-dis /tmp/nk-out/$f.spv | grep -q ' FMin \| FMax \| FClamp '; done
-          for i in NMax NMin NClamp SMax; do spirv-dis /tmp/nk-out/nk-frag.spv | grep -q " $i "; done
-          test "$(spirv-dis /tmp/nk-out/nk-frag.dn.spv | grep -c 'OpExtension "SPV_KHR_float_controls"')" = 1
       - name: Test texel buffer atomics past element 65535 (P41)
         run: |
           set -euxo pipefail
@@ -154,9 +116,6 @@ jobs:
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_native_camera.c -o /tmp/test-fc-native-camera
           /tmp/test-fc-native-camera
-          # P67 (118.40.121): the 114 camera rows found in a pack's main (synthetic files)
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_camera_scan.c -o /tmp/test-fc-camera-scan
-          /tmp/test-fc-camera-scan
           for ui in 0 1; do
             MC7_UW=1 MC7_UW_UI=$ui DM_TEMP=/t/0100C49025D3E000 /tmp/test-uw /tmp/test_uw.spv /tmp/uw-out.spv /tmp/test_uw_full.spv \
               /tmp/test_uw_pull.spv /tmp/uw-pull-out.spv /tmp/test_uw_2d.spv /tmp/uw-2d-out.spv /tmp/test_uw_fs.spv /tmp/uw-fs-out.spv
@@ -166,18 +125,7 @@ jobs:
           spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
           spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
           spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
-          /tmp/test-uw auto
-          /tmp/test-uw witcher
-          /tmp/test-uw wide /tmp/test_uw.spv /tmp/test_uw_full.spv /tmp/test_uw_2d.spv /tmp/test_uw_fs.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_display.c -o /tmp/test-display
-          /tmp/test-display
-      - name: Test Witcher 3 empty framebuffers on Vulkan (W2)
-        run: |
-          set -euxo pipefail
-          glslangValidator -V --target-env vulkan1.1 -S vert PORTING/vendor-wrapper/test_uw_full.vert -o /tmp/w2-vs.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_witcher_fb.c -o /tmp/test-witcher-fb -l:libvulkan.so.1
-          VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" /tmp/test-witcher-fb /tmp/w2-vs.spv
-      - name: Test the FC 27 background fill (P62) and menu fill (P69), also drawn on lavapipe
+      - name: Test the FC 27 background fill (P62), also drawn on lavapipe
         run: |
           set -euxo pipefail
           for s in test_bg_pull test_bg_3d; do
@@ -189,13 +137,10 @@ jobs:
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_bg_fill.c -o /tmp/test-bg -lm
           args="/tmp/test_uw.spv /tmp/bg-3d.spv /tmp/test_uw_full.spv /tmp/bg-full.spv /tmp/test_uw_pull.spv /tmp/bg-pull.spv /tmp/test_uw_2d.spv /tmp/bg-2d.spv /tmp/test_bg_plain.spv /tmp/bg-plain.spv"
           /tmp/test-bg $args
-          for o in bg-3d bg-full bg-pull bg-2d bg-plain; do spirv-val --target-env vulkan1.1 /tmp/$o.spv; spirv-val --target-env vulkan1.1 /tmp/$o.spv.p69; done
+          for o in bg-3d bg-full bg-pull bg-2d bg-plain; do spirv-val --target-env vulkan1.1 /tmp/$o.spv; done
           spirv-dis /tmp/bg-pull.spv | grep -q OpFNegate
           spirv-dis /tmp/bg-plain.spv | grep -q OpFNegate
           ! spirv-dis /tmp/bg-3d.spv | grep -q OpFNegate
-          ! spirv-dis /tmp/bg-pull.spv.p69 | grep -q OpFNegate
-          test "$(spirv-dis /tmp/bg-pull.spv.p69 | grep -c OpFMul)" -gt "$(spirv-dis /tmp/bg-pull.spv | grep -c OpFMul)"
-          MC7_FC_MENU_FILL2=0 /tmp/test-bg $args
           MC7_FC_BG_FILL=0 /tmp/test-bg $args
           MC7_TEST_BG=off /tmp/test-bg $args
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_bg_lvp.c -o /tmp/test-bg-lvp -l:libvulkan.so.1 -lm
@@ -215,33 +160,6 @@ jobs:
           python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
           test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
           spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
-      - name: Test BC7 and every BC mode to ETC2/EAC (P63), also run on lavapipe
-        run: |
-          set -euxo pipefail
-          python3 PORTING/vendor-wrapper/test_bc7_etc.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp 128
-          grep -q 'r31_bc7_expected\[16\]\[4\]' bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_etc_lvp.c -o /tmp/test-etc-lvp -l:libvulkan.so.1
-          VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" python3 PORTING/vendor-wrapper/test_etc_lvp.py \
-            /tmp/test-etc-lvp bc-upstream/src/compat/bc/mc7_etc_runtime.spv PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp 2048
-      - name: Test the shader loop guard (P64), also run on lavapipe
-        run: |
-          set -euxo pipefail
-          export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)"
-          glslangValidator -V --target-env vulkan1.1 PORTING/vendor-wrapper/test_loop_guard.comp -o /tmp/lg-raw.spv
-          spirv-opt -O /tmp/lg-raw.spv -o /tmp/lg-opt.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_loop_guard.c \
-            -o /tmp/test-loop-guard -l:libvulkan.so.1
-          for v in raw opt; do
-            /tmp/test-loop-guard guard /tmp/lg-$v.spv /tmp/lg-$v-g.spv
-            spirv-val --target-env spv1.6 --skip-block-layout --allow-localsizeid /tmp/lg-$v-g.spv
-            spirv-val --target-env vulkan1.1 /tmp/lg-$v-g.spv
-            timeout 600 /tmp/test-loop-guard run /tmp/lg-$v.spv /tmp/lg-$v-g.spv
-          done
-          # a large real module: the BC to ETC2/EAC transcoder, every loop bounded, same blocks
-          /tmp/test-loop-guard apply bc-upstream/src/compat/bc/mc7_etc_runtime.spv /tmp/etc-g.spv
-          spirv-val --target-env spv1.6 --skip-block-layout --allow-localsizeid /tmp/etc-g.spv
-          spirv-val --target-env vulkan1.1 /tmp/etc-g.spv
-          python3 PORTING/vendor-wrapper/test_etc_lvp.py /tmp/test-etc-lvp /tmp/etc-g.spv PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp 512
       - name: Build pinned PR118 BC1 reference and GPU ASTC shader
         run: |
           set -euxo pipefail
@@ -252,235 +170,14 @@ jobs:
           test "$(git -C astc-upstream rev-parse HEAD)" = 235d8096d9f2e64338707322a15406bacc23bd5f
           cc -O2 -pthread -Iastc-upstream/runtime/nvn astc-upstream/tests/test_bc1_astc_fast.c astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/test-pr112
           /tmp/test-pr112
-          python3 PORTING/vendor-wrapper/build_bc2_astc_reference.py astc-upstream/runtime/nvn/bc1_astc.c astc-upstream/runtime/nvn/mc7_bc2_reference.c
-          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/mc7_bc2_reference.c -o /tmp/pr112.so
+          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/pr112.so
           glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
           spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
-          for mode in 2 3 4 6; do
+          for mode in 3 4 6; do
             glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode PORTING/vendor-wrapper/mc7_bcn_astc.comp -o dist/research/mc7_astc$mode.spv
             spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
           done
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
-      - name: Compile and measure BC1 RGB and BC7 ASTC candidates
-        run: |
-          set -euxo pipefail
-          python3 PORTING/vendor-wrapper/build_cv10_astc_candidate.py PORTING/vendor-wrapper/mc7_bcn_astc.comp PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp PORTING/vendor-wrapper/mc7_cv10_ldr_fit.glsl dist/research/mc7_cv10_candidate.comp
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv10_astc_lvp.c -o /tmp/test-cv10-astc-lvp -l:libvulkan.so.1
-          for mode in 0 8; do
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode dist/research/mc7_cv10_candidate.comp -o dist/research/mc7_cv10_astc$mode.spv
-            spirv-val --target-env vulkan1.1 dist/research/mc7_cv10_astc$mode.spv
-            VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" python3 PORTING/vendor-wrapper/test_cv10_astc_quality.py /tmp/test-cv10-astc-lvp "$mode" dist/research/mc7_cv10_astc$mode.spv
-          done
-          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
-          grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
-      - name: Fetch pinned ScarletNX and independent BC reference
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          git init scarlet-upstream
-          git -C scarlet-upstream remote add origin https://github.com/scarletnx/ScarletNX.git
-          git -C scarlet-upstream fetch --depth=1 origin 72b4fcd1e0db5125fa312ed92947627098396143
-          git -C scarlet-upstream checkout --detach FETCH_HEAD
-          test "$(git -C scarlet-upstream rev-parse HEAD)" = 72b4fcd1e0db5125fa312ed92947627098396143
-          git init bcdec-reference
-          git -C bcdec-reference remote add origin https://github.com/iOrange/bcdec.git
-          git -C bcdec-reference fetch --depth=1 origin 80859ed3b7afb1c527a2a99d70c61457bea72d0c
-          git -C bcdec-reference checkout --detach FETCH_HEAD
-          test "$(git -C bcdec-reference rev-parse HEAD)" = 80859ed3b7afb1c527a2a99d70c61457bea72d0c
-      - name: Compile and measure CV2P12 ASTC encoder port
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=PORTING/vendor-wrapper
-          up=scarlet-upstream/src/nx/gpu/texture
-          python3 "$p/build_cv12_scarlet_adapter.py" "$up" dist/research/cv12-scarlet.comp
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include "$p/test_cv10_astc_lvp.c" -o /tmp/cv12-vk -l:libvulkan.so.1
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
-          # Compare both searches with identical blocks and acceptance gates.
-          # This is candidate validation, not two driver builds.
-          for vendor in 1 0 3; do
-            for mode in 0 8; do
-              echo "CV12 ASTC search vendor=$vendor mode=$mode"
-              glslangValidator -V --target-env vulkan1.1 -S comp -I"$up" -Idist/research -DMC7_SCARLET_VENDOR=$vendor -DMC7_ASTC_MODE=$mode dist/research/cv12-scarlet.comp -o dist/research/cv12-scarlet-$vendor-$mode.spv
-              spirv-val --target-env vulkan1.1 dist/research/cv12-scarlet-$vendor-$mode.spv
-              /usr/bin/python3 "$p/test_cv12_scarlet_quality.py" /tmp/cv12-vk "$mode" dist/research/cv12-scarlet-$vendor-$mode.spv $([ "$vendor" = 3 ] && echo --reference || true)
-              for suffix in qualified.txt input.bin output.bin; do
-                cp "dist/research/cv12-scarlet-$mode-$suffix" "dist/research/cv12-scarlet-$vendor-$mode-$suffix"
-              done
-            done
-          done
-          python3 "$p/select_cv12_ldr.py" dist/research --install --require-complete
-          python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
-      - name: Compile signed and unsigned HDR shader candidates
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=PORTING/vendor-wrapper
-          mkdir -p dist/research
-          python3 "$p/build_cv12_hdr.py" "$p/mc7_bcn_astc.comp" bc-upstream/src/compat/bc/panvk_bc_bc6.comp "$p/mc7_cv12_hdr_fit.glsl" dist/research/mc7_cv12_hdr.comp
-          for mode in 5 7; do
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode "$p/mc7_bcn_astc.comp" -o dist/research/snorm-$mode.spv
-            spirv-val --target-env vulkan1.1 dist/research/snorm-$mode.spv
-          done
-          for mode in 9 10 11; do
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode dist/research/mc7_cv12_hdr.comp -o dist/research/hdr-$mode.spv
-            spirv-val --target-env vulkan1.1 dist/research/hdr-$mode.spv
-          done
-      - name: Measure signed and HDR output with independent decoders
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=PORTING/vendor-wrapper
-          c++ -std=c++17 -O2 -Ibcdec-reference "$p/test_cv12_hdr_snorm_quality.cpp" -o /tmp/cv12-quality -lastcenc
-          python3 - <<'PY'
-          import random
-          from pathlib import Path
-          r=random.Random(1212)
-          path=Path("dist/research")
-          for mode,stride in [(5,8),(7,16)]:
-              data=bytearray()
-              for i in range(1024):
-                  b=bytearray(r.getrandbits(8) for _ in range(stride))
-                  if i%8==0: b[0:2]=bytes([128,127])
-                  elif i%8==1: b[0:2]=bytes([127,128])
-                  elif i%8==2: b[0:2]=bytes([0,0])
-                  data.extend(b)
-              (path/f"cv12-input-{mode}.bin").write_bytes(data)
-          data=bytearray()
-          for m in [0,1,2,6,10,14,18,22,26,30,3,7,11,15]:
-              for i in range(74):
-                  b=bytearray(r.getrandbits(8) for _ in range(16))
-                  mask=3 if m<2 else 31
-                  b[0]=(b[0]&~mask)|m
-                  data.extend(b)
-          (path/"cv12-input-9.bin").write_bytes(data)
-          PY
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
-          for mode in 5 7; do
-            /tmp/cv12-vk dist/research/snorm-$mode.spv "$mode" dist/research/cv12-input-$mode.bin dist/research/cv12-output-$mode.bin
-            /tmp/cv12-quality "$mode" dist/research/cv12-input-$mode.bin dist/research/cv12-output-$mode.bin | tee "dist/research/cv12-snorm-$mode-quality.txt"
-          done
-          # Compare split signed BC5 using two independently fitted BC4
-          # ASTC planes (32 bytes/block pair, no expanded texture).
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("dist/research")
-          raw=(p/"cv12-input-7.bin").read_bytes()
-          for c in (0,1):
-              (p/f"cv12-split-{c}.bin").write_bytes(b"".join(raw[i+c*8:i+c*8+8] for i in range(0,len(raw),16)))
-          PY
-          for c in 0 1; do
-            /tmp/cv12-vk dist/research/snorm-5.spv 5 dist/research/cv12-split-$c.bin dist/research/cv12-split-$c.astcbin
-          done
-          /tmp/cv12-quality 12 dist/research/cv12-input-7.bin dist/research/cv12-split-0.astcbin dist/research/cv12-split-1.astcbin | tee dist/research/cv12-split-quality.txt
-          for c in 0 1; do
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=5 -DMC7_CV12_BC5_PLANE=$c PORTING/vendor-wrapper/mc7_bcn_astc.comp -o "dist/research/bc5-direct-$c.spv"
-            spirv-val --target-env vulkan1.1 "dist/research/bc5-direct-$c.spv"
-            /tmp/cv12-vk "dist/research/bc5-direct-$c.spv" 7 dist/research/cv12-input-7.bin "dist/research/bc5-direct-$c.bin"
-            cmp "dist/research/bc5-direct-$c.bin" "dist/research/cv12-split-$c.astcbin"
-          done
-          /tmp/cv12-quality 12 dist/research/cv12-input-7.bin dist/research/bc5-direct-0.bin dist/research/bc5-direct-1.bin | tee dist/research/cv12-bc5-direct-quality.txt
-          grep -q 'CV12 candidate mode 12 sign_gate=1 error_gate=1' dist/research/cv12-bc5-direct-quality.txt
-          for mode in 9 10 11; do
-            /tmp/cv12-vk dist/research/hdr-$mode.spv "$mode" dist/research/cv12-input-9.bin dist/research/cv12-output-$mode.bin
-          done
-          # Verify the BC6 decoder independently of any lossy encoder.
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("dist/research")
-          raw=(p/"cv12-input-9.bin").read_bytes()
-          (p/"cv12-exact-input.bin").write_bytes(b"".join(raw[i:i+16]*16 for i in range(0,len(raw),16)))
-          PY
-          c++ -std=c++17 -O2 -Ibcdec-reference "$p/test_cv12_bc6_exact.cpp" -o /tmp/cv12-bc6-exact
-          for mode in 9 10; do
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_DECODE_CHECK=1 dist/research/mc7_cv12_hdr.comp -o dist/research/exact-$mode.spv
-            spirv-val --target-env vulkan1.1 dist/research/exact-$mode.spv
-            /tmp/cv12-vk dist/research/exact-$mode.spv "$mode" dist/research/cv12-exact-input.bin dist/research/cv12-exact-$mode.bin
-            /tmp/cv12-bc6-exact "$mode" dist/research/cv12-input-9.bin dist/research/cv12-exact-$mode.bin | tee dist/research/cv12-exact-$mode.txt
-          done
-          /tmp/cv12-quality 9 dist/research/cv12-input-9.bin dist/research/cv12-output-9.bin | tee dist/research/cv12-hdr9-quality.txt
-          if grep -q 'decoder_gate=1' dist/research/cv12-exact-9.txt && grep -q 'CV12 candidate mode 9 sign_gate=1 error_gate=1' dist/research/cv12-hdr9-quality.txt; then
-            echo 1 > dist/research/cv12-hdr9-qualified.txt
-          else
-            echo 0 > dist/research/cv12-hdr9-qualified.txt
-          fi
-          /tmp/cv12-quality 10 dist/research/cv12-input-9.bin dist/research/cv12-output-10.bin dist/research/cv12-output-11.bin
-      - name: Validate GPU scalar HDR CEM2 and CEM3 candidates
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=dist/research
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
-          for mode in 9 10 11; do
-            for ch in 0 1 2; do
-              glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_SCALAR_CHANNEL=$ch "$p/mc7_cv12_hdr.comp" -o "$p/scalar-$mode-$ch.spv"
-              spirv-val --target-env vulkan1.1 "$p/scalar-$mode-$ch.spv"
-              /tmp/cv12-vk "$p/scalar-$mode-$ch.spv" "$mode" "$p/cv12-input-9.bin" "$p/scalar-$mode-$ch.bin"
-            done
-          done
-          /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/scalar-9-{0,1,2}.bin | tee "$p/cv12-gpu-scalar9.txt"
-          /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin | tee "$p/cv12-gpu-scalar10.txt"
-      - name: Enforce scalar HDR quality regression gates
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=dist/research
-          grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar9.txt"
-          grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar10.txt"
-      - name: Compare deterministic integer HDR encoder on independent decoder
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=dist/research
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
-          for mode in 9 10 11; do
-            for ch in 0 1 2; do
-              glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_SCALAR_CHANNEL=$ch -DMC7_CV16_INTEGER_HDR=1 "$p/mc7_cv12_hdr.comp" -o "$p/int-$mode-$ch.spv"
-              spirv-val --target-env vulkan1.1 "$p/int-$mode-$ch.spv"
-              /tmp/cv12-vk "$p/int-$mode-$ch.spv" "$mode" "$p/cv12-input-9.bin" "$p/int-$mode-$ch.bin"
-            done
-          done
-          /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/int-9-{0,1,2}.bin | tee "$p/cv16-integer-hdr9.txt"
-          /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/int-10-{0,1,2}.bin "$p"/int-11-{0,1,2}.bin | tee "$p/cv16-integer-hdr10.txt"
-          grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr9.txt"
-          grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr10.txt"
-      - name: Validate single-dispatch multiplane ASTC conversion
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          p=dist/research
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
-          glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=5 -DMC7_CV12_BC5_PLANE=0 -DMC7_CV12_MULTIPLANE=2 PORTING/vendor-wrapper/mc7_bcn_astc.comp -o "$p/bc5-multi.spv"
-          spirv-val --target-env vulkan1.1 "$p/bc5-multi.spv"
-          /tmp/cv12-vk "$p/bc5-multi.spv" 7 "$p/cv12-input-7.bin" "$p/bc5-multi.bin" 2
-          cat "$p"/bc5-direct-{0,1}.bin > "$p/bc5-multi-expected.bin"
-          cmp "$p/bc5-multi.bin" "$p/bc5-multi-expected.bin"
-          for mode in 9 10; do
-            planes=3; if [ "$mode" = 10 ]; then planes=6; fi
-            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_SCALAR_CHANNEL=0 -DMC7_CV12_MULTIPLANE=$planes "$p/mc7_cv12_hdr.comp" -o "$p/hdr-multi-$mode.spv"
-            spirv-val --target-env vulkan1.1 "$p/hdr-multi-$mode.spv"
-            /tmp/cv12-vk "$p/hdr-multi-$mode.spv" "$mode" "$p/cv12-input-9.bin" "$p/hdr-multi-$mode.bin" "$planes"
-            if [ "$mode" = 9 ]; then
-              cat "$p"/scalar-9-{0,1,2}.bin > "$p/hdr-multi-$mode-expected.bin"
-            else
-              cat "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin > "$p/hdr-multi-$mode-expected.bin"
-            fi
-            cmp "$p/hdr-multi-$mode.bin" "$p/hdr-multi-$mode-expected.bin"
-          done
-      - name: Embed independently screened unsigned HDR converter
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
-      - name: Test CV2P12 encoded image copy compatibility
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
-          /tmp/test-cv12-copy
-      - name: Test signed view reconstruction contract
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_signed_view.c -o /tmp/test-cv12-signed-view
-          /tmp/test-cv12-signed-view
       - name: Test MC7 M6G memory and CPU pressure budget
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget
@@ -509,8 +206,6 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
           /tmp/test-image-memo
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv8_astc_chain.c -o /tmp/test-cv8-astc-chain
-          /tmp/test-cv8-astc-chain
       - name: Test bounded fresh VMA prefix parser
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_maps_prefix.c -o /tmp/test-maps-prefix
@@ -532,30 +227,21 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_csf_state.c -o /tmp/test-csf-state
           /tmp/test-csf-state
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -Iheaders/include -pthread PORTING/vendor-wrapper/test_alt021_defer.c -o /tmp/test-alt021-defer
-          /tmp/test-alt021-defer
           /tmp/test-p1-host
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w15.c -o /tmp/test-w15
           /tmp/test-w15
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv5.c -o /tmp/test-cv5
-          /tmp/test-cv5
-          python3 PORTING/vendor-wrapper/test_cv5_eac.py
-      - name: Test Witcher tiled lighting and shadow variants
-        run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w16.c -o /tmp/test-w16
           /tmp/test-w16
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv2_light.c -o /tmp/test-cv2-light
-          /tmp/test-cv2-light
           spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_w17.spvasm -o /tmp/w17-in.spv
-          spirv-val --target-env vulkan1.1 /tmp/w17-in.spv
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w17.c -o /tmp/test-w17
           /tmp/test-w17 /tmp/w17-in.spv /tmp/w17-out.spv
           spirv-val --target-env vulkan1.1 /tmp/w17-out.spv
           spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_w18.spvasm -o /tmp/w18-in.spv
-          spirv-val --target-env vulkan1.1 /tmp/w18-in.spv
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w18.c -o /tmp/test-w18
           /tmp/test-w18 /tmp/w18-in.spv /tmp/w18-out.spv
           spirv-val --target-env vulkan1.1 /tmp/w18-out.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -Iheaders/include -pthread PORTING/vendor-wrapper/test_alt021_defer.c -o /tmp/test-alt021-defer
+          /tmp/test-alt021-defer
       - name: Test P38 frame and memory budget policy
         run: |
           set -euxo pipefail
@@ -602,7 +288,6 @@ jobs:
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 /tmp/test-tbuf-mirror 0
           env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1
-          env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_SEARCH_US=0 /tmp/test-tbuf-mirror 1
       - name: Compile native ARM64 HAL bridge
         run: |
           set -euxo pipefail
@@ -670,66 +355,19 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
-      - name: Record CV2P12 ARM64 link preflight (not an installable driver)
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          mkdir -p dist/link-preflight
-          cp dist/elf-header.txt dist/elf-dynamic.txt dist/elf-symbols.txt dist/link-preflight/
-          sha256sum dist/package/libvulkan_mc7_vendor.so > dist/link-preflight/elf.sha256
-          printf '%s\n' 'ARM64 link and ELF validation only. Strict ASTC multi-plane sampling and Mali game validation remain required. Separate compatibility test package uses native signed/HDR formats.' > dist/link-preflight/STATUS.txt
-          echo "::notice::CV2P12 definitive release remains blocked. A clearly labeled compatibility test artifact may follow."
-      - name: Upload CV2P12 link preflight reports
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CV2P12-ARM64-link-preflight-NOT-A-DRIVER
-          path: dist/link-preflight/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Package CV2P12 Cherry compatibility test driver
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        run: |
-          set -euxo pipefail
-          python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --require-complete
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Alternative 0.2.1 R2",
-                      description="Alternative 0.2.1 R2: preserve R1, amortized deferred image FIFO and no advancement after failed submits. ID9, original quality and 20:9. Device validation pending.",
-                      author="MC7", packageVersion="MC7 Alternative 0.2.1 R2",
-                      vendor="MC7 vendor bridge", driverVersion="vendor-native",
-                      minApi=31, libraryName="libvulkan_mc7_vendor.so")
-          Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
-          PY
-          archive=MC7-Alternative-0.2.1-R2-ID9.zip
-          (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
-          unzip -tq "dist/$archive"
-          test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
-          sha256sum "dist/$archive"
-      - name: Upload single CV2P12 compatibility test ZIP
-        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
-        uses: actions/upload-artifact@v4
-        with:
-          name: MC7-Alternative-0.2.1-R2-ID9
-          path: dist/package/
-          compression-level: 9
-          if-no-files-found: error
-          retention-days: 14
       - name: Package experimental driver
-        if: github.ref_name != 'mali/mc7-cv2p12-astc-complete-work'
         run: |
           set -euxo pipefail
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Mali Vendor Bridge 118.40.123 N021 CV2P11 ID9",
-                      description="MC7 Core v2 Preview 11: native sliced ASTC volume capability path, four-game stability profiles, improved BC1 RGB and BC7 candidates gated by quality and hardware probes. HDR BC6H and SNORM unsupported. Strict ASTC with no ETC or expanded BC fallback. Real-device validation required.",
-                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.123-NC3-L1-N021-CV2P11",
+          meta = dict(schemaVersion=1, name="MC7 114 Alternative 0.2.1 W3 R1",
+                      description="Vendor-native Vulkan bridge for Mali-G720 MC7 (8GB RAM) on Peanuts Native 0.1.11 and MaliPeanutGPT. The v6 defaults (DM_VK_TBUF_GW=0, DM_VK_CLASSIC_RP=1, narrow integer RT, ultrawide off) plus a P46 line in the driver log with the MC7_ and DM_VK_ switches in use. MC7_TBUF_REFRESH is ignored unless MC7_TBUF_REFRESH_FORCE=1: it re-copied recycled scratch memory over FC27's crowd. P47 (FC 27): the GPU buffer copies that write the crowd's buffer textures are also copied into the host's row images before each render pass; the storage is found from the host's own uploads and guest memory, for images of up to 24 MiB of rows (the crowd's main image is 8.5 MiB); fills and inline updates into it are mirrored too; an image the host makes again over a storage found before is followed from its first upload (one matching probe is enough), with the whole storage copied into it once; every remembered GPU copy is looked for in the host's upload in one pass (the upload is several frames behind the newest copies); the log says per image whether it is mapped; an image uploaded in parts takes the one known storage of its shape at once and checks it at the first part with data; images of few distinct values (indices) are found from smaller GPU writes too after every upload of the host into a followed image the rows it uploaded are copied back from the GPU's own bytes before the next pass, and the table holds 24 GPU copies per image instead of 8 (the game's ring is longer), so a stale upload no longer leaves the crowd thin in alternate frames a remade image takes the one known storage of its shape at its first upload even when the host's older bytes disagree, and lets it go only after three disagreeing uploads, so the crowd is not thin for the frames before it is found (MC7_TBUF_MIRROR=0 turns it off).",
+                      author="MC7 / MaliPeanutGPT", packageVersion="118.40.114-ALT021-W3-R1",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           # Mirror the Peanuts DriverZip.safe naming rule and test the actual imported name:
-          # Avoid selecting the legacy FC camera plan by filename alone.
+          # this package keeps the v6 name family, which must not select the FC27 native camera plan.
           import re
           installed = re.sub(r"^[._]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", meta["name"]))[:64]
           assert not installed.startswith("FC27_NATIVE_CAMERA"), installed
@@ -737,16 +375,14 @@ jobs:
           print("installed folder name:", installed, len(installed))
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-118.40.123-N021-CV2P11-ID9.zip
+          archive=MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.114-ALT021-W3-R1.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - id: upload
-        if: github.ref_name != 'mali/mc7-cv2p12-astc-complete-work'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: MC7-118.40.123-N021-CV2P11-ID9
+          name: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.114-ALT021-W3-R1
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

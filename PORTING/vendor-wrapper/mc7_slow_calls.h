@@ -23,12 +23,7 @@ static bool p57_on(void){
     int o=atomic_load_explicit(&on,memory_order_relaxed);
     if(o<0){
         const char *e=getenv("MC7_SLOW_LOG");
-        // D1A/B completed. Avoid two clock reads and shared counter
-        // updates on each descriptor write/copy during ordinary play.
-        if(!e&&!getenv("DM_TEMP"))return false;
-        bool quiet=p1_title("/01003D100E9C6000")||p1_title("/0100C49025D3E000")||
-                   p1_title("/010035F022078000");
-        o=nx_compat_mode()&&(e?strcmp(e,"0")!=0:!quiet);
+        o=nx_compat_mode()&&(!e||strcmp(e,"0"));
         atomic_store(&on,o);
         LOGI("P57 slow driver call log: %s (calls of 20 ms or more; MC7_SLOW_LOG=0 off)",o?"on":"off");
     }
