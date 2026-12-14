@@ -17,7 +17,14 @@ preamble="""#version 450
 #extension GL_GOOGLE_include_directive : require
 #define SNX_TC_ASTC 1
 #define SNX_ASTC_ENC 1
-#define SNX_ASTC_VENDOR 1
+#ifndef MC7_SCARLET_VENDOR
+#define MC7_SCARLET_VENDOR 1
+#endif
+#define SNX_ASTC_VENDOR MC7_SCARLET_VENDOR
+// Keep the quality search active for difficult blocks. Do not alter the
+// independent acceptance thresholds or advertise support on this basis.
+#define SNX_ASTC_ARM_GOOD 16
+#define SNX_ASTC_HINT_ENOUGH 16
 #define SNX_ASTC_PASS 0
 #define SNX_BC7_DOT 0
 #include "texconv_modes.glsl"
@@ -46,13 +53,39 @@ void main(){
     as_hint=0u;
     hint_on=false;choice_on=false;
 #if MC7_ASTC_MODE == 0
-    // BC1 RGB's index 3 in three-color mode is opaque black.
-    // DirectBc1 is only valid here for four-color blocks.
-    if((b0&65535u)>(b0>>16u)&&DirectBc1(b0,b1,false)){
+    // The upstream BC1 decoder returns transparent black for index 3
+    // in three-color mode; BC1 RGB requires opaque black instead.
+    // Exact constant/two-color cases use legal RGB endpoints and 2-bit
+    // weights, including mixed black, without fitting or alpha changes.
+    uint c0=bc1_pixel(b0,b1,true,0u)|0xff000000u;
+    uint c1=c0;
+    bool have_second=false, many=false;
+    uint weights=0u;
+    for(uint i=0u;i<16u;i++){
+        uint c=bc1_pixel(b0,b1,true,i)|0xff000000u;
+        PX_SET(i,c);
+        if(c!=c0){
+            if(!have_second){c1=c;have_second=true;}
+            if(c!=c1)many=true;
+            weights|=3u<<(2u*i);
+        }
+    }
+    uint e0=b0&65535u,e1=b0>>16u;
+    if(!have_second){
+        result=DxVoid(c0);
+    }else if(!many){
+        result=DxOne(c0,c1,8u,2u,AS_B8,weights,0u);
+    }else if(e0>e1&&DirectBc1(b0,b1,false)){
         result=dx_block;
     }else{
-        for(uint i=0u;i<16u;i++)
-            PX_SET(i,bc1_pixel(b0,b1,true,i)|0xff000000u);
+        // Only hint a single color line if there are no off-line black
+        // texels; a fitter must handle the other cases.
+        bool black_index=(b1&(b1>>1u)&0x55555555u)!=0u;
+        if(!black_index){
+            as_h0a=bc1_pixel(b0,0u,true,0u)|0xff000000u;
+            as_h1a=bc1_pixel(b0,1u,true,0u)|0xff000000u;
+            as_hint=2u;as_hplane=3u;as_hib=3u;
+        }
         result=AstcEncode();
     }
 #else
