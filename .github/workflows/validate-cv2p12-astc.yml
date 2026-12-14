@@ -252,5 +252,7 @@ jobs:
           tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -fPIC -Wall -Wextra -Werror -fvisibility=hidden -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat -fsyntax-only PORTING/vendor-wrapper/mc7_vendor_hal.c
           echo "ARM64 syntax checked; no shared library or ZIP generated."
+      - name: Enforce independently qualified BC1 RGB and BC7 regression gate
+        run: python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --require-complete
       - name: Explicitly report non-release status
         run: echo "Candidate compilation and independent decoder measurements only. Runtime signed sampling and real Mali conformance remain required. No driver ZIP."

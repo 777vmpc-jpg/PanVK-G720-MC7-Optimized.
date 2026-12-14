@@ -89,3 +89,7 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 
 ## Independent HDR reference
 - Measure Arm astcenc thorough on the identical exact BC6 corpus and the same unsigned and signed magnitude-plane representations. Apply the existing independent error/sign gates to the resulting blocks, without selecting them for the runtime. This separates our single-mode GPU encoder limitations from those of the representation under a more capable encoder. The reference is not a proof of a mathematical quality ceiling and is not shipped. No release gate changed.
+
+## LDR quality milestone — CI 49206191370 (82abab3)
+- Constrained candidate 3 passed both unchanged independent quality gates: BC1 RGB 1074 blocks, 31.88 dB, max error 95, black/opaque/alpha errors 0; BC7 1025 blocks, 27.36 dB, max error 92, opaque error 0, alpha error 81. LDR mask 0x101; generated headers and ARM64 syntax check passed. No native Mali test has run.
+- Enforce that mask in subsequent candidate CI and the Android packaging workflow, so a regression cannot produce a green candidate result or proceed with an incomplete LDR selection. Existing selected shaders, vectors, runtime device probes and final release block remain in place. HDR compression and signed runtime are still incomplete.

@@ -309,7 +309,7 @@ jobs:
               done
             done
           done
-          python3 "$p/select_cv12_ldr.py" dist/research --install
+          python3 "$p/select_cv12_ldr.py" dist/research --install --require-complete
           python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Compile signed and unsigned HDR shader candidates
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'

@@ -39,3 +39,8 @@ for mode in (0,8):
         print(f"CV2P12 LDR mode={mode} remains unqualified")
 (root/"cv12-ldr-mask.txt").write_text(f"0x{mask:x}\n")
 print(f"CV2P12 independently qualified LDR mask=0x{mask:x}")
+# CI 49206191370 established both qualified modes on the independent
+# decoder. Treat loss of either as a regression, not an acceptable green
+# workflow. Keep this separate from physical-device eligibility.
+if "--require-complete" in sys.argv[2:] and mask != 0x101:
+    sys.exit("CV2P12 regression: BC1 RGB and BC7 quality mask must be 0x101")
