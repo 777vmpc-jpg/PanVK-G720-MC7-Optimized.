@@ -47,6 +47,19 @@ jobs:
           set -o pipefail
           mkdir -p results
           bash harness/lab/smoke.sh target results headers/include 2>&1 | tee results/smoke.log
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Compile Android ARM64 target probes
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          bash harness/lab/android-build.sh target headers/include "$ANDROID_HOME/ndk/29.0.14206865" results
+      - name: Package ARM64 probe suite (not a driver)
+        run: |
+          cp harness/lab/android-run.sh results/android/
+          cp harness/lab/ARM-ACCESS.md results/android/
+          (cd results/android && sha256sum vk-identity test-exposure test-witcher-fb *.spv > SHA256SUMS)
       - name: Report real tool availability
         if: always()
         run: |

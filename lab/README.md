@@ -25,3 +25,6 @@ The expanded run failed in both trees because Ubuntu headers lack VK_MEMORY_MAP_
 
 ## V4 pixel-level exposure regression
 The same actual P66+P68 transformations in both trees are applied to a new synthetic fragment shader with finite and NaN outputs, on a 256x1 R32_SFLOAT target. Readback checks every pixel: finite 0.25 must stay exact, original NaNs must remain NaNs, patched NaN pixels must retain the 0.75 clear value. This only validates the conditional output hold on a synthetic image, not FC exposure, temporal history, HDR or actual Mali behavior. No game assets or driver changes. The analyzer also reports missing native 20:9 aspect plan separately from swapchain dimensions; a projection or pack mismatch prevents matched certification. The real FC captures 185726 and 191334 had the same swapchain but different native aspect plan; compare as unmatched observations only.
+
+## V5 Android target package
+The hosted lab now cross-compiles the same exposure and framebuffer tests plus identity probe for ARM64 Android API 31. The artifact includes a checksummed ADB execution script for an already authorized target, with no APK or root. See lab/ARM-ACCESS.md. Cross-compilation is not execution. The target probes test stock Vulkan, not the custom MC7 Android HAL. No licensed packages or user logs uploaded.
