@@ -266,18 +266,29 @@ inplace_done:
             const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv),sizeof(mc7_astc0_spv),sizeof(mc7_astc8_spv),sizeof(mc7_astc9_spv)};
             const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input,mc7_astc0_input,mc7_astc8_input,mc7_astc9_input};
             const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected,mc7_astc0_expected,mc7_astc8_expected,mc7_astc9_expected};
-            unsigned passed=0,ipassed=0;
-            for(unsigned k=0;k<8;k++){
-                unsigned mode=modes[k],block=(mode==0||mode==1||mode==4)?8:16;
-                if(!(r47_astc_mask()&(1u<<mode))||(mode==9&&!hdr))continue;
+            unsigned passed=0,ipassed=0,cv12_native_passed=0;
+            const unsigned extra_count=strict?MC7_CV12_NATIVE_PROBE_COUNT:0u;
+            for(unsigned k=0;k<8+extra_count;k++){
+                const bool extra=k>=8;
+                const struct mc7_cv12_native_probe_entry *e=extra?&mc7_cv12_native_probes[k-8]:NULL;
+                unsigned mode=extra?e->mode:modes[k];
+                unsigned block=extra?e->block:(mode==0||mode==1||mode==4)?8:16;
+                const uint32_t *input=extra?e->input:inputs[k],*expected=extra?e->expected:gold[k];
+                const uint32_t *code=extra?e->code:codes[k];
+                size_t size=extra?e->size:sizes[k];
+                if(!extra&&(!(r47_astc_mask()&(1u<<mode))||(mode==9&&!hdr)))continue;
+                // These are compute-only diagnostic probes; even a pass
+                // does not establish native HDR image sampling support.
+                struct timespec cv12_start={0},cv12_end={0};
+                clock_gettime(CLOCK_MONOTONIC,&cv12_start);
                 VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0,ibad=0;
                 VkCommandBuffer at=VK_NULL_HANDLE;
                 memset(ptr,0xcd,TOTAL);
-                memcpy(ptr,inputs[k],BLOCKS*block);
+                memcpy(ptr,input,BLOCKS*block);
                 // Separate input, output and in-place areas by guard
                 // regions. An overrun cannot be hidden by a later dispatch.
-                if(block==16)memcpy((char *)ptr+4*STRIDE,inputs[k],BLOCKS*block);
-                VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizes[k],.pCode=codes[k]};
+                if(block==16)memcpy((char *)ptr+4*STRIDE,input,BLOCKS*block);
+                VkShaderModuleCreateInfo am={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=size,.pCode=code};
                 if((ar=sm(dev,&am,NULL,&astc_shader)))goto astc_done;
                 ci.stage.module=astc_shader;ci.stage.pSpecializationInfo=NULL;
                 if((ar=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&astc_pipeline)))goto astc_done;
@@ -298,21 +309,30 @@ inplace_done:
                 if((ar=submit(q,1,&asub,VK_NULL_HANDLE))||(ar=idle(q)))goto astc_done;
                 atomic_thread_fence(memory_order_seq_cst);
                 for(unsigned j=0;j<BLOCKS;j++){
-                    if(memcmp((char *)ptr+2*STRIDE+j*16,gold[k]+j*4,16))bad++;
-                    if(block==16&&memcmp((char *)ptr+4*STRIDE+j*16,gold[k]+j*4,16))ibad++;
+                    if(memcmp((char *)ptr+2*STRIDE+j*16,expected+j*4,16))bad++;
+                    if(block==16&&memcmp((char *)ptr+4*STRIDE+j*16,expected+j*4,16))ibad++;
                 }
-                if(memcmp(ptr,inputs[k],BLOCKS*block))guard++;
+                if(memcmp(ptr,input,BLOCKS*block))guard++;
                 for(unsigned j=BLOCKS*block/4;j<2*STRIDE/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
                 for(unsigned j=3*STRIDE/4;j<(block==16?4*STRIDE:TOTAL)/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
                 if(block==16)for(unsigned j=5*STRIDE/4;j<TOTAL/4;j++)if(((uint32_t *)ptr)[j]!=0xcdcdcdcdu)guard++;
-                if(!bad&&!guard){passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
+                if(!bad&&!guard){
+                    if(extra){if(!ibad)cv12_native_passed|=1u<<(k-8);}
+                    else{passed|=1u<<mode;if(block==16&&!ibad)ipassed|=1u<<mode;}
+                }
 astc_done:
-                LOGI("R47 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",
+                clock_gettime(CLOCK_MONOTONIC,&cv12_end);
+                if(extra){
+                    double ms=(cv12_end.tv_sec-cv12_start.tv_sec)*1000.0+(cv12_end.tv_nsec-cv12_start.tv_nsec)/1000000.0;
+                    LOGI("CV2P12 native encoder probe %s result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u elapsed_ms=%.2f pass=%d runtime_ready=0",
+                        e->name,ar,BLOCKS,bad,guard,ibad,ms,(cv12_native_passed&(1u<<(k-8)))!=0);
+                }else LOGI("R47 PR112 ASTC probe mode=%u result=%d blocks=%u mismatches=%u guard=%u inplace_bad=%u enabled=%d",
                      mode,ar,BLOCKS,bad,guard,ibad,(passed&(1u<<mode))!=0);
                 if(astc_pipeline){dcp(dev,astc_pipeline,NULL);astc_pipeline=VK_NULL_HANDLE;}
                 if(astc_shader){dsm(dev,astc_shader,NULL);astc_shader=VK_NULL_HANDLE;}
-                if(ar==VK_ERROR_DEVICE_LOST){passed=ipassed=0;break;}
+                if(ar==VK_ERROR_DEVICE_LOST){passed=ipassed=cv12_native_passed=0;break;}
             }
+            if(extra_count)LOGI("CV2P12 multi-plane encoder native probe passed_mask=0x%x count=%u runtime_ready=0",cv12_native_passed,extra_count);
             if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
             LOGI("R47 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x requested_mask=0x%x",passed,ipassed,r47_astc_mask());
         }

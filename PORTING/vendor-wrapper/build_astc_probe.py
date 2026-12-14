@@ -116,5 +116,39 @@ if not hdr:
     for name in ("input","expected","spv"):
         header+=arr("mc7_astc9_"+name,bytes(4))
 header+=f"#define MC7_CV12_HDR_QUALIFIED {int(hdr)}u"+chr(10)
+# Embed approved multi-plane encoders and reference data for a native
+# compute probe only. This table is intentionally separate from the
+# advertised format mask and cannot enable an image representation.
+probe_entries=[]
+def gate_ok(path, prefix):
+    if not path.is_file():
+        return False
+    return any(line.startswith(prefix) and
+        "sign_gate=1 error_gate=1 runtime_ready=0" in line
+        for line in path.read_text().splitlines())
+def add_native_probe(label,mode,blk,raw_path,coded_path,shader_path):
+    global header
+    shader=shader_path.read_bytes()
+    assert len(shader)%4==0 and shader[:4]==bytes.fromhex("03022307")
+    raw,coded=probe_subset(raw_path.read_bytes(),coded_path.read_bytes(),blk)
+    prefix="mc7_cv12_native_"+label
+    header+=arr(prefix+"_input",raw)+arr(prefix+"_expected",coded)+arr(prefix+"_spv",shader)
+    probe_entries.append(f'{{{mode}u,{blk}u,{prefix}_input,{prefix}_expected,{prefix}_spv,sizeof({prefix}_spv),"{label}"}}')
+if len(sys.argv)>5:
+    root=Path(sys.argv[5])
+    if gate_ok(root/"cv12-snorm-5-quality.txt","CV12 candidate mode 5 "):
+        add_native_probe("snorm5",5,8,root/"cv12-input-5.bin",root/"cv12-output-5.bin",root/"snorm-5.spv")
+    if gate_ok(root/"cv12-split-quality.txt","CV12 candidate mode 12 "):
+        for c in (0,1):
+            add_native_probe(f"split5_{c}",5,8,root/f"cv12-split-{c}.bin",root/f"cv12-split-{c}.astcbin",root/"snorm-5.spv")
+    for mode in (9,10,11):
+        signed=int(mode!=9)
+        if gate_ok(root/f"cv12-gpu-scalar{10 if signed else 9}.txt",f"CV12 scalar HDR GPU signed={signed} "):
+            for c in (0,1,2):
+                name=f"scalar{mode}_{c}"
+                add_native_probe(name,mode,16,root/"cv12-input-9.bin",root/f"scalar-{mode}-{c}.bin",root/f"scalar-{mode}-{c}.spv")
+header+="#include <stddef.h>\nstruct mc7_cv12_native_probe_entry { unsigned mode,block; const uint32_t *input,*expected,*code; size_t size; const char *name; };\n"
+header+="static const struct mc7_cv12_native_probe_entry mc7_cv12_native_probes[]={"+(",\n".join(probe_entries) if probe_entries else "{0}")+"};\n"
+header+=f"#define MC7_CV12_NATIVE_PROBE_COUNT {len(probe_entries)}u\n"
 Path(sys.argv[4]).write_text(header)
 print("PR112 reference vectors: 5120 blocks across BC1, BC2, BC3, BC4, BC5")
