@@ -34,11 +34,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
-      - name: Fetch same pinned Vulkan headers as production build
+      - name: Fetch official Khronos Vulkan headers 1.4.363
         run: |
-          git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
-          test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
-          git -C headers sparse-checkout set include
+          git clone --depth 1 --branch v1.4.363 https://github.com/KhronosGroup/Vulkan-Headers.git headers
+          test "$(git -C headers rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
           grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
       - name: Check log regression policy
         run: python3 harness/lab/analyze.py --selftest
@@ -74,5 +73,58 @@ jobs:
         if: always()
         with:
           name: MC7-lab-${{ matrix.label }}
+          path: results/
+          retention-days: 7
+
+  arm64-vm:
+    name: Native ARM64 VM (${{ matrix.label }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: reference-R3
+            ref: '52e9e5f3d5e9519fa0571bc13ced188f7e2ed3d3'
+          - label: candidate
+            ref: '${{ github.sha }}'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          path: target
+          persist-credentials: false
+      - name: Verify architecture and report VM limits
+        run: |
+          mkdir -p results
+          test "$(uname -m)" = aarch64
+          uname -m | tee results/architecture.txt
+          lscpu > results/cpu.txt
+          free -m > results/memory.txt
+          echo 'ARM64 Linux VM; not Android, not Mali-G720, not a phone model' > results/target-scope.txt
+      - name: Install CPU Vulkan test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+      - name: Fetch official Khronos Vulkan headers 1.4.363
+        run: |
+          git clone --depth 1 --branch v1.4.363 https://github.com/KhronosGroup/Vulkan-Headers.git headers
+          test "$(git -C headers rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+          grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
+      - name: Run native ARM64 functional tests
+        run: |
+          set -o pipefail
+          python3 harness/lab/analyze.py --selftest
+          bash harness/lab/smoke.sh target results headers/include 2>&1 | tee results/smoke.log
+          file results/test-exposure | tee results/executable-architecture.txt
+          grep -E 'ARM aarch64|ARM64' results/executable-architecture.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MC7-arm64-vm-${{ matrix.label }}
           path: results/
           retention-days: 7
