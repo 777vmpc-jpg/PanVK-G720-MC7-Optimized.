@@ -95,6 +95,8 @@ static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_et
 static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
 static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties) bc_native_image_format;
+static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties2) bc_native_format2;
+static _Atomic(PFN_vkGetPhysicalDeviceImageFormatProperties2) bc_native_image_format2;
 static _Atomic(PFN_vkCmdCopyBufferToImage) bc_native_copy;
 static _Atomic(PFN_vkCmdBindPipeline) bc_native_bind;
 static _Atomic(PFN_vkCmdBindDescriptorSets) bc_native_sets;
@@ -504,6 +506,65 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
         if(r==VK_SUCCESS)out->sampleCounts&=VK_SAMPLE_COUNT_1_BIT;return r;
     }
     return fn(pd,f,type,tiling,use,flags,out);
+}
+/* Core 1.1/KHR queries must obey the same strict ASTC policy as the
+ * legacy queries. Do not return guest-native BC capabilities for a
+ * format the bridge will reject at creation. */
+static VkFormat cv12_query_target(VkPhysicalDevice pd,VkFormat f){
+    VkFormat target=r44_astc_format(f);
+    if(!target)return VK_FORMAT_UNDEFINED;
+    VkDevice probed=atomic_load(&r44_astc_device);
+    VkPhysicalDevice owner=VK_NULL_HANDLE;
+    if(probed)(void)r32_etc_device(probed,&owner);
+    return probed&&owner==pd&&!r45_astc_mode(probed,f,false)?VK_FORMAT_UNDEFINED:target;
+}
+static VKAPI_ATTR void VKAPI_CALL cv12_format2(VkPhysicalDevice pd,VkFormat f,VkFormatProperties2 *out){
+    PFN_vkGetPhysicalDeviceFormatProperties2 fn=atomic_load(&bc_native_format2);
+    if(!fn||!out)return;
+    if(!cv7_astc_only()||!panvk_format_is_bc(f)){fn(pd,f,out);return;}
+    VkFormat target=cv12_query_target(pd,f);
+    fn(pd,target?target:f,out);
+    const VkFormatFeatureFlags mask=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
+        VK_FORMAT_FEATURE_TRANSFER_DST_BIT|VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    const VkFormatFeatureFlags need=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    bool ok=target&&(out->formatProperties.optimalTilingFeatures&need)==need;
+    out->formatProperties.linearTilingFeatures=0;
+    out->formatProperties.bufferFeatures=0;
+    out->formatProperties.optimalTilingFeatures=ok?out->formatProperties.optimalTilingFeatures&mask:0;
+    for(VkBaseOutStructure *p=out->pNext;p;p=p->pNext){
+        if(p->sType==VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3){
+            VkFormatProperties3 *q=(VkFormatProperties3 *)p;
+            q->linearTilingFeatures=0;q->bufferFeatures=0;
+            q->optimalTilingFeatures=ok?q->optimalTilingFeatures&(VkFormatFeatureFlags2)mask:0;
+        }
+    }
+}
+static VKAPI_ATTR VkResult VKAPI_CALL cv12_image_format2(VkPhysicalDevice pd,
+    const VkPhysicalDeviceImageFormatInfo2 *in,VkImageFormatProperties2 *out){
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 fn=atomic_load(&bc_native_image_format2);
+    if(!fn||!in||!out)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(!cv7_astc_only()||!panvk_format_is_bc(in->format))return fn(pd,in,out);
+    memset(&out->imageFormatProperties,0,sizeof(out->imageFormatProperties));
+    VkFormat target=cv12_query_target(pd,in->format);
+    if(!target||!bc_usage_ok(in->type,in->tiling,in->usage,in->flags)||
+       !(in->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(in->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    /* Only translate representation-independent view format lists.
+     * External handles, video profiles, and other query chains are not
+     * supported by this emulation path. */
+    const VkBaseInStructure *p=in->pNext;
+    if(p&&(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext))
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    struct cv8_astc_chain chain={0};
+    const void *next=NULL;
+    if(!cv8_astc_chain_map(in->pNext,in->format,r44_astc_format,r45_astc_codec,&chain,&next))
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    VkPhysicalDeviceImageFormatInfo2 mapped=*in;
+    mapped.format=target;mapped.pNext=next;
+    VkResult r=fn(pd,&mapped,out);
+    if(r==VK_SUCCESS)out->imageFormatProperties.sampleCounts&=VK_SAMPLE_COUNT_1_BIT;
+    return r;
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
 static atomic_uint_fast64_t r45_astc_per_mode[10],r47_copy_regions_saved;
@@ -1389,6 +1450,23 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     if(!c||!regions||!n||n>256||c->overflow||c->simultaneous){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     if(c->error)return;
     bool etc=native_etc!=VK_FORMAT_UNDEFINED,astc=r44_is_astc(native_etc);
+    /* Copy image metadata once for the whole batch; validate before any
+     * scratch allocation or command recording, including later stripes. */
+    if(cv7_astc_only()){
+        struct bc_image meta={0};
+        pthread_mutex_lock(&r47_image_mu);
+        const struct bc_image *i=bc_images[bc_image_bucket(img)];
+        while(i&&(i->image!=img||i->dev!=c->dev))i=i->next;
+        if(i)meta=*i;
+        pthread_mutex_unlock(&r47_image_mu);
+        if(!meta.image||!(meta.usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;
+        }
+        for(uint32_t j=0;j<n;j++)
+            if(!cv12_upload_region(meta.extent,meta.mip_levels,meta.array_layers,meta.type,regions+j)){
+                bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;
+            }
+    }
     uint32_t blk=panvk_bc_block_size(fmt),tex=mc7_bc_texel(fmt),dst_blk=astc?16:blk;
     uint64_t total=0,region_bytes[256];
     for(uint32_t i=0;i<n;i++){

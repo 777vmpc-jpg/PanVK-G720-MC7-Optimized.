@@ -3794,6 +3794,14 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         atomic_store(&bc_native_image_format,(PFN_vkGetPhysicalDeviceImageFormatProperties)real);
         return (PFN_vkVoidFunction)bc_image_format;
     }
+    if(!strcmp(name,"vkGetPhysicalDeviceFormatProperties2")||!strcmp(name,"vkGetPhysicalDeviceFormatProperties2KHR")){
+        atomic_store(&bc_native_format2,(PFN_vkGetPhysicalDeviceFormatProperties2)real);
+        return (PFN_vkVoidFunction)cv12_format2;
+    }
+    if(!strcmp(name,"vkGetPhysicalDeviceImageFormatProperties2")||!strcmp(name,"vkGetPhysicalDeviceImageFormatProperties2KHR")){
+        atomic_store(&bc_native_image_format2,(PFN_vkGetPhysicalDeviceImageFormatProperties2)real);
+        return (PFN_vkVoidFunction)cv12_image_format2;
+    }
     if (!strcmp(name,"vkEnumerateDeviceExtensionProperties")) {
         atomic_store(&native_enum_ext,(PFN_vkEnumerateDeviceExtensionProperties)real);
         return (PFN_vkVoidFunction)bridge_enum_ext;

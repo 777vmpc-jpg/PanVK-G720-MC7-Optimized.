@@ -68,3 +68,26 @@ static inline bool cv12_upload_pitch(uint32_t w,uint32_t height,
     if(r>UINT32_MAX||rows>UINT32_MAX/r)return false;
     *row=r;*slice=rows*r;return true;
 }
+
+/* Compressed uploads may end on a partial block only at the mip edge.
+ * Array layers and 3D depth are distinct axes. */
+static inline bool cv12_upload_region(VkExtent3D base,uint32_t mips,uint32_t layers,
+    VkImageType type,const VkBufferImageCopy *r){
+    if(!r||r->imageSubresource.mipLevel>=mips||
+       r->imageSubresource.mipLevel>=32u||!r->imageSubresource.layerCount||
+       r->imageSubresource.baseArrayLayer>=layers||
+       r->imageSubresource.layerCount>layers-r->imageSubresource.baseArrayLayer||
+       r->imageSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT)return false;
+    uint32_t m=r->imageSubresource.mipLevel;
+    if(!cv12_alias_axis(base.width,m,r->imageOffset.x,r->imageExtent.width)||
+       !cv12_alias_axis(base.height,m,r->imageOffset.y,r->imageExtent.height)||
+       !cv12_alias_axis(base.depth,m,r->imageOffset.z,r->imageExtent.depth)||
+       r->imageOffset.x%4||r->imageOffset.y%4)return false;
+    if((r->imageExtent.width%4&&
+        (uint64_t)r->imageOffset.x+r->imageExtent.width!=cv12_mip_dim(base.width,m))||
+       (r->imageExtent.height%4&&
+        (uint64_t)r->imageOffset.y+r->imageExtent.height!=cv12_mip_dim(base.height,m)))return false;
+    if(type==VK_IMAGE_TYPE_3D)
+        return r->imageSubresource.baseArrayLayer==0&&r->imageSubresource.layerCount==1;
+    return type==VK_IMAGE_TYPE_2D&&r->imageOffset.z==0&&r->imageExtent.depth==1;
+}

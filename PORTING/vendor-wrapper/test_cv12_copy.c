@@ -40,5 +40,25 @@ int main(void){
     assert(!cv12_upload_pitch(1,1,0xfffffffcu,0xfffffffcu,16,&row,&slice));
     assert(!cv12_upload_pitch(1,1,65536,65536,16,&row,&slice));
     assert(!cv12_upload_pitch(1,1,0,0,0,&row,&slice));
+    VkExtent3D base={17,9,1};
+    VkBufferImageCopy r={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,1,1},
+        .imageOffset={12,4,0},.imageExtent={5,5,1}};
+    assert(cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageExtent.width=4;
+    assert(cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageExtent.width=3;
+    assert(!cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageExtent.width=6;
+    assert(!cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageExtent.width=5;
+    r.imageSubresource.baseArrayLayer=2;
+    assert(!cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageSubresource.baseArrayLayer=0;
+    r.imageSubresource.mipLevel=1;
+    assert(!cv12_upload_region(base,3,2,VK_IMAGE_TYPE_2D,&r));
+    r.imageSubresource.mipLevel=0;
+    r.imageOffset.z=1;r.imageExtent.depth=2;base.depth=4;
+    assert(cv12_upload_region(base,3,1,VK_IMAGE_TYPE_3D,&r));
+    assert(!cv12_upload_region(base,3,1,VK_IMAGE_TYPE_2D,&r));
     return 0;
 }
