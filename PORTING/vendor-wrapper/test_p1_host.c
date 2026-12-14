@@ -71,7 +71,12 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(p40_fc_etc_host("8d8214e74b60")&&!p1_new_host("8d8214e74b60"));
     assert(!p40_push_requested("8d8214e74b60","1"));
+    assert(!setenv("DM_VK_CHUNK_PASS","150",1));
+    assert(!setenv("DM_VK_PUSH_DESC","1",1));
     assert(mc7_114_alt_defaults("8d8214e74b60",1700));
+    assert(!strcmp(getenv("DM_VK_CHUNK_PASS"),"0"));
+    assert(!strcmp(getenv("DM_VK_PUSH_DESC"),"0"));
+    assert(!strcmp(getenv("DM_VK_GPU_FLOOR_VIA"),"adpf"));
     assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"1"));
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
     assert(mc7_w5_witcher("8d8214e74b60"));

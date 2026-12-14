@@ -2489,9 +2489,42 @@ static bool p41_fork_hooks(void){
     const char *e=getenv("MC7_FORK_HOOKS");
     return p30_mali_process&&(!e||strcmp(e,"0"));
 }
+/* No shader rewrite: identify float exposure pipeline candidates without
+ * GPU readbacks, additional submits or per-draw hooks. A float format alone
+ * is not proof of exposure. Classic RP format details are logged separately. */
+static bool mc7_114_exposure_on(void){
+    return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000");
+}
+static bool mc7_114_exposure_fmt(VkFormat f){
+    return f==VK_FORMAT_R32_SFLOAT||f==VK_FORMAT_R16_SFLOAT||
+           f==VK_FORMAT_R32G32B32A32_SFLOAT||f==VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+static void mc7_114_exposure_pipeline(const VkGraphicsPipelineCreateInfo *ci){
+    if(!ci||!ci->pStages||!mc7_114_exposure_on())return;
+    static atomic_uint audit;
+    if(atomic_load_explicit(&audit,memory_order_relaxed)>=128)return;
+    uint64_t hash=0;VkFormat fmt=VK_FORMAT_UNDEFINED;uint32_t colors=0;
+    for(uint32_t i=0;i<ci->stageCount;i++)if(ci->pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+        hash=mc7_mod_hash(ci->pStages[i].module);
+    if(!hash)return;
+    for(const VkBaseInStructure *p=(const VkBaseInStructure *)ci->pNext;p;p=p->pNext)
+        if(p->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
+            const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)p;
+            colors=r->colorAttachmentCount;
+            if(colors==1&&r->pColorAttachmentFormats)fmt=r->pColorAttachmentFormats[0];
+            break;
+        }
+    bool historical=hash==UINT64_C(0xb8e5d704c13cb6e0);
+    if(!historical&&!mc7_114_exposure_fmt(fmt))return;
+    if(atomic_fetch_add_explicit(&audit,1,memory_order_relaxed)>=128)return;
+    const VkPipelineColorBlendStateCreateInfo *b=ci->pColorBlendState;
+    int blend=b&&b->attachmentCount==1&&b->pAttachments?(int)b->pAttachments[0].blendEnable:-1;
+    LOGI("114 FC exposure candidate fs=%016llx fmt=%d colors=%u blend=%d historical=%d rp=%p (audit only)",
+        (unsigned long long)hash,(int)fmt,colors,blend,historical,(void *)(uintptr_t)ci->renderPass);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
+    if(ci)for(uint32_t i=0;i<n;i++){mc7_pipeline_note(&ci[i]);mc7_114_exposure_pipeline(&ci[i]);}
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
@@ -4219,6 +4252,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
     if(p30_mali_process)p30_mali_defaults();
+    if(nx_compat_mode()&&mc7_114_alt_defaults(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
+        LOGI("114 ALT021 Mali readiness: pass splits off, ADPF route, original frame cadence");
     if(nx_compat_mode()&&mc7_fc_camera_selected()){
         int camera=mc7_fc_camera_prepare();
         LOGI("FC27 native camera readiness status=%d plan=%d (1 prepared, 2 explicit kept, -1 late, -2 aspect conflict, -3 env failure; verify host aspect plan log)",camera,mc7_fc_camera_plan_active());

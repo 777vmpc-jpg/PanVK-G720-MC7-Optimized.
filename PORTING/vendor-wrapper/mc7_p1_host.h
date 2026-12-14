@@ -31,7 +31,12 @@ static inline bool mc7_114_alt_defaults(const char *b,unsigned available){
     setenv("DM_VK_TEX_MEMO","1",0);setenv("DM_VK_VIN_SKIP","1",0);
     setenv("DM_VK_VB_FILTER","1",0);setenv("DM_VK_DYN_FILTER","1",0);
     setenv("DM_VK_BAR_KEEP","1",0);setenv("DM_VK_PASS_KEEP","1",0);
-    setenv("DM_VK_CHUNK_PASS","0",0);setenv("DM_THERMAL_CAP","1",0);
+    /* The stock 150-draw split was measured on Adreno. Keep pass-boundary
+     * chunking, real barriers and fences, but not intra-pass store/reload. */
+    setenv("DM_VK_CHUNK_PASS","0",1);setenv("DM_THERMAL_CAP","1",0);
+    /* Mali uses the host's ADPF path, not the KGSL context constraint. */
+    setenv("DM_VK_GPU_FLOOR_VIA","adpf",0);
+    if(p1_title("/0100C49025D3E000"))setenv("DM_VK_PUSH_DESC","0",1);
     setenv("DM_VK_ADPF","1",0);setenv("DM_VK_ADPF_GPU","1",0);
     setenv("DM_VK_ADPF_SPAN","100",0);
     if(mc7_w5_witcher(b)){
