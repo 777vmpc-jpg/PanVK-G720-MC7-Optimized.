@@ -687,6 +687,8 @@ jobs:
           path: dist/link-preflight/
           if-no-files-found: error
           retention-days: 14
+      - name: MC7 lab log regression selftest
+        run: python3 lab/analyze.py --selftest
       - name: Package CV2P12 Cherry compatibility test driver
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         run: |

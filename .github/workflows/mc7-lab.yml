@@ -1,0 +1,56 @@
+name: MC7 Regression Laboratory
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/mc7-cv2p12-astc-complete-work]
+    paths:
+      - 'lab/**'
+      - 'PORTING/vendor-wrapper/**'
+      - '.github/workflows/mc7-lab.yml'
+permissions:
+  contents: read
+jobs:
+  software:
+    name: Software regression (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: reference-R3
+            ref: '52e9e5f3d5e9519fa0571bc13ced188f7e2ed3d3'
+          - label: candidate
+            ref: '${{ github.sha }}'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: harness
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          path: target
+      - name: Install software Vulkan and shader tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+      - name: Check log regression policy
+        run: python3 harness/lab/analyze.py --selftest
+      - name: Run functional assertions with the same tools
+        run: bash harness/lab/smoke.sh target results
+      - name: Report real tool availability
+        if: always()
+        run: |
+          mkdir -p results
+          if command -v malioc >/dev/null; then
+            echo 'Mali compiler found; run optional lab/mali.sh' > results/mali-status.txt
+          else
+            echo 'BLOCKED: Mali Offline Compiler not installed on hosted runner' > results/mali-status.txt
+          fi
+          echo 'BLOCKED: no provisioned TC2 FVP Android + Mali DDK image or physical Mali device' > results/fvp-status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MC7-lab-${{ matrix.label }}
+          path: results/
+          retention-days: 7

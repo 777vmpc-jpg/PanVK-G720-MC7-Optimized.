@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run the same assertions on each source tree, not a timing benchmark.
+set -euo pipefail
+src="$(realpath "$1")/PORTING/vendor-wrapper"
+out="$(realpath -m "$2")"
+mkdir -p "$out"
+cd "$out"
+for t in p1_host p38_budget w15 w16 cv2_light; do
+  cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "test-$t"
+  "./test-$t"
+done
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -pthread "$src/test_alt021_defer.c" -o test-defer
+./test-defer
+for t in w17 w18; do
+  spirv-as --target-env vulkan1.1 --preserve-numeric-ids "$src/test_$t.spvasm" -o "$t-in.spv"
+  spirv-val --target-env vulkan1.1 "$t-in.spv"
+  cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "test-$t"
+  "./test-$t" "$t-in.spv" "$t-out.spv"
+  spirv-val --target-env vulkan1.1 "$t-out.spv"
+done
+glslangValidator -V --target-env vulkan1.1 -S frag "$src/test_nan_hold.frag" -o nh-in.spv
+cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_nan_hold.c" -o test-nh
+./test-nh nh-in.spv nh-out.spv 2 3
+spirv-val --target-env vulkan1.1 nh-out.spv
+test "$(spirv-dis nh-out.spv | grep -c OpKill)" = 3
+glslangValidator -V --target-env vulkan1.1 -S vert "$src/test_uw_full.vert" -o w2-vs.spv
+cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_witcher_fb.c" -o test-witcher-fb -l:libvulkan.so.1
+icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+test -n "$icd"
+VK_ICD_FILENAMES="$icd" ./test-witcher-fb w2-vs.spv
+printf '%s\n' 'MC7 functional software smoke PASS (not Mali hardware)' > result.txt
