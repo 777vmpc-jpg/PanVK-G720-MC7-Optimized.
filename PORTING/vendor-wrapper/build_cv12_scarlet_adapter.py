@@ -17,6 +17,62 @@ body=src.split(marker)[0]
 # Candidate 3 extends the generic opaque partition search; it is never
 # selected merely because the shader compiles.
 generic=(up/"astc_encode.glsl").read_text()
+# Keep the baseline variants intact. For candidate 3, score exact black
+# and excessive per-component errors while fitting, not just afterwards.
+# 16 * (1<<24) plus all squared errors fits in uint32.
+fitter=(up/"bc7_encode.glsl").read_text()
+old_error="    return Dot4(v, v) + pp - 2u * Dot4(v, p);"
+assert fitter.count(old_error)==1
+fitter=fitter.replace(old_error, """    uint e=Dot4(v, v) + pp - 2u * Dot4(v, p);
+#if MC7_ASTC_MODE == 0
+    if ((p & 0xFFFFFFu)==0u && (v & 0xFFFFFFu)!=0u)
+        e += 0x1000000u;
+#elif MC7_ASTC_MODE == 8
+    // A large local error can destroy an alpha mask or a normal even when
+    // the overall PSNR is adequate. Do not waive the independent gate.
+    for (uint c=0u;c<4u;c++){
+        int delta=abs(int(Ch(v,c))-int(Ch(p,c)));
+        if(delta>96)e+=256u*uint((delta-96)*(delta-96));
+    }
+#endif
+    return e;""")
+(out.parent/"cv12_bc7_encode_constrained.glsl").write_text(fitter)
+old_fitter='#include "bc7_encode.glsl"'
+assert body.count(old_fitter)==1
+body=body.replace(old_fitter, chr(10).join((
+    '#if MC7_SCARLET_VENDOR == 3',
+    '#include "cv12_bc7_encode_constrained.glsl"',
+    '#else',
+    old_fitter,
+    '#endif',
+)))
+# Give black-constrained blocks explicit legal zero endpoint candidates,
+# instead of hoping a covariance/least-squares fit happens to hit zero.
+anchor_black="/* two planes, channel plane"
+assert generic.count(anchor_black)==1
+generic=generic.replace(anchor_black, """#if MC7_ASTC_MODE == 0
+void AsTryBlackAnchor(){
+    bool black=false;
+    for(uint k=0u;k<16u;k++)black=black||((PX(k)&0xFFFFFFu)==0u);
+    if(!black)return;
+    for(uint ib=2u;ib<=3u;ib++){
+        AsShape(1u,0u,ib,AS_B8,0u,15u);
+        fit_err=0xFFFFFFFFu;
+        for(uint k=0u;k<16u;k++){
+            uint c=PX(k);
+            Try(0u,1u,false,0,0,0,255,AsC(c,0u),AsC(c,1u),AsC(c,2u),255);
+        }
+        AsKeepOne(8u,ib,AS_B8);
+    }
+}
+#endif
+
+/* two planes, channel plane""")
+# In the exhaustive variant a source hint is not proof that a partition
+# is unnecessary, especially for off-line black and high local errors.
+old_skip="            if (hinted && as_hint != 3u) continue;"
+assert generic.count(old_skip)==1
+generic=generic.replace(old_skip,"            // Try partitions even if the source supplied a line hint.")
 old="            AsTryTwo(part, false);"
 assert generic.count(old)==1
 generic=generic.replace(old, """            AsTryTwo(part, false);
@@ -33,6 +89,9 @@ generic=generic.replace(anchor, """    // Opaque BC1 black and BC7 color/alpha s
             AsTryDual(plane, false, all_opaque);
         }
     }
+#if MC7_ASTC_MODE == 0
+    AsTryBlackAnchor();
+#endif
     return AsPack();
 #endif
 }""")
@@ -128,7 +187,9 @@ void main(){
     }
 #else
     uint b2=scratch.data[s+2u],b3=scratch.data[s+3u];
-    if(Direct7(b0,b1,b2,b3)||Direct45(b0,b1,b2,b3)){
+    // Candidate 3 measures a full constrained fit, without accepting
+    // a direct BC7 transcode solely because the packer can express it.
+    if(MC7_SCARLET_VENDOR!=3&&(Direct7(b0,b1,b2,b3)||Direct45(b0,b1,b2,b3))){
         result=dx_block;
     }else{
         uint b[4];b[0]=b0;b[1]=b1;b[2]=b2;b[3]=b3;
