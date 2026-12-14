@@ -83,3 +83,6 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## CI 49205710875 / constrained weight search
 - Independent candidate 3 BC1 RGB: PSNR 31.94 dB, black error 0 (previous nonzero), maximum channel error 163; BC7: PSNR 27.39 dB, maximum channel error 99 (previous best 114). Both still fail the unchanged max-error 96 gate. BC6 exact decode passes, HDR encoding still fails and signed reconstruction is not integrated.
 - Extend bounded tail-error scoring to BC1 and BC7 and search all legal weights for difficult texels rather than assuming the original squared-error projection minimizes the new constrained score. Baseline candidates remain unchanged. Candidate quality, Mali GPU cost, all-format runtime integration and game fixes remain unverified. No release artifact is authorized by a successful candidate CI run.
+
+## HDR encoded-endpoint refinement
+- Bounded coordinate search of actual CEM11 endpoint bytes, preserving mode/major bits and comparing decoded log/linear/signed metric. Easy blocks bypass the extra search, and the previous candidate is retained when no trial improves the metric. Independent quality and GPU throughput are pending; this is not an HDR runtime activation or game fix.

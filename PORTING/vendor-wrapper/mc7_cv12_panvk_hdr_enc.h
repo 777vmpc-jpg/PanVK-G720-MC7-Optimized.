@@ -603,8 +603,11 @@ astc_encode_block()
     * and two alternate endpoint seeds. Accept only a better block score. */
    astc_emit();
    uint best_block[4];
+   int best_endpoint[6];
    for (int i = 0; i < 4; i++)
       best_block[i] = g_blk[i];
+   for (int i = 0; i < 6; i++)
+      best_endpoint[i] = g_v[i];
    float best_metric = astc_metric_weights(false);
    float metric = astc_metric_weights(true);
    if (metric < best_metric) {
@@ -660,6 +663,39 @@ astc_encode_block()
          astc_emit();
          for (int i = 0; i < 4; i++)
             best_block[i] = g_blk[i];
+         for (int i = 0; i < 6; i++)
+            best_endpoint[i] = g_v[i];
+      }
+   }
+
+   /* CEM11 endpoint quantization is coupled to the major component and
+    * mode bits. Refine actual encoded bytes using the decoded metric,
+    * not the continuous endpoint approximation. Retain the old candidate
+    * verbatim if no legal trial improves its score. Bounded to 12 trials
+    * per difficult block; leave already accurate blocks untouched. */
+   if (best_metric > 0.25) {
+      for (int j = 0; j < 6; j++) {
+         for (int side = 0; side < 2; side++) {
+            for (int i = 0; i < 6; i++)
+               g_v[i] = best_endpoint[i];
+            int value = best_endpoint[j] + (side == 0 ? -1 : 1);
+            // Preserve all shared mode/major bits. Refine only the five
+            // low endpoint bits, which are data in every CEM11 layout.
+            if (value < 0 || value > 255 ||
+                (value & 0xe0) != (best_endpoint[j] & 0xe0))
+               continue;
+            g_v[j] = value;
+            m11_decode();
+            metric = astc_metric_weights(true);
+            if (metric < best_metric) {
+               best_metric = metric;
+               astc_emit();
+               for (int i = 0; i < 4; i++)
+                  best_block[i] = g_blk[i];
+               for (int i = 0; i < 6; i++)
+                  best_endpoint[i] = g_v[i];
+            }
+         }
       }
    }
    for (int i = 0; i < 4; i++)
