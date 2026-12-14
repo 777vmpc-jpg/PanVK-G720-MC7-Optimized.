@@ -303,7 +303,7 @@ jobs:
               echo "CV12 ASTC search vendor=$vendor mode=$mode"
               glslangValidator -V --target-env vulkan1.1 -S comp -I"$up" -Idist/research -DMC7_SCARLET_VENDOR=$vendor -DMC7_ASTC_MODE=$mode dist/research/cv12-scarlet.comp -o dist/research/cv12-scarlet-$vendor-$mode.spv
               spirv-val --target-env vulkan1.1 dist/research/cv12-scarlet-$vendor-$mode.spv
-              /usr/bin/python3 "$p/test_cv12_scarlet_quality.py" /tmp/cv12-vk "$mode" dist/research/cv12-scarlet-$vendor-$mode.spv
+              /usr/bin/python3 "$p/test_cv12_scarlet_quality.py" /tmp/cv12-vk "$mode" dist/research/cv12-scarlet-$vendor-$mode.spv $([ "$vendor" = 3 ] && echo --reference || true)
               for suffix in qualified.txt input.bin output.bin; do
                 cp "dist/research/cv12-scarlet-$mode-$suffix" "dist/research/cv12-scarlet-$vendor-$mode-$suffix"
               done
@@ -360,6 +360,19 @@ jobs:
             /tmp/cv12-vk dist/research/snorm-$mode.spv "$mode" dist/research/cv12-input-$mode.bin dist/research/cv12-output-$mode.bin
             /tmp/cv12-quality "$mode" dist/research/cv12-input-$mode.bin dist/research/cv12-output-$mode.bin
           done
+          # Compare split signed BC5 using two independently fitted BC4
+          # ASTC planes (32 bytes/block pair, no expanded texture).
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("dist/research")
+          raw=(p/"cv12-input-7.bin").read_bytes()
+          for c in (0,1):
+              (p/f"cv12-split-{c}.bin").write_bytes(b"".join(raw[i+c*8:i+c*8+8] for i in range(0,len(raw),16)))
+          PY
+          for c in 0 1; do
+            /tmp/cv12-vk dist/research/snorm-5.spv 5 dist/research/cv12-split-$c.bin dist/research/cv12-split-$c.astcbin
+          done
+          /tmp/cv12-quality 12 dist/research/cv12-input-7.bin dist/research/cv12-split-0.astcbin dist/research/cv12-split-1.astcbin
           for mode in 9 10 11; do
             /tmp/cv12-vk dist/research/hdr-$mode.spv "$mode" dist/research/cv12-input-9.bin dist/research/cv12-output-$mode.bin
           done

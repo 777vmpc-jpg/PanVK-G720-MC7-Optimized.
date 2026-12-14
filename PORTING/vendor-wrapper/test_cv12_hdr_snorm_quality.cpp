@@ -43,30 +43,30 @@ static std::vector<float> decode(const std::vector<uint8_t>& data,unsigned n,boo
 int main(int argc,char** argv){
     check(argc==4||argc==5,"usage: quality mode bc.bin astc.bin [negative.astc.bin]");
     int mode=std::atoi(argv[1]);
-    check(mode==5||mode==7||mode==9||mode==10,"unknown format");
-    bool hdr=mode>=9, dual=mode==10;
-    check((dual&&argc==5)||(!dual&&argc==4),"wrong plane count");
+    check(mode==5||mode==7||mode==9||mode==10||mode==12,"unknown format");
+    bool hdr=mode==9||mode==10, dual=mode==10, split=mode==12;
+    check(((dual||split)&&argc==5)||(!(dual||split)&&argc==4),"wrong plane count");
     auto bc=read(argv[2]);
     unsigned stride=mode==5?8:16;
     check(!bc.empty()&&bc.size()%stride==0,"BC input size");
     unsigned n=bc.size()/stride;
     auto a=decode(read(argv[3]),n,hdr);
     std::vector<float> b;
-    if(dual)b=decode(read(argv[4]),n,true);
-    int channels=mode==5?1:mode==7?2:3;
+    if(dual||split)b=decode(read(argv[4]),n,hdr);
+    int channels=mode==5?1:(mode==7||split)?2:3;
     double sq=0,maxerr=0,refenergy=0,log_sq=0;
     unsigned sign_errors=0,negative=0;
     for(unsigned k=0;k<n;k++){
         float ref[48]={};
         const uint8_t* p=bc.data()+k*stride;
         if(mode==5)bcdec_bc4_float(p,ref,4,1);
-        else if(mode==7)bcdec_bc5_float(p,ref,8,1);
+        else if(mode==7||split)bcdec_bc5_float(p,ref,8,1);
         else bcdec_bc6h_float(p,ref,12,dual);
         for(unsigned i=0;i<16;i++){
             auto pos=(size_t(i/4)*4*n+4*k+i%4)*4;
             for(int c=0;c<channels;c++){
                 unsigned physical=mode==7&&c==1?3:c;
-                float v=a[pos+physical];
+                float v=split?(c==0?a[pos]:b[pos]):a[pos+physical];
                 if(dual)v-=b[pos+physical];
                 if(!hdr)v=2*v-1;
                 double x=ref[i*channels+c],y=v;

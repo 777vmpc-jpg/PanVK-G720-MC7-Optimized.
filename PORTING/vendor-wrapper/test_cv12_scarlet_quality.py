@@ -97,3 +97,28 @@ if mode==0:
     assert regression_error<=8, 'BC1 solid/two-color regression'
 print(f"CV12 Scarlet format {mode}: blocks={n}, PSNR={psnr:.2f}, max_error={worst}, opaque_error={opaque_error}, black_error={black_error}, alpha_error={alpha_error}, quality_gate={qualified}")
 (path/f"cv12-scarlet-{mode}-qualified.txt").write_text("1" if qualified else "0")
+
+# Independent CPU reference: compare the same random blocks and gates
+# with Arm's quality-oriented encoder. No CPU fallback is shipped.
+if "--reference" in sys.argv[4:]:
+    srcimg=Image.new("RGBA",(4*n,4))
+    srcimg.putdata([original[k][4*y+x] for y in range(4) for k in range(n) for x in range(4)])
+    refpng=path/f"cv12-reference-{mode}.png"
+    refastc=path/f"cv12-reference-{mode}.astc"
+    refout=path/f"cv12-reference-{mode}-decoded.png"
+    srcimg.save(refpng)
+    subprocess.run(["astcenc","-cl",str(refpng),str(refastc),"4x4","-thorough"],check=True)
+    subprocess.run(["astcenc","-dl",str(refastc),str(refout)],check=True)
+    dst=Image.open(refout).convert("RGBA")
+    assert dst.size==srcimg.size
+    rsq=0;rmax=0;rblack=0;ropaque=0;ralpha=0
+    for k,src in enumerate(original):
+        for j,a in enumerate(src):
+            b=dst.getpixel((4*k+j%4,j//4))
+            rsq+=sum((x-y)**2 for x,y in zip(a,b))
+            rmax=max(rmax,max(abs(x-y) for x,y in zip(a,b)))
+            if mode==0 and a[:3]==(0,0,0):rblack=max(rblack,max(b[:3]))
+            if all(p[3]==255 for p in src):ropaque=max(ropaque,255-b[3])
+            ralpha=max(ralpha,abs(a[3]-b[3]))
+    rpsnr=99 if rsq==0 else 10*math.log10(255**2*64*n/rsq)
+    print(f"CV12 Arm reference mode {mode}: PSNR={rpsnr:.2f} max_error={rmax} black_error={rblack} opaque_error={ropaque} alpha_error={ralpha}; no runtime selection")
