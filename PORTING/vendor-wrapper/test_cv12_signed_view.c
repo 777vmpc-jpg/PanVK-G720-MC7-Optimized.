@@ -53,5 +53,28 @@ int main(void){
     assert(cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,true,true));
     assert(!cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,true,false));
     assert(!cv12_plane_sampler_ok(VK_SAMPLER_REDUCTION_MODE_MIN,false,true,true));
+    struct cv12_scalar_view scalar;
+    const float samples[6]={2,5,1,3,1,4};
+    assert(cv12_scalar_view_plan(VK_FORMAT_BC6H_SFLOAT_BLOCK,id,&scalar));
+    cv12_scalar_restore(&scalar,samples,v);
+    assert(v[0]==-1&&v[1]==4&&v[2]==-3&&v[3]==1);
+    assert(cv12_scalar_view_plan(VK_FORMAT_BC6H_SFLOAT_BLOCK,sw,&scalar));
+    cv12_scalar_restore(&scalar,samples,v);
+    assert(v[0]==4&&v[1]==-1&&v[2]==1&&v[3]==0);
+    const float gathers[6][4]={{2,3,4,5},{5,6,7,8},{1,1,1,1},
+        {3,2,1,0},{1,2,3,4},{4,4,4,4}};
+    assert(cv12_scalar_gather(&scalar,1,gathers,v));
+    assert(v[0]==-1&&v[1]==1&&v[2]==3&&v[3]==5);
+    assert(cv12_scalar_gather(&scalar,2,gathers,v));
+    assert(v[0]==1&&v[1]==1&&v[2]==1&&v[3]==1);
+    assert(!cv12_scalar_gather(&scalar,4,gathers,v));
+    assert(cv12_scalar_view_plan(VK_FORMAT_BC6H_UFLOAT_BLOCK,id,&scalar));
+    cv12_scalar_restore(&scalar,samples,v);
+    assert(v[0]==2&&v[1]==5&&v[2]==1&&v[3]==1);
+    uint64_t bytes=0;
+    assert(cv12_scalar_payload((VkExtent3D){4,4,1},1,1,3,&bytes)&&bytes==48);
+    assert(cv12_scalar_payload((VkExtent3D){5,5,1},3,2,6,&bytes)&&bytes==1152);
+    assert(!cv12_scalar_payload((VkExtent3D){UINT32_MAX,UINT32_MAX,UINT32_MAX},1,1,6,&bytes));
+    assert(!cv12_scalar_payload((VkExtent3D){4,4,1},0,1,6,&bytes));
     return 0;
 }
