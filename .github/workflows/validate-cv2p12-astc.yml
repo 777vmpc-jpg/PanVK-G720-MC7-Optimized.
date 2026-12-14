@@ -24,6 +24,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
           /tmp/test-cv12-copy
+      - name: Test signed view reconstruction contract
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv12_signed_view.c -o /tmp/test-cv12-signed-view
+          /tmp/test-cv12-signed-view
       - name: Fetch pinned BC6 decoder
         run: |
           set -euxo pipefail

@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "mc7_cv12_signed_view.h"
+#include <assert.h>
+#include <math.h>
+int main(void){
+    struct cv12_signed_view p;
+    VkComponentMapping id={0,0,0,0};
+    const float physical[4]={0.25f,0.9f,0.7f,0.875f};
+    float v[4];
+    assert(cv12_signed_view_plan(VK_FORMAT_BC4_SNORM_BLOCK,id,&p));
+    cv12_signed_view_restore(&p,physical,v);
+    assert(v[0]==-0.5f&&v[1]==0&&v[2]==0&&v[3]==1);
+    assert(cv12_signed_view_plan(VK_FORMAT_BC5_SNORM_BLOCK,id,&p));
+    cv12_signed_view_restore(&p,physical,v);
+    assert(v[0]==-0.5f&&v[1]==0.75f&&v[2]==0&&v[3]==1);
+    VkComponentMapping sw={VK_COMPONENT_SWIZZLE_G,VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_ONE,VK_COMPONENT_SWIZZLE_ZERO};
+    assert(cv12_signed_view_plan(VK_FORMAT_BC5_SNORM_BLOCK,sw,&p));
+    cv12_signed_view_restore(&p,physical,v);
+    assert(v[0]==0.75f&&v[1]==-0.5f&&v[2]==1&&v[3]==0);
+    assert(!cv12_signed_view_plan(VK_FORMAT_BC5_UNORM_BLOCK,id,&p));
+    for(unsigned fmt=0;fmt<2;fmt++)for(unsigned swz=0;swz<=6;swz++){
+        VkComponentMapping m={(VkComponentSwizzle)swz,(VkComponentSwizzle)swz,(VkComponentSwizzle)swz,(VkComponentSwizzle)swz};
+        assert(cv12_signed_view_plan(fmt?VK_FORMAT_BC5_SNORM_BLOCK:VK_FORMAT_BC4_SNORM_BLOCK,m,&p));
+        cv12_signed_view_restore(&p,physical,v);
+        for(unsigned i=0;i<4;i++){
+            float expected=0;
+            unsigned l=swz==0?i:swz>=3?swz-3:4;
+            if(swz==2||l==3)expected=1;
+            else if(l==0)expected=-0.5f;
+            else if(l==1&&fmt)expected=0.75f;
+            assert(fabsf(v[i]-expected)<1e-6f);
+        }
+    }
+    assert(cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,true));
+    assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_MIN,false,true));
+    assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_MAX,false,true));
+    assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,true,true));
+    assert(!cv12_dual_hdr_sampler_ok(VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE,false,false));
+    return 0;
+}

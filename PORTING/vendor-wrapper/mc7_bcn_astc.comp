@@ -169,6 +169,30 @@ uvec4 onech(int tex[16],int mn,int mx,int cv,bool cr){
         if(err<best){best=err;outb=encode(4,cq,q,ep,4,w,16,false);if(err<=1)break;}
     }return outb;
 }
+#if MC7_ASTC_MODE == 7
+void cv12_fit_signed_channel(uvec2 src,int pal[8],int used,int mn,int mx,int q,int cq,out int outlo,out int outhi){
+    int best=2147483647;
+    outlo=qc(cq,mn);outhi=qc(cq,mx);
+    // The narrow range and the full range are both considered. Search
+    // bounded offsets around the original extrema, not all 256^2 pairs.
+    const int offsets[7]=int[7](0,-4,4,-8,8,-16,16);
+    for(int a=0;a<7;a++)for(int b=0;b<7;b++){
+        int elo=qc(cq,clamp(mn+offsets[a],0,255));
+        int ehi=qc(cq,clamp(mx+offsets[b],0,255));
+        int lo=uc(cq,elo),hi=uc(cq,ehi);
+        if(lo>hi)continue;
+        int peak=0,sum=0;
+        for(int k=0;k<8;k++)if((used&(1<<k))!=0){
+            int cost;
+            cv12_signed_weight(pal[k],cv12_signed_num(src,k),lo,hi,q,cost);
+            peak=max(peak,cost);sum+=cost;
+        }
+        // Keep sign errors more costly than any ordinary endpoint error.
+        int score=peak*16+sum;
+        if(score<best){best=score;outlo=elo;outhi=ehi;}
+    }
+}
+#endif
 int fit2(uvec4 v,int pr[8],int pg[8],int ru,int gu,int er0,int er1,int eg0,int eg1,int q,out int w[32]){
     int wr[8],wg[8],err=0;for(int k=0;k<8;k++){wr[k]=0;wg[k]=0;
 #if MC7_ASTC_MODE == 7
@@ -199,6 +223,10 @@ uvec4 convert(uvec4 v){
     }
     if(best>2){const int wqs[3]=int[3](W8,W6,W5),cqs[3]=int[3](C8,C64,C256);
         for(int k=0;k<3;k++){int q=wqs[k],cq=cqs[k];ep[0]=qc(cq,rm);ep[1]=qc(cq,rx);ep[2]=qc(cq,gm);ep[3]=qc(cq,gx);
+#if MC7_ASTC_MODE == 7
+            cv12_fit_signed_channel(v.xy,pr,ru,rm,rx,q,cq,ep[0],ep[1]);
+            cv12_fit_signed_channel(v.zw,pg,gu,gm,gx,q,cq,ep[2],ep[3]);
+#endif
             int err=fit2(v,pr,pg,ru,gu,uc(cq,ep[0]),uc(cq,ep[1]),uc(cq,ep[2]),uc(cq,ep[3]),q,w);
             if(err<best){best=err;outb=encode(4,cq,q,ep,4,w,32,true);if(err<=2)break;}}}
     return outb;
