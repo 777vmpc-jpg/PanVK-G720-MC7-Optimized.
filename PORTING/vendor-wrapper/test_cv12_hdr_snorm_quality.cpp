@@ -82,13 +82,13 @@ static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool neg
 // Explore independent scalar HDR channels, removing shared RGB weights.
 // This remains compressed ASTC, but costs 3 or 6 blocks per logical block.
 // Do not activate this representation without host integration and budget tests.
-static void reference_scalar_hdr(const std::vector<uint8_t>& bc,bool signed_bc){
+static void reference_scalar_hdr(const std::vector<uint8_t>& bc,bool signed_bc,char** gpu=nullptr){
     check(!bc.empty()&&bc.size()%16==0,"scalar BC6 reference input");
     unsigned n=bc.size()/16;
     std::vector<float> positive[3],negative[3];
     for(int c=0;c<3;c++){
-        positive[c]=decode(reference_hdr_blocks(bc,signed_bc,false,c),n,true);
-        if(signed_bc)negative[c]=decode(reference_hdr_blocks(bc,true,true,c),n,true);
+        positive[c]=decode(gpu?read(gpu[c]):reference_hdr_blocks(bc,signed_bc,false,c),n,true);
+        if(signed_bc)negative[c]=decode(gpu?read(gpu[c+3]):reference_hdr_blocks(bc,true,true,c),n,true);
     }
     double sq=0,log_sq=0,energy=0,maxerr=0;
     unsigned wrong_sign=0;
@@ -111,10 +111,16 @@ static void reference_scalar_hdr(const std::vector<uint8_t>& bc,bool signed_bc){
         }
     }
     double logrmse=std::sqrt(log_sq/(48.*n));
-    std::printf("CV12 scalar HDR reference signed=%d blocks=%u bytes_per_block=%u relative_RMSE=%g maxerr=%g HDR_log_RMSE=%g wrong_sign=%u sign_gate=%d error_gate=%d runtime_ready=0\n",
-        int(signed_bc),n,signed_bc?96u:48u,std::sqrt(sq/std::max(energy,1e-30)),maxerr,logrmse,wrong_sign,int(wrong_sign==0),int(logrmse<=0.10));
+    std::printf("CV12 scalar HDR %s signed=%d blocks=%u bytes_per_block=%u relative_RMSE=%g maxerr=%g HDR_log_RMSE=%g wrong_sign=%u sign_gate=%d error_gate=%d runtime_ready=0\n",
+        gpu?"GPU":"reference",int(signed_bc),n,signed_bc?96u:48u,std::sqrt(sq/std::max(energy,1e-30)),maxerr,logrmse,wrong_sign,int(wrong_sign==0),int(logrmse<=0.10));
 }
 int main(int argc,char** argv){
+    if(argc>=4&&std::strcmp(argv[1],"--scalar-gpu")==0){
+        int mode=std::atoi(argv[2]);
+        check((mode==9&&argc==7)||(mode==10&&argc==10),"scalar GPU plane count");
+        reference_scalar_hdr(read(argv[3]),mode==10,argv+4);
+        return 0;
+    }
     if(argc==4&&std::strcmp(argv[1],"--scalar-reference")==0){
         int mode=std::atoi(argv[2]);
         check(mode==9||mode==10,"scalar reference mode");

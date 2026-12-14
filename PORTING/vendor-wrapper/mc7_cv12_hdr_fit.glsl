@@ -52,7 +52,94 @@ uvec3 cv12_plane_half(uvec4 v,int i){
 #undef GLOBAL
 #undef CARR
 #undef CEND
+#ifdef MC7_CV12_SCALAR_CHANNEL
+// Diagnostic GPU scalar HDR: ASTC CEM2/3 luminance and 32 weights.
+// Endpoint interpretation: Khronos DataFormat ASTC HDR endpoint decoding.
+// A channel is replicated in RGB; the logical shader reads R only.
+// No runtime image or descriptor remapping is enabled.
+uvec4 cv12_scalar_hdr(uvec4 v){
+    int halfs[16];float target[16],logs[16],opposite[16];
+    float low=65535.0,high=0.0,scale=1.0;
+    bool same=true;
+    for(int p=0;p<16;p++){
+        uint raw=cv12_bc6_half(v,p,MC7_ASTC_MODE!=9)[MC7_CV12_SCALAR_CHANNEL];
+        uint mag=min(raw&32767u,0x7bffu);
+        bool neg=(raw&32768u)!=0u;
+        bool keep=MC7_ASTC_MODE==9||(MC7_ASTC_MODE==10?!neg:neg);
+        halfs[p]=int(keep?mag:0u);
+        target[p]=astc_half_value(halfs[p]);
+        opposite[p]=keep?0.0:astc_half_value(int(mag));
+        logs[p]=log2(1.0+target[p]);
+        scale=max(scale,target[p]);
+        float l=halfs[p]==0?0.0:astc_h_to_lns(halfs[p]);
+        low=min(low,l);high=max(high,l);
+        if(p>0)same=same&&halfs[p]==halfs[0];
+    }
+    uint first=uint(halfs[0]);
+    if(same)return uvec4(0xfffffffcu,0xffffffffu,first|(first<<16u),first|0x3c000000u);
+    float best=1e30;
+    uvec4 result=uvec4(0u);
+    // CEM2 direct and half-step, CEM3 narrow and medium-range.
+    for(int variant=0;variant<4;variant++){
+        int step=variant<2?256:variant==2?32:64;
+        int offset=variant==1?128:0;
+        int maxbase=variant<2?255:variant==2?2047:1023;
+        int maxdelta=variant==2?15:31;
+        int base=int(round((low-float(offset))/float(step)));
+        for(int a=-1;a<=1;a++)for(int b=-1;b<=1;b++){
+            int qa=clamp(base+a,0,maxbase);
+            int lo=qa*step+offset;
+            int qb,hi,v0,v1,cem;
+            if(variant<2){
+                qb=clamp(int(round((high+float(offset))/256.0))+b,0,255);
+                if(variant==1&&qb<=qa)continue;
+                if(variant==0&&qb<qa)continue;
+                hi=qb*256-offset;
+                v0=variant==0?qa:qb;v1=variant==0?qb:qa;cem=2;
+            }else{
+                qb=clamp(int(round((high-float(lo))/float(step)))+b,0,maxdelta);
+                hi=min(lo+qb*step,65520);
+                if(variant==2){v0=qa&127;v1=((qa>>7)<<4)|qb;}
+                else{v0=128|(qa&127);v1=((qa>>7)<<5)|qb;}
+                cem=3;
+            }
+            if(hi<lo)continue;
+            float value[32],lg[32];
+            for(int k=0;k<32;k++){
+                int wt=uw(W32,k);
+                value[k]=astc_half_value(astc_lns_to_h((lo*(64-wt)+hi*wt+32)>>6));
+                lg[k]=log2(1.0+value[k]);
+            }
+            float total=0.0;
+            int wi[32],ep[32];
+            for(int i=0;i<32;i++){wi[i]=0;ep[i]=0;}
+            for(int p=0;p<16;p++){
+                float least=1e30;
+                for(int k=0;k<32;k++){
+                    float dl=lg[k]-logs[p],dv=(value[k]-target[p])/scale;
+                    float e=dl*dl+4.0*dv*dv;
+                    if(opposite[p]>0.001){
+                        float leak=max(0.0,value[k]/opposite[p]-0.125);
+                        e+=16.0*sqf(min(leak,16.0));
+                    }
+                    if(e<least){least=e;wi[p]=k;}
+                }
+                total+=least;
+                if(total>=best)break;
+            }
+            if(total<best){
+                ep[0]=v0;ep[1]=v1;
+                best=total;result=encode(cem,C256,W32,ep,2,wi,16,false);
+            }
+        }
+    }
+    return result;
+}
+#endif
 uvec4 convert(uvec4 v){
+#ifdef MC7_CV12_SCALAR_CHANNEL
+    return cv12_scalar_hdr(v);
+#endif
     uvec3 first=uvec3(0u);
     bool same=true;
     for(int i=0;i<16;i++){

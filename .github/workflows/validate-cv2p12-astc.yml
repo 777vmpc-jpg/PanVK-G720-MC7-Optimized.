@@ -169,6 +169,20 @@ jobs:
           /tmp/cv12-quality 10 "$p/cv12-input-9.bin" "$p/cv12-ref-hdr10.bin" "$p/cv12-ref-hdr11.bin" | tee "$p/cv12-ref-hdr10.txt"
           /tmp/cv12-quality --scalar-reference 9 "$p/cv12-input-9.bin" | tee "$p/cv12-ref-scalar9.txt"
           /tmp/cv12-quality --scalar-reference 10 "$p/cv12-input-9.bin" | tee "$p/cv12-ref-scalar10.txt"
+      - name: Validate GPU scalar HDR CEM2 and CEM3 candidates
+        run: |
+          set -euxo pipefail
+          p=dist/research
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          for mode in 9 10 11; do
+            for ch in 0 1 2; do
+              glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_SCALAR_CHANNEL=$ch "$p/mc7_cv12_hdr.comp" -o "$p/scalar-$mode-$ch.spv"
+              spirv-val --target-env vulkan1.1 "$p/scalar-$mode-$ch.spv"
+              /tmp/cv12-vk "$p/scalar-$mode-$ch.spv" "$mode" "$p/cv12-input-9.bin" "$p/scalar-$mode-$ch.bin"
+            done
+          done
+          /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/scalar-9-{0,1,2}.bin | tee "$p/cv12-gpu-scalar9.txt"
+          /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin | tee "$p/cv12-gpu-scalar10.txt"
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
