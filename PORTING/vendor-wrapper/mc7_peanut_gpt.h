@@ -29,7 +29,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     const bool fc=p1_title("/0100C49025D3E000");
     const bool botw=p1_title("/01007EF00011E000");
     const bool hogwarts=p1_title("/0100F7E00C70E000");
-    const bool stray=p1_title("/010018101869A000");
+    const bool stray=p1_title("/010075101EF84000");
     const bool ds2=p1_title("/0100AD80208A8000");
 
     /* Memory & copy-mode staging (MaliPeanutGPT Auto/Perf policy on G720) */
@@ -55,7 +55,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
      * - DM_VK_CLASSIC_RP=1 is required on Mali (except Hogwarts) to prevent
      *   crowd/lighting flicker and improve TBDR perf; force overwrite=1 so
      *   a launcher's DM_VK_CLASSIC_RP=0 cannot disable it unless MC7_CLASSIC_RP=0.
-     * - DM_VK_TBUF_GW=0 is required on Mali (except DS2) to stop FC27/Stray
+     * - DM_VK_TBUF_GW=0 is required on Mali (except DS2 and Hogwarts) to stop FC27/Stray
      *   tbuf GPU-copy/read-in-place hazards (routes buffer textures like FC27's
      *   crowd tables ID 2825/4116 via vka_tex.c row-wrapped snapshots instead of
      *   live placed-memory GPU copies). Explicit MC7_TBUF_GW=1 overrides. */
@@ -65,7 +65,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     else setenv("DM_VK_CLASSIC_RP",hogwarts?"0":"1",1);
     const char *tgw_ovr=getenv("MC7_TBUF_GW");
     if(tgw_ovr&&*tgw_ovr)setenv("DM_VK_TBUF_GW",tgw_ovr,1);
-    else setenv("DM_VK_TBUF_GW",ds2?"1":"0",1);
+    else setenv("DM_VK_TBUF_GW",mc7_mali_tbuf_writeback_default(hogwarts,ds2)?"1":"0",1);
     if(fc)setenv("DM_VK_PSO_ASYNC","0",1);
     if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);

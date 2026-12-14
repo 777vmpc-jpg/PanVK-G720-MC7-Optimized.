@@ -218,6 +218,9 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
+    assert(mc7_mali_tbuf_writeback_default(true,false));
+    assert(mc7_mali_tbuf_writeback_default(false,true));
+    assert(!mc7_mali_tbuf_writeback_default(false,false));
     puts("CV2P11 exact-host stability policy PASS");
     return 0;
 }

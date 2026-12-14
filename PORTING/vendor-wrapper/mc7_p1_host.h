@@ -35,6 +35,13 @@ static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
 static inline bool p1_title(const char *id);
+/* MaliPeanutGPT Community Preview 1: Hogwarts uses dynamic rendering
+ * and GPU texel-buffer writeback ON; FC and Stray keep writeback OFF.
+ * This selects the existing host operation, not the bridge's separate
+ * non-atomic texel-buffer emulation. */
+static inline bool mc7_mali_tbuf_writeback_default(bool hogwarts,bool ds2){
+    return hogwarts||ds2;
+}
 static inline bool p1_021_profile(const char *build){
     return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
         p1_title("/0100F2C0115B6000")||p1_title("/0100F7E00C70E000")||

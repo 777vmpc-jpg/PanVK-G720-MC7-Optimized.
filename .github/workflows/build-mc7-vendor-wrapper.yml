@@ -2,7 +2,7 @@ name: MC7 Mali Vendor HAL Bridge R118 P40 HyperOS 4 ID9
 on:
   workflow_dispatch:
   push:
-    branches: ['mali/mc7-cv2p11-stability-astc']
+    branches: ['mali/mc7-cv2p11-stability-astc', 'mali/mc7-cv2p12-astc-complete-work']
     paths:
       - .github/workflows/build-mc7-vendor-wrapper.yml
       - PORTING/vendor-wrapper/**
@@ -620,12 +620,25 @@ jobs:
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
-      - name: Enforce CV2P12 all-format release readiness
+      - name: Record CV2P12 ARM64 link preflight (not an installable driver)
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         run: |
-          echo "::error::CV2P12 is not ready for a complete ZIP: signed/HDR runtime image and sampling integration is not implemented. LDR quality and real Mali probes are also required."
-          exit 1
+          set -euxo pipefail
+          mkdir -p dist/link-preflight
+          cp dist/elf-header.txt dist/elf-dynamic.txt dist/elf-symbols.txt dist/link-preflight/
+          sha256sum dist/package/libvulkan_mc7_vendor.so > dist/link-preflight/elf.sha256
+          printf '%s\n' 'ARM64 link and ELF validation only. No installable ZIP. Signed/HDR runtime image and sampling integration and Mali game validation remain required.' > dist/link-preflight/STATUS.txt
+          echo "::notice::CV2P12 release remains blocked. Only ARM64 link preflight reports will be uploaded."
+      - name: Upload CV2P12 link preflight reports
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CV2P12-ARM64-link-preflight-NOT-A-DRIVER
+          path: dist/link-preflight/
+          if-no-files-found: error
+          retention-days: 14
       - name: Package experimental driver
+        if: github.ref_name != 'mali/mc7-cv2p12-astc-complete-work'
         run: |
           set -euxo pipefail
           python3 - <<'PY'
@@ -651,6 +664,7 @@ jobs:
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - id: upload
+        if: github.ref_name != 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
           name: MC7-118.40.123-N021-CV2P11-ID9
