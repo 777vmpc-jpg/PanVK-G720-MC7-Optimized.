@@ -35,12 +35,13 @@ static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
 static inline bool p1_title(const char *id);
-/* Stock 0.2.1 includes a live scene working-set guard and PSI-driven
- * cache budget. A pinned positive cap bypasses both. Preserve explicit
- * overrides and the older hosts' historical compatibility policy. */
+/* MC7 b1: the live budget in CV2P21 started at 1198 MiB and did not
+ * relieve severe memory/I/O stalls. Restore the prior crowd-retention
+ * cap for this comparison. Explicit 0 still selects host live policy. */
 static inline const char *mc7_fc_cache_default(const char *build,const char *override){
+    (void)build;
     if(override&&*override)return override;
-    return p1_host_021(build)?"0":"1600";
+    return "1600";
 }
 /* MaliPeanutGPT Community Preview 1: Hogwarts uses dynamic rendering
  * and GPU texel-buffer writeback ON; FC and Stray keep writeback OFF.
@@ -108,20 +109,19 @@ static inline bool mc7_cv6_performance(const char *build){
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc){
-        /* P68 was inadvertently disabled with the global output guard.
-         * The prior device capture identified NaN bursts in float
-         * exposure data. Retain last valid float-target output rather
-         * than zeroing ordinary fragment colors. */
+        /* CV2P21 actually applied P68 to multiple 16F pipelines.
+         * The user reports worse lighting. A single unblended target
+         * is not proof of the historical 256x1 exposure data image.
+         * Stop broad discards by default; keep both implementations
+         * available for a specifically identified exposure module. */
         setenv("MC7_NAN_GUARD","0",0);
-        setenv("MC7_NAN_HOLD","1",0);
+        setenv("MC7_NAN_HOLD","0",0);
         /* Keep the host's exact first-use texture-table preparation and
          * feedback active. Never eagerly allocate all registered slots. */
         setenv("DM_VK_POOL_FB","1",0);
         setenv("DM_VK_TABLE_PREMAKE","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
-        /* 11:21 capture ends with 780 MiB available and 172k major
-         * faults. The host's live budget must keep memory headroom,
-         * not evict the scene's known working set at a fixed cap. */
+        /* Retain reserve for an explicit live-cache override. */
         setenv("DM_VK_IMG_RESERVE_MB","1280",0);
         setenv("DM_VK_IMG_PSI","1",0);
         setenv("DM_VK_GPUPROF","1200",0);
@@ -177,12 +177,11 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("DM_VK_EAGER_TEX","1",0);
     if(p1_host_021(build)){
         setenv("DM_VK_POOL_FB","1",0);
-        /* Actual 11:19 trace: dynamic cache grew to 2332 MiB with
-         * only 512 MiB reserve; later available memory was 883 MiB
-         * with 160381 major faults. Reserve more RAM while retaining
-         * the host's live working-set and completed-fence guards.
-         * Do not remove file backing or enable unsafe dead-image sweep. */
-        setenv("DM_VK_IMG_RESERVE_MB","1024",0);
+        /* CV2P21 regressed from 27–34 fps to 21.9–24 in the tested
+         * gameplay windows. Restore the earlier reserve; do not
+         * disable working-set/fence protections or file backing.
+         * Keep bounded pruning and live PSI policy. */
+        setenv("DM_VK_IMG_RESERVE_MB","512",0);
         setenv("DM_VK_IMG_PSI","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
         setenv("DM_VK_GPUPROF","1200",0);

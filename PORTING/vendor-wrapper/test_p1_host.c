@@ -12,8 +12,8 @@ int main(void){
     assert(!mc7_core2_candidate("dev.nxnative.android.peanuts:game"));
     assert(!mc7_core2_candidate(NULL));
     assert(!p1_host_021("core-v2"));
-    assert(!strcmp(mc7_fc_cache_default("8d8214e74b60",NULL),"0"));
-    assert(!strcmp(mc7_fc_cache_default("8d8214e74b60",""),"0"));
+    assert(!strcmp(mc7_fc_cache_default("8d8214e74b60",NULL),"1600"));
+    assert(!strcmp(mc7_fc_cache_default("8d8214e74b60",""),"1600"));
     assert(!strcmp(mc7_fc_cache_default("8d8214e74b60","1600"),"1600"));
     assert(!strcmp(mc7_fc_cache_default("663e598b3c93",NULL),"1600"));
     assert(!strcmp(mc7_fc_cache_default(NULL,"0"),"0"));
@@ -167,7 +167,7 @@ int main(void){
         assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
         assert(mc7_w6_witcher(h21));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
-        assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1024"));
+        assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"512"));
         assert(!strcmp(getenv("DM_VK_IMG_PSI"),"1"));
         assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"2"));
         assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
@@ -235,7 +235,7 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
-    assert(!strcmp(getenv("MC7_NAN_HOLD"),"1"));
+    assert(!strcmp(getenv("MC7_NAN_HOLD"),"0"));
     assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
     assert(!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
     assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"2"));

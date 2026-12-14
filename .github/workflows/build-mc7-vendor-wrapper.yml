@@ -693,14 +693,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 Vendor Bridge CV2P12 Cherry Compat ID9",
-                      description="CV2P21: direct integer FC exposure guard, conservative Android 17 upload budget; live FC working-set cache and Witcher RAM reserve from CV2P20 retained. Full resolution, no ETC. Device validation pending.",
-                      author="MC7", packageVersion="118.40.123-CV2P21-FC-W3-MEMORY-EXPOSURE-TEST",
+          meta = dict(schemaVersion=1, name="MC7 b1",
+                      description="MC7 b1: revert broad FC exposure discard and recent cache defaults after CV2P21 regression; retain ASTC, original resolution, 20:9 and sparse GPU diagnostics. Device validation pending.",
+                      author="MC7", packageVersion="MC7 b1",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-CV2P12-CHERRY-COMPAT-ID9-TEST.zip
+          archive=MC7-b1-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -709,7 +709,7 @@ jobs:
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-CV2P12-CHERRY-COMPAT-ID9-TEST
+          name: MC7-b1-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error
