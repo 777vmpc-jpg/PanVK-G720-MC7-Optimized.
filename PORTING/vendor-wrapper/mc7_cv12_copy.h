@@ -27,3 +27,30 @@ static inline uint32_t cv12_mip_dim(uint32_t dim,uint32_t mip){
     uint32_t d=dim>>mip;
     return d?d:1u;
 }
+
+/* Raw block producer images must carry exactly one BC block per texel.
+ * Do not reinterpret arbitrary color/depth images as compressed blocks. */
+static inline unsigned cv12_alias_block_bytes(VkFormat f){
+    switch(f){
+    case VK_FORMAT_R32G32_UINT:case VK_FORMAT_R32G32_SINT:
+    case VK_FORMAT_R16G16B16A16_UINT:case VK_FORMAT_R16G16B16A16_SINT:
+        return 8;
+    case VK_FORMAT_R32G32B32A32_UINT:case VK_FORMAT_R32G32B32A32_SINT:
+        return 16;
+    default:return 0;
+    }
+}
+static inline bool cv12_alias_axis(uint32_t dim,uint32_t mip,int32_t offset,uint32_t count){
+    if(!dim||mip>=32||offset<0||!count)return false;
+    return (uint64_t)(uint32_t)offset+count<=cv12_mip_dim(dim,mip);
+}
+static inline bool cv12_alias_dst_axis(uint32_t dim,uint32_t mip,int32_t offset,uint32_t blocks){
+    if(!dim||mip>=32||offset<0||offset%4||!blocks)return false;
+    uint64_t end=cv12_mip_dim(dim,mip),start=(uint32_t)offset;
+    return start<end&&(uint64_t)blocks<=(end-start+3)/4;
+}
+static inline uint64_t cv12_alias_stage(uint64_t row,uint32_t rows,uint64_t limit){
+    if(!row||!rows||row>limit)return 0;
+    uint64_t maxrows=limit/row;
+    return row*(rows<maxrows?rows:maxrows);
+}

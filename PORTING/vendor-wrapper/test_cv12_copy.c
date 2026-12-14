@@ -17,5 +17,18 @@ int main(void){
     assert(cv12_mip_dim(512,9)==1);
     assert(cv12_mip_dim(512,3)==64);
     assert(cv12_mip_dim(1,32)==1);
+    assert(cv12_alias_block_bytes(VK_FORMAT_R32G32_UINT)==8);
+    assert(cv12_alias_block_bytes(VK_FORMAT_R32G32B32A32_UINT)==16);
+    assert(cv12_alias_block_bytes(VK_FORMAT_R8G8B8A8_UNORM)==0);
+    assert(cv12_alias_block_bytes(VK_FORMAT_D32_SFLOAT)==0);
+    assert(cv12_alias_axis(128,1,32,32));
+    assert(!cv12_alias_axis(128,1,32,33));
+    assert(!cv12_alias_axis(128,1,-1,4));
+    assert(cv12_alias_dst_axis(17,0,12,2));
+    assert(!cv12_alias_dst_axis(17,0,12,3));
+    assert(!cv12_alias_dst_axis(17,0,13,1));
+    assert(cv12_alias_stage(64,2,8388608)==128);
+    assert(cv12_alias_stage(64,200000,8388608)==8388608);
+    assert(cv12_alias_stage(129,2,128)==0);
     return 0;
 }

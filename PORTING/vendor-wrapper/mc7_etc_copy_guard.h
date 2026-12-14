@@ -161,9 +161,43 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
     if(!rb)rb=(PFN_vkCmdCopyImageToBuffer)r56_cached_proc(c->dev,"vkCmdCopyImageToBuffer");
     struct bc_device *d=c->decoder;if(!d)c->decoder=d=bc_init(c->dev);
     if(!rb||!d||!d->bar){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return true;}
-    pthread_mutex_lock(&r47_image_mu);struct bc_image di=r32_copy_image_info(c->dev,dst);pthread_mutex_unlock(&r47_image_mu);
+    pthread_mutex_lock(&r47_image_mu);
+    struct bc_image si=r32_copy_image_info(c->dev,src),di=r32_copy_image_info(c->dev,dst);
+    pthread_mutex_unlock(&r47_image_mu);
     const bool fast=p56_p42_fast();
-    const uint64_t blk=panvk_bc_block_size(fmt),stage=fast?BC_MAX_BYTES:2ull<<20;
+    const uint64_t blk=panvk_bc_block_size(fmt),limit=fast?BC_MAX_BYTES:2ull<<20;
+    uint64_t stage=limit;
+    if(cv7_astc_only()){
+        if(cv12_alias_block_bytes(si.native_format)!=blk||
+           !(si.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
+           !(di.usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return true;
+        }
+        stage=0;
+        for(uint32_t i=0;i<n;i++){
+            const VkImageCopy *g=regions+i;
+            uint32_t sm=g->srcSubresource.mipLevel,dm=g->dstSubresource.mipLevel;
+            uint32_t layers=g->srcSubresource.layerCount;
+            uint32_t sa=g->srcSubresource.baseArrayLayer,da=g->dstSubresource.baseArrayLayer;
+            uint64_t need=cv12_alias_stage((uint64_t)g->extent.width*blk,g->extent.height,limit);
+            if(!need||sm>=si.mip_levels||dm>=di.mip_levels||!layers||
+               layers!=g->dstSubresource.layerCount||
+               sa>=si.array_layers||layers>si.array_layers-sa||
+               da>=di.array_layers||layers>di.array_layers-da||
+               (g->extent.depth>1&&layers>1)||
+               g->srcSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+               g->dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+               !cv12_alias_axis(si.extent.width,sm,g->srcOffset.x,g->extent.width)||
+               !cv12_alias_axis(si.extent.height,sm,g->srcOffset.y,g->extent.height)||
+               !cv12_alias_axis(si.extent.depth,sm,g->srcOffset.z,g->extent.depth)||
+               !cv12_alias_dst_axis(di.extent.width,dm,g->dstOffset.x,g->extent.width)||
+               !cv12_alias_dst_axis(di.extent.height,dm,g->dstOffset.y,g->extent.height)||
+               !cv12_alias_axis(di.extent.depth,dm,g->dstOffset.z,g->extent.depth)){
+                bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return true;
+            }
+            if(need>stage)stage=need;
+        }
+    }
     struct bc_temp *t=NULL;
     VkResult r=bc_temp_alloc(c,d,stage,&t);
     if(r){bc_record_error(c,r,fmt);return true;}

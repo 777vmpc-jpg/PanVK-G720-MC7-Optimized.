@@ -302,24 +302,28 @@ m11_encode(float p0, float p1, float p2, float q0, float q1, float q2)
 }
 
 /* Pick the weight of every texel for the endpoints in g_e, on the decoded
- * fp16 values. Returns the squared error in fp16-bit units. */
-int
+ * fp16 values. Returns squared error in fp16-bit units.
+ * MC7 adaptation: float accumulation avoids overflow (one texel can
+ * exceed INT_MAX, and a complete block can exceed UINT32_MAX). */
+float
 astc_pick_weights()
 {
-   int err = 0;
+   float err = 0.0;
    int c00 = g_e[0] << 4, c01 = g_e[1] << 4, c02 = g_e[2] << 4;
    int c10 = g_e[3] << 4, c11 = g_e[4] << 4, c12 = g_e[5] << 4;
 
    for (int p = 0; p < 16; p++) {
-      int be = 0x7fffffff, bi = 0;
+      float be = 1e30;
+      int bi = 0;
       for (int i = 0; i < ASTC_NW; i++) {
          int w = ASTC_WT[i];
          int r = astc_lns_to_h((c00 * (64 - w) + c10 * w + 32) >> 6);
          int g = astc_lns_to_h((c01 * (64 - w) + c11 * w + 32) >> 6);
          int b = astc_lns_to_h((c02 * (64 - w) + c12 * w + 32) >> 6);
-         int e = (r - g_h[3 * p]) * (r - g_h[3 * p]) +
-                 (g - g_h[3 * p + 1]) * (g - g_h[3 * p + 1]) +
-                 (b - g_h[3 * p + 2]) * (b - g_h[3 * p + 2]);
+         float dr = F(r - g_h[3 * p]);
+         float dg = F(g - g_h[3 * p + 1]);
+         float db = F(b - g_h[3 * p + 2]);
+         float e = dr * dr + dg * dg + db * db;
          if (e < be) { be = e; bi = i; }
       }
       g_wi[p] = bi;
@@ -484,7 +488,7 @@ astc_encode_block()
               clamp((mr + tmax * dx) * k, 0.0, 4095.0),
               clamp((mg + tmax * dy) * k, 0.0, 4095.0),
               clamp((mb + tmax * dz) * k, 0.0, 4095.0));
-   int err = astc_pick_weights();
+   float err = astc_pick_weights();
 
    /* Least-squares refinements, kept while they help. */
    for (int it = 0; it < ASTC_REFINE && err > 0; it++) {
@@ -498,7 +502,7 @@ astc_encode_block()
          sw[p] = g_wi[p];
 
       m11_encode(g_ls[0], g_ls[1], g_ls[2], g_ls[3], g_ls[4], g_ls[5]);
-      int err2 = astc_pick_weights();
+      float err2 = astc_pick_weights();
       if (err2 >= err) {
          g_v[0] = sv0; g_v[1] = sv1; g_v[2] = sv2;
          g_v[3] = sv3; g_v[4] = sv4; g_v[5] = sv5;
