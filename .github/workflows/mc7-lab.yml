@@ -34,10 +34,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+      - name: Fetch same pinned Vulkan headers as production build
+        run: |
+          git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
+          test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
+          git -C headers sparse-checkout set include
+          grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
       - name: Check log regression policy
         run: python3 harness/lab/analyze.py --selftest
       - name: Run functional assertions with the same tools
-        run: bash harness/lab/smoke.sh target results
+        run: |
+          set -o pipefail
+          mkdir -p results
+          bash harness/lab/smoke.sh target results headers/include 2>&1 | tee results/smoke.log
       - name: Report real tool availability
         if: always()
         run: |

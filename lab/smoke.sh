@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Run the same assertions on each source tree, not a timing benchmark.
 set -euo pipefail
+script_dir="$(cd "$(dirname "$0")" && pwd)"
 src="$(realpath "$1")/PORTING/vendor-wrapper"
 out="$(realpath -m "$2")"
+headers="$(realpath "${3:?pinned Vulkan headers required}")"
+test -f "$headers/vulkan/vulkan_core.h"
+grep -Fx "#define VK_HEADER_VERSION 363" "$headers/vulkan/vulkan_core.h"
+export C_INCLUDE_PATH="$headers"
 mkdir -p "$out"
 cd "$out"
 for t in p1_host p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light; do
@@ -44,5 +49,8 @@ glslangValidator -V --target-env vulkan1.1 -S vert "$src/test_uw_full.vert" -o w
 cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_witcher_fb.c" -o test-witcher-fb -l:libvulkan.so.1
 icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
 test -n "$icd"
+# Explicit identity gate: software execution must never be called Mali.
+cc -std=c11 -O2 -Wall -Wextra -Werror "$script_dir/vk_identity.c" -o vk-identity -l:libvulkan.so.1
+VK_ICD_FILENAMES="$icd" ./vk-identity software > vk-identity.txt
 VK_ICD_FILENAMES="$icd" ./test-witcher-fb w2-vs.spv
 printf '%s\n' 'MC7 functional software smoke PASS (not Mali hardware)' > result.txt
