@@ -19,7 +19,7 @@ body=src.split(marker)[0]
 generic=(up/"astc_encode.glsl").read_text()
 # Keep the baseline variants intact. For candidate 3, score exact black
 # and excessive per-component errors while fitting, not just afterwards.
-# 16 * (1<<24) plus all squared errors fits in uint32.
+# Worst-case block score stays below 2^31 even with both penalties.
 fitter=(up/"bc7_encode.glsl").read_text()
 old_error="    return Dot4(v, v) + pp - 2u * Dot4(v, p);"
 assert fitter.count(old_error)==1
@@ -27,15 +27,29 @@ fitter=fitter.replace(old_error, """    uint e=Dot4(v, v) + pp - 2u * Dot4(v, p)
 #if MC7_ASTC_MODE == 0
     if ((p & 0xFFFFFFu)==0u && (v & 0xFFFFFFu)!=0u)
         e += 0x1000000u;
-#elif MC7_ASTC_MODE == 8
-    // A large local error can destroy an alpha mask or a normal even when
-    // the overall PSNR is adequate. Do not waive the independent gate.
+#endif
+#if MC7_ASTC_MODE == 0 || MC7_ASTC_MODE == 8
+    // Penalize tail errors in either format, with margin for quantization
+    // and interpolation differences in the independent decoder.
     for (uint c=0u;c<4u;c++){
         int delta=abs(int(Ch(v,c))-int(Ch(p,c)));
-        if(delta>96)e+=256u*uint((delta-96)*(delta-96));
+        int excess=clamp(delta-88,0,96);
+        e+=512u*uint(excess*excess);
     }
 #endif
     return e;""")
+# Projection plus adjacent weights is only optimal for the original
+# squared-error objective. Search all legal weights when a constraint is
+# active, but leave easy texels on the original fast path.
+old_eval="        err += be;"
+assert fitter.count(old_eval)==1
+fitter=fitter.replace(old_eval, """        if(be>uint(88*88)){
+            for(uint candidate=0u;candidate<=top;candidate++){
+                uint e=LineError(p,pp,ae,ao,de,dx,Weight(candidate));
+                if(e<be){be=e;bi=candidate;}
+            }
+        }
+        err += be;""")
 (out.parent/"cv12_bc7_encode_constrained.glsl").write_text(fitter)
 old_fitter='#include "bc7_encode.glsl"'
 assert body.count(old_fitter)==1
