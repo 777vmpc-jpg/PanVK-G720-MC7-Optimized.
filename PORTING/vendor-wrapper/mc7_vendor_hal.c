@@ -2371,7 +2371,10 @@ static void r64_cache_init(void){
 extern int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n,int deep);
 static bool r63_opt_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_SHADER_OPT");
-    return nx_compat_mode()&&p1_reviewed_host(host)&&(!opt||strcmp(opt,"0"));
+    /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
+     * existing conservative validated graphics-only optimizer, not deep
+     * mode, fast math, precision changes or shader skipping. */
+    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_021(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2882,6 +2885,13 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
     free(nk);free(dn);
     if(o){
+        /* Newly inserted OpIsNan must receive the same bitwise lowering
+         * as the original module hook. The prior pass ran before these
+         * instructions existed. */
+        size_t bn=0;unsigned rewritten=0;
+        uint32_t *bits=mc7_nan_bits(o,*on,&bn,&rewritten);
+        if(bits){free(o);o=bits;*on=bn;}
+        else{free(o);o=NULL;return NULL;}
         char err[160]="";
         if(mc7_spv_validate(o,*on,err,sizeof err)!=1){
             LOGI("CV2P15 P68 float target patch refused: %s",err);
@@ -2925,7 +2935,20 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
         const bool fill=fill_on&&u8&&!mask&&!f32;
-        const bool hold=!mask&&f32&&hold_on&&!p40_dual_any(1,ci+i);
+        bool hold16=false;
+        if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
+            /* Historical Mali capture identified this fragment writing
+             * NaNs to a 256x1 RGBA16F exposure target. Do not extend
+             * discard behavior to every ordinary HDR color target. */
+            for(uint32_t k=0;k<ci[i].stageCount;k++)
+                if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&
+                   mc7_mod_hash(ci[i].pStages[k].module)==UINT64_C(0xb8e5d704c13cb6e0))hold16=true;
+        }
+        const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
+        if(hold_on&&f32){
+            static atomic_uint seen;
+            if(atomic_fetch_add(&seen,1)<16)LOGI("CV2P18 exposure pipeline float_kinds=%d narrow_mask=%x hold=%d historical_16f=%d stages=%u",f32,mask,hold,hold16,ci[i].stageCount);
+        }
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
             if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
@@ -2936,7 +2959,10 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(!o)break;
             }else{
                 size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
-                if(!w)break;
+                if(!w){
+                    if(hold){static atomic_uint miss;if(atomic_fetch_add(&miss,1)<8)LOGI("CV2P18 exposure module unavailable hash=%016llx",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module));}
+                    break;
+                }
                 char err[96]="";unsigned hv=0,hs=0;
                 o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
                 free(w);

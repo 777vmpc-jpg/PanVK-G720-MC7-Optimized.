@@ -492,6 +492,18 @@ int main(int argc,char **argv){
         dimg(dev,S2,NULL);
         mc7_tm_slice_steps=0;
     }
+    /* CV2P18: exact union of adjacent/overlapping dirty spans.
+     * Keep holes, never copy beyond the mapped storage. */
+    {
+        struct mc7_tm_img im={.base=pool,.sbuf=1,.bpt=4,.rows=16,.sn=(uint64_t)16*MC7_TM_ROW*4};
+        const uint64_t pitch=(uint64_t)MC7_TM_ROW*4;
+        mc7_tm_span(&im,2,2);mc7_tm_span(&im,4,1);mc7_tm_span(&im,1,2);
+        CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==4*pitch);
+        mc7_tm_span(&im,7,1);CHECK(im.nsp==2);
+        mc7_tm_span(&im,5,2);CHECK(im.nsp==1&&im.spio[0]==pitch&&im.spn[0]==7*pitch);
+        mc7_tm_span(&im,15,5);CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
+        atomic_store(&mc7_tm_dirty,0);
+    }
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     memset(pool,0,0x10000);

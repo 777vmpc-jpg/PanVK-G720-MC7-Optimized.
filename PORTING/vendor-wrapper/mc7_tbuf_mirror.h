@@ -538,10 +538,21 @@ static void mc7_tm_span(struct mc7_tm_img *im,uint32_t row0,uint32_t rows){
     uint64_t n=(uint64_t)rows*pitch;
     if(io>=im->sn)return;
     if(n>im->sn-io)n=im->sn-io;
-    for(unsigned k=0;k<im->nsp;k++)if(im->spio[k]==io&&im->spn[k]==n)goto mark;
-    if(im->nsp==4){im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;}      /* too many pieces waiting: the whole storage */
-    else{im->spio[im->nsp]=io;im->spn[im->nsp]=n;im->nsp++;}
-mark:
+    /* Every span uses the same known pool buffer and byte-to-texel
+     * mapping. Union touching/overlapping intervals before the four
+     * slot limit, without reading holes or delaying a refresh. */
+    uint64_t lo=io,hi=io+n;
+    for(unsigned k=0;k<im->nsp;){
+        uint64_t a=im->spio[k],z=a+im->spn[k];
+        if(hi<a||z<lo){k++;continue;}
+        if(a<lo)lo=a;
+        if(z>hi)hi=z;
+        im->nsp--;
+        im->spio[k]=im->spio[im->nsp];im->spn[k]=im->spn[im->nsp];
+        k=0;
+    }
+    if(im->nsp==4){im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;}
+    else{im->spio[im->nsp]=lo;im->spn[im->nsp]=hi-lo;im->nsp++;}
     atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);
 }
 /* The whole storage once, from the pool buffer: the host's first upload of a new image holds the CPU's bytes and its overlays, not the GPU's. */

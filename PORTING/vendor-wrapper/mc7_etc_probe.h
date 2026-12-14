@@ -468,7 +468,9 @@ astc_done:
             if(research_fd>=0){
                 char report[96];
                 int n=snprintf(report,sizeof report,"passed_mask=0x%x count=%u runtime_ready=0\n",cv12_native_passed,extra_count);
-                if(n>0&&(size_t)n<sizeof report)(void)cv14_cache_io(research_fd,report,(size_t)n,true);
+                if(n>0&&(size_t)n<sizeof report&&lseek(research_fd,0,SEEK_SET)==0){
+                    if(cv14_cache_io(research_fd,report,(size_t)n,true)) (void)ftruncate(research_fd,n);
+                }
                 close(research_fd);
             }
             cache_save=(passed&r47_astc_mask())==r47_astc_mask();

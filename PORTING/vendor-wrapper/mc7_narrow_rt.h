@@ -172,9 +172,12 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
 }
 /* P68 (118.40.122): 1 when a colour target is a 32-bit float (FC 27's data targets: mc7_nan_hold.h). */
 static int mc7_nr_f32(const VkFormat *f,uint32_t n){
-    for(uint32_t i=0;i<n&&i<8;i++)
-        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)return 1;
-    return 0;
+    int kinds=0;
+    for(uint32_t i=0;i<n&&i<8;i++){
+        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=1;
+        if(f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
+    }
+    return kinds;
 }
 /* P69 (118.40.123): 1 when every colour target is 8-bit UNORM / sRGB, at
  * least one (the frame FC 27's menus are drawn into: mc7_fc_bg_fill.h). */
