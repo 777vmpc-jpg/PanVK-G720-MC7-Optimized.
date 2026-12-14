@@ -135,7 +135,9 @@ static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned bl
  * BC6 keeps all three half-float channels and alpha. */
 static inline VkFormat cv12_compat_format(VkFormat f){
     switch(f){
+    case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
     case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8_UNORM;
     case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
     case VK_FORMAT_BC6H_SFLOAT_BLOCK:return VK_FORMAT_R16G16B16A16_SFLOAT;

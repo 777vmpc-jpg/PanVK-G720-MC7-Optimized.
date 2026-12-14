@@ -233,7 +233,10 @@ static VkFormat cv12_active_compat_format(VkFormat f){
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
-        unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
+        /* Cherry 349 excludes RGTC and HDR from color ASTC.
+         * Use the existing native data decoder, retaining the qualified
+         * color ASTC modes and the separately selected BC7 exception. */
+        unsigned mask=(0x0eu|MC7_CV11_QUALIFIED_MASK)&0x10fu;
         return mc7_b4_decoded_bc7()?mask&~(1u<<8):mask;
     }
     const char *v=getenv("MC7_ASTC_MASK");
