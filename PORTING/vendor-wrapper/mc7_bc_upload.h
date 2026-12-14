@@ -467,6 +467,11 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
     if(!nx_compat_mode()||!panvk_format_is_bc(f)||out->optimalTilingFeatures)return;
     VkFormat target=cv7_astc_only()?r44_astc_format(f):mc7_bc_format(f);
     if(!target)return;
+    if(cv7_astc_only()){
+        VkDevice probed=atomic_load(&r44_astc_device);
+        VkPhysicalDevice owner=VK_NULL_HANDLE;
+        if(probed&&r32_etc_device(probed,&owner)&&owner==pd&&!r45_astc_mode(probed,f,false))return;
+    }
     VkFormatProperties p={0};fn(pd,target,&p);
     VkFormatFeatureFlags need=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     if((p.optimalTilingFeatures&need)==need)
@@ -477,6 +482,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
     if(nx_compat_mode()&&panvk_format_is_bc(f)&&bc_usage_ok(type,tiling,use,flags)){
         VkFormat target=cv7_astc_only()?r44_astc_format(f):mc7_bc_format(f);
         if(!target)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        if(cv7_astc_only()){
+            VkDevice probed=atomic_load(&r44_astc_device);
+            VkPhysicalDevice owner=VK_NULL_HANDLE;
+            if(probed&&r32_etc_device(probed,&owner)&&owner==pd&&!r45_astc_mode(probed,f,false))
+                return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
         VkResult r=fn(pd,target,type,tiling,use,flags,out);
         if(r==VK_SUCCESS)out->sampleCounts&=VK_SAMPLE_COUNT_1_BIT;return r;
     }
@@ -703,7 +714,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
-        if(r==VK_SUCCESS&&atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev){
+        if(r==VK_SUCCESS&&(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev||cv7_astc_only())){
             struct bc_image *i=malloc(sizeof(*i));
             if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
         }

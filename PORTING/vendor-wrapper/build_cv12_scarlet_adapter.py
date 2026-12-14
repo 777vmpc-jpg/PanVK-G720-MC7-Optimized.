@@ -23,6 +23,19 @@ generic=generic.replace(old, """            AsTryTwo(part, false);
             for (uint candidate = 0u; candidate < 64u; candidate++) {
                 if (candidate != part) AsTryTwo(candidate, false);
             }""")
+anchor="    return AsPack();\n#endif\n}"
+assert generic.count(anchor)==1
+generic=generic.replace(anchor, """    // Opaque BC1 black and BC7 color/alpha subsets can be poorly
+    // approximated by one line. Test each legal independent component.
+    // AsTryDual retains only a lower error candidate.
+    if (as_err > uint(SNX_ASTC_GOOD)) {
+        for (uint plane = 0u; plane < (all_opaque ? 3u : 4u); plane++) {
+            AsTryDual(plane, false, all_opaque);
+        }
+    }
+    return AsPack();
+#endif
+}""")
 (out.parent/"cv12_astc_encode_exhaustive.glsl").write_text(generic)
 old='#include "astc_encode.glsl"'
 assert body.count(old)==1

@@ -130,5 +130,90 @@ jobs:
             echo 0 > dist/research/cv12-hdr9-qualified.txt
           fi
           /tmp/cv12-quality 10 dist/research/cv12-input-9.bin dist/research/cv12-output-10.bin dist/research/cv12-output-11.bin
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Install pinned Android NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Fetch pinned Android HAL headers
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
+          test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
+          git -C headers sparse-checkout set include
+          git -C headers show HEAD:src/util/xxhash.h > headers/include/xxhash.h
+          test "$(git hash-object headers/include/xxhash.h)" = 78fc2e8dbf6db809650fbb59762c5566a71677ca
+          test -f headers/include/vk_video/vulkan_video_codec_av1std.h
+          test -f headers/include/android_stub/hardware/hwvulkan.h
+          grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
+      - name: Compile and validate descriptor-backed BC shaders
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y glslang-tools spirv-tools mesa-vulkan-drivers python3-pil astcenc libastcenc-dev
+          python3 PORTING/vendor-wrapper/build_bc_ssbo.py bc-upstream/src/compat/bc bc-upstream/src/compat/bc
+          for name in s3tc rgtc bc6 bc7; do
+            test -s "bc-upstream/src/compat/bc/mc7_${name}.spv"
+            spirv-val --target-env vulkan1.1 "bc-upstream/src/compat/bc/mc7_${name}.spv"
+            spirv-dis "bc-upstream/src/compat/bc/mc7_${name}.spv" -o "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
+            ! grep -q PhysicalStorageBuffer "bc-upstream/src/compat/bc/mc7_${name}.spvasm"
+          done
+      - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
+        run: |
+          set -euxo pipefail
+          mkdir -p dist/research
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp -o dist/research/mc7_bc_etc2_linear.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_bc_etc2_linear.spv
+          spirv-dis dist/research/mc7_bc_etc2_linear.spv -o dist/research/mc7_bc_etc2_linear.spvasm
+          ! grep -q PhysicalStorageBuffer dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 0' dist/research/mc7_bc_etc2_linear.spvasm
+          grep -q 'Binding 1' dist/research/mc7_bc_etc2_linear.spvasm
+          python3 PORTING/vendor-wrapper/build_etc_probe.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp dist/research/mc7_bc_etc2_linear.spv bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          test -s bc-upstream/src/compat/bc/mc7_etc_probe_spv.h
+          python3 PORTING/vendor-wrapper/build_etc_runtime.py PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp bc-upstream/src/compat/bc
+          test -s bc-upstream/src/compat/bc/mc7_etc_runtime_spv.h
+          spirv-val --target-env vulkan1.1 bc-upstream/src/compat/bc/mc7_etc_runtime.spv
+      - name: Build pinned PR118 BC1 reference and GPU ASTC shader
+        run: |
+          set -euxo pipefail
+          git init astc-upstream
+          git -C astc-upstream remote add origin https://github.com/mamcjr/TOTKDroid.git
+          git -C astc-upstream fetch --depth=1 origin 235d8096d9f2e64338707322a15406bacc23bd5f
+          git -C astc-upstream checkout --detach FETCH_HEAD
+          test "$(git -C astc-upstream rev-parse HEAD)" = 235d8096d9f2e64338707322a15406bacc23bd5f
+          cc -O2 -pthread -Iastc-upstream/runtime/nvn astc-upstream/tests/test_bc1_astc_fast.c astc-upstream/runtime/nvn/bc1_astc.c -o /tmp/test-pr112
+          /tmp/test-pr112
+          python3 PORTING/vendor-wrapper/build_bc2_astc_reference.py astc-upstream/runtime/nvn/bc1_astc.c astc-upstream/runtime/nvn/mc7_bc2_reference.c
+          cc -O2 -shared -fPIC -pthread astc-upstream/runtime/nvn/mc7_bc2_reference.c -o /tmp/pr112.so
+          glslangValidator -V --target-env vulkan1.1 -S comp PORTING/vendor-wrapper/mc7_bc1_astc.comp -o dist/research/mc7_astc.spv
+          spirv-val --target-env vulkan1.1 dist/research/mc7_astc.spv
+          for mode in 2 3 4 6; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode PORTING/vendor-wrapper/mc7_bcn_astc.comp -o dist/research/mc7_astc$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/mc7_astc$mode.spv
+          done
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h
+      - name: Compile and measure BC1 RGB and BC7 ASTC candidates
+        run: |
+          set -euxo pipefail
+          python3 PORTING/vendor-wrapper/build_cv10_astc_candidate.py PORTING/vendor-wrapper/mc7_bcn_astc.comp PORTING/vendor-wrapper/mc7_bc_etc2_linear.comp PORTING/vendor-wrapper/mc7_cv10_ldr_fit.glsl dist/research/mc7_cv10_candidate.comp
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv10_astc_lvp.c -o /tmp/test-cv10-astc-lvp -l:libvulkan.so.1
+          for mode in 0 8; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode dist/research/mc7_cv10_candidate.comp -o dist/research/mc7_cv10_astc$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/mc7_cv10_astc$mode.spv
+            VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" python3 PORTING/vendor-wrapper/test_cv10_astc_quality.py /tmp/test-cv10-astc-lvp "$mode" dist/research/mc7_cv10_astc$mode.spv
+          done
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
+          grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
+      - name: Verify full ARM64 bridge syntax with generated shader headers
+        run: |
+          set -euxo pipefail
+          python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --install
+          python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
+          tool="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -fPIC -Wall -Wextra -Werror -fvisibility=hidden -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat -fsyntax-only PORTING/vendor-wrapper/mc7_vendor_hal.c
+          echo "ARM64 syntax checked; no shared library or ZIP generated."
       - name: Explicitly report non-release status
         run: echo "Candidate compilation and independent decoder measurements only. Runtime signed sampling and real Mali conformance remain required. No driver ZIP."

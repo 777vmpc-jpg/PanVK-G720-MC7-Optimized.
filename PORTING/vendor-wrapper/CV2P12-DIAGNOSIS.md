@@ -29,3 +29,9 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## Signed texture reconstruction and BC5 fitting
 - Added a host-facing signed view planning contract covering BC4/BC5 identity and explicit component swizzles, zero/one constants, channel-specific affine decoding and restrictions on dual HDR reduction/compare sampling. Test it independently in both CI workflows. The helper is not connected to live descriptors or a host shader translator; do not enable signed formats on its basis.
 - BC5 SNORM candidate now searches 49 bounded endpoint pairs per channel/quantizer, choosing sign-preserving weights and peak/aggregate fit error. Unsigned BC5 is unchanged. The new quality and conversion cost need measurement. No new format is enabled by this commit.
+
+## Consolidated source validation (candidate CI 49198154413)
+- Signed-view contract, copy compatibility, shader compilation, and independent decoder test execution passed. BC4 SNORM qualified as a compressor; BC5 sign passed but RMSE 0.053843/max 0.162752 failed. BC1/BC7 LDR quality masks and BC6H quality gates remain zero. No actual Mali game test is implied.
+- Expanded opaque/nonopaque generic ASTC candidate tries legal independent channel planes after the partition search. Strict ASTC native image metadata and post-probe format-capability checks were added; neither enables unsupported formats.
+- The candidate CI now checks the full Android ARM64 C translation unit against pinned NDK/headers and generated SPIR-V headers with -fsyntax-only, producing no library or ZIP. This checks compile compatibility before the one final packaging run, not real-device performance.
+- The accessible repositories contain no NXNative host source owned by this account. Signed descriptor provenance, dynamic indexing/gather and dual HDR sampling are not implemented by the current bridge. No quality gate is bypassed and no final release is claimed.
