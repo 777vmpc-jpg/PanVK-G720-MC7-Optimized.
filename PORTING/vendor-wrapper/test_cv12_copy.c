@@ -80,8 +80,8 @@ int main(void){
     r.imageOffset.z=1;r.imageExtent.depth=2;base.depth=4;
     assert(cv12_upload_region(base,3,1,VK_IMAGE_TYPE_3D,&r));
     assert(!cv12_upload_region(base,3,1,VK_IMAGE_TYPE_2D,&r));
-    assert(cv12_compat_format(VK_FORMAT_BC4_SNORM_BLOCK)==VK_FORMAT_R8_SNORM);
-    assert(cv12_compat_format(VK_FORMAT_BC5_SNORM_BLOCK)==VK_FORMAT_R8G8_SNORM);
+    assert(cv12_compat_format(VK_FORMAT_BC4_SNORM_BLOCK)==VK_FORMAT_R8G8B8A8_SNORM);
+    assert(cv12_compat_format(VK_FORMAT_BC5_SNORM_BLOCK)==VK_FORMAT_R8G8B8A8_SNORM);
     assert(cv12_compat_format(VK_FORMAT_BC6H_UFLOAT_BLOCK)==VK_FORMAT_R16G16B16A16_SFLOAT);
     assert(cv12_compat_format(VK_FORMAT_BC6H_SFLOAT_BLOCK)==VK_FORMAT_R16G16B16A16_SFLOAT);
     assert(!cv12_compat_format(VK_FORMAT_BC7_UNORM_BLOCK));
@@ -89,12 +89,19 @@ int main(void){
     assert(cv12_title_compat_format(VK_FORMAT_BC7_SRGB_BLOCK,true)==VK_FORMAT_R8G8B8A8_SRGB);
     assert(!cv12_title_compat_format(VK_FORMAT_BC7_UNORM_BLOCK,false));
     assert(!cv12_title_compat_format(VK_FORMAT_BC3_UNORM_BLOCK,true));
-    assert(cv12_compat_format(VK_FORMAT_BC4_UNORM_BLOCK)==VK_FORMAT_R8_UNORM);
-    assert(cv12_compat_format(VK_FORMAT_BC5_UNORM_BLOCK)==VK_FORMAT_R8G8_UNORM);
+    assert(cv12_compat_format(VK_FORMAT_BC4_UNORM_BLOCK)==VK_FORMAT_R8G8B8A8_UNORM);
+    assert(cv12_compat_format(VK_FORMAT_BC5_UNORM_BLOCK)==VK_FORMAT_R8G8B8A8_UNORM);
     assert(!cv12_compat_format(VK_FORMAT_BC1_RGB_UNORM_BLOCK));
     assert(!cv12_compat_format(VK_FORMAT_BC1_RGBA_SRGB_BLOCK));
     assert(!cv12_compat_format(VK_FORMAT_BC2_UNORM_BLOCK));
     assert(!cv12_compat_format(VK_FORMAT_BC3_SRGB_BLOCK));
+    for(int f=VK_FORMAT_BC1_RGB_UNORM_BLOCK;f<=VK_FORMAT_BC7_SRGB_BLOCK;f++)
+        assert(mc7_cherry_texture_format((VkFormat)f,false,false)!=VK_FORMAT_UNDEFINED);
+    assert(mc7_cherry_texture_format(VK_FORMAT_BC1_RGB_SRGB_BLOCK,false,false)==VK_FORMAT_R8G8B8A8_SRGB);
+    assert(mc7_cherry_texture_format(VK_FORMAT_BC3_UNORM_BLOCK,false,false)==VK_FORMAT_R8G8B8A8_UNORM);
+    assert(mc7_cherry_texture_format(VK_FORMAT_BC7_SRGB_BLOCK,false,false)==VK_FORMAT_R8G8B8A8_SRGB);
+    assert(!mc7_cherry_texture_format(VK_FORMAT_BC3_UNORM_BLOCK,true,false));
+    assert(!mc7_cherry_texture_format(VK_FORMAT_ASTC_4x4_UNORM_BLOCK,false,false));
     struct cv12_pack_plan pack;
     assert(cv12_pack_upload(64,64,1,16,32768,524288,&pack));
     assert(pack.row==256&&pack.slice==4096&&pack.bytes==4096&&pack.rows==16&&pack.count==16);

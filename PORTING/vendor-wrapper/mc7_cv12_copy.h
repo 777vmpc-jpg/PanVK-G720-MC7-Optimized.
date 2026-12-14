@@ -129,16 +129,15 @@ static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned bl
     return true;
 }
 
-/* Cherry-style compatibility representation for formats whose ASTC
- * sampling cannot yet be implemented transparently. R/RG use the
- * existing word-packed signed decoder, with native signed filtering.
- * BC6 keeps all three half-float channels and alpha. */
+/* MC7 b6: match Cherry 349 / MaliPeanutGPT Preview 2's decoded
+ * data texture representation, including real signed channels and
+ * opaque alpha. BC6 retains native half-float HDR. */
 static inline VkFormat cv12_compat_format(VkFormat f){
     switch(f){
-    case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
-    case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
-    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8_UNORM;
-    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
+    case VK_FORMAT_BC4_UNORM_BLOCK:
+    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8B8A8_UNORM;
+    case VK_FORMAT_BC4_SNORM_BLOCK:
+    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8B8A8_SNORM;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
     case VK_FORMAT_BC6H_SFLOAT_BLOCK:return VK_FORMAT_R16G16B16A16_SFLOAT;
     default:return VK_FORMAT_UNDEFINED;
@@ -146,12 +145,27 @@ static inline VkFormat cv12_compat_format(VkFormat f){
 }
 static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
 
-/* Cherry 349 vka_tex.c: decoded BCn LDR uses RGBA8, preserving sRGB.
- * Reuse the existing BC7 path. Keep other LDR formats compressed. */
+/* Both reference engines default MALI_TEX_OUTPUT to decoded, with
+ * optional ASTC for eligible color images. This driver retains the
+ * qualified color ASTC path as an explicit option. */
+static inline VkFormat mc7_cherry_texture_format(VkFormat f,bool astc_color,bool decoded_bc7){
+    VkFormat data=cv12_compat_format(f);
+    if(data)return data;
+    if(!astc_color||(decoded_bc7&&(f==VK_FORMAT_BC7_UNORM_BLOCK||f==VK_FORMAT_BC7_SRGB_BLOCK))){
+        switch(f){
+        case VK_FORMAT_BC1_RGB_UNORM_BLOCK:case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+        case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
+        case VK_FORMAT_BC7_UNORM_BLOCK:return VK_FORMAT_R8G8B8A8_UNORM;
+        case VK_FORMAT_BC1_RGB_SRGB_BLOCK:case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:
+        case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_R8G8B8A8_SRGB;
+        default:break;
+        }
+    }
+    return VK_FORMAT_UNDEFINED;
+}
 static inline VkFormat cv12_title_compat_format(VkFormat f,bool decoded_bc7){
-    if(decoded_bc7&&f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_R8G8B8A8_UNORM;
-    if(decoded_bc7&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
-    return cv12_compat_format(f);
+    return mc7_cherry_texture_format(f,true,decoded_bc7);
 }
 
 /* CV2P19: merge dispatch Z only for identical block grids, options

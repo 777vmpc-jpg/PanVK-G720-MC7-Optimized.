@@ -13,17 +13,9 @@
 #include "mc7_cv12_copy.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
-    switch(f){
-    case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
-    case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
-    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8_UNORM;
-    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
-    default:return panvk_bc_decoded_format(f);
-    }
+    return panvk_bc_decoded_format(f);
 }
 static uint32_t mc7_bc_texel(VkFormat f){
-    if(f==VK_FORMAT_BC4_UNORM_BLOCK||f==VK_FORMAT_BC4_SNORM_BLOCK)return 1;
-    if(f==VK_FORMAT_BC5_UNORM_BLOCK||f==VK_FORMAT_BC5_SNORM_BLOCK)return 2;
     return panvk_bc_decoded_texel_size(f);
 }
 static uint64_t mc7_bc_row(uint64_t w,uint32_t tex){return (w*tex+3u)&~3ull;}
@@ -228,14 +220,19 @@ static bool mc7_b4_decoded_bc7(void){
     return (!e||strcmp(e,"0"))&&(p1_title("/0100C49025D3E000")||
         p1_title("/01003D100E9C6000"));
 }
+static bool mc7_b6_color_astc(void){
+    const char *v=getenv("MC7_CHERRY_ASTC");
+    return v&&!strcmp(v,"1");
+}
 static VkFormat cv12_active_compat_format(VkFormat f){
-    return cv12_title_compat_format(f,mc7_b4_decoded_bc7());
+    return mc7_cherry_texture_format(f,mc7_b6_color_astc(),mc7_b4_decoded_bc7());
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
         /* Cherry 349 excludes RGTC and HDR from color ASTC.
          * Use the existing native data decoder, retaining the qualified
          * color ASTC modes and the separately selected BC7 exception. */
+        if(!mc7_b6_color_astc())return 0;
         unsigned mask=(0x0eu|MC7_CV11_QUALIFIED_MASK)&0x10fu;
         return mc7_b4_decoded_bc7()?mask&~(1u<<8):mask;
     }
@@ -453,7 +450,9 @@ static struct bc_device *bc_init(VkDevice dev){
     unsigned count=atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6,2,0,8,9};
     for(unsigned i=0;i<count;i++){
-        if(i<5&&cv7_astc_only()&&i!=1&&i!=2&&!(i==3&&mc7_b4_decoded_bc7()))continue;
+        if(i<5&&cv7_astc_only()&&(i==4||
+            (mc7_b6_color_astc()&&i==0)||
+            (mc7_b6_color_astc()&&i==3&&!mc7_b4_decoded_bc7())))continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
@@ -864,7 +863,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         if(r){free(i);return r;}
         bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat);
         static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
-        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (ASTC LDR retained; no ETC)",
+        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (MC7 b6 Cherry decoded policy; no ETC)",
             ci->format,compat,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
         return VK_SUCCESS;
     }
