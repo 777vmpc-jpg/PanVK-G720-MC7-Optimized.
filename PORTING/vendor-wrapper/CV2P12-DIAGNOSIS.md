@@ -20,3 +20,8 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## Candidate CI 49197388500
 - Encoded copy compatibility unit test passed. Signed shader compilation failed because `sample` is a reserved GLSL token. Rename the local identifier.
 - HDR candidate now retains the original farthest-pair trial and compares up to three additional quantized least-squares endpoint fits. This is an experimental compressor improvement, not HDR device or descriptor integration. Independent decoder gates must still pass.
+
+## Candidate CI 49197548802 and unsigned HDR runtime plumbing
+- BC4 SNORM: RMSE 0.0205272, max error 0.0615234, zero wrong-sign samples. Both experimental gates passed. BC5 also had zero wrong-sign samples but failed precision. BC6H unsigned and signed still failed precision (signed also had 99 wrong-sign samples).
+- The unsigned HDR path is now wired to a separate ASTC codec ID (9), generated qualified shader and vectors, native core 1.3 ASTC HDR feature enablement, existing hardware converter probe, image/view format mapping, upload dispatch and same-codec copy checks. No ETC dispatch mode is changed. The candidate remains disabled unless independent quality and native probe both pass. Android full compilation of these changes is not yet verified.
+- BC4/5 signed still require host-aware sampling and swizzle reconstruction; signed BC6H requires dual planes or another proven representation. Do not enable them by mapping to UNORM. Full package block remains active.

@@ -11,6 +11,9 @@ int main(void){
     assert(!cv12_copy_compatible(u,VK_FORMAT_R8G8B8A8_UNORM,1,1));
     assert(!cv12_copy_compatible(u,VK_FORMAT_UNDEFINED,1,1));
     assert(cv12_copy_compatible(VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK,9,9));
+    assert(cv12_copy_compatible(VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK,VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK,9,9));
+    assert(!cv12_copy_compatible(VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK,VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK,9,32));
+    assert(!cv12_copy_compatible(u,VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK,9,9));
     assert(cv12_mip_dim(512,9)==1);
     assert(cv12_mip_dim(512,3)==64);
     assert(cv12_mip_dim(1,32)==1);

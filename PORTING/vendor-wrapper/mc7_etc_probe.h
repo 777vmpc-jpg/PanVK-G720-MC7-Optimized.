@@ -254,19 +254,19 @@ inplace_done:
      * golden output. For 16-byte BC3/5 test the actual in-place alias too.
      * On mismatch retain the corresponding ETC2/EAC path. */
     if(strict||(stage==5&&result==VK_SUCCESS&&!mismatches)){
-        bool want=false;pthread_mutex_lock(&memory_lock);
-        for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;break;}
+        bool want=false,hdr=false;pthread_mutex_lock(&memory_lock);
+        for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;hdr=d->astc_hdr_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
         if(want){
-            const unsigned modes[]={1,3,4,6,2,0,8};
-            const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv,mc7_astc2_spv,mc7_astc0_spv,mc7_astc8_spv};
-            const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv),sizeof(mc7_astc0_spv),sizeof(mc7_astc8_spv)};
-            const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input,mc7_astc0_input,mc7_astc8_input};
-            const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected,mc7_astc0_expected,mc7_astc8_expected};
+            const unsigned modes[]={1,3,4,6,2,0,8,9};
+            const uint32_t *codes[]={mc7_astc_spv,mc7_astc3_spv,mc7_astc4_spv,mc7_astc6_spv,mc7_astc2_spv,mc7_astc0_spv,mc7_astc8_spv,mc7_astc9_spv};
+            const size_t sizes[]={sizeof(mc7_astc_spv),sizeof(mc7_astc3_spv),sizeof(mc7_astc4_spv),sizeof(mc7_astc6_spv),sizeof(mc7_astc2_spv),sizeof(mc7_astc0_spv),sizeof(mc7_astc8_spv),sizeof(mc7_astc9_spv)};
+            const uint32_t *inputs[]={mc7_astc_input,mc7_astc3_input,mc7_astc4_input,mc7_astc6_input,mc7_astc2_input,mc7_astc0_input,mc7_astc8_input,mc7_astc9_input};
+            const uint32_t *gold[]={mc7_astc_expected,mc7_astc3_expected,mc7_astc4_expected,mc7_astc6_expected,mc7_astc2_expected,mc7_astc0_expected,mc7_astc8_expected,mc7_astc9_expected};
             unsigned passed=0,ipassed=0;
-            for(unsigned k=0;k<7;k++){
+            for(unsigned k=0;k<8;k++){
                 unsigned mode=modes[k],block=(mode==0||mode==1||mode==4)?8:16;
-                if(!(r47_astc_mask()&(1u<<mode)))continue;
+                if(!(r47_astc_mask()&(1u<<mode))||(mode==9&&!hdr))continue;
                 VkResult ar=VK_SUCCESS;unsigned bad=0,guard=0,ibad=0;
                 VkCommandBuffer at=VK_NULL_HANDLE;
                 memset(ptr,0xcd,TOTAL);

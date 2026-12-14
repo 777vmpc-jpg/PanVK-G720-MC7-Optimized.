@@ -35,7 +35,7 @@ static bool r32_copy_compatible(VkImage src,VkImage dst){
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
     unsigned am=9u,bm=9u;
     if(r44_is_astc(a)&&r44_is_astc(b)){
-        am=r42_etc_mode(bc_find_image(src));bm=r42_etc_mode(bc_find_image(dst));
+        am=r45_astc_codec(bc_find_image(src));bm=r45_astc_codec(bc_find_image(dst));
     }
     if(!cv12_copy_compatible(a,b,am,bm))return false;
     if(a!=b){

@@ -85,5 +85,23 @@ if len(sys.argv)>5:
     header+=f"\n#define MC7_CV11_QUALIFIED_MASK 0x{qualified:x}u\n"
 else:
     header+="\n#define MC7_CV11_QUALIFIED_MASK 0u\n"
+# The unsigned HDR candidate is an optional tenth ASTC mode. Failed or
+# absent independent quality evidence produces inert placeholder arrays.
+hdr=False
+if len(sys.argv)>5:
+    root=Path(sys.argv[5])
+    gate=root/"cv12-hdr9-qualified.txt"
+    if gate.exists() and gate.read_text().strip()=="1":
+        raw=(root/"cv12-input-9.bin").read_bytes()
+        coded=(root/"cv12-output-9.bin").read_bytes()
+        shader=(root/"hdr-9.spv").read_bytes()
+        assert len(raw)==len(coded) and len(raw)>=1024*16
+        assert len(shader)%4==0 and shader[:4]==bytes.fromhex("03022307")
+        header+=arr("mc7_astc9_input",raw[:1024*16])+arr("mc7_astc9_expected",coded[:1024*16])+arr("mc7_astc9_spv",shader)
+        hdr=True
+if not hdr:
+    for name in ("input","expected","spv"):
+        header+=arr("mc7_astc9_"+name,bytes(4))
+header+=f"#define MC7_CV12_HDR_QUALIFIED {int(hdr)}u"+chr(10)
 Path(sys.argv[4]).write_text(header)
 print("PR112 reference vectors: 5120 blocks across BC1, BC2, BC3, BC4, BC5")

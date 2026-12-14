@@ -104,7 +104,7 @@ jobs:
               (path/f"cv12-input-{mode}.bin").write_bytes(data)
           data=bytearray()
           for m in [0,1,2,6,10,14,18,22,26,30,3,7,11,15]:
-              for i in range(64):
+              for i in range(74):
                   b=bytearray(r.getrandbits(8) for _ in range(16))
                   mask=3 if m<2 else 31
                   b[0]=(b[0]&~mask)|m
@@ -119,7 +119,12 @@ jobs:
           for mode in 9 10 11; do
             /tmp/cv12-vk dist/research/hdr-$mode.spv "$mode" dist/research/cv12-input-9.bin dist/research/cv12-output-$mode.bin
           done
-          /tmp/cv12-quality 9 dist/research/cv12-input-9.bin dist/research/cv12-output-9.bin
+          /tmp/cv12-quality 9 dist/research/cv12-input-9.bin dist/research/cv12-output-9.bin | tee dist/research/cv12-hdr9-quality.txt
+          if grep -q 'CV12 candidate mode 9 sign_gate=1 error_gate=1' dist/research/cv12-hdr9-quality.txt; then
+            echo 1 > dist/research/cv12-hdr9-qualified.txt
+          else
+            echo 0 > dist/research/cv12-hdr9-qualified.txt
+          fi
           /tmp/cv12-quality 10 dist/research/cv12-input-9.bin dist/research/cv12-output-10.bin dist/research/cv12-output-11.bin
       - name: Explicitly report non-release status
         run: echo "Candidate compilation and independent decoder measurements only. Runtime signed sampling and real Mali conformance remain required. No driver ZIP."

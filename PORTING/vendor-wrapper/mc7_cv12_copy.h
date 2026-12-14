@@ -19,6 +19,7 @@ static inline bool cv12_copy_compatible(VkFormat a,VkFormat b,unsigned am,unsign
     if(cv12_copy_codec(a)!=cv12_copy_codec(b))return false;
     if(cv12_copy_codec(a)==VK_FORMAT_ASTC_4x4_UNORM_BLOCK)
         return am<9u&&am==bm;
+    if(a==VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK)return am==9u&&bm==9u;
     return true;
 }
 static inline uint32_t cv12_mip_dim(uint32_t dim,uint32_t mip){

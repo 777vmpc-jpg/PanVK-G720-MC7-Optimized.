@@ -436,7 +436,7 @@ struct tracked_device {
     bool map2_enabled;
     bool bc_enabled;
     bool etc_enabled;
-    bool astc_enabled,astc_decode_mode;
+    bool astc_enabled,astc_decode_mode,astc_hdr_enabled;
     uint32_t probe_family;
     bool probe_etc_pending;
     bool probe_fc_blit;
@@ -980,6 +980,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
+        /* Core 1.3 HDR feature is enabled only on the reviewed chain and
+         * only after independent unsigned HDR quality approval. */
+        if(cv7_astc_only&&(r47_astc_mask()&0x200u))
+            c13.textureCompressionASTC_HDR|=s13.textureCompressionASTC_HDR;
         if(!host_robust)c13.robustImageAccess |= s13.robustImageAccess;
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
@@ -1141,6 +1145,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     d->pipeline_feedback=feedback;
     d->etc_enabled=robust&&etc_requested&&c2.features.textureCompressionETC2;
     d->astc_enabled=robust&&astc_requested&&c2.features.textureCompressionASTC_LDR;
+    d->astc_hdr_enabled=d->astc_enabled&&robust&&c13.textureCompressionASTC_HDR;
     d->astc_decode_mode=d->astc_enabled&&astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     LOGI("R118 PR118 ASTC LDR=%d decode_mode=%d",d->astc_enabled,d->astc_decode_mode);
     /* CV2P11: inventory the real HDR capability, not just LDR or the
@@ -1153,7 +1158,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES};
             VkPhysicalDeviceFeatures2 hf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&hdr};
             query(pd,&hf);
-            LOGI("CV2P11 native ASTC HDR feature=%u; BC6H mapping not enabled",hdr.textureCompressionASTC_HDR);
+            LOGI("CV2P12 native ASTC HDR feature=%u enabled=%u unsigned_candidate=%u",hdr.textureCompressionASTC_HDR,d->astc_hdr_enabled,(r47_astc_mask()>>9)&1u);
         }
     }
     if(robust)LOGI("R118 ETC BC1 experiment enabled=%d (MC7_ETC_BC1=0 disables)",d->etc_enabled);
