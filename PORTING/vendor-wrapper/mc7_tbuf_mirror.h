@@ -689,35 +689,99 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_alloc(VkDevice dev,const VkMemoryAl
     }
     return r;
 }
+/* b16: retire cached observations with their mapping/buffer, following
+ * Core v2's dirty-span lifetime principle. No write protection or
+ * signal handler: this bridge does not own the engine's dirty pages.
+ * Caller holds mc7_tm_mu. Do not let reused addresses prove identity. */
+static bool mc7_tm_retired_buf(uint64_t h,uint64_t mem,uint64_t buf){
+    if(!h)return false;
+    if(buf&&h==buf)return true;
+    struct mc7_tm_buf *b=mc7_tm_buf_find(h);
+    return mem&&b&&b->mem==mem;
+}
+static bool mc7_tm_retired_ptr(const uint8_t *p,const struct mc7_tm_mem *m){
+    return p&&m&&m->p&&(uintptr_t)p>=(uintptr_t)m->p&&
+        (uint64_t)((uintptr_t)p-(uintptr_t)m->p)<m->size;
+}
+static atomic_ullong mc7_tm_st_retired,mc7_tm_st_covered;
+static void mc7_tm_retire(uint64_t mem,uint64_t buf){
+    struct mc7_tm_mem *m=mem?mc7_tm_mem_find(mem):NULL;
+    unsigned retired=0;
+    for(unsigned k=0;k<MC7_TM_RECENT;k++){
+        struct mc7_tm_copy *c=&mc7_tm_recent[k];
+        if(c->d&&(mc7_tm_retired_buf(c->dbuf,mem,buf)||mc7_tm_retired_ptr(c->d,m))){
+            memset(c,0,sizeof(*c));retired++;
+        }
+    }
+    for(unsigned k=0;k<MC7_TM_DSTS;k++){
+        struct mc7_tm_dst *c=&mc7_tm_dsts[k];
+        if(c->d&&(mc7_tm_retired_buf(c->dbuf,mem,buf)||mc7_tm_retired_ptr(c->d,m))){
+            memset(c,0,sizeof(*c));retired++;
+        }
+    }
+    for(unsigned k=0;k<mc7_tm_nkn;){
+        struct mc7_tm_known *kn=&mc7_tm_kn[k];
+        if(mc7_tm_retired_buf(kn->buf,mem,buf)||mc7_tm_retired_ptr(kn->base,m)){
+            mc7_tm_known_drop(k);retired++;
+        }else k++;
+    }
+    for(unsigned i=0;i<mc7_tm_nimg;i++){
+        struct mc7_tm_img *im=&mc7_tm_imgs[i];
+        if(mc7_tm_retired_buf(im->sbuf,mem,buf)||mc7_tm_retired_ptr(im->base,m)){
+            im->base=NULL;im->sbuf=im->soff=im->sn=0;
+            im->nr=im->next=im->nsp=0;im->weak=im->weakbad=0;
+            memset(im->pending,0,sizeof(im->pending));retired++;
+        }
+        for(unsigned k=0;k<im->nr;){
+            if(mc7_tm_retired_buf(im->r[k].buf,mem,buf)){
+                im->r[k]=im->r[im->nr-1];im->pending[k]=im->pending[im->nr-1];
+                im->nr--;if(im->next>=im->nr)im->next=0;retired++;
+            }else k++;
+        }
+        /* Search evidence may have depended on a retired observation.
+         * Restart unfinished searches, without changing proven live images. */
+        if(!im->base||mc7_tm_retired_ptr(im->cand,m)){
+            im->cand=NULL;im->cand_upl=0;im->ps_at=0;im->ps_found=NULL;
+            im->cs_cut=0;im->skip=0;im->tries=0;
+        }
+    }
+    if(retired)atomic_fetch_add_explicit(&mc7_tm_st_retired,retired,memory_order_relaxed);
+}
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_free(VkDevice dev,VkDeviceMemory mem,const VkAllocationCallbacks *a){
-    if(mem){pthread_mutex_lock(&mc7_tm_mu);mc7_tm_mem_del((uint64_t)(uintptr_t)mem);pthread_mutex_unlock(&mc7_tm_mu);}
+    if(mem){pthread_mutex_lock(&mc7_tm_mu);mc7_tm_retire((uint64_t)(uintptr_t)mem,0);mc7_tm_mem_del((uint64_t)(uintptr_t)mem);pthread_mutex_unlock(&mc7_tm_mu);}
     mc7_tm_n_free(dev,mem,a);
 }
-static void mc7_tm_mapped(VkDeviceMemory mem,VkDeviceSize off,void *p,int placed){
+static void mc7_tm_mapped(VkDeviceMemory mem,VkDeviceSize off,VkDeviceSize size,void *p,int placed){
     pthread_mutex_lock(&mc7_tm_mu);
     struct mc7_tm_mem *m=mc7_tm_mem_find((uint64_t)(uintptr_t)mem);
-    if(m&&off==0){m->p=(uint8_t *)p;m->placed=placed;}
+    if(m){
+        if(m->p)mc7_tm_retire((uint64_t)(uintptr_t)mem,0);
+        /* Existing search windows use allocation size. Observe only
+         * whole mappings; a partial map must never expose unmapped pages. */
+        m->p=off==0&&(size==VK_WHOLE_SIZE||size==m->size)?(uint8_t *)p:NULL;
+        m->placed=m->p?placed:0;
+    }
     pthread_mutex_unlock(&mc7_tm_mu);
 }
 static void mc7_tm_unmapped(VkDeviceMemory mem){
     pthread_mutex_lock(&mc7_tm_mu);
     struct mc7_tm_mem *m=mc7_tm_mem_find((uint64_t)(uintptr_t)mem);
-    if(m)m->p=NULL;
+    if(m){mc7_tm_retire((uint64_t)(uintptr_t)mem,0);m->p=NULL;m->placed=0;}
     pthread_mutex_unlock(&mc7_tm_mu);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map(VkDevice dev,VkDeviceMemory mem,VkDeviceSize off,VkDeviceSize size,VkMemoryMapFlags fl,void **pp){
     VkResult r=mc7_tm_n_map(dev,mem,off,size,fl,pp);
-    if(r==VK_SUCCESS&&pp&&*pp)mc7_tm_mapped(mem,off,*pp,0);
+    if(r==VK_SUCCESS&&pp&&*pp)mc7_tm_mapped(mem,off,size,*pp,0);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map2(VkDevice dev,const VkMemoryMapInfoKHR *i,void **pp){
     VkResult r=mc7_tm_n_map2(dev,i,pp);
-    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
+    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,i->size,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map2khr(VkDevice dev,const VkMemoryMapInfoKHR *i,void **pp){
     VkResult r=mc7_tm_n_map2khr(dev,i,pp);
-    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
+    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,i->size,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_unmap(VkDevice dev,VkDeviceMemory mem){
@@ -784,16 +848,8 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_dimg(VkDevice dev,VkImage img,const VkA
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_dbuf(VkDevice dev,VkBuffer b,const VkAllocationCallbacks *a){
     uint64_t h=(uint64_t)(uintptr_t)b;
     pthread_mutex_lock(&mc7_tm_mu);
+    mc7_tm_retire(0,h);
     mc7_tm_buf_del(h);
-    for(unsigned k=0;k<mc7_tm_nkn;)if(mc7_tm_kn[k].buf==h)mc7_tm_known_drop(k);else k++;
-    for(unsigned i=0;i<mc7_tm_nimg;i++)if(mc7_tm_imgs[i].sbuf==h)mc7_tm_imgs[i].sbuf=0;
-    for(unsigned i=0;i<mc7_tm_nimg;i++){
-        struct mc7_tm_img *im=&mc7_tm_imgs[i];
-        for(unsigned k=0;k<im->nr;){
-            if(im->r[k].buf==h){im->r[k]=im->r[im->nr-1];im->pending[k]=im->pending[im->nr-1];im->nr--;if(im->next>=im->nr)im->next=0;}
-            else k++;
-        }
-    }
     pthread_mutex_unlock(&mc7_tm_mu);
     mc7_tm_n_dbuf(dev,b,a);
 }
@@ -1003,6 +1059,17 @@ static void mc7_tm_state_log(void){
     pthread_mutex_unlock(&mc7_tm_mu);
 }
 /* Before a render pass begins: copy the noted ranges from the pool buffer into the image rows, in GPU order. */
+/* A later complete span already copies the identical bytes from
+ * the same pool buffer. Omit only a fully covered pending range.
+ * No holes, cross-buffer guesses, CPU equality or fence removal. */
+static bool mc7_tm_span_covers(const struct mc7_tm_img *im,const struct mc7_tm_range *r){
+    if(!im->base||!im->sbuf||r->buf!=im->sbuf||r->boff<im->soff||
+       r->boff-im->soff!=r->io||!r->n||r->io>=im->sn||r->n>im->sn-r->io)return false;
+    for(unsigned k=0;k<im->nsp;k++)
+        if(r->io>=im->spio[k]&&r->io-im->spio[k]<=im->spn[k]&&
+           r->n<=im->spn[k]-(r->io-im->spio[k]))return true;
+    return false;
+}
 static void mc7_tm_replay(VkCommandBuffer cb){
     unsigned long long passes=atomic_fetch_add_explicit(&mc7_tm_st_passes,1,memory_order_relaxed)+1;
     if(!(passes%12000))mc7_tm_state_log();
@@ -1025,6 +1092,13 @@ static void mc7_tm_replay(VkCommandBuffer cb){
     /* The lock is kept while the commands are recorded: a destroy of one of these images or buffers waits for them (it is the host's call
      * that comes first, the driver's own destroy is held back by MC7_DEFER_DESTROY) */
     pthread_mutex_lock(&mc7_tm_mu);
+    unsigned pending_total=0;
+    for(unsigned i=0;i<mc7_tm_nimg;i++){
+        const struct mc7_tm_img *im=&mc7_tm_imgs[i];
+        if(im->weak)continue;
+        pending_total+=im->nsp;
+        for(unsigned k=0;k<im->nr;k++)pending_total+=!!im->pending[k];
+    }
     for(unsigned i=0;i<mc7_tm_nimg&&!left;i++){
         struct mc7_tm_img *im=&mc7_tm_imgs[i];
         if(im->weak)continue;                          /* 118.40.104: not checked yet, see mc7_tm_check_weak: its ranges wait */
@@ -1033,7 +1107,9 @@ static void mc7_tm_replay(VkCommandBuffer cb){
             if(nj==MC7_TM_JOBS){left=1;break;}
             struct job *j=&jobs[nj];
             const int once=im->r[k].once;
-            j->n=mc7_tm_regions(j->r,im->r[k].boff,im->r[k].io,im->r[k].n,im->bpt,im->rows,im->aspect);
+            bool covered=pending_total<=MC7_TM_JOBS&&mc7_tm_span_covers(im,&im->r[k]);
+            j->n=covered?0:mc7_tm_regions(j->r,im->r[k].boff,im->r[k].io,im->r[k].n,im->bpt,im->rows,im->aspect);
+            if(covered)atomic_fetch_add_explicit(&mc7_tm_st_covered,im->r[k].n,memory_order_relaxed);
             if(j->n){
                 j->buf=(VkBuffer)(uintptr_t)im->r[k].buf;j->img=(VkImage)(uintptr_t)im->h;j->layout=im->layout;
                 bytes+=im->r[k].n;nj++;
@@ -1068,7 +1144,7 @@ static void mc7_tm_replay(VkCommandBuffer cb){
     if(!nj)return;
     unsigned long long k=atomic_fetch_add(&mc7_tm_st_replays,1)+1;
     atomic_fetch_add(&mc7_tm_st_kib,bytes>>10);
-    if(k<=4||!(k&2047u))LOGI("P47 mirror: refresh %llu: %u ranges (%llu KiB) copied from the pool buffers into the crowd's rows before a pass",k,nj,(unsigned long long)(bytes>>10));
+    if(k<=4||!(k&2047u))LOGI("P47 mirror: refresh %llu: %u ranges (%llu KiB) copied from the pool buffers into the crowd's rows before a pass; b16 retired=%llu covered_KiB=%llu",k,nj,(unsigned long long)(bytes>>10),(unsigned long long)atomic_load(&mc7_tm_st_retired),(unsigned long long)(atomic_load(&mc7_tm_st_covered)>>10));
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_tm_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){
     if(!ri||!(ri->flags&VK_RENDERING_RESUMING_BIT))mc7_tm_replay(cb);

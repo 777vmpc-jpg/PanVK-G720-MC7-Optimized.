@@ -693,14 +693,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b15",
-                      description="MC7 b15: b14 ASTC color and native data formats, forced reviewed stock 0.2.1 driver performance policy, stable pipeline cache and scoped scratch barriers. ID9, full resolution, 20:9. Hardware validation pending.",
-                      author="MC7", packageVersion="MC7 b15",
+          meta = dict(schemaVersion=1, name="MC7 b16",
+                      description="MC7 b16: b15 plus Core-v2-inspired mirror lifetime invalidation and exact covered copy elimination. ID9, ASTC color/native data, original resolution and 20:9. Hardware validation pending.",
+                      author="MC7", packageVersion="MC7 b16",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b15-ID9.zip
+          archive=MC7-b16-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -709,7 +709,7 @@ jobs:
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b15-ID9
+          name: MC7-b16-ID9
           path: dist/package/
           compression-level: 9
           if-no-files-found: error

@@ -519,6 +519,30 @@ int main(int argc,char **argv){
     for(unsigned i=0;i<np;i++)CHECK(!memcmp(pr[i],pool+po[i],MC7_TM_PROBE));
     memset(pool,0,0x40000);
     CHECK(mc7_tm_probes_spread(pool,0x40000,6,po,pr)==0);
+    /* b16: mapping lifetime, exact coverage and partial map bounds. */
+    {
+        struct mc7_tm_img im={.base=pool,.sbuf=(uint64_t)(uintptr_t)PB2,.soff=G,.sn=IMG_SZ,.bpt=4,.rows=4};
+        mc7_tm_span(&im,1,1);
+        struct mc7_tm_range r={im.sbuf,G+0x10000,0x10000,0x4000,0};
+        CHECK(mc7_tm_span_covers(&im,&r));
+        r.n=0x10004;CHECK(!mc7_tm_span_covers(&im,&r));
+        r.n=0x4000;r.buf++;CHECK(!mc7_tm_span_covers(&im,&r));
+        r.buf=im.sbuf;r.boff+=4;CHECK(!mc7_tm_span_covers(&im,&r));
+        VkImage T;CHECK(cimg(dev,&ci,NULL,&T)==VK_SUCCESS);
+        struct mc7_tm_img *live=mc7_tm_img_find((uint64_t)(uintptr_t)T);
+        CHECK(live);live->base=pool+G;live->sbuf=(uint64_t)(uintptr_t)PB2;
+        live->soff=G;live->sn=IMG_SZ;mc7_tm_known_add(live);mc7_tm_full(live);
+        mc7_tm_unmapped(pm);
+        CHECK(!live->base&&!live->sbuf&&!live->nr&&!live->nsp);
+        CHECK(!mc7_tm_ptr((uint64_t)(uintptr_t)PB2,0,1,NULL));
+        for(unsigned j=0;j<MC7_TM_RECENT;j++)CHECK(!mc7_tm_recent[j].d||mc7_tm_recent[j].dbuf!=(uint64_t)(uintptr_t)PB2);
+        CHECK(mc7_tm_nkn==0);
+        mc7_tm_mapped(pm,0,4096,pool,1);
+        CHECK(!mc7_tm_ptr((uint64_t)(uintptr_t)PB2,0,1,NULL));
+        mc7_tm_mapped(pm,0,POOL_SZ,pool,1);
+        CHECK(mc7_tm_ptr((uint64_t)(uintptr_t)PB2,0,1,NULL)==pool);
+        dimg(dev,T,NULL);
+    }
     free(pool);free(scr);
     CHECK(g_logs<90);
     puts("buffer-texture mirror: PASS");
