@@ -177,9 +177,6 @@ static int mc7_nr_f32(const VkFormat *f,uint32_t n){
         if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=1;
         if(f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
     }
-    /* A single RGBA16F/32F color attachment is a candidate for the
-     * title-scoped finite-output exposure hold, not proof of its size. */
-    if(n==1&&(f[0]==VK_FORMAT_R16G16B16A16_SFLOAT||f[0]==VK_FORMAT_R32G32B32A32_SFLOAT))kinds|=4;
     return kinds;
 }
 /* P69 (118.40.123): 1 when every colour target is 8-bit UNORM / sRGB, at

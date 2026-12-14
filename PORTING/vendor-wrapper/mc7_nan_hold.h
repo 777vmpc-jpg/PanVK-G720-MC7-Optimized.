@@ -23,8 +23,7 @@
 #include <string.h>
 #include <stdbool.h>
 
-enum { NH_OpEntryPoint=15, NH_OpDecorate=71, NH_OpTypeBool=20, NH_OpTypeInt=21, NH_OpTypeFloat=22, NH_OpTypeVector=23, NH_OpTypePointer=32,
-       NH_OpConstant=43, NH_OpConstantComposite=44, NH_OpBitcast=124, NH_OpUGreaterThan=172, NH_OpBitwiseAnd=199,
+enum { NH_OpEntryPoint=15, NH_OpDecorate=71, NH_OpTypeBool=20, NH_OpTypeFloat=22, NH_OpTypeVector=23, NH_OpTypePointer=32,
        NH_OpFunction=54, NH_OpFunctionEnd=56, NH_OpVariable=59, NH_OpLoad=61, NH_OpStore=62, NH_OpAccessChain=65,
        NH_OpInBoundsAccessChain=66, NH_OpAny=154, NH_OpIsNan=156, NH_OpLogicalOr=166, NH_OpSelectionMerge=247, NH_OpLabel=248,
        NH_OpBranchConditional=250, NH_OpKill=252, NH_OpReturn=253, NH_OpTerminateInvocation=4416,
@@ -42,18 +41,16 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned 
     uint8_t *kind=calloc(bound,1),*fl=calloc(bound,1);
     uint32_t *a=calloc(bound,sizeof(uint32_t)),*root=calloc(bound,sizeof(uint32_t));
     if(!kind||!fl||!a||!root){free(kind);free(fl);free(a);free(root);return NULL;}
-    uint32_t boolT=0,bvec[5]={0},floatT=0,entry=0,uintT=0,uvec[5]={0};
+    uint32_t boolT=0,bvec[5]={0},floatT=0,entry=0;
     unsigned nentry=0;size_t first_fn=0;
     for(size_t i=5;i<n;){
         const uint32_t wc=w[i]>>16,op=w[i]&65535u;
         if(!wc||wc>n-i)goto fail;
         if(op==NH_OpEntryPoint&&wc>=3){nentry++;if(w[i+1]==NH_ModelFragment)entry=w[i+2];}
         if(op==NH_OpDecorate&&wc>=3&&w[i+1]<bound){if(w[i+2]==NH_DecLocation)fl[w[i+1]]|=1;if(w[i+2]==NH_DecBuiltIn)fl[w[i+1]]|=2;}
-        if(op==NH_OpTypeInt&&wc>=4&&w[i+2]==32&&w[i+3]==0&&w[i+1]<bound)uintT=w[i+1];
         if(op==NH_OpTypeFloat&&wc>=3&&w[i+2]==32&&w[i+1]<bound){kind[w[i+1]]=1;floatT=w[i+1];}
         if(op==NH_OpTypeBool&&wc>=2&&w[i+1]<bound){kind[w[i+1]]=3;boolT=w[i+1];}
         if(op==NH_OpTypeVector&&wc>=4&&w[i+1]<bound&&w[i+2]<bound&&w[i+3]>=2&&w[i+3]<=4){
-            if(uintT&&w[i+2]==uintT)uvec[w[i+3]]=w[i+1];
             if(kind[w[i+2]]==1){kind[w[i+1]]=2;a[w[i+1]]=w[i+3];}
             else if(kind[w[i+2]]==3){kind[w[i+1]]=4;a[w[i+1]]=w[i+3];bvec[w[i+3]]=w[i+1];}
         }
@@ -88,31 +85,14 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned 
     }
     if(!fs||!fe||!nret)goto fail;
     /* new declarations, before the first function */
-    uint32_t decl[96];size_t nd=0;uint32_t next=bound;
+    uint32_t decl[16];size_t nd=0;uint32_t next=bound;
     if(!boolT){boolT=next++;decl[nd++]=(2u<<16)|NH_OpTypeBool;decl[nd++]=boolT;}
     for(unsigned k=0;k<no;k++)if(oc[k]>1&&!bvec[oc[k]]){
         bvec[oc[k]]=next++;decl[nd++]=(4u<<16)|NH_OpTypeVector;decl[nd++]=bvec[oc[k]];decl[nd++]=boolT;decl[nd++]=oc[k];}
     bvec[1]=boolT;
-    /* Output types are known to be float32. Generate the integer test
-     * here, not with a whole-module float-width heuristic. This also
-     * works if unrelated half/double operations exist in the module. */
-    if(!uintT){uintT=next++;decl[nd++]=(4u<<16)|NH_OpTypeInt;decl[nd++]=uintT;decl[nd++]=32;decl[nd++]=0;}
-    uvec[1]=uintT;
-    uint32_t mask[5]={0},inf[5]={0};
-    mask[1]=next++;decl[nd++]=(4u<<16)|NH_OpConstant;decl[nd++]=uintT;decl[nd++]=mask[1];decl[nd++]=0x7fffffffu;
-    inf[1]=next++;decl[nd++]=(4u<<16)|NH_OpConstant;decl[nd++]=uintT;decl[nd++]=inf[1];decl[nd++]=0x7f800000u;
-    for(unsigned k=0;k<no;k++){
-        unsigned c=oc[k];
-        if(c==1||mask[c])continue;
-        if(!uvec[c]){uvec[c]=next++;decl[nd++]=(4u<<16)|NH_OpTypeVector;decl[nd++]=uvec[c];decl[nd++]=uintT;decl[nd++]=c;}
-        mask[c]=next++;decl[nd++]=((3u+c)<<16)|NH_OpConstantComposite;decl[nd++]=uvec[c];decl[nd++]=mask[c];
-        for(unsigned j=0;j<c;j++)decl[nd++]=mask[1];
-        inf[c]=next++;decl[nd++]=((3u+c)<<16)|NH_OpConstantComposite;decl[nd++]=uvec[c];decl[nd++]=inf[c];
-        for(unsigned j=0;j<c;j++)decl[nd++]=inf[1];
-    }
     const bool v16=w[1]>=0x00010600u;
     /* per return: a load, a test and an any (4 words each) per output, an or (5) per output after the first, merge, branch, two labels, the end */
-    const size_t per=(size_t)no*27u+3u+4u+2u+1u+2u;
+    const size_t per=(size_t)no*17u+3u+4u+2u+1u+2u;
     size_t cap=n+nd+(size_t)nret*per;
     uint32_t *o=malloc(cap*sizeof(uint32_t));
     if(!o)goto fail;
@@ -127,10 +107,7 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned 
             for(unsigned q=0;q<no;q++){
                 const uint32_t ld=next++,isn=next++;
                 o[k++]=(4u<<16)|NH_OpLoad;o[k++]=ot[q];o[k++]=ld;o[k++]=ov[q];
-                const unsigned c=oc[q];const uint32_t bits=next++,mag=next++;
-                o[k++]=(4u<<16)|NH_OpBitcast;o[k++]=uvec[c];o[k++]=bits;o[k++]=ld;
-                o[k++]=(5u<<16)|NH_OpBitwiseAnd;o[k++]=uvec[c];o[k++]=mag;o[k++]=bits;o[k++]=mask[c];
-                o[k++]=(5u<<16)|NH_OpUGreaterThan;o[k++]=bvec[c];o[k++]=isn;o[k++]=mag;o[k++]=inf[c];
+                o[k++]=(4u<<16)|NH_OpIsNan;o[k++]=bvec[oc[q]];o[k++]=isn;o[k++]=ld;
                 uint32_t b=isn;
                 if(oc[q]>1){b=next++;o[k++]=(4u<<16)|NH_OpAny;o[k++]=boolT;o[k++]=b;o[k++]=isn;}
                 if(acc){const uint32_t orr=next++;o[k++]=(5u<<16)|NH_OpLogicalOr;o[k++]=boolT;o[k++]=orr;o[k++]=acc;o[k++]=b;acc=orr;}

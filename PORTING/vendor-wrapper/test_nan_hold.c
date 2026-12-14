@@ -23,12 +23,6 @@ int main(int argc,char **argv){
     if(!k){fprintf(stderr,"%s: P66 left it\n",argv[1]);return 1;}
     uint32_t *o=mc7_nan_hold(k,kn,&hn,&h,&s);
     if(!o||h!=(unsigned)atoi(argv[3])||s!=(unsigned)atoi(argv[4])){fprintf(stderr,"%s: hold %d, %u outputs, %u returns\n",argv[1],o!=NULL,h,s);return 1;}
-    /* The new hold must not add float NaN tests; integer comparisons
-     * are independent of the vendor's float optimizer. */
-    unsigned before=0,after=0,gt0=0,gt1=0;
-    for(size_t i=5;i<kn;i+=k[i]>>16){before+=(k[i]&65535u)==NH_OpIsNan;gt0+=(k[i]&65535u)==NH_OpUGreaterThan;}
-    for(size_t i=5;i<hn;i+=o[i]>>16){after+=(o[i]&65535u)==NH_OpIsNan;gt1+=(o[i]&65535u)==NH_OpUGreaterThan;}
-    if(before!=after||gt1-gt0!=h*s){fprintf(stderr,"integer hold check failed\n");return 1;}
     /* the module as made, without P66, takes it the same way */
     size_t hn2=0;unsigned h2=0,s2=0;uint32_t *o2=mc7_nan_hold(w,n,&hn2,&h2,&s2);
     if(!o2||h2!=h||s2!=s){fprintf(stderr,"without P66: %u outputs, %u returns\n",h2,s2);return 1;}

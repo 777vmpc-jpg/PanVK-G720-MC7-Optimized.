@@ -152,25 +152,3 @@ static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
     if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
     return cv12_compat_format(f);
 }
-
-/* CV2P19: merge dispatch Z only for identical block grids, options
- * and exact contiguous source/destination slices. Both scratch spans
- * must be tightly contiguous; reject padding, alias mismatch and
- * nonzero high words. The final Vulkan image copy regions stay intact. */
-static inline bool cv19_dispatch_join(const uint32_t a[14],uint32_t az,
-    const uint32_t b[14],uint32_t bz){
-    if(!az||!bz||az>2048u||bz>2048u-az||a[1]||a[3]||b[1]||b[3]||
-       !a[5]||!a[7]||!a[10]||!a[11])return false;
-    for(unsigned i=4;i<14;i++)if(a[i]!=b[i])return false;
-    if(a[8]||a[9])return false;
-    /* For each source/dest pair, the individual dispatch must have
-     * the same in-place/out-of-place relation, and neither output
-     * may overlap a different dispatch's source. */
-    uint64_t as=a[0],ad=a[2],bs=b[0],bd=b[2];
-    uint64_t se=as+(uint64_t)az*a[5],de=ad+(uint64_t)az*a[7];
-    if(se!=bs||de!=bd)return false;
-    uint64_t end_s=bs+(uint64_t)bz*b[5],end_d=bd+(uint64_t)bz*b[7];
-    if(end_s>UINT32_MAX||end_d>UINT32_MAX)return false;
-    if(as==ad&&bs==bd&&a[5]==a[7])return true;
-    return end_s<=ad||end_d<=as;
-}

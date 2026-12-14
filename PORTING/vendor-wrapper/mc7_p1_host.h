@@ -35,14 +35,6 @@ static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
 static inline bool p1_title(const char *id);
-/* MC7 b1: the live budget in CV2P21 started at 1198 MiB and did not
- * relieve severe memory/I/O stalls. Restore the prior crowd-retention
- * cap for this comparison. Explicit 0 still selects host live policy. */
-static inline const char *mc7_fc_cache_default(const char *build,const char *override){
-    (void)build;
-    if(override&&*override)return override;
-    return "1600";
-}
 /* MaliPeanutGPT Community Preview 1: Hogwarts uses dynamic rendering
  * and GPU texel-buffer writeback ON; FC and Stray keep writeback OFF.
  * This selects the existing host operation, not the bridge's separate
@@ -109,22 +101,17 @@ static inline bool mc7_cv6_performance(const char *build){
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc){
-        /* CV2P21 actually applied P68 to multiple 16F pipelines.
-         * The user reports worse lighting. A single unblended target
-         * is not proof of the historical 256x1 exposure data image.
-         * Stop broad discards by default; keep both implementations
-         * available for a specifically identified exposure module. */
+        /* P68 was inadvertently disabled with the global output guard.
+         * The prior device capture identified NaN bursts in float
+         * exposure data. Retain last valid float-target output rather
+         * than zeroing ordinary fragment colors. */
         setenv("MC7_NAN_GUARD","0",0);
-        setenv("MC7_NAN_HOLD","0",0);
+        setenv("MC7_NAN_HOLD","1",0);
         /* Keep the host's exact first-use texture-table preparation and
          * feedback active. Never eagerly allocate all registered slots. */
         setenv("DM_VK_POOL_FB","1",0);
         setenv("DM_VK_TABLE_PREMAKE","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
-        /* Retain reserve for an explicit live-cache override. */
-        setenv("DM_VK_IMG_RESERVE_MB","1280",0);
-        setenv("DM_VK_IMG_PSI","1",0);
-        setenv("DM_VK_GPUPROF","1200",0);
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
@@ -175,17 +162,7 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
      * images, so zero new images did not mean it was redundant.
      * Return to the CV2P13 texture availability policy. */
     setenv("DM_VK_EAGER_TEX","1",0);
-    if(p1_host_021(build)){
-        setenv("DM_VK_POOL_FB","1",0);
-        /* CV2P21 regressed from 27–34 fps to 21.9–24 in the tested
-         * gameplay windows. Restore the earlier reserve; do not
-         * disable working-set/fence protections or file backing.
-         * Keep bounded pruning and live PSI policy. */
-        setenv("DM_VK_IMG_RESERVE_MB","512",0);
-        setenv("DM_VK_IMG_PSI","1",0);
-        setenv("DM_VK_PRUNE_MS","2",0);
-        setenv("DM_VK_GPUPROF","1200",0);
-    }
+    if(p1_host_021(build))setenv("DM_VK_POOL_FB","1",0);
     setenv("MC7_SERIAL_DISPATCH","0",0);
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);

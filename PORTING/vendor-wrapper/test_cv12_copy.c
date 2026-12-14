@@ -98,15 +98,5 @@ int main(void){
     assert(!cv12_pack_upload(64,64,17,16,32768,524288,&pack));
     assert(!cv12_pack_upload(64,64,1,16,32768,1,&pack));
     assert(!cv12_pack_upload(64,64,0,16,32768,524288,&pack));
-    uint32_t a[14]={0,0,0,0,64,256,64,256,0,0,4,4,8,0x30000};
-    uint32_t b[14]={256,0,256,0,64,256,64,256,0,0,4,4,8,0x30000};
-    assert(cv19_dispatch_join(a,1,b,1));
-    assert(!cv19_dispatch_join(a,1,b,2048));
-    b[0]=b[2]=512;assert(!cv19_dispatch_join(a,1,b,1));
-    assert(cv19_dispatch_join(a,2,b,1));
-    b[12]=3;assert(!cv19_dispatch_join(a,2,b,1));b[12]=8;
-    b[0]=256;b[2]=512;assert(!cv19_dispatch_join(a,1,b,1));
-    a[2]=1024;b[2]=1280;assert(cv19_dispatch_join(a,1,b,1));
-    a[2]=128;b[2]=384;assert(!cv19_dispatch_join(a,1,b,1));
     return 0;
 }
