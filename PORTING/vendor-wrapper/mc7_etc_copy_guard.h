@@ -185,6 +185,11 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
                sa>=si.array_layers||layers>si.array_layers-sa||
                da>=di.array_layers||layers>di.array_layers-da||
                (g->extent.depth>1&&layers>1)||
+               si.type!=di.type||
+               !cv12_alias_shape(si.type,g->srcSubresource,g->srcOffset,g->extent.depth)||
+               !cv12_alias_shape(di.type,g->dstSubresource,g->dstOffset,g->extent.depth)||
+               !cv12_alias_offsets_fit(g->srcOffset,g->extent,false)||
+               !cv12_alias_offsets_fit(g->dstOffset,g->extent,true)||
                g->srcSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
                g->dstSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
                !cv12_alias_axis(si.extent.width,sm,g->srcOffset.x,g->extent.width)||

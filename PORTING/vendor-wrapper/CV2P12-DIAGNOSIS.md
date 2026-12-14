@@ -107,3 +107,6 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 
 ## Scalar HDR sign preservation
 - Checked the CEM2/CEM3 endpoint packing against Arm astcenc's luminance unpack functions and format enum. The signed scalar candidate now requires an exact zero endpoint when the opposing magnitude is present and strongly penalizes nonzero leakage or loss of a meaningful magnitude. This is valid for separate scalar channels, not the existing coupled RGB encoder. Independent reconstruction quality and runtime integration remain unverified; the same quality gates apply.
+
+## Strict alias copy preflight
+- Validate 2D versus 3D image type/layer/depth contracts and signed offset bounds before allocating scratch or recording native image copies. Unsupported mixed-dimensional aliases are rejected instead of partially recorded. Tests cover depth slices, array layers and overflow. This is a conservative Vulkan safety fix, not a demonstrated fix for a particular game's lighting or FPS.

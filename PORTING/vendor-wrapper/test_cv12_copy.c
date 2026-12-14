@@ -27,6 +27,16 @@ int main(void){
     assert(cv12_alias_dst_axis(17,0,12,2));
     assert(!cv12_alias_dst_axis(17,0,12,3));
     assert(!cv12_alias_dst_axis(17,0,13,1));
+    VkImageSubresourceLayers sub={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    assert(cv12_alias_shape(VK_IMAGE_TYPE_3D,sub,(VkOffset3D){0,0,1},2));
+    assert(!cv12_alias_shape(VK_IMAGE_TYPE_2D,sub,(VkOffset3D){0,0,1},2));
+    assert(cv12_alias_shape(VK_IMAGE_TYPE_2D,sub,(VkOffset3D){0,0,0},1));
+    sub.layerCount=2;
+    assert(!cv12_alias_shape(VK_IMAGE_TYPE_3D,sub,(VkOffset3D){0,0,0},1));
+    assert(cv12_alias_shape(VK_IMAGE_TYPE_2D,sub,(VkOffset3D){0,0,0},1));
+    assert(cv12_alias_offsets_fit((VkOffset3D){4,8,1},(VkExtent3D){8,8,2},true));
+    assert(!cv12_alias_offsets_fit((VkOffset3D){INT32_MAX-3,0,0},(VkExtent3D){2,1,1},true));
+    assert(!cv12_alias_offsets_fit((VkOffset3D){0,0,INT32_MAX},(VkExtent3D){1,1,2},false));
     assert(cv12_alias_stage(64,2,8388608)==128);
     assert(cv12_alias_stage(64,200000,8388608)==8388608);
     assert(cv12_alias_stage(129,2,128)==0);

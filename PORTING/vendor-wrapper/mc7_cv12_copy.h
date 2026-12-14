@@ -49,6 +49,25 @@ static inline bool cv12_alias_dst_axis(uint32_t dim,uint32_t mip,int32_t offset,
     uint64_t end=cv12_mip_dim(dim,mip),start=(uint32_t)offset;
     return start<end&&(uint64_t)blocks<=(end-start+3)/4;
 }
+/* This alias path processes one z slice at a time, with no 2D-array
+ * to 3D conversion. Reject unsupported type/layer combinations up front
+ * rather than copying half an image before a later region fails. */
+static inline bool cv12_alias_shape(VkImageType type,VkImageSubresourceLayers sub,
+    VkOffset3D offset,uint32_t depth){
+    if(!sub.layerCount||!depth||offset.z<0)return false;
+    if(type==VK_IMAGE_TYPE_3D)
+        return sub.baseArrayLayer==0&&sub.layerCount==1;
+    return type==VK_IMAGE_TYPE_2D&&offset.z==0&&depth==1;
+}
+static inline bool cv12_alias_offsets_fit(VkOffset3D offset,VkExtent3D extent,bool raw_blocks){
+    if(offset.x<0||offset.y<0||offset.z<0||
+       !extent.width||!extent.height||!extent.depth)return false;
+    uint64_t scale=raw_blocks?4u:1u;
+    return (uint64_t)offset.x+scale*extent.width-1<=INT32_MAX&&
+           (uint64_t)offset.y+scale*extent.height-1<=INT32_MAX&&
+           (uint64_t)offset.z+extent.depth-1<=INT32_MAX&&
+           (!raw_blocks||(extent.width<=UINT32_MAX/4u&&extent.height<=UINT32_MAX/4u));
+}
 static inline uint64_t cv12_alias_stage(uint64_t row,uint32_t rows,uint64_t limit){
     if(!row||!rows||row>limit)return 0;
     uint64_t maxrows=limit/row;
