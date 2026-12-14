@@ -233,50 +233,5 @@ int main(void){
     assert(mc7_mali_tbuf_writeback_default(false,true));
     assert(!mc7_mali_tbuf_writeback_default(false,false));
     puts("CV2P11 exact-host stability policy PASS");
-    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
-    assert(!setenv("DM_VK_TEX_SOFT","1",1));
-    assert(!setenv("DM_VK_IMG_LIMIT_MB","0",1));
-    assert(!setenv("DM_VK_BAR_KEEP","0",1));
-    assert(!setenv("DM_VK_ADPF","0",1));
-    assert(!setenv("DM_VK_PCACHE","0",1));
-    assert(!mc7_b15_force("unknown",2000));
-    assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"1"));
-    assert(mc7_b15_force("8d8214e74b60",2000));
-    assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"0"));
-    assert(!strcmp(getenv("DM_VK_IMG_LIMIT_MB"),"1600"));
-    assert(!strcmp(getenv("DM_VK_BAR_KEEP"),"1"));
-    assert(!strcmp(getenv("DM_VK_ADPF"),"1"));
-    assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"1"));
-    assert(!strcmp(getenv("MC7_NAN_HOLD"),"0"));
-    assert(!strcmp(getenv("MC7_SHADER_OPT"),"0"));
-    assert(!strcmp(getenv("DM_VK_PCACHE"),"/data/game/0100C49025D3E000/vk_pipelines-MC7-ID9-b14-fp0.bin"));
-    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
-    assert(mc7_b15_force("8d8214e74b60",4000));
-    assert(!strcmp(getenv("DM_VK_IMG_LIMIT_MB"),"0"));
-    assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"512"));
-    assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"2"));
-    assert(!strcmp(getenv("MC7_SHADER_OPT"),"1"));
-    assert(!strcmp(getenv("DM_VK_UPLOAD_BATCH_MB"),"24"));
-    assert(!strcmp(getenv("DM_VK_PCACHE"),"/data/game/01003D100E9C6000/vk_pipelines-MC7-ID9-b14-fp0.bin"));
-    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
-    assert(!mc7_b15_force("8d8214e74b60",4000));
-    puts("MC7 b15 forced driver policy PASS");
-    static const char *const games[]={"/data/game/0100C49025D3E000","/data/game/01003D100E9C6000",
-        "/data/game/010035F022078000","/data/game/0100F7E00C70E000","/data/game/0100F2C0115B6000"};
-    for(size_t i=0;i<sizeof(games)/sizeof(games[0]);i++){
-        assert(!setenv("DM_TEMP",games[i],1));
-        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
-        assert(!setenv("DM_VK_CS_ASYNC","1",1));
-        assert(!setenv("DM_VK_CS_ASYNC_RETYPE","1",1));
-        assert(!mc7_b17_sync_pipelines("unknown"));
-        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
-        assert(mc7_b17_sync_pipelines("8d8214e74b60"));
-        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
-        assert(!strcmp(getenv("DM_VK_CS_ASYNC"),"0"));
-        assert(!strcmp(getenv("DM_VK_CS_ASYNC_RETYPE"),"0"));
-    }
-    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
-    assert(!mc7_b17_sync_pipelines("8d8214e74b60"));
-    puts("MC7 b17 stock synchronous pipeline policy PASS");
     return 0;
 }

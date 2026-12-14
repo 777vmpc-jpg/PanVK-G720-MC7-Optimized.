@@ -226,7 +226,8 @@ static VkFormat cv12_active_compat_format(VkFormat f){
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
-        return mc7_b14_color_mask(MC7_CV11_QUALIFIED_MASK,cv12_sparking_compat());
+        unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
+        return cv12_sparking_compat()?mask&~(1u<<8):mask;
     }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
@@ -828,9 +829,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     const bool strict=cv7_astc_only();
     VkFormat compat=strict?cv12_active_compat_format(ci->format):VK_FORMAT_UNDEFINED;
     if(compat){
-        /* Native RGTC/HDR representation is chosen consistently by
-         * query, creation, view and upload. Preserve all dimensions,
-         * mips, signed channels and original HDR; no ETC recompression. */
+        /* Limited compatibility fallback: no ETC and no global change
+         * to LDR ASTC. Use the native format with real signed/HDR
+         * sampling instead of exposing an unimplemented plane ABI. */
         if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||
            ci->samples!=VK_SAMPLE_COUNT_1_BIT||
            !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT))
@@ -853,7 +854,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         if(r){free(i);return r;}
         bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat);
         static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
-        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (b14 native data/HDR; ASTC color)",
+        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (ASTC LDR retained; no ETC)",
             ci->format,compat,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
         return VK_SUCCESS;
     }
@@ -1431,9 +1432,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         .srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-        .buffer=t->buf,.offset=0,.size=total};
-    /* b15: keep producer alias visibility, scope scratch reuse to
-     * precisely the region this upload can overwrite. */
+        .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
     VkMemoryBarrier mb={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
     VkPipelineStageFlags dst=VK_PIPELINE_STAGE_TRANSFER_BIT;

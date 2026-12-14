@@ -129,16 +129,13 @@ static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned bl
     return true;
 }
 
-/* MC7 b14: color ASTC, native data/HDR. Do not recompress normal,
- * material, luminance or other RGTC channels into a color codec.
- * Existing word-packed RGTC decoder supports UNORM and SNORM;
- * keep the original channel count, and native signed filtering.
+/* Cherry-style compatibility representation for formats whose ASTC
+ * sampling cannot yet be implemented transparently. R/RG use the
+ * existing word-packed signed decoder, with native signed filtering.
  * BC6 keeps all three half-float channels and alpha. */
 static inline VkFormat cv12_compat_format(VkFormat f){
     switch(f){
-    case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
     case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
-    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8_UNORM;
     case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
     case VK_FORMAT_BC6H_SFLOAT_BLOCK:return VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -146,12 +143,6 @@ static inline VkFormat cv12_compat_format(VkFormat f){
     }
 }
 static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
-/* The qualified color modes are BC1 RGB/RGBA, BC2/3, BC7.
- * A future research gate must not silently add runtime data modes. */
-static inline unsigned mc7_b14_color_mask(unsigned qualified,bool sparking){
-    unsigned mask=(0x0eu|qualified)&0x10fu;
-    return sparking?mask&~(1u<<8):mask;
-}
 
 /* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
  * (over 11k dispatches in the startup trace). Preserve the existing

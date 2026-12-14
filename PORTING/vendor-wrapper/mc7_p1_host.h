@@ -4,7 +4,6 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -89,78 +88,8 @@ static inline bool mc7_w6_witcher(const char *build){
  * Keep synchronization, image quality, game timing and thermal protection.
  * The FC/Sparking logs showed expensive pool give-back; Witcher did not.
  * No legacy command hook or Core v2 ABI assumption. */
-/* MC7 b15: driver-owned profile for the actual reviewed 0.2.1 games.
- * Apply before host device initialization; reapply after legacy defaults.
- * Never claim settings already cached by the host can be changed here.
- * Preserve the FC crowd retention safeguard and W3 fence-aware live LRU.
- * No root, clock locks, attachment invalidation or altered game cadence. */
-static inline bool mc7_b15_force(const char *build,unsigned avail){
-    const bool fc=p1_title("/0100C49025D3E000"),w3=p1_title("/01003D100E9C6000");
-    if(!p1_host_021(build)||(!fc&&!w3))return false;
-    static const struct {const char *key,*value;} settings[]={
-        {"DM_VK_ADPF","1"},{"DM_VK_ADPF_GPU","1"},{"DM_VK_ADPF_PIPELINE","1"},
-        {"DM_THERMAL_CAP","1"},{"DM_VK_TEX_SOFT","0"},
-        {"DM_VK_TEX_MEMO","1"},{"DM_VK_DRV_MEMO","1"},{"DM_VK_DRV_STAMP","1"},
-        {"DM_VK_VIN_SKIP","1"},{"DM_VK_VB_FILTER","1"},{"DM_VK_DYN_FILTER","1"},
-        {"DM_VK_PASS_KEEP","1"},{"DM_VK_BAR_KEEP","1"},{"DM_VK_CHUNK_PASS","0"},
-        {"DM_VK_RP_AREA","1"},{"DM_VK_POOL_FB","1"},{"DM_VK_TABLE_PREMAKE","1"},
-        {"DM_VK_PRUNE_MS","2"},{"DM_VK_IMG_PSI","1"},
-        {"DM_VK_PREWARM_OVERLAP","0"},{"DM_VK_PREWARM_MEM_MB","2048"},
-        {"DM_VK_UPLOAD_MT","5"},{"DM_VK_UPLOAD_MT_MIN","131072"},
-        {"MC7_SHADER_DEEP","0"},{"MC7_SHADER_CACHE","1"},
-        {"MC7_SERIAL_DISPATCH","0"},{"MC7_NAN_GUARD","0"}
-    };
-    bool ok=true;
-    for(size_t i=0;i<sizeof(settings)/sizeof(settings[0]);i++)
-        if(setenv(settings[i].key,settings[i].value,1))ok=false;
-    /* The earlier adaptive FC cache regressed with other changes; do
-     * not evict crowd resources merely to improve a free-RAM metric.
-     * Real RAM pressure still governs completed bridge scratch resets. */
-    if(setenv("DM_VK_IMG_LIMIT_MB",fc?"1600":"0",1))ok=false;
-    if(setenv("DM_VK_IMG_RESERVE_MB",fc?"1280":"512",1))ok=false;
-    if(setenv("DM_VK_PSO_SLOTS",avail&&avail<2560u?"1":"2",1))ok=false;
-    if(setenv("DM_VK_UPLOAD_BATCH_MB",fc||!avail||avail<3584u?"16":"24",1))ok=false;
-    if(setenv("DM_VK_UPLOAD_INFLIGHT_MB",fc||!avail||avail<3584u?"32":"48",1))ok=false;
-    if(fc){
-        if(setenv("DM_VK_GIVEBACK_ASYNC","1",1))ok=false;
-        if(setenv("DM_VK_ENC_BATCH","8192",1))ok=false;
-        if(setenv("DM_VK_ENC_TAIL","32768",1))ok=false;
-        if(setenv("MC7_NAN_HOLD","0",1))ok=false;
-        if(setenv("MC7_SHADER_OPT","0",1))ok=false;
-    }else{
-        if(setenv("DM_VK_IMG_DEAD","0",1))ok=false;
-        if(setenv("MC7_SHADER_OPT","1",1))ok=false;
-    }
-    /* Stable namespace for b14 texture mapping + conservative shader
-     * generation, distinct from system/other drivers. Cache header,
-     * vendor/device/UUID and shader library validation are host-owned. */
-    const char *temp=getenv("DM_TEMP");
-    char cache[1024],keys[1024];
-    if(!temp||temp[0]!='/')return false;
-    int a=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7-ID9-b14-fp0.bin",temp);
-    int b=snprintf(keys,sizeof(keys),"%s/vk_pipelines.keys",temp);
-    if(a<=0||b<=0||(size_t)a>=sizeof(cache)||(size_t)b>=sizeof(keys))return false;
-    if(setenv("DM_VK_PCACHE",cache,1)||setenv("DM_VK_PREWARM_FILE",keys,1))ok=false;
-    return ok;
-}
-/* b17: reviewed stock engine permits missing async draws/dispatches.
- * A missing compute write may leave indirect arguments or lighting
- * history stale. Prefer real frame-path pipelines, retaining prewarm
- * and native cache; this may cost first-use compilation time.
- * This is not a guarantee against a GPU fault or a host deadlock. */
-static inline bool mc7_b17_sync_pipelines(const char *build){
-    if(!p1_host_021(build)||(!p1_title("/0100C49025D3E000")&&
-        !p1_title("/01003D100E9C6000")&&!p1_title("/010035F022078000")&&
-        !p1_title("/0100F7E00C70E000")&&!p1_title("/0100F2C0115B6000")))return false;
-    bool ok=true;
-    if(setenv("DM_VK_PSO_ASYNC","0",1))ok=false;
-    if(setenv("DM_VK_CS_ASYNC","0",1))ok=false;
-    if(setenv("DM_VK_CS_ASYNC_RETYPE","0",1))ok=false;
-    return ok;
-}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
-    (void)mc7_b17_sync_pipelines(build);
     const bool fc=p1_title("/0100C49025D3E000");
     const bool db=p1_title("/010035F022078000");
     const bool w3=p1_title("/01003D100E9C6000");
