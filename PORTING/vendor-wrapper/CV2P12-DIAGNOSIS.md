@@ -86,3 +86,6 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 
 ## HDR encoded-endpoint refinement
 - Bounded coordinate search of actual CEM11 endpoint bytes, preserving mode/major bits and comparing decoded log/linear/signed metric. Easy blocks bypass the extra search, and the previous candidate is retained when no trial improves the metric. Independent quality and GPU throughput are pending; this is not an HDR runtime activation or game fix.
+
+## Independent HDR reference
+- Measure Arm astcenc thorough on the identical exact BC6 corpus and the same unsigned and signed magnitude-plane representations. Apply the existing independent error/sign gates to the resulting blocks, without selecting them for the runtime. This separates our single-mode GPU encoder limitations from those of the representation under a more capable encoder. The reference is not a proof of a mathematical quality ceiling and is not shipped. No release gate changed.

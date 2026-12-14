@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -40,7 +41,50 @@ static std::vector<float> decode(const std::vector<uint8_t>& data,unsigned n,boo
     for(float x:rgba)check(std::isfinite(x),"nonfinite ASTC texel");
     return rgba;
 }
+// CPU reference only: encode the exact same BC6 corpus with Arm's
+// thorough HDR encoder, in the same one-/two-plane representation.
+// Compare using the identical independent decoder and quality thresholds.
+static void reference_hdr(const std::vector<uint8_t>& bc,bool signed_bc,bool negative,const char* output){
+    check(!bc.empty()&&bc.size()%16==0,"BC6 reference input size");
+    unsigned n=bc.size()/16;
+    std::vector<float> pixels(64ull*n);
+    for(unsigned k=0;k<n;k++){
+        float ref[48]={};
+        bcdec_bc6h_float(bc.data()+16*k,ref,12,signed_bc);
+        for(unsigned i=0;i<16;i++){
+            auto pos=(size_t(i/4)*4*n+4*k+i%4)*4;
+            for(unsigned c=0;c<3;c++){
+                float v=ref[3*i+c];
+                check(std::isfinite(v),"nonfinite BC6 reference");
+                pixels[pos+c]=std::max(0.0f,negative?-v:v);
+            }
+            pixels[pos+3]=1.0f;
+        }
+    }
+    astcenc_config config{};
+    check(astcenc_config_init(ASTCENC_PRF_HDR,4,4,1,ASTCENC_PRE_THOROUGH,0,&config)==ASTCENC_SUCCESS,"HDR reference config");
+    astcenc_context* ctx=nullptr;
+    check(astcenc_context_alloc(&config,1,&ctx)==ASTCENC_SUCCESS,"HDR reference context");
+    void* ptr=pixels.data();
+    astcenc_image img{4*n,4,1,ASTCENC_TYPE_F32,&ptr};
+    astcenc_swizzle sw{ASTCENC_SWZ_R,ASTCENC_SWZ_G,ASTCENC_SWZ_B,ASTCENC_SWZ_A};
+    std::vector<uint8_t> blocks(16ull*n);
+    check(astcenc_compress_image(ctx,&img,&sw,blocks.data(),blocks.size(),0)==ASTCENC_SUCCESS,"HDR reference compress");
+    astcenc_context_free(ctx);
+    std::ofstream out(output,std::ios::binary);
+    out.write(reinterpret_cast<const char*>(blocks.data()),blocks.size());
+    check(bool(out),"HDR reference output");
+}
 int main(int argc,char** argv){
+    if(argc>=2&&std::strcmp(argv[1],"--reference")==0){
+        check(argc==5||argc==6,"usage: quality --reference 9|10 bc.bin positive.astcbin [negative.astcbin]");
+        int mode=std::atoi(argv[2]);
+        check((mode==9&&argc==5)||(mode==10&&argc==6),"HDR reference plane count");
+        auto bc=read(argv[3]);
+        reference_hdr(bc,mode==10,false,argv[4]);
+        if(mode==10)reference_hdr(bc,true,true,argv[5]);
+        return 0;
+    }
     check(argc==4||argc==5,"usage: quality mode bc.bin astc.bin [negative.astc.bin]");
     int mode=std::atoi(argv[1]);
     check(mode==5||mode==7||mode==9||mode==10||mode==12,"unknown format");
