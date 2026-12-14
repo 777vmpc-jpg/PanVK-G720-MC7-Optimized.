@@ -275,5 +275,19 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
     assert(!mc7_b8_portable("8d8214e74b60"));
     puts("MC7 b8 portable G5B / Cherry profile PASS");
+    assert(mc7_b9_compiler_role("vk-prewarm")&&mc7_b9_compiler_role("vk-psoasync")&&mc7_b9_compiler_role("vk-psopt"));
+    assert(!mc7_b9_compiler_role("vk-replay")&&!mc7_b9_compiler_role("vk-enc")&&!mc7_b9_compiler_role(NULL));
+    assert(!unsetenv("DM_VK_CLASSIC_RP"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(mc7_b9_compiler_scope("8d8214e74b60")&&!mc7_b9_compiler_scope("unknown"));
+    assert(mc7_b8_portable("8d8214e74b60")&&!getenv("DM_VK_CLASSIC_RP"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(mc7_b9_compiler_scope("8d8214e74b60")&&mc7_b8_portable("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_CLASSIC_RP"),"1"));
+    assert(!setenv("DM_VK_CLASSIC_RP","0",1));
+    assert(mc7_b8_portable("8d8214e74b60")&&!strcmp(getenv("DM_VK_CLASSIC_RP"),"0"));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(!mc7_b9_compiler_scope("8d8214e74b60"));
+    puts("MC7 b9 compiler role and FC classic render pass policy PASS");
     return 0;
 }

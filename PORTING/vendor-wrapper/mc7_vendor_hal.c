@@ -2060,8 +2060,11 @@ static void p22_thread_policy(void){
     char name[16]={0};
     if(pthread_getname_np(pthread_self(),name,sizeof(name)))return;
     bool replay=!strcmp(name,"vk-replay"),encoder=!strcmp(name,"vk-enc");
-    if(!replay&&!encoder)return;
-    memcpy(p24_record_name,name,sizeof(p24_record_name));
+    const char *bg=getenv("MC7_COMPILER_BG");
+    const bool compiler=mc7_b9_compiler_scope(getenv("DM_BUILD_COMMIT"))&&
+        mc7_b9_compiler_role(name)&&(!bg||strcmp(bg,"0"));
+    if(!replay&&!encoder&&!compiler)return;
+    if(!compiler)memcpy(p24_record_name,name,sizeof(p24_record_name));
     cpu_set_t allowed,preferred;
     CPU_ZERO(&allowed);CPU_ZERO(&preferred);
     int saved=errno;
@@ -2079,8 +2082,12 @@ static void p22_thread_policy(void){
     const char *host_all=getenv("DM_VK_AFF_ALL"),*host_replay=getenv("DM_VK_AFF_REPLAY");
     bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
     bool replay_tune=replay&&!host_all&&!host_replay&&atomic_load_explicit(&p40_fc_replay_affinity,memory_order_relaxed);
-    if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
-        unsigned threshold=max*80u/100u;
+    if((encoder||replay_tune||compiler)&&!host_aff&&
+       (!compiler||(!host_all&&!host_replay))&&
+       atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
+        /* Restrict only named background compilers, within allowed
+         * CPUs. Never expand a cpuset or change foreground priorities. */
+        unsigned threshold=compiler?0:max*80u/100u;
         for(unsigned i=0;i<CPU_SETSIZE;i++)
             if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold&&(replay_tune||caps[i]<max)){CPU_SET(i,&preferred);after++;}
         if(after>=2&&after<before){
@@ -2088,6 +2095,7 @@ static void p22_thread_policy(void){
             applied=rc==0;
         }
     }
+    if(compiler)LOGI("MC7 b9 background graphics compiler role=%s isolated=%d",name,applied);
     LOGI("P24 scheduler role=%s host_override=%d replay_mask_preserved=%d",name,host_aff,replay&&!applied);
     cpu_set_t effective;CPU_ZERO(&effective);
     unsigned effective_count=0;unsigned long long mask=0;
@@ -2845,6 +2853,7 @@ static bool p41_fork_hooks(void){
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    p22_thread_policy();
     for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");

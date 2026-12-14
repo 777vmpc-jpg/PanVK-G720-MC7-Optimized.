@@ -100,11 +100,22 @@ static inline bool mc7_cherry_compile_budget(const char *build,unsigned avail){
  * The stock host's pass splitting stores/reloads tile attachments;
  * keep the known MC7 no-split default, with 600 available for a
  * controlled comparison (not a G720-validated performance gain). */
+static inline bool mc7_b9_compiler_role(const char *name){
+    return name&&(!strcmp(name,"vk-prewarm")||!strcmp(name,"vk-psoasync")||!strcmp(name,"vk-psopt"));
+}
+static inline bool mc7_b9_compiler_scope(const char *build){
+    return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
+        p1_title("/01003D100E9C6000"));
+}
 static inline bool mc7_b8_portable(const char *build){
     if(!p1_host_021(build))return false;
     if(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")&&
        !p1_title("/0100F7E00C70E000")&&!p1_title("/010035F022078000"))return false;
     setenv("DM_VK_ENC_SPIN","20",0);
+    /* Reference FC uses classic passes. Stock vka_classic_rp gates on
+     * imagelessFramebuffer; explicit choices win. This is a candidate
+     * for exposure/attachment lifetime correctness, not a proven fix. */
+    if(p1_title("/0100C49025D3E000"))setenv("DM_VK_CLASSIC_RP","1",0);
     /* Stock vka_pso.c checks this floor before each program during
      * preparation; do not confuse it with a background thread wait. */
     setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2560",0);
