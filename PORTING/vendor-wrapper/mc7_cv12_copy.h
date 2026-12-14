@@ -6,6 +6,13 @@
 /* Both ASTC LDR twins encode the same 128-bit, 4x4 blocks. Copy raw
  * bytes only between identical guest codec modes; sampling interprets
  * the nonlinear transfer function through the destination view. */
+/* b12: use same-size ETC2/EAC only for these three guest modes.
+ * Keep alpha-bearing color and BC7 on the previous ASTC path.
+ * Signed channels and HDR retain the b2 native representation. */
+static inline bool mc7_b12_prefer_etc(VkFormat f){
+    return f==VK_FORMAT_BC1_RGB_UNORM_BLOCK||f==VK_FORMAT_BC1_RGB_SRGB_BLOCK||
+           f==VK_FORMAT_BC4_UNORM_BLOCK||f==VK_FORMAT_BC5_UNORM_BLOCK;
+}
 static inline VkFormat cv12_copy_codec(VkFormat f){
     switch(f){
     case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;

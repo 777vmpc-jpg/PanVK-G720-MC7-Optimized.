@@ -90,6 +90,16 @@ int main(void){
     assert(!cv12_title_compat_format(VK_FORMAT_BC7_UNORM_BLOCK,false));
     assert(!cv12_title_compat_format(VK_FORMAT_BC3_UNORM_BLOCK,true));
     assert(!cv12_compat_format(VK_FORMAT_BC5_UNORM_BLOCK));
+    assert(mc7_b12_prefer_etc(VK_FORMAT_BC1_RGB_UNORM_BLOCK));
+    assert(mc7_b12_prefer_etc(VK_FORMAT_BC1_RGB_SRGB_BLOCK));
+    assert(mc7_b12_prefer_etc(VK_FORMAT_BC4_UNORM_BLOCK));
+    assert(mc7_b12_prefer_etc(VK_FORMAT_BC5_UNORM_BLOCK));
+    assert(!mc7_b12_prefer_etc(VK_FORMAT_BC1_RGBA_UNORM_BLOCK));
+    assert(!mc7_b12_prefer_etc(VK_FORMAT_BC3_UNORM_BLOCK));
+    assert(!mc7_b12_prefer_etc(VK_FORMAT_BC4_SNORM_BLOCK));
+    assert(!mc7_b12_prefer_etc(VK_FORMAT_BC6H_UFLOAT_BLOCK));
+    assert(!mc7_b12_prefer_etc(VK_FORMAT_BC7_SRGB_BLOCK));
+    assert(!cv12_copy_compatible(u,VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK,0,0));
     struct cv12_pack_plan pack;
     assert(cv12_pack_upload(64,64,1,16,32768,524288,&pack));
     assert(pack.row==256&&pack.slice==4096&&pack.bytes==4096&&pack.rows==16&&pack.count==16);
