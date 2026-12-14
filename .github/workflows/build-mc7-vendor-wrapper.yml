@@ -311,6 +311,11 @@ jobs:
           done
           python3 "$p/select_cv12_ldr.py" dist/research --install
           python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
+      - name: Test CV2P12 encoded image copy compatibility
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
+          /tmp/test-cv12-copy
       - name: Test MC7 M6G memory and CPU pressure budget
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p33_budget.c -o /tmp/test-p33-budget

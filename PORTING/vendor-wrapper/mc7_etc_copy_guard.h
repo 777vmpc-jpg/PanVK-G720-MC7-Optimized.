@@ -30,25 +30,19 @@ static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage
     if(strict)bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);
     return n;
 }
-static VkFormat r32_etc_copy_format(VkFormat format){
-    /* Image copies transfer encoded blocks, so the sRGB twin has the
-     * same bytes and block extent as the corresponding UNORM format. */
-    switch(format){
-    case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
-    case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
-    case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
-    default:return format;
-    }
-}
+#include "mc7_cv12_copy.h"
 static bool r32_copy_compatible(VkImage src,VkImage dst){
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
-    if(r32_etc_copy_format(a)!=r32_etc_copy_format(b))return false;
+    unsigned am=9u,bm=9u;
+    if(r44_is_astc(a)&&r44_is_astc(b)){
+        am=r42_etc_mode(bc_find_image(src));bm=r42_etc_mode(bc_find_image(dst));
+    }
+    if(!cv12_copy_compatible(a,b,am,bm))return false;
     if(a!=b){
         static atomic_uint reports;
         if(atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)<8)
-            LOGI("P40 ETC2 compatible block copy src_native=%d dst_native=%d",a,b);
+            LOGI("CV2P12 compatible encoded block copy src_native=%d dst_native=%d",a,b);
     }
-    if(r44_is_astc(a))return r42_etc_mode(bc_find_image(src))==r42_etc_mode(bc_find_image(dst));
     return true;
 }
 static struct bc_image r32_copy_image_info(VkDevice dev,VkImage image){
@@ -184,8 +178,11 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
            g->dstOffset.x<0||g->dstOffset.y<0||g->dstOffset.x%4||g->dstOffset.y%4||(uint64_t)bw*blk>stage){
             bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);break;}
         uint32_t mip=g->dstSubresource.mipLevel;
-        uint64_t mw=di.extent.width?(di.extent.width>>mip?di.extent.width>>mip:1):(uint64_t)bw*4;
-        uint64_t mh=di.extent.height?(di.extent.height>>mip?di.extent.height>>mip:1):(uint64_t)bh*4;
+        if(mip>=32u||(di.mip_levels&&mip>=di.mip_levels)){
+            bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);break;
+        }
+        uint64_t mw=di.extent.width?cv12_mip_dim(di.extent.width,mip):(uint64_t)bw*4;
+        uint64_t mh=di.extent.height?cv12_mip_dim(di.extent.height,mip):(uint64_t)bh*4;
         uint64_t row=(uint64_t)bw*blk,step=stage/row;
         for(uint32_t l=0;l<layers&&!c->error;l++)for(uint32_t z=0;z<bd&&!c->error;z++)for(uint64_t y=0;y<bh&&!c->error;y+=step){
             uint32_t h=(uint32_t)(bh-y<step?bh-y:step);

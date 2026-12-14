@@ -24,3 +24,6 @@ A separate shader-validation workflow exercises candidate compilation and repres
 - BC4 SNORM candidate now tests a 32-level weight, direct luminance ASTC encoding. Only its logical R is meaningful; this does not change descriptor mapping or enable signed runtime support.
 - Signed/HDR measurements print separate experimental error and sign gates. These are screening thresholds, not device conformance or release approval.
 - Prior full candidate run 49196669770 failed at GLSL compilation; these corrections require a fresh CI result.
+
+## Consolidated diagnostics
+See `CV2P12-DIAGNOSIS.md` for verified bottlenecks and acceptance requirements. ASTC sRGB/linear same-codec copy compatibility and mip bounds were corrected in the runtime; tests are not real-device validation.

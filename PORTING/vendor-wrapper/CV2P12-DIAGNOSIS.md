@@ -1,0 +1,13 @@
+# CV2P12 diagnostic — 13 December 2026
+
+Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (120738), candidate CI 49196319327, source at 6e92964e7c5f711c646aeba408ad9fd3c522ebae. These are not CV2P12 device runs.
+
+## Findings and release criteria
+- BC1 RGB and BC7 candidate quality gates failed. BC1 solid/pair regression improved but complex black pixels remain. Do not lower gates.
+- BC4/5 SNORM require logical channel reconstruction after sampling and descriptor/view swizzle support. BC6H signed dual HDR planes need host/descriptor integration, identical filtering and a device feature check. Current HDR fitter quality is insufficient.
+- Strict host image creation rejects unsupported BC formats or unpassed device probes. The current probe is single-queue constrained. Test all 16 format variants and all supported image types before claiming BC compatibility.
+- Copy guard may skip incompatible transfers (rather than fail an entire command buffer). This can leave uninitialized mip/atlas content. The old guard omitted ASTC linear/sRGB copy normalization; fix identical guest mode only, and guard invalid mip shift. Raw BC readback remains unsupported. Review alias copies and native atlas transfers independently.
+- Existing driver has persistent and in-memory SPIR-V cache, bounded command scratch reuse, descriptor batching and copy coalescing. Preserve them; do not claim PanVK lazy raw store or shader-v3 throughput is implemented.
+- Historical measured max image creation 331.3–343.7 ms and allocation 114.9–119.5 ms. Cumulative CPU times are not GPU frame times. Investigate allocation/texture upload stalls, then measure per-frame GPU/CPU durations, p95/p99, thermal state and RSS.
+- CV2P4 log shows accepted exposure, histogram, local atomics, filmic and D16 patches; acceptance by shader creation does not establish visual correctness. Do not generalize hash-specific shader rewrites across games.
+- Keep ID9, ASTC-only BC backing, original render resolution and existing native aspect policy. No full ZIP until signed/HDR runtime integration, all quality/device gates and per-game test requirements are satisfied. Do not advertise 60 FPS until measured.
