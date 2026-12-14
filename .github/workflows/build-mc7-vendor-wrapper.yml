@@ -694,8 +694,8 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Vendor Bridge CV2P12 Cherry Compat ID9",
-                      description="CV2P20: stock 0.2.1 live FC image working set and memory pressure budget, Witcher RAM reserve and bounded cache pruning. CV2P19 exposure and ASTC dispatch fixes retained. No ETC; full resolution. Device validation pending.",
-                      author="MC7", packageVersion="118.40.123-CV2P20-FC-W3-MEMORY-EXPOSURE-TEST",
+                      description="CV2P21: direct integer FC exposure guard, conservative Android 17 upload budget; live FC working-set cache and Witcher RAM reserve from CV2P20 retained. Full resolution, no ETC. Device validation pending.",
+                      author="MC7", packageVersion="118.40.123-CV2P21-FC-W3-MEMORY-EXPOSURE-TEST",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")

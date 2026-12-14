@@ -11,7 +11,7 @@ static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail,bool andro
      * 376 MiB during the match. Limit cache growth and upload occupancy
      * before the working set expands. The host still sizes the cache live. */
     if(android17){
-        if(avail<3584u)
+        if(avail<4096u)
             return (struct mc7_p38_budget){"1280","16","32",avail<1536u?"1024":"2048"};
         return (struct mc7_p38_budget){"1152","24","48","3072"};
     }

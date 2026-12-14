@@ -2885,13 +2885,8 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
     free(nk);free(dn);
     if(o){
-        /* Newly inserted OpIsNan must receive the same bitwise lowering
-         * as the original module hook. The prior pass ran before these
-         * instructions existed. */
-        size_t bn=0;unsigned rewritten=0;
-        uint32_t *bits=mc7_nan_bits(o,*on,&bn,&rewritten);
-        if(bits){free(o);o=bits;*on=bn;}
-        else{free(o);o=NULL;return NULL;}
+        /* The hold emits integer NaN tests directly for known float32
+         * outputs; avoid generic lowering's whole-module width rejection. */
         char err[160]="";
         if(mc7_spv_validate(o,*on,err,sizeof err)!=1){
             LOGI("CV2P15 P68 float target patch refused: %s",err);
@@ -3013,7 +3008,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
-    if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
+    if(held&&r==VK_SUCCESS){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
         if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
     if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
         if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
