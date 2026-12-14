@@ -528,7 +528,7 @@ static _Atomic(VkDevice) r44_astc_device;
  * Release ownership on destruction so a recreated device is probed too. */
 static _Atomic(VkDevice) r31_probe_owner;
 static atomic_uint r45_astc_modes,r45_astc_inplace;
-static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue queue,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp,bool etc_only);
+static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue queue,uint32_t family,const VkPhysicalDeviceMemoryProperties *mp);
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family);
 static struct tracked_device *devices;
 static struct tracked_memory *memories[4096];
@@ -908,10 +908,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool fc_etc=p40_fc_etc_host(host_build);
     bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
         (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"))||p63_etc_title_host(host_build);
-    const char *hybrid_opt=getenv("MC7_ASTC_ETC");
-    bool hybrid= cv7_astc_only&&(!hybrid_opt||strcmp(hybrid_opt,"0"));
-    bool etc_requested=(hybrid||(!cv7_astc_only&&etc_host))&&
-        (etc_mode?strcmp(etc_mode,"0")!=0:hybrid||fc_etc||!fc_title);
+    bool etc_requested=!cv7_astc_only&&etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);
     if(fc_title&&!fc_etc&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
     const void *original_chain=ci.pNext;
@@ -1181,9 +1178,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     int sdk=android_get_device_api_level();
     bool p63_title=p63_etc_title_host(host_build);
     d->probe_etc_pending=robust&&single_queue&&
-        (cv7_astc_only?(d->astc_enabled||(hybrid&&d->etc_enabled)):(etc_host&&
+        (cv7_astc_only?d->astc_enabled:(etc_host&&
         (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)))));
-    if(cv7_astc_only)LOGI("MC7 b12 ASTC/ETC policy: ASTC=%d ETC=%d probe_pending=%d; native signed/HDR retained",d->astc_enabled,d->etc_enabled,d->probe_etc_pending);
+    if(cv7_astc_only)LOGI("CV2P12 ASTC LDR policy: feature=%d probe_pending=%d; signed/HDR native-format compatibility fallback, no ETC",d->astc_enabled,d->probe_etc_pending);
     if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",r47_astc_mask()&0x101u);
     d->probe_forced=etc&&!strcmp(etc,"1");
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
@@ -2312,7 +2309,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     VkPhysicalDevice pd=VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory;
     uint32_t family=0;
-    bool fc_blit=false,p63_blit=false,forced=false,hybrid_etc=false;
+    bool fc_blit=false,p63_blit=false,forced=false;
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
     while(d&&d->device!=dev)d=d->next;
@@ -2325,7 +2322,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
         fc_blit=d->probe_fc_blit;
         p63_blit=d->probe_p63_blit;
         forced=d->probe_forced;
-        hybrid_etc=d->etc_enabled&&mc7_b12_hybrid();
     }
     pthread_mutex_unlock(&memory_lock);
     if(!queue)return result;
@@ -2337,11 +2333,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
         return result;
     }
     LOGI("P40 startup: running texture probe after host queue acquisition (crash marker %s)",mark_dir>=0?"on":"unavailable");
-    r31_probe_etc(dev,pd,queue,family,&memory,false);
-    /* Separate layouts keep reusable ASTC pipelines compatible with
-     * their production single-binding layout. The ETC reference probe
-     * requires two bindings; its validated runtime shader uses one. */
-    if(hybrid_etc)r31_probe_etc(dev,pd,queue,family,&memory,true);
+    r31_probe_etc(dev,pd,queue,family,&memory);
     p63_probe_end_at(mark_dir);
     if(mark_dir>=0)close(mark_dir);
     if((fc_blit||p63_blit)&&atomic_load(&r32_etc_passed_device)==dev){
@@ -4083,10 +4075,7 @@ static void mc7_fc_cache_limit(void){
      * 0 leaves the host's own limit. */
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
         const char *il=getenv("MC7_IMG_LIMIT_MB");
-        /* b12 ran out of headroom (600 MiB) with the pinned cap,
-         * which disables stock 0.2.1 PSI and working-set guards.
-         * Re-enable native adaptive policy; 1600 remains a rollback. */
-        if(!il||!*il)il=p1_host_021(getenv("DM_BUILD_COMMIT"))?"0":"1600";
+        if(!il||!*il)il="1600";
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
@@ -4303,10 +4292,6 @@ static void mc7_performance_defaults(void)
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
-            if(mc7_b13_memory(build))
-                LOGI("MC7 b13 live pressure policy reserve=%s PSI=%s prune=%s prewarm=%s cache=%s",
-                    getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_IMG_PSI"),getenv("DM_VK_PRUNE_MS"),
-                    getenv("DM_VK_PREWARM_MEM_MB"),getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
             p58_wide_upload(build);
             p59_gpu_prof(build);
             perf_applied=true;

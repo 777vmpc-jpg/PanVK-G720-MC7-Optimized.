@@ -134,7 +134,7 @@ struct r31_etc_push {
 };
 _Static_assert(sizeof(struct r31_etc_push)==56,"ETC push ABI");
 static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t family,
-                          const VkPhysicalDeviceMemoryProperties *mp,bool etc_only)
+                          const VkPhysicalDeviceMemoryProperties *mp)
 {
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     PFN_vkGetPhysicalDeviceFormatProperties fp=atomic_load(&bc_native_format);
@@ -147,8 +147,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
         LOGI("R42 ETC probe skipped: queue lacks compute");return;
     }
     VkDevice no_owner=VK_NULL_HANDLE;
-    if(!atomic_compare_exchange_strong(&r31_probe_owner,&no_owner,dev)&&
-       !(etc_only&&no_owner==dev)){
+    if(!atomic_compare_exchange_strong(&r31_probe_owner,&no_owner,dev)){
         LOGI("R42 texture probe skipped: a live device already owns the probe");
         return;
     }
@@ -205,7 +204,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
       !dpc||!ac||!begin||!end||!bar||!bind||!sets||!push||!dispatch||!submit||!idle){
         LOGI("R42 ETC probe skipped: missing native entry points");return;
     }
-    const bool strict=cv7_astc_only()&&!etc_only;
+    const bool strict=cv7_astc_only();
     VkPipeline keep[13]={0};
     int cache_dir=-1;VkPhysicalDeviceProperties cache_props={0};
     VkPipelineCache cache=VK_NULL_HANDLE;bool cache_save=false;
@@ -370,7 +369,7 @@ inplace_done:
     /* Each production shader is tested independently against PR112 CPU
      * golden output. For 16-byte BC3/5 test the actual in-place alias too.
      * On mismatch retain the corresponding ETC2/EAC path. */
-    if(!etc_only&&(strict||(stage==5&&result==VK_SUCCESS&&!mismatches))){
+    if(strict||(stage==5&&result==VK_SUCCESS&&!mismatches)){
         bool want=false,hdr=false;pthread_mutex_lock(&memory_lock);
         for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){want=d->astc_enabled;hdr=d->astc_hdr_enabled;break;}
         pthread_mutex_unlock(&memory_lock);
@@ -480,9 +479,9 @@ astc_done:
         }
     }
 done:
-    if(!strict&&stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
+    if(!cv7_astc_only()&&stage==5&&result==VK_SUCCESS&&checked==8*BLOCKS&&!mismatches)
         atomic_store(&r32_etc_passed_device,dev);
-    LOGI("R42 texture probe stage=%u result=%d ETC_blocks=%u mismatches=%u ASTC_only=%d",stage,result,checked,mismatches,strict);
+    LOGI("R42 texture probe stage=%u result=%d ETC_blocks=%u mismatches=%u ASTC_only=%d",stage,result,checked,mismatches,cv7_astc_only());
     cv14_cache_close(dev,cache,cache_dir,&cache_props,cache_save);
     if(commands)dpc(dev,commands,NULL);
     if(astc_pipeline)dcp(dev,astc_pipeline,NULL);

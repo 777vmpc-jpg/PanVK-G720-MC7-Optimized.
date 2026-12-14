@@ -6,13 +6,6 @@
 /* Both ASTC LDR twins encode the same 128-bit, 4x4 blocks. Copy raw
  * bytes only between identical guest codec modes; sampling interprets
  * the nonlinear transfer function through the destination view. */
-/* b12: use same-size ETC2/EAC only for these three guest modes.
- * Keep alpha-bearing color and BC7 on the previous ASTC path.
- * Signed channels and HDR retain the b2 native representation. */
-static inline bool mc7_b12_prefer_etc(VkFormat f){
-    return f==VK_FORMAT_BC1_RGB_UNORM_BLOCK||f==VK_FORMAT_BC1_RGB_SRGB_BLOCK||
-           f==VK_FORMAT_BC4_UNORM_BLOCK||f==VK_FORMAT_BC5_UNORM_BLOCK;
-}
 static inline VkFormat cv12_copy_codec(VkFormat f){
     switch(f){
     case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
@@ -136,13 +129,16 @@ static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned bl
     return true;
 }
 
-/* Cherry-style compatibility representation for formats whose ASTC
- * sampling cannot yet be implemented transparently. R/RG use the
- * existing word-packed signed decoder, with native signed filtering.
+/* MC7 b14: color ASTC, native data/HDR. Do not recompress normal,
+ * material, luminance or other RGTC channels into a color codec.
+ * Existing word-packed RGTC decoder supports UNORM and SNORM;
+ * keep the original channel count, and native signed filtering.
  * BC6 keeps all three half-float channels and alpha. */
 static inline VkFormat cv12_compat_format(VkFormat f){
     switch(f){
+    case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
     case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8_UNORM;
     case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
     case VK_FORMAT_BC6H_SFLOAT_BLOCK:return VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -150,6 +146,12 @@ static inline VkFormat cv12_compat_format(VkFormat f){
     }
 }
 static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
+/* The qualified color modes are BC1 RGB/RGBA, BC2/3, BC7.
+ * A future research gate must not silently add runtime data modes. */
+static inline unsigned mc7_b14_color_mask(unsigned qualified,bool sparking){
+    unsigned mask=(0x0eu|qualified)&0x10fu;
+    return sparking?mask&~(1u<<8):mask;
+}
 
 /* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
  * (over 11k dispatches in the startup trace). Preserve the existing
@@ -158,26 +160,4 @@ static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
     if(sparking&&f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_R8G8B8A8_UNORM;
     if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
     return cv12_compat_format(f);
-}
-
-/* CV2P19: merge dispatch Z only for identical block grids, options
- * and exact contiguous source/destination slices. Both scratch spans
- * must be tightly contiguous; reject padding, alias mismatch and
- * nonzero high words. The final Vulkan image copy regions stay intact. */
-static inline bool cv19_dispatch_join(const uint32_t a[14],uint32_t az,
-    const uint32_t b[14],uint32_t bz){
-    if(!az||!bz||az>2048u||bz>2048u-az||a[1]||a[3]||b[1]||b[3]||
-       !a[5]||!a[7]||!a[10]||!a[11])return false;
-    for(unsigned i=4;i<14;i++)if(a[i]!=b[i])return false;
-    if(a[8]||a[9])return false;
-    /* For each source/dest pair, the individual dispatch must have
-     * the same in-place/out-of-place relation, and neither output
-     * may overlap a different dispatch's source. */
-    uint64_t as=a[0],ad=a[2],bs=b[0],bd=b[2];
-    uint64_t se=as+(uint64_t)az*a[5],de=ad+(uint64_t)az*a[7];
-    if(se!=bs||de!=bd)return false;
-    uint64_t end_s=bs+(uint64_t)bz*b[5],end_d=bd+(uint64_t)bz*b[7];
-    if(end_s>UINT32_MAX||end_d>UINT32_MAX)return false;
-    if(as==ad&&bs==bd&&a[5]==a[7])return true;
-    return end_s<=ad||end_d<=as;
 }

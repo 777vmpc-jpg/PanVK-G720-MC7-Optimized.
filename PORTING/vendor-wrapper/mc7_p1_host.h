@@ -4,7 +4,6 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -89,29 +88,6 @@ static inline bool mc7_w6_witcher(const char *build){
  * Keep synchronization, image quality, game timing and thermal protection.
  * The FC/Sparking logs showed expensive pool give-back; Witcher did not.
  * No legacy command hook or Core v2 ABI assumption. */
-/* b13: share the real b12 host cache (same shader/texture policy)
- * across packaging revisions. The stock host validates UUID, library
- * stamp and FP generation. Explicit user paths and overrides win. */
-static inline bool mc7_b13_cache(const char *build){
-    if(!p1_host_021(build)||(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
-    if(getenv("DM_VK_PCACHE")||getenv("DM_VK_PREWARM_FILE"))return false;
-    const char *temp=getenv("DM_TEMP");if(!temp||temp[0]!='/')return false;
-    char path[1024];
-    int n=snprintf(path,sizeof(path),"%s/vk_pipelines-MC7_b12-fp0.bin",temp);
-    return n>0&&(size_t)n<sizeof(path)&&setenv("DM_VK_PCACHE",path,0)==0;
-}
-static inline bool mc7_b13_memory(const char *build){
-    if(!p1_host_021(build)||(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
-    setenv("DM_VK_IMG_PSI","1",0);
-    setenv("DM_VK_IMG_RESERVE_MB","1024",0);
-    setenv("DM_VK_PRUNE_MS","2",0);
-    setenv("DM_VK_PREWARM_MEM_MB","2560",0);
-    setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2560",0);
-    /* Keep proven pass retention and dependency checks. Never replace
-     * attachment load/store ops or remove guest synchronization blindly. */
-    setenv("DM_VK_RP_AREA","1",0);
-    return true;
-}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -119,8 +95,6 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
-    (void)mc7_b13_cache(build);
-    (void)mc7_b13_memory(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;
