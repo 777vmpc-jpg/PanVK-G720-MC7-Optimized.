@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -88,7 +89,7 @@ static inline bool mc7_w6_witcher(const char *build){
  * Cherry-only RAM saver or process budget options exist in stock.
  * Preserve normal parallelism when sufficient memory is available. */
 static inline bool mc7_cherry_compile_budget(const char *build,unsigned avail){
-    if(!p1_host_021(build)||!avail||avail>=2560u||
+    if(!p1_host_021(build)||!avail||avail>=3072u||
        (!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
     setenv("DM_VK_PSO_SLOTS","1",0);
     setenv("DM_VK_PREWARM_MEM_MB","2560",0);
@@ -107,11 +108,28 @@ static inline bool mc7_b9_compiler_scope(const char *build){
     return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
         p1_title("/01003D100E9C6000"));
 }
+/* MC7 b10: reuse the stock host's native pipeline cache across MC7
+ * package label changes. The host validates vendor/device/UUID and
+ * shader-library stamps. Keep per-game directory and separate namespace
+ * from system or PanVK caches. Never overwrite user-selected paths. */
+static inline bool mc7_b10_pipeline_cache(const char *build){
+    if(!mc7_b9_compiler_scope(build))return false;
+    if(getenv("DM_VK_PCACHE")||getenv("DM_VK_PREWARM_FILE"))return false;
+    const char *temp=getenv("DM_TEMP");
+    if(!temp||temp[0]!='/')return false;
+    char path[1024];
+    int n=snprintf(path,sizeof(path),"%s/vk_pipelines-MC7-ID9-stock021-b9-fp0.bin",temp);
+    if(n<=0||(size_t)n>=sizeof(path))return false;
+    return setenv("DM_VK_PCACHE",path,0)==0;
+}
 static inline bool mc7_b8_portable(const char *build){
     if(!p1_host_021(build))return false;
     if(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")&&
        !p1_title("/0100F7E00C70E000")&&!p1_title("/010035F022078000"))return false;
     setenv("DM_VK_ENC_SPIN","20",0);
+    /* Stock preparation can omit synthetic vertex-output cover pairs,
+     * retaining all real-play manifest programs and learned pipelines. */
+    if(mc7_b9_compiler_scope(build))setenv("DM_VK_PSO_PREP_COVER","0",0);
     /* Reference FC uses classic passes. Stock vka_classic_rp gates on
      * imagelessFramebuffer; explicit choices win. This is a candidate
      * for exposure/attachment lifetime correctness, not a proven fix. */

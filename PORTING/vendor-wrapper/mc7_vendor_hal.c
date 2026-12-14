@@ -4307,6 +4307,8 @@ static void mc7_performance_defaults(void)
                         av,getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_PREWARM_MEM_MB"));
             }
             p38_fc_defaults(build,false);
+            if(mc7_b10_pipeline_cache(build))
+                LOGI("MC7 b10 stable stock pipeline cache: %s (host UUID and library validation retained)",getenv("DM_VK_PCACHE"));
             if(mc7_b8_portable(build))
                 LOGI("MC7 b8 portable G5B/Cherry spin=%s prepare_floor=%s prewarm_floor=%s split=%s",
                     getenv("DM_VK_ENC_SPIN"),getenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"),
