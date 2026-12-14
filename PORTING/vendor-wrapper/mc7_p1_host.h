@@ -101,7 +101,10 @@ static inline bool mc7_cv6_performance(const char *build){
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc)setenv("MC7_NAN_GUARD","0",0);
-    if(hog)setenv("MC7_TBUF_ATOMIC","0",0);
+    /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
+     * The original split is not universally atomic; the documented
+     * light-grid cells have single writers. Do not enable it for FC/DB. */
+    if(hog)setenv("MC7_TBUF_ATOMIC","1",1);
     setenv("DM_VK_VIN_SKIP","1",0);
     setenv("DM_VK_VB_FILTER","1",0);
     setenv("DM_VK_DYN_FILTER","1",0);

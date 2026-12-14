@@ -213,7 +213,8 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
-    assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
+    assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"1"));
+    assert(!unsetenv("MC7_TBUF_ATOMIC"));
     assert(!unsetenv("MC7_NAN_GUARD"));
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
     assert(mc7_cv6_performance("8d8214e74b60"));

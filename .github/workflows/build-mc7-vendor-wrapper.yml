@@ -677,8 +677,8 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 Vendor Bridge CV2P12 Cherry Compat ID9",
-                      description="Compatibility test: ASTC for qualified LDR BC; native R/RG SNORM and RGBA16F for signed/HDR BC. No ETC. Full resolution. G720 game validation pending.",
-                      author="MC7", packageVersion="118.40.123-CV2P12-CHERRY-COMPAT-TEST",
+                      description="CV2P13: reuse validated ASTC pipelines; Hogwarts light-grid workaround, FC ADPF hint, four-game replay scheduler. ASTC except native signed/HDR and Sparking BC7 crash fallback. No ETC. Full resolution; game validation pending.",
+                      author="MC7", packageVersion="118.40.123-CV2P13-FOUR-GAME-COMPAT-TEST",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")

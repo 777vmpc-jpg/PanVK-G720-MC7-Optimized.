@@ -4213,7 +4213,8 @@ static void mc7_performance_defaults(void)
     if(!p1_reviewed_host(build)){
         if(p1_021_profile(build))LOGI("N021: portable title profiles enabled; legacy command hooks disabled");
         const char *profile=getenv("MC7_POWER_PROFILE");
-        if((!profile||strcmp(profile,"performance"))&&!p55&&!(boost&&mc7_w6_witcher(build))){
+        if((!profile||strcmp(profile,"performance"))&&!p55&&!(boost&&mc7_w6_witcher(build))&&
+           !(boost&&p1_host_021(build)&&p1_title("/0100C49025D3E000"))){
             setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
             if(!frame_work)setenv("DM_VK_ADPF_SPAN","0",1);
@@ -4222,6 +4223,27 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_PACE_LOG","5000",0);
         LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
              build?build:"unknown",!profile||strcmp(profile,"performance"));
+        if(boost&&p1_host_021(build)){
+            const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
+                db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
+            if(fc){
+                /* Actual FC trace reports GPU floor off despite ADPF
+                 * being present; restore governor hint, not fixed clocks. */
+                setenv("DM_VK_GPU_FLOOR","1",1);
+                setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
+                setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
+                setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
+            }
+            if(fc||hog||db||w3){
+                /* Use the existing capacity-aware scheduler only within
+                 * the app's allowed CPUs and honor host affinity controls. */
+                const char *aff=getenv("MC7_THREAD_POLICY");
+                atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
+                atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
+                atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+                LOGI("CV2P13 replay scheduler exact host: FC=%d Hogwarts=%d DB=%d Witcher=%d; thermal protection retained",fc,hog,db,w3);
+            }
+        }
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);

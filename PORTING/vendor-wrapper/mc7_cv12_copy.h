@@ -143,3 +143,12 @@ static inline VkFormat cv12_compat_format(VkFormat f){
     }
 }
 static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
+
+/* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
+ * (over 11k dispatches in the startup trace). Preserve the existing
+ * ASTC converters for other titles and other BC formats. */
+static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
+    if(sparking&&f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_R8G8B8A8_UNORM;
+    if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
+    return cv12_compat_format(f);
+}

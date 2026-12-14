@@ -32,7 +32,7 @@ static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage
 }
 #include "mc7_cv12_copy.h"
 static bool cv12_expanded_image(VkImage image){
-    return cv7_astc_only()&&cv12_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
+    return cv7_astc_only()&&cv12_active_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
     if(cv12_expanded_image(src)||cv12_expanded_image(dst))

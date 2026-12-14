@@ -218,8 +218,17 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
 }
 #include "mc7_cv8_astc_chain.h"
 static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"));}
+static bool cv12_sparking_compat(void){
+    return cv7_astc_only()&&p1_title("/010035F022078000");
+}
+static VkFormat cv12_active_compat_format(VkFormat f){
+    return cv12_title_compat_format(f,cv12_sparking_compat());
+}
 static unsigned r47_astc_mask(void){
-    if(cv7_astc_only())return 0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
+    if(cv7_astc_only()){
+        unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
+        return cv12_sparking_compat()?mask&~(1u<<8):mask;
+    }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
     return (v?(unsigned)strtoul(v,NULL,0):0u)&0x5eu;
@@ -434,7 +443,7 @@ static struct bc_device *bc_init(VkDevice dev){
     unsigned count=atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6,2,0,8,9};
     for(unsigned i=0;i<count;i++){
-        if(i<5&&cv7_astc_only()&&i!=1&&i!=2)continue;
+        if(i<5&&cv7_astc_only()&&i!=1&&i!=2&&!(i==3&&cv12_sparking_compat()))continue;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
@@ -530,7 +539,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkForm
  * legacy queries. Do not return guest-native BC capabilities for a
  * format the bridge will reject at creation. */
 static VkFormat cv12_query_target(VkPhysicalDevice pd,VkFormat f){
-    VkFormat compat=cv12_compat_format(f);
+    VkFormat compat=cv12_active_compat_format(f);
     if(compat)return compat;
     VkFormat target=r44_astc_format(f);
     if(!target)return VK_FORMAT_UNDEFINED;
@@ -579,9 +588,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL cv12_image_format2(VkPhysicalDevice pd,
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     struct cv8_astc_chain chain={0};
     const void *next=NULL;
-    bool compat=cv12_compat_format(in->format)!=VK_FORMAT_UNDEFINED;
+    bool compat=cv12_active_compat_format(in->format)!=VK_FORMAT_UNDEFINED;
     if(!cv8_astc_chain_map(in->pNext,in->format,
-        compat?cv12_compat_format:r44_astc_format,
+        compat?cv12_active_compat_format:r44_astc_format,
         compat?cv12_compat_mode:r45_astc_codec,&chain,&next))
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     VkPhysicalDeviceImageFormatInfo2 mapped=*in;
@@ -818,7 +827,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         return r;
     }
     const bool strict=cv7_astc_only();
-    VkFormat compat=strict?cv12_compat_format(ci->format):VK_FORMAT_UNDEFINED;
+    VkFormat compat=strict?cv12_active_compat_format(ci->format):VK_FORMAT_UNDEFINED;
     if(compat){
         /* Limited compatibility fallback: no ETC and no global change
          * to LDR ASTC. Use the native format with real signed/HDR
@@ -837,7 +846,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
            ap.maxArrayLayers<ci->arrayLayers||!(ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
         struct cv8_astc_chain chain={0};const void *next=NULL;
-        if(!cv8_astc_chain_map(ci->pNext,ci->format,cv12_compat_format,cv12_compat_mode,&chain,&next))
+        if(!cv8_astc_chain_map(ci->pNext,ci->format,cv12_active_compat_format,cv12_compat_mode,&chain,&next))
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
         VkImageCreateInfo mod=*ci;mod.format=compat;mod.pNext=next;
         struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -845,7 +854,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         if(r){free(i);return r;}
         bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat);
         static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
-        if(k<16||!(k&255u))LOGI("CV2P12 signed/HDR compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (ASTC LDR retained; no ETC)",
+        if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (ASTC LDR retained; no ETC)",
             ci->format,compat,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
         return VK_SUCCESS;
     }
@@ -1028,7 +1037,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(cv7_astc_only()&&cv12_compat_format(base)&&!etc&&ci->format!=base)
+    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base)
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if(etc&&(r44_is_astc(etc)?r45_astc_codec(base)!=r45_astc_codec(ci->format):
         r42_etc_mode(base)!=r42_etc_mode(ci->format)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -1355,7 +1364,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     if(!d){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     if(cv7_astc_only()){
         bool ok=astc?(r45_astc_pipe(fmt)&&d->pipe[r45_astc_pipe(fmt)]):
-            (!etc&&cv12_compat_format(fmt)&&d->pipe[panvk_bc_shader_index(fmt)]);
+            (!etc&&cv12_active_compat_format(fmt)&&d->pipe[panvk_bc_shader_index(fmt)]);
         if(!ok){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
     }
     PFN_vkCmdCopyBuffer copy=d->copy;
