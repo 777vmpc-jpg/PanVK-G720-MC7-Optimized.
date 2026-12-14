@@ -108,5 +108,12 @@ int main(void){
     assert(!cv12_pack_upload(64,64,17,16,32768,524288,&pack));
     assert(!cv12_pack_upload(64,64,1,16,32768,1,&pack));
     assert(!cv12_pack_upload(64,64,0,16,32768,524288,&pack));
+    uint32_t da[14]={0,0,0,0,64,256,64,256,0,0,4,4,3,0x30000};
+    uint32_t db[14]={256,0,256,0,64,256,64,256,0,0,4,4,3,0x30000};
+    assert(cv19_dispatch_join(da,1,db,1));
+    assert(!cv19_dispatch_join(da,2048,db,1));
+    db[0]=db[2]=320;assert(!cv19_dispatch_join(da,1,db,1));
+    db[0]=db[2]=256;db[12]=4;assert(!cv19_dispatch_join(da,1,db,1));
+    db[12]=3;db[2]=512;assert(!cv19_dispatch_join(da,1,db,1));
     return 0;
 }

@@ -4083,7 +4083,10 @@ static void mc7_fc_cache_limit(void){
      * 0 leaves the host's own limit. */
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
         const char *il=getenv("MC7_IMG_LIMIT_MB");
-        if(!il||!*il)il="1600";
+        /* b12 ran out of headroom (600 MiB) with the pinned cap,
+         * which disables stock 0.2.1 PSI and working-set guards.
+         * Re-enable native adaptive policy; 1600 remains a rollback. */
+        if(!il||!*il)il=p1_host_021(getenv("DM_BUILD_COMMIT"))?"0":"1600";
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
@@ -4300,6 +4303,10 @@ static void mc7_performance_defaults(void)
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
+            if(mc7_b13_memory(build))
+                LOGI("MC7 b13 live pressure policy reserve=%s PSI=%s prune=%s prewarm=%s cache=%s",
+                    getenv("DM_VK_IMG_RESERVE_MB"),getenv("DM_VK_IMG_PSI"),getenv("DM_VK_PRUNE_MS"),
+                    getenv("DM_VK_PREWARM_MEM_MB"),getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host");
             p58_wide_upload(build);
             p59_gpu_prof(build);
             perf_applied=true;

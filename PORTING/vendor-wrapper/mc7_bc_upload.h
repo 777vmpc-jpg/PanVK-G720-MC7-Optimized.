@@ -1467,7 +1467,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         .srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,
         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-        .buffer=t->buf,.offset=0,.size=VK_WHOLE_SIZE};
+        .buffer=t->buf,.offset=0,.size=total};
+    /* Only the bytes touched by this upload need scratch reuse ordering.
+     * Keep the global guest alias producer barrier unchanged. */
     VkMemoryBarrier mb={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT};
     VkPipelineStageFlags dst=VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -1506,9 +1508,18 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     uint64_t etc_blocks=0;
     for(uint32_t i=0;i<n;i++){
         if(etc){
+            uint32_t z=(uint32_t)pc[i].depth,j=i+1;
+            /* Same dispatch ABI for ASTC and ETC2/EAC. Only exact,
+             * contiguous, independent slices may be joined. */
+            while(j<n&&cv19_dispatch_join(etcpc[i],z,etcpc[j],(uint32_t)pc[j].depth)){
+                z+=(uint32_t)pc[j].depth;j++;
+            }
             push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(etcpc[i]),etcpc[i]);
-            dispatch(cb,(etcpc[i][10]+15)/16,(etcpc[i][11]+3)/4,(uint32_t)pc[i].depth);
-            etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
+            dispatch(cb,(etcpc[i][10]+15)/16,(etcpc[i][11]+3)/4,z);
+            etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*z;
+            if(j>i+1){static atomic_uint merged;unsigned k=atomic_fetch_add(&merged,j-i-1)+j-i-1;
+                if(k<=8||!(k&255u))LOGI("MC7 b13 compressed dispatches saved=%u",k);}
+            i=j-1;
             continue;
         }
         pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;

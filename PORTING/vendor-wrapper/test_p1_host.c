@@ -233,5 +233,23 @@ int main(void){
     assert(mc7_mali_tbuf_writeback_default(false,true));
     assert(!mc7_mali_tbuf_writeback_default(false,false));
     puts("CV2P11 exact-host stability policy PASS");
+    assert(!unsetenv("DM_VK_PCACHE"));
+    assert(!unsetenv("DM_VK_PREWARM_FILE"));
+    assert(!unsetenv("DM_VK_IMG_RESERVE_MB"));
+    assert(!unsetenv("DM_VK_IMG_PSI"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(!mc7_b13_cache("unknown"));
+    assert(mc7_b13_cache("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_PCACHE"),"/data/game/0100C49025D3E000/vk_pipelines-MC7_b12-fp0.bin"));
+    assert(!mc7_b13_cache("8d8214e74b60"));
+    assert(!setenv("DM_VK_PCACHE","0",1));
+    assert(!mc7_b13_cache("8d8214e74b60")&&!strcmp(getenv("DM_VK_PCACHE"),"0"));
+    assert(!mc7_b13_memory("unknown"));
+    assert(mc7_b13_memory("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1024"));
+    assert(!strcmp(getenv("DM_VK_IMG_PSI"),"1"));
+    assert(!setenv("DM_VK_IMG_RESERVE_MB","1536",1));
+    assert(mc7_b13_memory("8d8214e74b60")&&!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1536"));
+    puts("MC7 b13 cache and pressure defaults PASS");
     return 0;
 }
