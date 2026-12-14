@@ -129,84 +129,26 @@ static inline bool cv12_pack_upload(uint32_t w,uint32_t h,uint64_t z,unsigned bl
     return true;
 }
 
-/* MC7 b6: match Cherry 349 / MaliPeanutGPT Preview 2's decoded
- * data texture representation, including real signed channels and
- * opaque alpha. BC6 retains native half-float HDR. */
+/* Cherry-style compatibility representation for formats whose ASTC
+ * sampling cannot yet be implemented transparently. R/RG use the
+ * existing word-packed signed decoder, with native signed filtering.
+ * BC6 keeps all three half-float channels and alpha. */
 static inline VkFormat cv12_compat_format(VkFormat f){
     switch(f){
-    case VK_FORMAT_BC4_UNORM_BLOCK:
-    case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_R8G8B8A8_UNORM;
-    case VK_FORMAT_BC4_SNORM_BLOCK:
-    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8B8A8_SNORM;
+    case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_SNORM_BLOCK:return VK_FORMAT_R8G8_SNORM;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
     case VK_FORMAT_BC6H_SFLOAT_BLOCK:return VK_FORMAT_R16G16B16A16_SFLOAT;
     default:return VK_FORMAT_UNDEFINED;
     }
 }
-static inline unsigned cv12_compat_mode(VkFormat f){
-    switch(f){
-    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
-    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
-    case VK_FORMAT_BC2_SRGB_BLOCK:return VK_FORMAT_BC2_UNORM_BLOCK;
-    case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_BC3_UNORM_BLOCK;
-    case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_BC7_UNORM_BLOCK;
-    default:return (unsigned)f;
-    }
-}
-/* The host sees NVN sparse/alias ownership, the bridge only Vulkan
- * creation properties. Never treat a storage, linear, sparse or
- * non-2D image as a color ASTC candidate. */
-static inline bool mc7_b7_astc_shape(VkImageType type,VkImageTiling tiling,
-    VkImageUsageFlags usage,VkImageCreateFlags flags,VkSampleCountFlagBits samples){
-    return type==VK_IMAGE_TYPE_2D&&tiling==VK_IMAGE_TILING_OPTIMAL&&
-        samples==VK_SAMPLE_COUNT_1_BIT&&
-        (usage&(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))==
-        (VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)&&
-        !(usage&~(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT))&&
-        !(flags&~(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT|VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT));
-}
+static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
 
-/* Both reference engines default MALI_TEX_OUTPUT to decoded, with
- * optional ASTC for eligible color images. This driver retains the
- * qualified color ASTC path as an explicit option. */
-static inline VkFormat mc7_cherry_texture_format(VkFormat f,bool astc_color,bool decoded_bc7){
-    VkFormat data=cv12_compat_format(f);
-    if(data)return data;
-    if(!astc_color||(decoded_bc7&&(f==VK_FORMAT_BC7_UNORM_BLOCK||f==VK_FORMAT_BC7_SRGB_BLOCK))){
-        switch(f){
-        case VK_FORMAT_BC1_RGB_UNORM_BLOCK:case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
-        case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
-        case VK_FORMAT_BC7_UNORM_BLOCK:return VK_FORMAT_R8G8B8A8_UNORM;
-        case VK_FORMAT_BC1_RGB_SRGB_BLOCK:case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
-        case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:
-        case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_R8G8B8A8_SRGB;
-        default:break;
-        }
-    }
-    return VK_FORMAT_UNDEFINED;
-}
-static inline VkFormat cv12_title_compat_format(VkFormat f,bool decoded_bc7){
-    return mc7_cherry_texture_format(f,true,decoded_bc7);
-}
-
-/* CV2P19: merge dispatch Z only for identical block grids, options
- * and exact contiguous source/destination slices. Both scratch spans
- * must be tightly contiguous; reject padding, alias mismatch and
- * nonzero high words. The final Vulkan image copy regions stay intact. */
-static inline bool cv19_dispatch_join(const uint32_t a[14],uint32_t az,
-    const uint32_t b[14],uint32_t bz){
-    if(!az||!bz||az>2048u||bz>2048u-az||a[1]||a[3]||b[1]||b[3]||
-       !a[5]||!a[7]||!a[10]||!a[11])return false;
-    for(unsigned i=4;i<14;i++)if(a[i]!=b[i])return false;
-    if(a[8]||a[9])return false;
-    /* For each source/dest pair, the individual dispatch must have
-     * the same in-place/out-of-place relation, and neither output
-     * may overlap a different dispatch's source. */
-    uint64_t as=a[0],ad=a[2],bs=b[0],bd=b[2];
-    uint64_t se=as+(uint64_t)az*a[5],de=ad+(uint64_t)az*a[7];
-    if(se!=bs||de!=bd)return false;
-    uint64_t end_s=bs+(uint64_t)bz*b[5],end_d=bd+(uint64_t)bz*b[7];
-    if(end_s>UINT32_MAX||end_d>UINT32_MAX)return false;
-    if(as==ad&&bs==bd&&a[5]==a[7])return true;
-    return end_s<=ad||end_d<=as;
+/* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
+ * (over 11k dispatches in the startup trace). Preserve the existing
+ * ASTC converters for other titles and other BC formats. */
+static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
+    if(sparking&&f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_R8G8B8A8_UNORM;
+    if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
+    return cv12_compat_format(f);
 }

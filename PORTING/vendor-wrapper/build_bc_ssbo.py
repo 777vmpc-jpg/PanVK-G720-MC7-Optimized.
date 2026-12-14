@@ -11,12 +11,38 @@ for name in ("s3tc","rgtc","bc6","bc7"):
     pattern=r"layout\(buffer_reference, std430, buffer_reference_align = 4\) readonly buffer InBuf \{\s*uint data\[\];\s*\};\s*layout\(buffer_reference, std430, buffer_reference_align = 4\) writeonly buffer OutBuf \{\s*uint data\[\];\s*\};"
     s,n=re.subn(pattern,"layout(set=0,binding=0,std430) buffer Scratch { uint data[]; } scratch;",s)
     assert n==1, name
-    # Retain original RGTC one-invocation-per-RGBA8-texel output,
-    # including B=0 and A=1 (UNORM/SNORM). Descriptor-backed addressing
-    # is identical to the other BC decoders.
-    s=s.replace("    InBuf ibuf = InBuf(registers.src);","").replace("    OutBuf obuf = OutBuf(registers.dst);","")
-    s=s.replace("uint in_word = (","uint in_word = (registers.src.x + ").replace("uint out_word = (","uint out_word = (registers.dst.x + ")
-    s=s.replace("ibuf.data","scratch.data").replace("obuf.data","scratch.data")
+    if name=="rgtc":
+        # One invocation owns one whole output word. No overlapping byte stores.
+        s=s[:s.index("void main()")]+"""
+void main() {
+    bool bc5=registers.format==141||registers.format==142;
+    bool sn=registers.format==140||registers.format==142;
+    uint count=bc5?2u:4u;
+    uint x=gl_GlobalInvocationID.x*count;
+    uint y=gl_GlobalInvocationID.y,z=gl_GlobalInvocationID.z;
+    if(x>=uint(registers.width)||y>=uint(registers.height)||z>=uint(registers.depth))return;
+    uint in_word=(registers.src.x+z*registers.src_slice_B+(y/4u)*registers.src_row_B)/4u;
+    uint out_word=(registers.dst.x+z*registers.dst_slice_B+y*registers.dst_row_B)/4u;
+    vec4 values=vec4(0.0);
+    for(uint i=0u;i<count;i++){
+        uint px=x+i;
+        if(px>=uint(registers.width))break;
+        uint w=in_word+(px/4u)*(bc5?4u:2u);
+        int pixel=int((y%4u)*4u+px%4u);
+        uvec2 a=uvec2(scratch.data[w],scratch.data[w+1u]);
+        values[bc5?i*2u:i]=sn?decode_alpha_rgtc_snorm(a,pixel):decode_alpha_rgtc(a,pixel);
+        if(bc5){
+            uvec2 b=uvec2(scratch.data[w+2u],scratch.data[w+3u]);
+            values[i*2u+1u]=sn?decode_alpha_rgtc_snorm(b,pixel):decode_alpha_rgtc(b,pixel);
+        }
+    }
+    scratch.data[out_word+x/count]=sn?packSnorm4x8(values):packUnorm4x8(values);
+}
+"""
+    else:
+        s=s.replace("    InBuf ibuf = InBuf(registers.src);","").replace("    OutBuf obuf = OutBuf(registers.dst);","")
+        s=s.replace("uint in_word = (","uint in_word = (registers.src.x + ").replace("uint out_word = (","uint out_word = (registers.dst.x + ")
+        s=s.replace("ibuf.data","scratch.data").replace("obuf.data","scratch.data")
     assert "buffer_reference" not in s and "ibuf.data" not in s and "obuf.data" not in s
     glsl=out/f"mc7_{name}.comp"
     spv=out/f"mc7_{name}.spv"

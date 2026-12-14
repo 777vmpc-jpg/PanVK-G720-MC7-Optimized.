@@ -2060,11 +2060,8 @@ static void p22_thread_policy(void){
     char name[16]={0};
     if(pthread_getname_np(pthread_self(),name,sizeof(name)))return;
     bool replay=!strcmp(name,"vk-replay"),encoder=!strcmp(name,"vk-enc");
-    const char *bg=getenv("MC7_COMPILER_BG");
-    const bool compiler=mc7_b9_compiler_scope(getenv("DM_BUILD_COMMIT"))&&
-        mc7_b9_compiler_role(name)&&(!bg||strcmp(bg,"0"));
-    if(!replay&&!encoder&&!compiler)return;
-    if(!compiler)memcpy(p24_record_name,name,sizeof(p24_record_name));
+    if(!replay&&!encoder)return;
+    memcpy(p24_record_name,name,sizeof(p24_record_name));
     cpu_set_t allowed,preferred;
     CPU_ZERO(&allowed);CPU_ZERO(&preferred);
     int saved=errno;
@@ -2082,12 +2079,8 @@ static void p22_thread_policy(void){
     const char *host_all=getenv("DM_VK_AFF_ALL"),*host_replay=getenv("DM_VK_AFF_REPLAY");
     bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
     bool replay_tune=replay&&!host_all&&!host_replay&&atomic_load_explicit(&p40_fc_replay_affinity,memory_order_relaxed);
-    if((encoder||replay_tune||compiler)&&!host_aff&&
-       (!compiler||(!host_all&&!host_replay))&&
-       atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
-        /* Restrict only named background compilers, within allowed
-         * CPUs. Never expand a cpuset or change foreground priorities. */
-        unsigned threshold=compiler?0:max*80u/100u;
+    if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&before>=4&&max>min){
+        unsigned threshold=max*80u/100u;
         for(unsigned i=0;i<CPU_SETSIZE;i++)
             if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold&&(replay_tune||caps[i]<max)){CPU_SET(i,&preferred);after++;}
         if(after>=2&&after<before){
@@ -2095,7 +2088,6 @@ static void p22_thread_policy(void){
             applied=rc==0;
         }
     }
-    if(compiler)LOGI("MC7 b9 background graphics compiler role=%s isolated=%d",name,applied);
     LOGI("P24 scheduler role=%s host_override=%d replay_mask_preserved=%d",name,host_aff,replay&&!applied);
     cpu_set_t effective;CPU_ZERO(&effective);
     unsigned effective_count=0;unsigned long long mask=0;
@@ -2853,7 +2845,6 @@ static bool p41_fork_hooks(void){
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    p22_thread_policy();
     for(uint32_t i=0;i<n;i++)mc7_pipeline_note(&ci[i]);
     PFN_vkCreateGraphicsPipelines next=atomic_load(&p40_io_pipes_next);
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
@@ -4300,19 +4291,7 @@ static void mc7_performance_defaults(void)
         }
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
-            if(p1_host_021(build)&&(p1_title("/0100C49025D3E000")||p1_title("/01003D100E9C6000"))){
-                unsigned av=r105_available_mib();
-                if(mc7_cherry_compile_budget(build,av))
-                    LOGI("MC7 b3 Cherry-inspired compile budget: avail=%u MiB slots=%s prewarm_mem=%s",
-                        av,getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_PREWARM_MEM_MB"));
-            }
             p38_fc_defaults(build,false);
-            if(mc7_b10_pipeline_cache(build))
-                LOGI("MC7 b10 stable stock pipeline cache: %s (host UUID and library validation retained)",getenv("DM_VK_PCACHE"));
-            if(mc7_b8_portable(build))
-                LOGI("MC7 b8 portable G5B/Cherry spin=%s prepare_floor=%s prewarm_floor=%s split=%s",
-                    getenv("DM_VK_ENC_SPIN"),getenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"),
-                    getenv("DM_VK_PREWARM_MEM_MB"),getenv("DM_VK_CHUNK_PASS")?getenv("DM_VK_CHUNK_PASS"):"host");
             p58_wide_upload(build);
             p59_gpu_prof(build);
             perf_applied=true;

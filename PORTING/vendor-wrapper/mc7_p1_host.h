@@ -4,7 +4,6 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 /* P25: reviewed 0.1.10 and 0.1.11 revisions; unknown hosts retain
  * native fallback. Version-sensitive command rewriting stays gated. */
 /* 118.40.50: Peanut Mali GPT MC7 (dev.nxnative.peanutmali.mc7) is Peanuts
@@ -84,64 +83,6 @@ static inline bool mc7_w6_witcher(const char *build){
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
-/* MC7 b3: adapt Cherry Native 342/349's low-memory compile policy
- * to stock Peanuts 0.2.1's existing gate (vka_pso.c). Do not assume
- * Cherry-only RAM saver or process budget options exist in stock.
- * Preserve normal parallelism when sufficient memory is available. */
-static inline bool mc7_cherry_compile_budget(const char *build,unsigned avail){
-    if(!p1_host_021(build)||!avail||avail>=3072u||
-       (!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
-    setenv("DM_VK_PSO_SLOTS","1",0);
-    setenv("DM_VK_PREWARM_MEM_MB","2560",0);
-    return true;
-}
-/* MC7 b8: portable subset of MaliPeanutGPT G5B and Cherry 349.
- * All keys below are consumed by the exact stock host. Do not set
- * fork-only Mali staging/hash/vertex memo knobs on an unrelated ABI.
- * The stock host's pass splitting stores/reloads tile attachments;
- * keep the known MC7 no-split default, with 600 available for a
- * controlled comparison (not a G720-validated performance gain). */
-static inline bool mc7_b9_compiler_role(const char *name){
-    return name&&(!strcmp(name,"vk-prewarm")||!strcmp(name,"vk-psoasync")||!strcmp(name,"vk-psopt"));
-}
-static inline bool mc7_b9_compiler_scope(const char *build){
-    return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
-        p1_title("/01003D100E9C6000"));
-}
-/* MC7 b10: reuse the stock host's native pipeline cache across MC7
- * package label changes. The host validates vendor/device/UUID and
- * shader-library stamps. Keep per-game directory and separate namespace
- * from system or PanVK caches. Never overwrite user-selected paths. */
-static inline bool mc7_b10_pipeline_cache(const char *build){
-    if(!mc7_b9_compiler_scope(build))return false;
-    if(getenv("DM_VK_PCACHE")||getenv("DM_VK_PREWARM_FILE"))return false;
-    const char *temp=getenv("DM_TEMP");
-    if(!temp||temp[0]!='/')return false;
-    char path[1024];
-    int n=snprintf(path,sizeof(path),"%s/vk_pipelines-MC7-ID9-stock021-b9-fp0.bin",temp);
-    if(n<=0||(size_t)n>=sizeof(path))return false;
-    return setenv("DM_VK_PCACHE",path,0)==0;
-}
-static inline bool mc7_b8_portable(const char *build){
-    if(!p1_host_021(build))return false;
-    if(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")&&
-       !p1_title("/0100F7E00C70E000")&&!p1_title("/010035F022078000"))return false;
-    setenv("DM_VK_ENC_SPIN","20",0);
-    /* Stock preparation can omit synthetic vertex-output cover pairs,
-     * retaining all real-play manifest programs and learned pipelines. */
-    if(mc7_b9_compiler_scope(build))setenv("DM_VK_PSO_PREP_COVER","0",0);
-    /* Reference FC uses classic passes. Stock vka_classic_rp gates on
-     * imagelessFramebuffer; explicit choices win. This is a candidate
-     * for exposure/attachment lifetime correctness, not a proven fix. */
-    if(p1_title("/0100C49025D3E000"))setenv("DM_VK_CLASSIC_RP","1",0);
-    /* Stock vka_pso.c checks this floor before each program during
-     * preparation; do not confuse it with a background thread wait. */
-    setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2560",0);
-    setenv("DM_VK_PREWARM_MEM_MB","2560",0);
-    const char *split=getenv("MC7_G5B_SPLIT");
-    if(split&&!strcmp(split,"1"))setenv("DM_VK_CHUNK_PASS","600",1);
-    return true;
-}
 /* CV2P6: stock 0.2.1 only. Use actual host implementations of async
  * pool return, equality-checked state memoization and parallel deswizzle.
  * Keep synchronization, image quality, game timing and thermal protection.
@@ -154,18 +95,18 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
-    (void)mc7_b8_portable(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc){
-        /* Earlier broad output-discard builds worsened the visual
-         * result. Neither reference project documents a confirmed FC
-         * exposure fix. Preserve original finite/HDR output by default. */
+        /* P68 was inadvertently disabled with the global output guard.
+         * The prior device capture identified NaN bursts in float
+         * exposure data. Retain last valid float-target output rather
+         * than zeroing ordinary fragment colors. */
         setenv("MC7_NAN_GUARD","0",0);
-        setenv("MC7_NAN_HOLD","0",0);
+        setenv("MC7_NAN_HOLD","1",0);
         /* Keep the host's exact first-use texture-table preparation and
          * feedback active. Never eagerly allocate all registered slots. */
         setenv("DM_VK_POOL_FB","1",0);
