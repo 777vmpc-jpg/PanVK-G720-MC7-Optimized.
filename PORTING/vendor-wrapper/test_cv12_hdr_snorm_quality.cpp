@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// Independent candidate quality tests: Arm ASTC decoder + bcdec.
+// No Vulkan image-format remapping is tested here, and no runtime
+// eligibility is inferred from a successful compression dispatch.
+#include <astcenc.h>
+#define BCDEC_IMPLEMENTATION
+#define BCDEC_BC4BC5_PRECISE
+#include "bcdec.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <vector>
+static std::vector<uint8_t> read(const char* p){
+    std::ifstream f(p,std::ios::binary);
+    return {std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>()};
+}
+static void check(bool ok,const char* msg){
+    if(!ok){std::fprintf(stderr,"%s\n",msg);std::exit(1);}
+}
+static std::vector<float> decode(const std::vector<uint8_t>& data,unsigned n,bool hdr){
+    check(data.size()==16ull*n,"ASTC block length mismatch");
+    astcenc_config config{};
+    auto profile=hdr?ASTCENC_PRF_HDR:ASTCENC_PRF_LDR;
+    check(astcenc_config_init(profile,4,4,1,ASTCENC_PRE_FASTEST,ASTCENC_FLG_DECOMPRESS_ONLY,&config)==ASTCENC_SUCCESS,"ASTC decoder config");
+    astcenc_context* ctx=nullptr;
+    check(astcenc_context_alloc(&config,1,&ctx)==ASTCENC_SUCCESS,"ASTC decoder alloc");
+    std::vector<float> rgba(64ull*n);
+    void* ptr=rgba.data();
+    astcenc_image img{4*n,4,1,ASTCENC_TYPE_F32,&ptr};
+    astcenc_swizzle sw{ASTCENC_SWZ_R,ASTCENC_SWZ_G,ASTCENC_SWZ_B,ASTCENC_SWZ_A};
+    check(astcenc_decompress_image(ctx,data.data(),data.size(),&img,&sw,0)==ASTCENC_SUCCESS,"ASTC decode");
+    for(unsigned k=0;k<n;k++){
+        astcenc_block_info info{};
+        check(astcenc_get_block_info(ctx,data.data()+16*k,&info)==ASTCENC_SUCCESS&&!info.is_error_block,"illegal ASTC block");
+    }
+    astcenc_context_free(ctx);
+    for(float x:rgba)check(std::isfinite(x),"nonfinite ASTC texel");
+    return rgba;
+}
+int main(int argc,char** argv){
+    check(argc==4||argc==5,"usage: quality mode bc.bin astc.bin [negative.astc.bin]");
+    int mode=std::atoi(argv[1]);
+    check(mode==5||mode==7||mode==9||mode==10,"unknown format");
+    bool hdr=mode>=9, dual=mode==10;
+    check((dual&&argc==5)||(!dual&&argc==4),"wrong plane count");
+    auto bc=read(argv[2]);
+    unsigned stride=mode==5?8:16;
+    check(!bc.empty()&&bc.size()%stride==0,"BC input size");
+    unsigned n=bc.size()/stride;
+    auto a=decode(read(argv[3]),n,hdr);
+    std::vector<float> b;
+    if(dual)b=decode(read(argv[4]),n,true);
+    int channels=mode==5?1:mode==7?2:3;
+    double sq=0,maxerr=0,refenergy=0,log_sq=0;
+    unsigned sign_errors=0,negative=0;
+    for(unsigned k=0;k<n;k++){
+        float ref[48]={};
+        const uint8_t* p=bc.data()+k*stride;
+        if(mode==5)bcdec_bc4_float(p,ref,4,1);
+        else if(mode==7)bcdec_bc5_float(p,ref,8,1);
+        else bcdec_bc6h_float(p,ref,12,dual);
+        for(unsigned i=0;i<16;i++){
+            auto pos=(size_t(i/4)*4*n+4*k+i%4)*4;
+            for(int c=0;c<channels;c++){
+                unsigned physical=mode==7&&c==1?3:c;
+                float v=a[pos+physical];
+                if(dual)v-=b[pos+physical];
+                if(!hdr)v=2*v-1;
+                double x=ref[i*channels+c],y=v;
+                check(std::isfinite(x)&&std::isfinite(y),"nonfinite reference or sample");
+                double e=y-x;
+                sq+=e*e;refenergy+=x*x;maxerr=std::max(maxerr,std::abs(e));
+                if(x<0)negative++;
+                if(std::abs(x)>1e-3&&x*y<0)sign_errors++;
+                if(hdr){
+                    double l=std::copysign(std::log1p(std::abs(y)),y)-std::copysign(std::log1p(std::abs(x)),x);
+                    log_sq+=l*l;
+                }
+            }
+        }
+    }
+    double rmse=std::sqrt(sq/(16.*n*channels));
+    double logrmse=std::sqrt(log_sq/(16.*n*channels));
+    std::printf("CV12 mode %d blocks=%u RMSE=%g maxerr=%g relative_RMSE=%g HDR_log_RMSE=%g negative_samples=%u wrong_sign=%u\n",
+        mode,n,rmse,maxerr,std::sqrt(sq/std::max(refenergy,1e-30)),logrmse,negative,sign_errors);
+    // This is a measurement, not automatic activation. Signed descriptor
+    // tracking and native HDR feature enablement are still required.
+    return 0;
+}
