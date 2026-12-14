@@ -299,14 +299,27 @@ void main(){
 #else
     const uint blk=(MC7_ASTC_MODE==4||MC7_ASTC_MODE==5)?8u:16u;
 #endif
-    uint s=(pc.src.x+g.z*pc.ss+g.y*pc.sr+g.x*blk)>>2u,d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
+    // Multiplane output is slice-major: each source slice fans out to
+    // N independent compressed output slices. The source never aliases
+    // the destination because all planes read it concurrently.
+#ifdef MC7_CV12_MULTIPLANE
+    uint source_z=g.z/uint(MC7_CV12_MULTIPLANE);
+#else
+    uint source_z=g.z;
+#endif
+    uint s=(pc.src.x+source_z*pc.ss+g.y*pc.sr+g.x*blk)>>2u,d=(pc.dst.x+g.z*pc.ds+g.y*pc.dr+g.x*16u)>>2u;
     uvec4 v=uvec4(scratch.data[s],scratch.data[s+1u],0,0);
     if(blk==16u){v.z=scratch.data[s+2u];v.w=scratch.data[s+3u];}
 #ifdef MC7_CV12_BC5_PLANE
 #if MC7_ASTC_MODE != 5 || MC7_CV12_BC5_PLANE < 0 || MC7_CV12_BC5_PLANE > 1
 #error invalid BC5 scalar plane configuration
 #endif
-#if MC7_CV12_BC5_PLANE == 1
+#ifdef MC7_CV12_MULTIPLANE
+#if MC7_CV12_MULTIPLANE != 2
+#error BC5 requires two planes
+#endif
+    if((g.z&1u)!=0u)v.xy=v.zw;
+#elif MC7_CV12_BC5_PLANE == 1
     v.xy=v.zw;
 #endif
 #endif

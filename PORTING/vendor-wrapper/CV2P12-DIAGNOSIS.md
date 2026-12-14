@@ -135,3 +135,6 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 
 ## Direct BC5 signed plane conversion
 - Read the original interleaved 16-byte BC5 block directly with two compile-time component variants of the qualified BC4 signed fitter. No CPU deinterleave or expanded RGB intermediate. Independently compare the two outputs bit-for-bit with the previous screened split inputs, then re-run the same SNORM quality gate. Embed the direct kernels and original BC5 input in the native compute probe; the existing probe also checks the disjoint in-place layout, but runtime must preserve the source until both planes have been encoded. No sampling/descriptor support or game validation is inferred from these tests.
+
+## Single-dispatch multiplane transcode
+- Add a slice-major dispatch variant: BC5 signed produces two ASTC planes, BC6 unsigned three and BC6 signed six. All planes read the original block; no in-place overlap or expanded texture. The shared scalar fitter accepts a dynamic channel/sign selection. CI compares full output byte-for-byte to the independently screened separate encoders, with original source and trailing guard checks. This reduces required dispatches and shader variants for eventual multi-plane upload. Still requires actual image allocation, descriptor/sample reconstruction and Mali timing. No package readiness change.

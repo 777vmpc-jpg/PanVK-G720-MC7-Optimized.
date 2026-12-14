@@ -21,7 +21,9 @@ static void *load(const char *p,size_t *n){
 struct push { uint32_t src[2],dst[2],src_row_B,src_slice_B,dst_row_B,dst_slice_B,bx0,by0,bw,bh,mode,opts; };
 _Static_assert(sizeof(struct push)==56,"ETC push ABI");
 int main(int argc,char **argv){
-    if(argc!=5){printf("usage: %s runtime.spv mode in.bin out.bin\n",argv[0]);return 2;}
+    if(argc!=5&&argc!=6){printf("usage: %s runtime.spv mode in.bin out.bin [planes]\n",argv[0]);return 2;}
+    const uint32_t planes=argc==6?(uint32_t)strtoul(argv[5],NULL,0):1u;
+    if(planes!=1&&planes!=2&&planes!=3&&planes!=6)return 2;
     const uint32_t mode=(uint32_t)strtoul(argv[2],NULL,0);
     const uint32_t block=(mode==0||mode==1||mode==4||mode==5)?8u:16u;
     size_t spv_n,in_n;uint32_t *spv=load(argv[1],&spv_n);uint8_t *in=load(argv[3],&in_n);
@@ -39,7 +41,7 @@ int main(int argc,char **argv){
     float prio=1;VkDeviceQueueCreateInfo qi={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&prio};
     VkDeviceCreateInfo di={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};
     VkDevice dev;CK(vkCreateDevice(pd,&di,NULL,&dev));VkQueue q;vkGetDeviceQueue(dev,qf,0,&q);
-    const size_t out_n=(size_t)n*16, out_off=(in_n+63u)&~63u;
+    const size_t out_n=(size_t)n*16*planes, out_off=(in_n+63u)&~63u;
     const VkDeviceSize size=out_off+out_n+GUARD;
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=size,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     VkBuffer buf;CK(vkCreateBuffer(dev,&bi,NULL,&buf));
@@ -85,7 +87,7 @@ int main(int argc,char **argv){
     const uint32_t row=n*block;
     struct push p={.src_row_B=row,.src_slice_B=row,.dst={out_off,0},.dst_row_B=n*16,.dst_slice_B=n*16,.bw=n,.bh=1,.mode=mode,.opts=0x30000u};
     vkCmdPushConstants(cb,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(p),&p);
-    vkCmdDispatch(cb,(n+15)/16,1,1);
+    vkCmdDispatch(cb,(n+15)/16,1,planes);
     VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT};
     vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
     CK(vkEndCommandBuffer(cb));

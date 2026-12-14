@@ -427,6 +427,29 @@ jobs:
           p=dist/research
           grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar9.txt"
           grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar10.txt"
+      - name: Validate single-dispatch multiplane ASTC conversion
+        if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
+        run: |
+          set -euxo pipefail
+          p=dist/research
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=5 -DMC7_CV12_BC5_PLANE=0 -DMC7_CV12_MULTIPLANE=2 PORTING/vendor-wrapper/mc7_bcn_astc.comp -o "$p/bc5-multi.spv"
+          spirv-val --target-env vulkan1.1 "$p/bc5-multi.spv"
+          /tmp/cv12-vk "$p/bc5-multi.spv" 7 "$p/cv12-input-7.bin" "$p/bc5-multi.bin" 2
+          cat "$p"/bc5-direct-{0,1}.bin > "$p/bc5-multi-expected.bin"
+          cmp "$p/bc5-multi.bin" "$p/bc5-multi-expected.bin"
+          for mode in 9 10; do
+            planes=3; if [ "$mode" = 10 ]; then planes=6; fi
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_SCALAR_CHANNEL=0 -DMC7_CV12_MULTIPLANE=$planes "$p/mc7_cv12_hdr.comp" -o "$p/hdr-multi-$mode.spv"
+            spirv-val --target-env vulkan1.1 "$p/hdr-multi-$mode.spv"
+            /tmp/cv12-vk "$p/hdr-multi-$mode.spv" "$mode" "$p/cv12-input-9.bin" "$p/hdr-multi-$mode.bin" "$planes"
+            if [ "$mode" = 9 ]; then
+              cat "$p"/scalar-9-{0,1,2}.bin > "$p/hdr-multi-$mode-expected.bin"
+            else
+              cat "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin > "$p/hdr-multi-$mode-expected.bin"
+            fi
+            cmp "$p/hdr-multi-$mode.bin" "$p/hdr-multi-$mode-expected.bin"
+          done
       - name: Embed independently screened unsigned HDR converter
         if: github.ref_name == 'mali/mc7-cv2p12-astc-complete-work'
         run: |

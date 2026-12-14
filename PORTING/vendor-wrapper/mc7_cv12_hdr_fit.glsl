@@ -57,15 +57,15 @@ uvec3 cv12_plane_half(uvec4 v,int i){
 // Endpoint interpretation: Khronos DataFormat ASTC HDR endpoint decoding.
 // A channel is replicated in RGB; the logical shader reads R only.
 // No runtime image or descriptor remapping is enabled.
-uvec4 cv12_scalar_hdr(uvec4 v){
+uvec4 cv12_scalar_hdr(uvec4 v,int channel,bool signed_mode,bool negative){
     int halfs[16];float target[16],logs[16],opposite[16];
     float low=65535.0,high=0.0,scale=1.0;
     bool same=true, require_zero=false;
     for(int p=0;p<16;p++){
-        uint raw=cv12_bc6_half(v,p,MC7_ASTC_MODE!=9)[MC7_CV12_SCALAR_CHANNEL];
+        uint raw=cv12_bc6_half(v,p,signed_mode)[channel];
         uint mag=min(raw&32767u,0x7bffu);
         bool neg=(raw&32768u)!=0u;
-        bool keep=MC7_ASTC_MODE==9||(MC7_ASTC_MODE==10?!neg:neg);
+        bool keep=!signed_mode||neg==negative;
         halfs[p]=int(keep?mag:0u);
         target[p]=astc_half_value(halfs[p]);
         opposite[p]=keep?0.0:astc_half_value(int(mag));
@@ -145,7 +145,15 @@ uvec4 cv12_scalar_hdr(uvec4 v){
 #endif
 uvec4 convert(uvec4 v){
 #ifdef MC7_CV12_SCALAR_CHANNEL
-    return cv12_scalar_hdr(v);
+#ifdef MC7_CV12_MULTIPLANE
+#if (MC7_ASTC_MODE == 9 && MC7_CV12_MULTIPLANE != 3) || (MC7_ASTC_MODE == 10 && MC7_CV12_MULTIPLANE != 6) || MC7_ASTC_MODE == 11
+#error invalid HDR multiplane configuration
+#endif
+    uint plane=gl_GlobalInvocationID.z%uint(MC7_CV12_MULTIPLANE);
+    return cv12_scalar_hdr(v,int(plane%3u),MC7_ASTC_MODE!=9,plane>=3u);
+#else
+    return cv12_scalar_hdr(v,MC7_CV12_SCALAR_CHANNEL,MC7_ASTC_MODE!=9,MC7_ASTC_MODE==11);
+#endif
 #endif
     uvec3 first=uvec3(0u);
     bool same=true;
