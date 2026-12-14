@@ -57,6 +57,97 @@ uvec3 cv12_plane_half(uvec4 v,int i){
 // Endpoint interpretation: Khronos DataFormat ASTC HDR endpoint decoding.
 // A channel is replicated in RGB; the logical shader reads R only.
 // No runtime image or descriptor remapping is enabled.
+#ifdef MC7_CV16_INTEGER_HDR
+/* All decisions use integer math, including endpoint quantization and
+ * the error metric. No device-dependent log2, rounding, or FMA. Q12
+ * fits all finite nonnegative fp16 values in 28 bits. */
+int cv16_q12(int h){
+    int e=h>>10,m=h&1023;
+    if(e==0)return (m+2048)>>12;
+    int sig=1024+m,shift=e-13;
+    return shift>=0?sig<<shift:(sig+(1<<(-shift-1)))>>(-shift);
+}
+int cv16_log(int v){
+    int q=4096+v,e=findMSB(q);
+    int f=(q>>(e-8))-256;
+    return (e-12)*256+f+f*(256-f)/768;
+}
+int cv16_lns(int h){
+    int m=(h&1023)*8+4;
+    return h==0?0:(h>>10)*2048+(m<1536?(m+1)/3:m<5632?(m+514)/4:(m+2050)/5);
+}
+int cv16_round_div(int n,int d){
+    return n>=0?(n+d/2)/d:-((-n+d/2)/d);
+}
+int cv16_normal(int q,int shift,int scale){
+    return (min(q>>shift,16*scale)*256+scale/2)/scale;
+}
+uvec4 cv12_scalar_hdr(uvec4 v,int channel,bool signed_mode,bool negative){
+    int hs[16],values[16],logs[16];bool opposite[16];
+    int low=65535,high=0,scale=4096;
+    bool same=true,zero=false;
+    for(int p=0;p<16;p++){
+        uint raw=cv12_bc6_half(v,p,signed_mode)[channel];
+        int mag=int(min(raw&32767u,0x7bffu));
+        bool keep=!signed_mode||((raw&32768u)!=0u)==negative;
+        hs[p]=keep?mag:0;
+        values[p]=cv16_q12(hs[p]);logs[p]=cv16_log(values[p]);
+        opposite[p]=!keep&&mag>=0x1419;zero=zero||opposite[p];
+        scale=max(scale,values[p]);
+        int l=cv16_lns(hs[p]);low=min(low,l);high=max(high,l);
+        if(p>0)same=same&&hs[p]==hs[0];
+    }
+    uint first=uint(hs[0]);
+    if(same)return uvec4(0xfffffffcu,0xffffffffu,first|(first<<16u),first|0x3c000000u);
+    int shift=max(0,findMSB(scale)-13);scale>>=shift;
+    for(int p=0;p<16;p++)values[p]=cv16_normal(values[p],shift,scale);
+    uint best=0xffffffffu;uvec4 result=uvec4(0u);
+    for(int variant=0;variant<4;variant++){
+        int step=variant<2?256:variant==2?32:64;
+        int offset=variant==1?128:0;
+        int maxbase=variant<2?255:variant==2?2047:1023;
+        int maxdelta=variant==2?15:31;
+        int base=cv16_round_div(low-offset,step);
+        for(int a=-1;a<=1;a++)for(int b=-1;b<=1;b++){
+            int qa=clamp(base+a,0,maxbase),lo=qa*step+offset;
+            int qb,hi,v0,v1,cem;
+            if(variant<2){
+                qb=clamp(cv16_round_div(high+offset,256)+b,0,255);
+                if((variant==1&&qb<=qa)||(variant==0&&qb<qa))continue;
+                hi=qb*256-offset;v0=variant==0?qa:qb;v1=variant==0?qb:qa;cem=2;
+            }else{
+                qb=clamp(cv16_round_div(high-lo,step)+b,0,maxdelta);
+                hi=min(lo+qb*step,65520);
+                if(variant==2){v0=qa&127;v1=((qa>>7)<<4)|qb;}
+                else{v0=128|(qa&127);v1=((qa>>7)<<5)|qb;}
+                cem=3;
+            }
+            if(hi<lo||(zero&&lo!=0))continue;
+            int val[32],lg[32],hval[32];
+            for(int k=0;k<32;k++){
+                int wt=uw(W32,k),h=astc_lns_to_h((lo*(64-wt)+hi*wt+32)>>6);
+                hval[k]=h;int q=cv16_q12(h);
+                val[k]=cv16_normal(q,shift,scale);lg[k]=cv16_log(q);
+            }
+            uint total=0u;int wi[32],ep[32];
+            for(int i=0;i<32;i++){wi[i]=0;ep[i]=0;}
+            for(int p=0;p<16;p++){
+                uint least=0xffffffffu;
+                for(int k=0;k<32;k++){
+                    int dl=lg[k]-logs[p],dv=val[k]-values[p];
+                    uint e=uint(dl*dl)+4u*uint(dv*dv);
+                    if((opposite[p]&&hval[k]!=0)||(hs[p]>=0x1419&&hval[k]==0))e+=100000000u;
+                    if(e<least){least=e;wi[p]=k;}
+                }
+                if(least>=best-total){total=best;break;}
+                total+=least;
+            }
+            if(total<best){ep[0]=v0;ep[1]=v1;best=total;result=encode(cem,C256,W32,ep,2,wi,16,false);}
+        }
+    }
+    return result;
+}
+#else
 uvec4 cv12_scalar_hdr(uvec4 v,int channel,bool signed_mode,bool negative){
     int halfs[16];float target[16],logs[16],opposite[16];
     float low=65535.0,high=0.0,scale=1.0;
@@ -142,6 +233,7 @@ uvec4 cv12_scalar_hdr(uvec4 v,int channel,bool signed_mode,bool negative){
     }
     return result;
 }
+#endif /* integer/float scalar fitter */
 #endif
 uvec4 convert(uvec4 v){
 #ifdef MC7_CV12_SCALAR_CHANNEL
