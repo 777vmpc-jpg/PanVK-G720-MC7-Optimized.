@@ -26,6 +26,38 @@ uvec3 cv12_plane_half(uvec4 v,int i){
 #endif
 #endif
 }
+// Adapt only the block encoder, not PanVK's tiled memory or device ABI.
+// Keep the previous fitter selectable for controlled A/B comparison.
+#ifndef MC7_CV12_PANVK_HDR
+#define MC7_CV12_PANVK_HDR 1
+#endif
+#if MC7_CV12_PANVK_HDR
+#define I(x) int(x)
+#define U(x) uint(x)
+#define F(x) float(x)
+#define GLOBAL
+#define CARR(type, name, n) const type name[n] = type[n](
+#define CEND );
+/* MC7_PANVK_HDR_ENCODER */
+#undef I
+#undef U
+#undef F
+#undef GLOBAL
+#undef CARR
+#undef CEND
+uvec4 convert(uvec4 v){
+    uvec3 first=cv12_plane_half(v,0);
+    bool same=true;
+    for(int i=0;i<16;i++){
+        uvec3 h=cv12_plane_half(v,i);
+        same=same&&all(equal(h,first));
+        for(int c=0;c<3;c++)g_h[3*i+c]=int(min(h[c],0x7bffu));
+    }
+    if(same)return uvec4(0xfffffffcu,0xffffffffu,first.x|(first.y<<16u),first.z|0x3c000000u);
+    astc_encode_block();
+    return uvec4(g_blk[0],g_blk[1],g_blk[2],g_blk[3]);
+}
+#else
 uvec4 convert(uvec4 v){
     ivec3 t[16],lo,hi;int dmax=-1;
     for(int i=0;i<16;i++){
@@ -89,3 +121,5 @@ uvec4 convert(uvec4 v){
     }
     return best_block;
 }
+
+#endif

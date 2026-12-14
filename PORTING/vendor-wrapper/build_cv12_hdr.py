@@ -4,7 +4,13 @@ from pathlib import Path
 import sys
 base=Path(sys.argv[1]).read_text()
 src=Path(sys.argv[2]).read_text()
-fit=Path(sys.argv[3]).read_text()
+fit_path=Path(sys.argv[3])
+fit=fit_path.read_text()
+# PanVK csf-v11/202 MIT encoder, pinned source retained next to adapter.
+encoder=(fit_path.parent/"mc7_cv12_panvk_hdr_enc.h").read_text()
+marker="/* MC7_PANVK_HDR_ENCODER */"
+assert fit.count(marker)==1
+fit=fit.replace(marker,encoder)
 # Keep all original decoder notices, tables and helper definitions.
 start=src.index("/* Copyright")
 end=src.index("void main()",start)
