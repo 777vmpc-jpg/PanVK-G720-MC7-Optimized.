@@ -211,13 +211,8 @@ jobs:
           done
           /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/int-9-{0,1,2}.bin | tee "$p/cv16-integer-hdr9.txt"
           /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/int-10-{0,1,2}.bin "$p"/int-11-{0,1,2}.bin | tee "$p/cv16-integer-hdr10.txt"
-          for mode in 9 10; do
-            if grep -E '^CV12 scalar HDR GPU .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr$mode.txt"; then
-              echo "CV16 integer HDR mode $mode independently qualified (NOT runtime)"
-            else
-              echo "CV16 integer HDR mode $mode NOT qualified"
-            fi
-          done
+          grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr9.txt"
+          grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr10.txt"
       - name: Validate single-dispatch multiplane ASTC conversion
         run: |
           set -euxo pipefail

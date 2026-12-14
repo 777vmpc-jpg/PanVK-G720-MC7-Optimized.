@@ -143,7 +143,12 @@ if len(sys.argv)>5:
             add_native_probe(f"split5_{c}",7,16,root/"cv12-input-7.bin",root/f"bc5-direct-{c}.bin",root/f"bc5-direct-{c}.spv")
     for mode in (9,10,11):
         signed=int(mode!=9)
-        if gate_ok(root/f"cv12-gpu-scalar{10 if signed else 9}.txt",f"CV12 scalar HDR GPU signed={signed} "):
+        integer=gate_ok(root/f"cv16-integer-hdr{10 if signed else 9}.txt",f"CV12 scalar HDR GPU signed={signed} ")
+        if integer:
+            for c in (0,1,2):
+                name=f"integer{mode}_{c}"
+                add_native_probe(name,mode,16,root/"cv12-input-9.bin",root/f"int-{mode}-{c}.bin",root/f"int-{mode}-{c}.spv")
+        elif gate_ok(root/f"cv12-gpu-scalar{10 if signed else 9}.txt",f"CV12 scalar HDR GPU signed={signed} "):
             for c in (0,1,2):
                 name=f"scalar{mode}_{c}"
                 add_native_probe(name,mode,16,root/"cv12-input-9.bin",root/f"scalar-{mode}-{c}.bin",root/f"scalar-{mode}-{c}.spv")

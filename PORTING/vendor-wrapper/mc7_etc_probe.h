@@ -77,6 +77,36 @@ static void cv14_cache_close(VkDevice dev,VkPipelineCache cache,int dir,
     if(cache&&destroy)destroy(dev,cache,NULL);
     if(dir>=0)close(dir);
 }
+/* Run the new native compute corpus once per installed vendor driver.
+ * A crash leaves an attempt marker, so subsequent launches do not
+ * repeatedly enter a problematic diagnostic. Never use this file to
+ * advertise or enable a texture format. A forced probe still retries. */
+static int cv17_native_probe_begin(int dir,const VkPhysicalDeviceProperties *p){
+    if(dir<0||!p->vendorID||!p->deviceID||MC7_CV12_NATIVE_PROBE_COUNT!=12)return -1;
+    char uuid[33],name[112];
+    for(unsigned i=0;i<VK_UUID_SIZE;i++)snprintf(uuid+2*i,3,"%02x",(unsigned)p->pipelineCacheUUID[i]);
+    snprintf(name,sizeof name,"mc7-cv17-hdr-%08x-%08x-%08x-%s.test",
+        p->vendorID,p->deviceID,p->driverVersion,uuid);
+    int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd>=0){
+        const char attempt[]="attempted; runtime_ready=0\n";
+        if(!cv14_cache_io(fd,(void *)attempt,sizeof attempt-1,true)){close(fd);return -1;}
+        LOGI("CV2P17 automatic native signed/HDR compute test (once per vendor driver)");
+        return fd;
+    }
+    if(errno==EEXIST){
+        fd=openat(dir,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+        if(fd>=0){
+            struct stat st;char report[160]={0};
+            if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==getuid()){
+                ssize_t n=read(fd,report,sizeof report-1);
+                if(n>0)LOGI("CV2P17 prior native diagnostic: %s",report);
+            }
+            close(fd);
+        }
+    }
+    return -1;
+}
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;
 static _Atomic(VkDevice) r32_etc_passed_device;
 static unsigned p40_fc_etc_blit_caps(VkDevice dev,VkPhysicalDevice pd,uint32_t family){
@@ -354,8 +384,16 @@ inplace_done:
             /* Signed/HDR research is not used by the compatibility
              * renderer. Run it only on an explicitly forced probe. */
             const char *research=getenv("MC7_ETC_PROBE");
-            const unsigned extra_count=strict&&research&&!strcmp(research,"1")?MC7_CV12_NATIVE_PROBE_COUNT:0u;
-            for(unsigned k=0;k<8+extra_count;k++){
+            const bool force_research=strict&&research&&!strcmp(research,"1");
+            int research_fd=-1;
+            unsigned extra_count=force_research?MC7_CV12_NATIVE_PROBE_COUNT:0u;
+            for(unsigned k=0;k<8+MC7_CV12_NATIVE_PROBE_COUNT;k++){
+                if(k==8&&!force_research){
+                    if(strict&&(passed&r47_astc_mask())==r47_astc_mask())
+                        research_fd=cv17_native_probe_begin(cache_dir,&cache_props);
+                    if(research_fd>=0)extra_count=MC7_CV12_NATIVE_PROBE_COUNT;
+                }
+                if(k>=8+extra_count)break;
                 const bool extra=k>=8;
                 const struct mc7_cv12_native_probe_entry *e=extra?&mc7_cv12_native_probes[k-8]:NULL;
                 unsigned mode=extra?e->mode:modes[k];
@@ -426,7 +464,13 @@ astc_done:
                     break;
                 }
             }
-            if(extra_count)LOGI("CV2P12 multi-plane encoder native probe passed_mask=0x%x count=%u runtime_ready=0",cv12_native_passed,extra_count);
+            if(extra_count)LOGI("CV2P17 multi-plane encoder native probe passed_mask=0x%x count=%u runtime_ready=0",cv12_native_passed,extra_count);
+            if(research_fd>=0){
+                char report[96];
+                int n=snprintf(report,sizeof report,"passed_mask=0x%x count=%u runtime_ready=0\n",cv12_native_passed,extra_count);
+                if(n>0&&(size_t)n<sizeof report)(void)cv14_cache_io(research_fd,report,(size_t)n,true);
+                close(research_fd);
+            }
             cache_save=(passed&r47_astc_mask())==r47_astc_mask();
             if(passed){atomic_store(&r45_astc_modes,passed);atomic_store(&r45_astc_inplace,ipassed);atomic_store(&r44_astc_device,dev);}
             LOGI("R47 PR112 ASTC mode_mask=0x%x inplace_mask=0x%x requested_mask=0x%x",passed,ipassed,r47_astc_mask());
