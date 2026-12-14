@@ -31,7 +31,12 @@ static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage
     return n;
 }
 #include "mc7_cv12_copy.h"
+static bool cv12_expanded_image(VkImage image){
+    return cv7_astc_only()&&cv12_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
+}
 static bool r32_copy_compatible(VkImage src,VkImage dst){
+    if(cv12_expanded_image(src)||cv12_expanded_image(dst))
+        return bc_find_image(src)==bc_find_image(dst);
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
     unsigned am=9u,bm=9u;
     if(r44_is_astc(a)&&r44_is_astc(b)){
@@ -117,6 +122,7 @@ static void r32_reject_copy(VkCommandBuffer cb,const char *op,VkImage src,VkImag
         first->dstSubresource.baseArrayLayer,first->dstSubresource.layerCount,first->dstSubresource.aspectMask);
 }
 static VKAPI_ATTR void VKAPI_CALL r32_readback(VkCommandBuffer cb,VkImage src,VkImageLayout layout,VkBuffer dst,uint32_t n,const VkBufferImageCopy *regions){
+    if(cv12_expanded_image(src)){bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,bc_find_image(src));return;}
     if(r32_image_etc(src)){r32_reject(cb,"readback",src,VK_NULL_HANDLE);return;}
     PFN_vkCmdCopyImageToBuffer fn=atomic_load(&r32_native_readback);if(fn)fn(cb,src,layout,dst,n,regions);
 }
@@ -296,6 +302,7 @@ static VKAPI_ATTR void VKAPI_CALL r32_upload2(VkCommandBuffer cb,const VkCopyBuf
 }
 static VKAPI_ATTR void VKAPI_CALL r32_readback2(VkCommandBuffer cb,const VkCopyImageToBufferInfo2 *info){
     if(!info)return;
+    if(cv12_expanded_image(info->srcImage)){bc_record_error(bc_find_cmd(cb),VK_ERROR_FORMAT_NOT_SUPPORTED,bc_find_image(info->srcImage));return;}
     if(r32_image_etc(info->srcImage)){r32_reject(cb,"readback2",info->srcImage,VK_NULL_HANDLE);return;}
     PFN_vkCmdCopyImageToBuffer2 fn=atomic_load(&r32_native_readback2);if(fn)fn(cb,info);
 }
