@@ -332,6 +332,66 @@ astc_pick_weights()
    return err;
 }
 
+/* Score the decoded physical HDR values rather than the integer bit
+ * pattern alone. Log error protects dark texels; normalized linear error
+ * protects highlights. Zero leakage is penalized for signed magnitude
+ * planes. Keep this bounded and precompute each weight's decoded RGB. */
+float
+astc_half_value(int h)
+{
+   int e = h >> 10;
+   int m = h & 1023;
+   return e == 0 ? F(m) * 0.000000059604644775390625 :
+      F(1024 + m) * exp2(F(e - 25));
+}
+
+float
+astc_metric_weights(bool optimize)
+{
+   float values[ASTC_NW * 3];
+   float logs[ASTC_NW * 3];
+   float scale = 1.0;
+   for (int j = 0; j < 48; j++)
+      scale = max(scale, astc_half_value(g_h[j]));
+   for (int w = 0; w < ASTC_NW; w++) {
+      for (int ch = 0; ch < 3; ch++) {
+         int t = ASTC_WT[w];
+         int h = astc_lns_to_h(((g_e[ch] << 4) * (64 - t) +
+                   (g_e[3 + ch] << 4) * t + 32) >> 6);
+         float v = astc_half_value(h);
+         values[3 * w + ch] = v / scale;
+         logs[3 * w + ch] = log2(1.0 + v);
+      }
+   }
+   float total = 0.0;
+   for (int p = 0; p < 16; p++) {
+      float target[3], target_log[3];
+      for (int ch = 0; ch < 3; ch++) {
+         float v = astc_half_value(g_h[3 * p + ch]);
+         target[ch] = v / scale;
+         target_log[ch] = log2(1.0 + v);
+      }
+      float best = 1e30;
+      int bestw = g_wi[p];
+      for (int w = 0; w < ASTC_NW; w++) {
+         if (!optimize && w != g_wi[p])
+            continue;
+         float error = 0.0;
+         for (int ch = 0; ch < 3; ch++) {
+            float dl = logs[3 * w + ch] - target_log[ch];
+            float dv = values[3 * w + ch] - target[ch];
+            float zero_factor = g_h[3 * p + ch] == 0 ? 4.0 : 1.0;
+            error += zero_factor * dl * dl + 4.0 * dv * dv;
+         }
+         if (error < best) { best = error; bestw = w; }
+      }
+      if (optimize)
+         g_wi[p] = bestw;
+      total += best;
+   }
+   return total;
+}
+
 /* Least-squares endpoints (12-bit domain) for the weights in g_wi, written
  * to g_ls[0..5]. Returns false when all weights are equal. */
 GLOBAL float g_ls[6];
@@ -513,5 +573,61 @@ astc_encode_block()
       }
       err = err2;
    }
+   /* Keep the original candidate, then try metric-aware weight selection
+    * and two alternate endpoint seeds. Accept only a better block score. */
    astc_emit();
+   uint best_block[4];
+   for (int i = 0; i < 4; i++)
+      best_block[i] = g_blk[i];
+   float best_metric = astc_metric_weights(false);
+   float metric = astc_metric_weights(true);
+   if (metric < best_metric) {
+      best_metric = metric;
+      astc_emit();
+      for (int i = 0; i < 4; i++)
+         best_block[i] = g_blk[i];
+   }
+   /* Axis-aligned range and actual farthest texel endpoints are useful
+    * when a single principal axis misses strong colour discontinuities. */
+   float low[3], high[3];
+   for (int ch = 0; ch < 3; ch++) {
+      low[ch] = g_L[ch];
+      high[ch] = g_L[ch];
+      for (int p = 1; p < 16; p++) {
+         low[ch] = min(low[ch], g_L[3 * p + ch]);
+         high[ch] = max(high[ch], g_L[3 * p + ch]);
+      }
+   }
+   int pa = 0, pb = 0;
+   float far = -1.0;
+   for (int p = 0; p < 16; p++)
+      for (int q = p + 1; q < 16; q++) {
+         float dist = 0.0;
+         for (int ch = 0; ch < 3; ch++)
+            dist += sqf(g_L[3 * p + ch] - g_L[3 * q + ch]);
+         if (dist > far) { far = dist; pa = p; pb = q; }
+      }
+   for (int seed = 0; seed < 3; seed++) {
+      if (seed == 0) {
+         if (!astc_ls_endpoints())
+            continue;
+         m11_encode(g_ls[0], g_ls[1], g_ls[2], g_ls[3], g_ls[4], g_ls[5]);
+      } else if (seed == 1) {
+         m11_encode(low[0] * k, low[1] * k, low[2] * k,
+                    high[0] * k, high[1] * k, high[2] * k);
+      } else {
+         m11_encode(g_L[3 * pa] * k, g_L[3 * pa + 1] * k,
+                    g_L[3 * pa + 2] * k, g_L[3 * pb] * k,
+                    g_L[3 * pb + 1] * k, g_L[3 * pb + 2] * k);
+      }
+      metric = astc_metric_weights(true);
+      if (metric < best_metric) {
+         best_metric = metric;
+         astc_emit();
+         for (int i = 0; i < 4; i++)
+            best_block[i] = g_blk[i];
+      }
+   }
+   for (int i = 0; i < 4; i++)
+      g_blk[i] = best_block[i];
 }

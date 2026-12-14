@@ -53,3 +53,9 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 ## Exact BC6 decoder isolation
 - Added a diagnostic-only SPIR-V path that outputs raw RGB half bits before ASTC encoding. All texels of the existing 1,036-block corpus are checked against independent bcdec half output, unsigned and signed separately, with mismatch per source mode. The diagnostic is not shipped; it uses the existing linear scratch test ABI.
 - Unsigned HDR activation requires the exact decoder gate as well as the existing ASTC quality gate. The signed runtime remains blocked. Prior CI 49199584998 passed ARM64 syntax but HDR quality failed (unsigned relative RMSE .262365, signed .261904 with 137 wrong-sign samples). No tolerance has been relaxed.
+
+## Candidate CI 49200117431 and physical HDR fit
+- Exact BC6 half decode passed for both signed and unsigned (1,036 blocks each; zero mismatches). HDR compression is the remaining error source. UFLOAT log RMSE .449273; SFLOAT .499841 and 137 wrong-sign samples. Neither runtime is qualified.
+- BC4 SNORM candidate passed (.0205272 RMSE, .0615234 max, zero wrong-sign); split-plane BC5 mode 12 also passed (.0170376 RMSE, .0615234 max, zero wrong-sign). Single-block BC5 failed. Host descriptor and sampling integration is still required.
+- Arm reference BC1 PSNR 40.18 dB, black error 28; BC7 30.22 dB, alpha error 116. Both illustrate the limitations of single-block 4x4 lossy encoding; do not waive quality gates. LDR mask remains zero.
+- New HDR experiment scores decoded physical values with log and normalized linear error, penalizes zero leakage, preserves the previous candidate under the new internal score, and tries range/farthest-texel and least-squares seeds. Independent quality measurements and device throughput remain unverified. No format is enabled, no threshold is changed, no ZIP is built.
