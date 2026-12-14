@@ -1471,9 +1471,20 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     uint64_t etc_blocks=0;
     for(uint32_t i=0;i<n;i++){
         if(etc){
+            uint32_t z=(uint32_t)pc[i].depth,j=i+1;
+            if(astc)while(j<n&&cv19_dispatch_join(etcpc[i],z,etcpc[j],(uint32_t)pc[j].depth)){
+                z+=(uint32_t)pc[j].depth;j++;
+            }
             push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(etcpc[i]),etcpc[i]);
-            dispatch(cb,(etcpc[i][10]+15)/16,(etcpc[i][11]+3)/4,(uint32_t)pc[i].depth);
-            etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
+            dispatch(cb,(etcpc[i][10]+15)/16,(etcpc[i][11]+3)/4,z);
+            etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*z;
+            if(j>i+1){
+                static atomic_ullong saved;
+                unsigned long long old=atomic_fetch_add(&saved,j-i-1);
+                if(!old||(old>>10)!=((old+j-i-1)>>10))
+                    LOGI("CV2P19 ASTC dispatches merged=%llu",old+j-i-1);
+            }
+            i=j-1;
             continue;
         }
         pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;

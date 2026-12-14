@@ -83,6 +83,17 @@ static inline bool mc7_w6_witcher(const char *build){
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
+/* MC7 b3: adapt Cherry Native 342/349's low-memory compile policy
+ * to stock Peanuts 0.2.1's existing gate (vka_pso.c). Do not assume
+ * Cherry-only RAM saver or process budget options exist in stock.
+ * Preserve normal parallelism when sufficient memory is available. */
+static inline bool mc7_cherry_compile_budget(const char *build,unsigned avail){
+    if(!p1_host_021(build)||!avail||avail>=2560u||
+       (!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
+    setenv("DM_VK_PSO_SLOTS","1",0);
+    setenv("DM_VK_PREWARM_MEM_MB","2560",0);
+    return true;
+}
 /* CV2P6: stock 0.2.1 only. Use actual host implementations of async
  * pool return, equality-checked state memoization and parallel deswizzle.
  * Keep synchronization, image quality, game timing and thermal protection.

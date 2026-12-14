@@ -233,5 +233,24 @@ int main(void){
     assert(mc7_mali_tbuf_writeback_default(false,true));
     assert(!mc7_mali_tbuf_writeback_default(false,false));
     puts("CV2P11 exact-host stability policy PASS");
+    /* Cherry-inspired policy applies only to low-memory FC/W3
+     * startup, not unknown hosts, missing measurements or other games. */
+    assert(!unsetenv("DM_VK_PSO_SLOTS"));
+    assert(!unsetenv("DM_VK_PREWARM_MEM_MB"));
+    assert(!mc7_cherry_compile_budget("8d8214e74b60",0));
+    assert(!mc7_cherry_compile_budget("8d8214e74b60",2560));
+    assert(!mc7_cherry_compile_budget("unknown",2000));
+    assert(!getenv("DM_VK_PSO_SLOTS"));
+    assert(mc7_cherry_compile_budget("8d8214e74b60",2559));
+    assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"1"));
+    assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),"2560"));
+    assert(!setenv("DM_VK_PSO_SLOTS","2",1));
+    assert(mc7_cherry_compile_budget("8d8214e74b60",2000));
+    assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"2"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(mc7_cherry_compile_budget("8d8214e74b60",2000));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(!mc7_cherry_compile_budget("8d8214e74b60",2000));
+    puts("MC7 b3 Cherry-inspired low-memory compile policy PASS");
     return 0;
 }

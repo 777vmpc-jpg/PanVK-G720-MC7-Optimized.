@@ -4291,6 +4291,12 @@ static void mc7_performance_defaults(void)
         }
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
+            if(p1_host_021(build)&&(p1_title("/0100C49025D3E000")||p1_title("/01003D100E9C6000"))){
+                unsigned av=r105_available_mib();
+                if(mc7_cherry_compile_budget(build,av))
+                    LOGI("MC7 b3 Cherry-inspired compile budget: avail=%u MiB slots=%s prewarm_mem=%s",
+                        av,getenv("DM_VK_PSO_SLOTS"),getenv("DM_VK_PREWARM_MEM_MB"));
+            }
             p38_fc_defaults(build,false);
             p58_wide_upload(build);
             p59_gpu_prof(build);
