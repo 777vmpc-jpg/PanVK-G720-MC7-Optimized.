@@ -75,12 +75,12 @@ int cv12_signed_weight(int value,int numerator,int lo,int hi,int q,out int score
     int best=0;score=2147483647;
     for(int i=0;i<count;i++){
         int w=uw(q,i);
-        int sample=lo*(64-w)+hi*w;
-        int wrong=(numerator<0&&sample>=8160)||(numerator>0&&sample<=8160)?1:0;
+        int reconstructed=lo*(64-w)+hi*w;
+        int wrong=(numerator<0&&reconstructed>=8160)||(numerator>0&&reconstructed<=8160)?1:0;
         // Prefer sign preservation, then minimize error to the biased
         // reference. The independent test still checks both actual sign
         // and decoded precision; do not change either acceptance gate.
-        int cost=wrong*32768+abs(sample-value*64);
+        int cost=wrong*32768+abs(reconstructed-value*64);
         if(cost<score){score=cost;best=i;}
     }
     return best;

@@ -43,25 +43,49 @@ uvec4 convert(uvec4 v){
         uvec3 h=cv12_plane_half(v,0);
         return uvec4(0xfffffffcu,0xffffffffu,h.x|(h.y<<16u),h.z|0x3c000000u);
     }
+    // Quantized alternating endpoint/weight fit. Preserve the previous
+    // farthest-pair candidate as iteration zero; accept only a lower
+    // squared LNS error. All work remains bounded and block-local.
     int ep[32],w[32];
-    for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
-    for(int c=0;c<3;c++){
-        int step=c==2?512:256;
-        int mx=c==2?127:255;
-        int a=clamp((lo[c]+step/2)/step,0,mx);
-        int b=clamp((hi[c]+step/2)/step,0,mx);
-        ep[2*c]=a|(c==2?128:0);
-        ep[2*c+1]=b|(c==2?128:0);
-        lo[c]=a*step;hi[c]=b*step;
-    }
-    for(int i=0;i<16;i++){
-        int best=2147483647;
-        for(int k=0;k<8;k++){
-            int wt=uw(W8,k);
-            ivec3 d=((lo*(64-wt)+hi*wt+32)/64-t[i])/16;
-            int e=d.x*d.x+d.y*d.y+d.z*d.z;
-            if(e<best){best=e;w[i]=k;}
+    uint best_error=0xffffffffu;
+    uvec4 best_block=uvec4(0u);
+    vec3 a=vec3(lo),b=vec3(hi);
+    for(int iter=0;iter<4;iter++){
+        for(int i=0;i<32;i++){ep[i]=0;w[i]=0;}
+        for(int c=0;c<3;c++){
+            int step=c==2?512:256;
+            int mx=c==2?127:255;
+            int qa=clamp(int(a[c]+float(step)*0.5)/step,0,mx);
+            int qb=clamp(int(b[c]+float(step)*0.5)/step,0,mx);
+            ep[2*c]=qa|(c==2?128:0);
+            ep[2*c+1]=qb|(c==2?128:0);
+            lo[c]=qa*step;hi[c]=qb*step;
         }
+        uint total=0u;
+        float aa=0.0,ab=0.0,bb=0.0;
+        vec3 at=vec3(0.0),bt=vec3(0.0);
+        for(int i=0;i<16;i++){
+            int least=2147483647;
+            for(int k=0;k<8;k++){
+                int wt=uw(W8,k);
+                ivec3 delta=((lo*(64-wt)+hi*wt+32)/64-t[i])/16;
+                int error=delta.x*delta.x+delta.y*delta.y+delta.z*delta.z;
+                if(error<least){least=error;w[i]=k;}
+            }
+            total+=uint(least);
+            float f=float(uw(W8,w[i]))/64.0;
+            float g=1.0-f;
+            aa+=g*g;ab+=g*f;bb+=f*f;
+            at+=g*vec3(t[i]);bt+=f*vec3(t[i]);
+        }
+        if(total<best_error){
+            best_error=total;
+            best_block=encode(11,C256,W8,ep,6,w,16,false);
+        }
+        float det=aa*bb-ab*ab;
+        if(det<=0.00001)break;
+        a=clamp((bb*at-ab*bt)/det,vec3(0.0),vec3(63487.0));
+        b=clamp((aa*bt-ab*at)/det,vec3(0.0),vec3(63487.0));
     }
-    return encode(11,C256,W8,ep,6,w,16,false);
+    return best_block;
 }

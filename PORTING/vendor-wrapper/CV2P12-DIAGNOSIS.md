@@ -16,3 +16,7 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 - GLSL/SPIR-V and independent decoder execution succeeded. No LDR candidate qualified (mask 0x0). Exhaustive search reached BC1 30.94 dB and BC7 26.05 dB, but peak and black/alpha errors remain.
 - BC4 SNORM RMSE improved from 0.061686 to 0.0233572, with 49 wrong-sign samples. BC5 still had 404 wrong-sign samples. This change adds experimental sign-aware weight selection for nonconstant BC4 and dual-plane BC5, using the original signed palette numerator. All quality gates and runtime blocks remain unchanged. The new candidate is not yet validated.
 - The lightweight candidate CI now runs the same ASTC copy compatibility unit test as the Android workflow.
+
+## Candidate CI 49197388500
+- Encoded copy compatibility unit test passed. Signed shader compilation failed because `sample` is a reserved GLSL token. Rename the local identifier.
+- HDR candidate now retains the original farthest-pair trial and compares up to three additional quantized least-squares endpoint fits. This is an experimental compressor improvement, not HDR device or descriptor integration. Independent decoder gates must still pass.
