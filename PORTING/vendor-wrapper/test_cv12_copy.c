@@ -30,5 +30,15 @@ int main(void){
     assert(cv12_alias_stage(64,2,8388608)==128);
     assert(cv12_alias_stage(64,200000,8388608)==8388608);
     assert(cv12_alias_stage(129,2,128)==0);
+    uint64_t row=0,slice=0;
+    assert(cv12_upload_pitch(17,9,0,0,16,&row,&slice)&&row==80&&slice==240);
+    assert(cv12_upload_pitch(17,9,20,12,8,&row,&slice)&&row==40&&slice==120);
+    assert(!cv12_upload_pitch(17,9,16,12,8,&row,&slice));
+    assert(!cv12_upload_pitch(17,9,20,8,8,&row,&slice));
+    assert(!cv12_upload_pitch(17,9,19,12,16,&row,&slice));
+    assert(!cv12_upload_pitch(17,9,20,11,16,&row,&slice));
+    assert(!cv12_upload_pitch(1,1,0xfffffffcu,0xfffffffcu,16,&row,&slice));
+    assert(!cv12_upload_pitch(1,1,65536,65536,16,&row,&slice));
+    assert(!cv12_upload_pitch(1,1,0,0,0,&row,&slice));
     return 0;
 }

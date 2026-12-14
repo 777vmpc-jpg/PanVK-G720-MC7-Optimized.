@@ -54,3 +54,17 @@ static inline uint64_t cv12_alias_stage(uint64_t row,uint32_t rows,uint64_t limi
     uint64_t maxrows=limit/row;
     return row*(rows<maxrows?rows:maxrows);
 }
+
+/* Validate pitches before multiplying: ceil(UINT32_MAX/4)^2*16
+ * overflows uint64_t, and the converter push ABI carries 32-bit pitches. */
+static inline bool cv12_upload_pitch(uint32_t w,uint32_t height,
+    uint32_t row_length,uint32_t image_height,unsigned block,
+    uint64_t *row,uint64_t *slice){
+    if(!w||!height||!row||!slice||(block!=8&&block!=16))return false;
+    uint64_t rp=row_length?row_length:w, ih=image_height?image_height:height;
+    if(rp<w||ih<height||(row_length&&row_length%4)||
+       (image_height&&image_height%4))return false;
+    uint64_t r=((rp+3)/4)*block, rows=(ih+3)/4;
+    if(r>UINT32_MAX||rows>UINT32_MAX/r)return false;
+    *row=r;*slice=rows*r;return true;
+}

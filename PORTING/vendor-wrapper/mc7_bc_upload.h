@@ -10,6 +10,7 @@
 #include "mc7_copy_coalesce.h"
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
+#include "mc7_cv12_copy.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
     switch(f){
@@ -464,13 +465,18 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
             if(atomic_fetch_add(&logged,1)<6)LOGI("P40 linear filtering reported for VkFormat %d (16-bit normalized; MC7_R16_FILTER=0 off)",(int)f);
         }
     }
-    if(!nx_compat_mode()||!panvk_format_is_bc(f)||out->optimalTilingFeatures)return;
-    VkFormat target=cv7_astc_only()?r44_astc_format(f):mc7_bc_format(f);
+    if(!nx_compat_mode()||!panvk_format_is_bc(f))return;
+    const bool strict=cv7_astc_only();
+    if(!strict&&out->optimalTilingFeatures)return;
+    if(strict)memset(out,0,sizeof(*out));
+    VkFormat target=strict?r44_astc_format(f):mc7_bc_format(f);
     if(!target)return;
-    if(cv7_astc_only()){
+    if(strict){
         VkDevice probed=atomic_load(&r44_astc_device);
         VkPhysicalDevice owner=VK_NULL_HANDLE;
-        if(probed&&r32_etc_device(probed,&owner)&&owner==pd&&!r45_astc_mode(probed,f,false))return;
+        // The return value describes ETC eligibility, not device ownership.
+        if(probed)(void)r32_etc_device(probed,&owner);
+        if(probed&&owner==pd&&!r45_astc_mode(probed,f,false))return;
     }
     VkFormatProperties p={0};fn(pd,target,&p);
     VkFormatFeatureFlags need=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -479,13 +485,19 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkFormat f,VkImageType type,VkImageTiling tiling,VkImageUsageFlags use,VkImageCreateFlags flags,VkImageFormatProperties *out){
     PFN_vkGetPhysicalDeviceImageFormatProperties fn=atomic_load(&bc_native_image_format);if(!fn)return VK_ERROR_FORMAT_NOT_SUPPORTED;
-    if(nx_compat_mode()&&panvk_format_is_bc(f)&&bc_usage_ok(type,tiling,use,flags)){
-        VkFormat target=cv7_astc_only()?r44_astc_format(f):mc7_bc_format(f);
+    const bool bc=nx_compat_mode()&&panvk_format_is_bc(f);
+    const bool strict=bc&&cv7_astc_only();
+    const bool eligible=bc_usage_ok(type,tiling,use,flags);
+    if(strict&&(!eligible||!(use&VK_IMAGE_USAGE_SAMPLED_BIT)||
+       !(use&VK_IMAGE_USAGE_TRANSFER_DST_BIT)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(bc&&eligible){
+        VkFormat target=strict?r44_astc_format(f):mc7_bc_format(f);
         if(!target)return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        if(cv7_astc_only()){
+        if(strict){
             VkDevice probed=atomic_load(&r44_astc_device);
             VkPhysicalDevice owner=VK_NULL_HANDLE;
-            if(probed&&r32_etc_device(probed,&owner)&&owner==pd&&!r45_astc_mode(probed,f,false))
+            if(probed)(void)r32_etc_device(probed,&owner);
+            if(probed&&owner==pd&&!r45_astc_mode(probed,f,false))
                 return VK_ERROR_FORMAT_NOT_SUPPORTED;
         }
         VkResult r=fn(pd,target,type,tiling,use,flags,out);
@@ -1246,9 +1258,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
         uint64_t w=r->imageExtent.width,h=r->imageExtent.height,z=(uint64_t)r->imageExtent.depth*r->imageSubresource.layerCount;
-        uint64_t row=((r->bufferRowLength?r->bufferRowLength:w)+3)/4*block;
-        uint64_t slice=((r->bufferImageHeight?r->bufferImageHeight:h)+3)/4*row;
-        if(!w||!h||!z||w>16384||h>16384||z>2048||row>UINT32_MAX||slice>UINT32_MAX||
+        uint64_t row=0,slice=0;
+        if(!w||!h||!z||w>16384||h>16384||z>2048||
+           !cv12_upload_pitch((uint32_t)w,(uint32_t)h,r->bufferRowLength,r->bufferImageHeight,block,&row,&slice)||
            r->bufferOffset%4||r->imageSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t in=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*block;
         uint64_t dst_row=etc?((w+3)/4)*dst_block:mc7_bc_row(w,texel);
@@ -1383,13 +1395,14 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
         const VkBufferImageCopy *r=&regions[i];
         uint64_t w=r->imageExtent.width,h=r->imageExtent.height;
         uint64_t depth=r->imageExtent.depth,layers=r->imageSubresource.layerCount,z=depth*layers;
-        uint64_t rp=r->bufferRowLength?r->bufferRowLength:w,ih=r->bufferImageHeight?r->bufferImageHeight:h;
-        uint64_t row=(rp+3)/4*blk,slice=(ih+3)/4*row;
-        if(!w||!h||!depth||!layers||w>16384||h>16384||z>2048||rp<w||ih<h||
-           row>UINT32_MAX||slice>UINT32_MAX||r->bufferOffset%blk||
+        uint64_t row=0,slice=0;
+        if(!w||!h||!depth||!layers||w>16384||h>16384||z>2048||
+           !cv12_upload_pitch((uint32_t)w,(uint32_t)h,r->bufferRowLength,r->bufferImageHeight,blk,&row,&slice)||
+           r->bufferOffset%blk||
            (depth>1&&layers>1)||r->imageSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
            r->imageOffset.x<0||r->imageOffset.y<0||r->imageOffset.z<0||
            r->imageOffset.x%4||r->imageOffset.y%4||
+           (uint64_t)r->imageOffset.x+w>INT32_MAX||
            (uint64_t)r->imageOffset.y+h>INT32_MAX||(uint64_t)r->imageOffset.z+depth>INT32_MAX||
            (uint64_t)r->imageSubresource.baseArrayLayer+layers>UINT32_MAX){
             bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;
@@ -1430,7 +1443,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
                 for(uint64_t y=0;y<h;y+=stripe){
                     VkBufferImageCopy part=*r;
                     part.bufferOffset=r->bufferOffset+((uint64_t)layer*r->imageExtent.depth+z)*slice+(y/4)*row;
-                    part.bufferRowLength=(uint32_t)rp;
+                    part.bufferRowLength=r->bufferRowLength;
                     part.bufferImageHeight=0;
                     part.imageSubresource.baseArrayLayer+=layer;
                     part.imageSubresource.layerCount=1;
