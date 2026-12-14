@@ -899,6 +899,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
+        if(mc7_b15_force(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
+            LOGI("MC7 b15 forced ID9 policy cache=%s images=%s slots=%s uploads=%s/%s; no quality reduction",
+                getenv("DM_VK_PCACHE"),getenv("DM_VK_IMG_LIMIT_MB"),getenv("DM_VK_PSO_SLOTS"),
+                getenv("DM_VK_UPLOAD_BATCH_MB"),getenv("DM_VK_UPLOAD_INFLIGHT_MB"));
         (void)mc7_display_prepare();
     }
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
@@ -4292,6 +4296,7 @@ static void mc7_performance_defaults(void)
         const char *fallback_temp=getenv("DM_TEMP");
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
+            (void)mc7_b15_force(build,r105_available_mib());
             p58_wide_upload(build);
             p59_gpu_prof(build);
             perf_applied=true;
@@ -4780,6 +4785,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(nx_compat_mode()){
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         (void)mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT"));
+        (void)mc7_b15_force(getenv("DM_BUILD_COMMIT"),r105_available_mib());
         (void)mc7_display_prepare();
     }
     /* Let update 655360 keep its native docked mode. */
