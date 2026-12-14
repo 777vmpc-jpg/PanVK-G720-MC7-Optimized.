@@ -1,3 +1,10 @@
+// Diagnostic variant: raw fp16 values, never an ASTC runtime pipeline.
+#ifdef MC7_CV12_DECODE_CHECK
+uvec4 convert(uvec4 v){
+    uvec3 h=cv12_bc6_half(v,int(gl_GlobalInvocationID.x&15u),MC7_ASTC_MODE==10);
+    return uvec4(h,0u);
+}
+#else
 /* SPDX-License-Identifier: MIT
  * BC6H UFLOAT -> ASTC HDR 4x4 experimental encoder.
  * The pinned Blobferry/Granite BC6H decoder is included by the build script.
@@ -121,5 +128,7 @@ uvec4 convert(uvec4 v){
     }
     return best_block;
 }
+
+#endif
 
 #endif

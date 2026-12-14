@@ -49,3 +49,7 @@ Evidence: Android logs from CV2P2 (165302), CV2P4 (173258) and prior session (12
 - BC5 single-varying-channel cases now use sign-aware palette weight selection rather than unsigned nearest weights. Unsigned mode is unchanged.
 - Measure a second BC5 signed representation with two independent BC4 ASTC blocks, preserving the 32-level per-channel weights. Costs 32 bytes per 4x4 pair, versus 16 for single ASTC and 64 for RGBA8. This is a candidate measurement only; two descriptors and matching sampling are still required. No expanded texture fallback is enabled.
 - Compare the exact LDR corpus with Arm astcenc thorough as an independent quality reference. The reference is not shipped or selected by the driver, and quality gates remain unchanged. If the reference also fails exact black/peak constraints, distinguish ASTC representability from implementation errors before further tuning.
+
+## Exact BC6 decoder isolation
+- Added a diagnostic-only SPIR-V path that outputs raw RGB half bits before ASTC encoding. All texels of the existing 1,036-block corpus are checked against independent bcdec half output, unsigned and signed separately, with mismatch per source mode. The diagnostic is not shipped; it uses the existing linear scratch test ABI.
+- Unsigned HDR activation requires the exact decoder gate as well as the existing ASTC quality gate. The signed runtime remains blocked. Prior CI 49199584998 passed ARM64 syntax but HDR quality failed (unsigned relative RMSE .262365, signed .261904 with 137 wrong-sign samples). No tolerance has been relaxed.

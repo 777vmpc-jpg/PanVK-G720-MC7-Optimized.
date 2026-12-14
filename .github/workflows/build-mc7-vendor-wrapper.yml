@@ -376,8 +376,22 @@ jobs:
           for mode in 9 10 11; do
             /tmp/cv12-vk dist/research/hdr-$mode.spv "$mode" dist/research/cv12-input-9.bin dist/research/cv12-output-$mode.bin
           done
+          # Verify the BC6 decoder independently of any lossy encoder.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("dist/research")
+          raw=(p/"cv12-input-9.bin").read_bytes()
+          (p/"cv12-exact-input.bin").write_bytes(b"".join(raw[i:i+16]*16 for i in range(0,len(raw),16)))
+          PY
+          c++ -std=c++17 -O2 -Ibcdec-reference "$p/test_cv12_bc6_exact.cpp" -o /tmp/cv12-bc6-exact
+          for mode in 9 10; do
+            glslangValidator -V --target-env vulkan1.1 -S comp -DMC7_ASTC_MODE=$mode -DMC7_CV12_DECODE_CHECK=1 dist/research/mc7_cv12_hdr.comp -o dist/research/exact-$mode.spv
+            spirv-val --target-env vulkan1.1 dist/research/exact-$mode.spv
+            /tmp/cv12-vk dist/research/exact-$mode.spv "$mode" dist/research/cv12-exact-input.bin dist/research/cv12-exact-$mode.bin
+            /tmp/cv12-bc6-exact "$mode" dist/research/cv12-input-9.bin dist/research/cv12-exact-$mode.bin | tee dist/research/cv12-exact-$mode.txt
+          done
           /tmp/cv12-quality 9 dist/research/cv12-input-9.bin dist/research/cv12-output-9.bin | tee dist/research/cv12-hdr9-quality.txt
-          if grep -q 'CV12 candidate mode 9 sign_gate=1 error_gate=1' dist/research/cv12-hdr9-quality.txt; then
+          if grep -q 'decoder_gate=1' dist/research/cv12-exact-9.txt && grep -q 'CV12 candidate mode 9 sign_gate=1 error_gate=1' dist/research/cv12-hdr9-quality.txt; then
             echo 1 > dist/research/cv12-hdr9-qualified.txt
           else
             echo 0 > dist/research/cv12-hdr9-qualified.txt
