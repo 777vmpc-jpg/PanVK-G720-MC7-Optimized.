@@ -53,4 +53,11 @@ test -n "$icd"
 cc -std=c11 -O2 -Wall -Wextra -Werror "$script_dir/vk_identity.c" -o vk-identity -l:libvulkan.so.1
 VK_ICD_FILENAMES="$icd" ./vk-identity software > vk-identity.txt
 VK_ICD_FILENAMES="$icd" ./test-witcher-fb w2-vs.spv
+# Draw and read a synthetic exposure data image through Vulkan, rather
+# than merely validating the patched SPIR-V structure.
+glslangValidator -V --target-env vulkan1.1 "$script_dir/exposure.vert" -o exposure-vs.spv
+glslangValidator -V --target-env vulkan1.1 "$script_dir/exposure.frag" -o exposure-fs.spv
+cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$script_dir/exposure.c" -o test-exposure -l:libvulkan.so.1
+VK_ICD_FILENAMES="$icd" ./test-exposure exposure-vs.spv exposure-fs.spv exposure-patched.spv
+spirv-val --target-env vulkan1.1 exposure-patched.spv
 printf '%s\n' 'MC7 functional software smoke PASS (not Mali hardware)' > result.txt

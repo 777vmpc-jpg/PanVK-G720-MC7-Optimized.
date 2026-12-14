@@ -42,6 +42,8 @@ def summarize(host, driver):
                 title_id=unique(r'DM_TEMP=[^\n]*/([0-9A-Fa-f]{16})\s*$'),
                 driver_id=unique(r'\bdriver ID (\d+)\b'),
                 swapchain=unique(r'\[vk\] swapchain (\d+x\d+)'),
+                pack_id=unique(r'\bPN_BUILD_ID=([0-9a-fA-F]+)'),
+                native_aspect_plan=unique(r'main: aspect plan: \d+ words for the ([\d.]+) picture'),
                 astc_enabled_any=bool(max(astc_enabled)) if astc_enabled else None,
                 compressed_uploads_sampled_max=peak(compressed),
                 windows=len(windows), median_window_fps=mid(windows), last_window_fps=windows[-1] if windows else None,
@@ -68,6 +70,11 @@ def compare(base, candidate, matched=False):
     if min(base['windows'],candidate['windows']) >= 5:
         b,c=base['median_window_fps'],candidate['median_window_fps']
         if b and c < b*0.9: findings.append('median window FPS fell >10%')
+    if base.get('native_aspect_plan') and base.get('native_aspect_plan')!=candidate.get('native_aspect_plan'):
+        findings.append('native aspect plan lost or changed (verify projection)')
+        missing.append('projection mismatch')
+    if base.get('pack_id') and base.get('pack_id')!=candidate.get('pack_id'):
+        missing.append('pack_id mismatch')
     for k in ('engine_revision','title_id','driver_id','swapchain'):
         if not base.get(k) or not candidate.get(k): missing.append(k)
         elif base[k]!=candidate[k]: missing.append(k+' mismatch')
@@ -95,6 +102,9 @@ def selftest():
     assert compare(b,c,True)['verdict']=='FAIL'
     assert compare(b,c)['verdict']=='INCONCLUSIVE'
     assert compare(b,b,True)['verdict']=='PASS'
+    wide=summarize(host+'\n[dm] main: aspect plan: 5 words for the 2.2222 picture','ASTC-only runtime uploads=100 rejected=0')
+    assert 'native aspect plan lost or changed (verify projection)' in compare(wide,b,True)['findings']
+    assert compare(wide,b,True)['verdict']=='INCONCLUSIVE'
     assert compare(summarize('', ''),b,True)['verdict']=='INCONCLUSIVE'
     assert compare(b,summarize(host,''),True)['verdict']=='INCONCLUSIVE'
     print('MC7 log parser and regression policy: PASS')
