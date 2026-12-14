@@ -59,6 +59,12 @@ uvec4 convert(uvec4 v){
         uvec3 h=cv12_plane_half(v,i);
         same=same&&all(equal(h,first));
         for(int c=0;c<3;c++)g_h[3*i+c]=int(min(h[c],0x7bffu));
+#if MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11
+        uvec3 full=cv12_bc6_half(v,i,true);
+        for(int c=0;c<3;c++){
+            g_other_h[3*i+c]=h[c]==0u?int(min(full[c]&32767u,0x7bffu)):0;
+        }
+#endif
     }
     if(same)return uvec4(0xfffffffcu,0xffffffffu,first.x|(first.y<<16u),first.z|0x3c000000u);
     astc_encode_block();

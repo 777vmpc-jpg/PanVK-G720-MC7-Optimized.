@@ -59,6 +59,9 @@ astc_h_to_lns(int h)
 }
 
 GLOBAL int g_h[48];     /* input, fp16 bits */
+#if defined(MC7_ASTC_MODE) && (MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11)
+GLOBAL int g_other_h[48]; /* exact magnitude in the opposite signed plane */
+#endif
 GLOBAL float g_L[48];   /* input in the LNS domain */
 GLOBAL int g_wi[16];    /* chosen weight index (0..7) per texel */
 GLOBAL uint g_blk[4];   /* output block */
@@ -382,6 +385,24 @@ astc_metric_weights(bool optimize)
             float dv = values[3 * w + ch] - target[ch];
             float zero_factor = g_h[3 * p + ch] == 0 ? 4.0 : 1.0;
             error += zero_factor * dl * dl + 4.0 * dv * dv;
+#if defined(MC7_ASTC_MODE) && (MC7_ASTC_MODE == 10 || MC7_ASTC_MODE == 11)
+            // Signed planes must not leak enough energy to reverse the
+            // other plane's sign. Keep the objective bounded and use the
+            // same score for weight selection and endpoint trials.
+            float opposite = astc_half_value(g_other_h[3 * p + ch]);
+            float physical = values[3 * w + ch] * scale;
+            if (opposite > 0.001) {
+               float leakage = physical / max(opposite, 0.001);
+               float excess = max(0.0, leakage - 0.125);
+               error += 16.0 * sqf(min(excess, 16.0));
+            } else if (g_h[3 * p + ch] != 0) {
+               float original = target[ch] * scale;
+               if (original > 0.001) {
+                  float deficit = max(0.0, 0.5 - physical / original);
+                  error += 16.0 * deficit * deficit;
+               }
+            }
+#endif
          }
          if (error < best) { best = error; bestw = w; }
       }
