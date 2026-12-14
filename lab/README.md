@@ -16,3 +16,6 @@ Requires provisioned FVP binary, compatible Android reference image, Mali GPU re
 
 ## Gates
 The existing packaging workflow runs its full software validation plus the log-parser selftest before packaging. This separate lab reports both reference and candidate results. It does not automatically change source, dispatch a game, or certify on-device performance. Future patches should be accepted only after all software checks pass and matched device telemetry is reviewed.
+
+## Laboratory expansion
+Compare both source trees with six P47 mirror configurations, including the pool-upload-disabled regression, copy coalescing, memory budget, signed view, encoded copy, pool binding, push journal and descriptor batching. Only CPU fixtures and software Vulkan; no new driver patch. Log analyzer records engine/title/driver ID/swapchain identity, separates explicitly disabled ASTC from absent telemetry, uses final sampled BC counters where available, and refuses a matched PASS on missing evidence. P23 etc_uploads is an aggregate compressed counter, not proof of ETC or ASTC. Synthetic test fixtures exercise the previously observed format-loss case without exposing user logs. A matched label still requires human confirmation of scene, cache, thermal and settings; no automated game performance certificate.

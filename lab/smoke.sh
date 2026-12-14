@@ -5,12 +5,29 @@ src="$(realpath "$1")/PORTING/vendor-wrapper"
 out="$(realpath -m "$2")"
 mkdir -p "$out"
 cd "$out"
-for t in p1_host p38_budget w15 w16 cv2_light; do
+for t in p1_host p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light; do
   cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "test-$t"
   "./test-$t"
 done
 cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -pthread "$src/test_alt021_defer.c" -o test-defer
 ./test-defer
+# Same correctness fixtures as the full packaging workflow, now on both
+# candidate and reference; includes the prior P47 regression path.
+for t in cv12_copy cv12_signed_view; do
+  cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "test-$t"
+  "./test-$t"
+done
+cc -std=c11 -O2 -Wall -Wextra -Werror -DVK_NO_PROTOTYPES "$src/test_push_journal.c" -o test-push-journal
+./test-push-journal
+cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES "$src/test_desc_batch.c" -o test-desc-batch
+./test-desc-batch
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -I"$src" "$src/test_tbuf_mirror.c" -o test-tbuf-mirror
+env -u DM_TEMP MC7_TBUF_MIRROR=0 ./test-tbuf-mirror 0
+env -u DM_TEMP MC7_TBUF_MIRROR=1 ./test-tbuf-mirror 1
+env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 ./test-tbuf-mirror 1
+env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 ./test-tbuf-mirror 0
+env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 ./test-tbuf-mirror 1
+env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_SEARCH_US=0 ./test-tbuf-mirror 1
 for t in w17 w18; do
   spirv-as --target-env vulkan1.1 --preserve-numeric-ids "$src/test_$t.spvasm" -o "$t-in.spv"
   spirv-val --target-env vulkan1.1 "$t-in.spv"

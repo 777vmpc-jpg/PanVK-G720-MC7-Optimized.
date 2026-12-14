@@ -25,13 +25,26 @@ def summarize(host, driver):
     def mid(seq): return round(statistics.median(seq), 2) if seq else None
     mem = values(r'available_mib=(\d+)', driver, int) + values(r'MemAvailable (\d+) MiB', host, int)
     astc = values(r'ASTC(?:-only runtime| mode=\d+) uploads=(\d+)', driver, int)
-    bc = values(r'BC GPU decode recorded .*?uploads=(\d+)', driver, int)
-    errors = values(r'BC GPU decode recorded .*?errors=(\d+)', driver, int)
+    bc = values(r'BC GPU decode recorded .*?uploads=(\d+)', driver, int) + values(r'P23 texture totals bc_uploads=(\d+)', driver, int)
+    astc_enabled = values(r'PR118 ASTC LDR=([01])', driver, int)
+    # P23 etc_uploads historically counts both ASTC and ETC; do not label
+    # those aggregate counters ASTC without explicit format telemetry.
+    compressed = values(r'P23 texture totals .*?etc_uploads=(\d+)', driver, int)
+    errors = values(r'BC GPU decode recorded .*?errors=(\d+)', driver, int) + values(r'P23 texture totals .*?errors=(\d+)', driver, int)
     astc_rejected = values(r'ASTC-only runtime .*?rejected=(\d+)', driver, int)
     faults = values(r'(?:process_majflt|major_faults)=(\d+)', driver, int)
     cache = values(r'image cache limit \d+ MiB[^\n]*?images (\d+) MiB', host, int)
     cache += values(r'\bimages (\d+) MiB', host, int)
-    return dict(windows=len(windows), median_window_fps=mid(windows), last_window_fps=windows[-1] if windows else None,
+    def unique(pattern):
+        found = sorted(set(re.findall(pattern, host, re.M)))
+        return found[0] if len(found) == 1 else None
+    return dict(engine_revision=unique(r'DM_BUILD_COMMIT=([0-9a-fA-F]+)'),
+                title_id=unique(r'DM_TEMP=[^\n]*/([0-9A-Fa-f]{16})\s*$'),
+                driver_id=unique(r'\bdriver ID (\d+)\b'),
+                swapchain=unique(r'\[vk\] swapchain (\d+x\d+)'),
+                astc_enabled_any=bool(max(astc_enabled)) if astc_enabled else None,
+                compressed_uploads_sampled_max=peak(compressed),
+                windows=len(windows), median_window_fps=mid(windows), last_window_fps=windows[-1] if windows else None,
                 tail_3_window_fps=windows[-3:], gpu_p90_window_median_ms=mid(gpu), replay_window_median_ms=mid(replay),
                 max_logged_whole_frame_ms=peak(long), longframe_records=len(long), min_sampled_available_mib=min(mem, default=None),
                 major_faults_sampled_max=peak(faults), astc_uploads_sampled_max=peak(astc), decoded_uploads_sampled_max=peak(bc),
@@ -43,21 +56,41 @@ def compare(base, candidate, matched=False):
     findings=[]
     for k in ('fatal_signal','device_lost_reported'):
         if candidate[k] and not base[k]: findings.append(k)
+    missing=[]
     for k in ('decoded_errors_sampled_max','astc_rejections_sampled_max'):
-        if (candidate[k] or 0) > (base[k] or 0): findings.append(k)
-    if base['astc_uploads_sampled_max'] and not candidate['astc_uploads_sampled_max'] and candidate['decoded_uploads_sampled_max']:
-        findings.append('ASTC telemetry lost while decoded uploads present')
+        x,y=base.get(k),candidate.get(k)
+        if y is not None and y>0 and (x is None or y>x): findings.append(k)
+        if x is not None and y is None: missing.append(k)
+    if base.get('astc_uploads_sampled_max') and candidate.get('astc_enabled_any') is False and candidate.get('decoded_uploads_sampled_max'):
+        findings.append('ASTC disabled with decoded uploads present')
+    elif base.get('astc_uploads_sampled_max') and not candidate.get('astc_uploads_sampled_max'):
+        missing.append('ASTC upload telemetry')
     if min(base['windows'],candidate['windows']) >= 5:
         b,c=base['median_window_fps'],candidate['median_window_fps']
         if b and c < b*0.9: findings.append('median window FPS fell >10%')
-    sufficient = all(x['astc_uploads_sampled_max'] is not None or x['decoded_uploads_sampled_max'] is not None for x in (base,candidate))
-    return dict(mode='matched' if matched else 'unmatched_observation', findings=findings,
-                verdict=('FAIL' if findings else 'PASS') if matched and sufficient and min(base['windows'],candidate['windows'])>=5 else 'INCONCLUSIVE')
+    for k in ('engine_revision','title_id','driver_id','swapchain'):
+        if not base.get(k) or not candidate.get(k): missing.append(k)
+        elif base[k]!=candidate[k]: missing.append(k+' mismatch')
+    sufficient = all(x.get('astc_uploads_sampled_max') is not None or x.get('decoded_uploads_sampled_max') is not None for x in (base,candidate))
+    # A matching identity is necessary but does not prove matching scene,
+    # cache, thermal, or resolution settings. The operator must confirm.
+    eligible=matched and sufficient and not missing and min(base['windows'],candidate['windows'])>=5
+    # Explicit ASTC disable may remove a counter. A positive regression
+    # can still be rejected when identity and sample count agree.
+    identity_ok=not any(k in ('engine_revision','title_id','driver_id','swapchain') or k.endswith(' mismatch') for k in missing)
+    verdict='FAIL' if matched and identity_ok and findings and min(base['windows'],candidate['windows'])>=5 else ('PASS' if eligible else 'INCONCLUSIVE')
+    return dict(mode='matched' if matched else 'unmatched_observation', findings=findings, missing_or_mismatch=missing, verdict=verdict)
 
 def selftest():
     host='\n'.join(['[dm] [vk] pace up to frame 100 (5.0 s): interval 1 100 %; 50.0 fps; GPU busy p50/p90 10.0/15.0 ms, replay recording 12.0 ms a frame; window 60 fps']*6)
-    b=summarize(host,'ASTC-only runtime uploads=100 rejected=0\nP23 memory available_mib=800 major_faults=20')
-    c=summarize(host.replace('50.0 fps','15.0 fps'),'BC GPU decode recorded fmt=137 uploads=200 errors=0')
+    # Synthetic log grammar only; no private capture committed.
+    host='DM_BUILD_COMMIT=8d8214e74b60\nDM_TEMP=/test/0100C49025D3E000\n[vk] driver ID 9\n[vk] swapchain 854x1898\n'+host
+    b=summarize(host,'PR118 ASTC LDR=0\nPR118 ASTC LDR=1\nASTC-only runtime uploads=100 rejected=0\nP23 memory available_mib=800 major_faults=20\nP23 texture totals bc_uploads=19 etc_uploads=110 errors=0')
+    c=summarize(host.replace('50.0 fps','15.0 fps'),'PR118 ASTC LDR=0\nBC GPU decode recorded fmt=137 uploads=200 errors=0')
+    assert b['decoded_uploads_sampled_max']==19 and b['compressed_uploads_sampled_max']==110
+    assert 'ASTC disabled with decoded uploads present' in compare(b,c,True)['findings']
+    assert compare(b,summarize(host.replace('854x1898','1280x720'),'ASTC-only runtime uploads=100 rejected=0'),True)['verdict']=='INCONCLUSIVE'
+    assert compare(b,summarize(host,'BC GPU decode recorded fmt=137 uploads=200 errors=0'),True)['verdict']=='INCONCLUSIVE'
     assert b['median_window_fps']==50 and b['astc_uploads_sampled_max']==100
     assert compare(b,c,True)['verdict']=='FAIL'
     assert compare(b,c)['verdict']=='INCONCLUSIVE'
