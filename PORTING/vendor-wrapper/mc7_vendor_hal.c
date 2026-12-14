@@ -899,6 +899,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
+        if(mc7_b17_sync_pipelines(getenv("DM_BUILD_COMMIT")))
+            LOGI("MC7 b17 required graphics/compute pipelines synchronous on misses; prewarm and cache retained");
         if(mc7_b15_force(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
             LOGI("MC7 b15 forced ID9 policy cache=%s images=%s slots=%s uploads=%s/%s; no quality reduction",
                 getenv("DM_VK_PCACHE"),getenv("DM_VK_IMG_LIMIT_MB"),getenv("DM_VK_PSO_SLOTS"),
@@ -3409,8 +3411,12 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if(!nx_compat_mode())return real;
     if(!strcmp(name,"vkGetDeviceQueue"))return (PFN_vkVoidFunction)p40_get_device_queue;
     if(!strcmp(name,"vkCreateSemaphore"))return (PFN_vkVoidFunction)p40_create_semaphore;
-    if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
-    if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
+    /* b17: expose actual wait duration/result on the reviewed stock
+     * host too. Do not shorten timeouts or treat a failed wait as success. */
+    if(!strcmp(name,"vkWaitForFences")&&(p1_new_host(getenv("DM_BUILD_COMMIT"))||
+        p1_host_021(getenv("DM_BUILD_COMMIT"))))return (PFN_vkVoidFunction)p23_wait_fences;
+    if(!strcmp(name,"vkWaitSemaphores")&&(p40_totk_upload_host(getenv("DM_BUILD_COMMIT"))||
+        p1_host_021(getenv("DM_BUILD_COMMIT"))))return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     {
         if(p40_push_emu()){
@@ -4297,6 +4303,7 @@ static void mc7_performance_defaults(void)
         if(fallback_temp&&fallback_temp[0]=='/'){
             p38_fc_defaults(build,false);
             (void)mc7_b15_force(build,r105_available_mib());
+            (void)mc7_b17_sync_pipelines(build);
             p58_wide_upload(build);
             p59_gpu_prof(build);
             perf_applied=true;

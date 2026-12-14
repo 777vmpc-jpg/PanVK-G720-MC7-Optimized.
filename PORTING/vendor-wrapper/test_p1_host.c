@@ -261,5 +261,22 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000x",1));
     assert(!mc7_b15_force("8d8214e74b60",4000));
     puts("MC7 b15 forced driver policy PASS");
+    static const char *const games[]={"/data/game/0100C49025D3E000","/data/game/01003D100E9C6000",
+        "/data/game/010035F022078000","/data/game/0100F7E00C70E000","/data/game/0100F2C0115B6000"};
+    for(size_t i=0;i<sizeof(games)/sizeof(games[0]);i++){
+        assert(!setenv("DM_TEMP",games[i],1));
+        assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+        assert(!setenv("DM_VK_CS_ASYNC","1",1));
+        assert(!setenv("DM_VK_CS_ASYNC_RETYPE","1",1));
+        assert(!mc7_b17_sync_pipelines("unknown"));
+        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
+        assert(mc7_b17_sync_pipelines("8d8214e74b60"));
+        assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+        assert(!strcmp(getenv("DM_VK_CS_ASYNC"),"0"));
+        assert(!strcmp(getenv("DM_VK_CS_ASYNC_RETYPE"),"0"));
+    }
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
+    assert(!mc7_b17_sync_pipelines("8d8214e74b60"));
+    puts("MC7 b17 stock synchronous pipeline policy PASS");
     return 0;
 }

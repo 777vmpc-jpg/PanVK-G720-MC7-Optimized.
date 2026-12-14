@@ -143,8 +143,24 @@ static inline bool mc7_b15_force(const char *build,unsigned avail){
     if(setenv("DM_VK_PCACHE",cache,1)||setenv("DM_VK_PREWARM_FILE",keys,1))ok=false;
     return ok;
 }
+/* b17: reviewed stock engine permits missing async draws/dispatches.
+ * A missing compute write may leave indirect arguments or lighting
+ * history stale. Prefer real frame-path pipelines, retaining prewarm
+ * and native cache; this may cost first-use compilation time.
+ * This is not a guarantee against a GPU fault or a host deadlock. */
+static inline bool mc7_b17_sync_pipelines(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/0100C49025D3E000")&&
+        !p1_title("/01003D100E9C6000")&&!p1_title("/010035F022078000")&&
+        !p1_title("/0100F7E00C70E000")&&!p1_title("/0100F2C0115B6000")))return false;
+    bool ok=true;
+    if(setenv("DM_VK_PSO_ASYNC","0",1))ok=false;
+    if(setenv("DM_VK_CS_ASYNC","0",1))ok=false;
+    if(setenv("DM_VK_CS_ASYNC_RETYPE","0",1))ok=false;
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
+    (void)mc7_b17_sync_pipelines(build);
     const bool fc=p1_title("/0100C49025D3E000");
     const bool db=p1_title("/010035F022078000");
     const bool w3=p1_title("/01003D100E9C6000");
