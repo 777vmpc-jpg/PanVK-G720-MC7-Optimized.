@@ -4089,10 +4089,9 @@ static void mc7_fc_cache_limit(void){
      * dead or zero slot. A fixed image cache limit keeps them; MC7_IMG_LIMIT_MB=<MiB> sets it,
      * 0 leaves the host's own limit. */
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
-        const char *il=getenv("MC7_IMG_LIMIT_MB");
-        if(!il||!*il)il="1600";
+        const char *il=mc7_fc_cache_default(getenv("DM_BUILD_COMMIT"),getenv("MC7_IMG_LIMIT_MB"));
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
-        LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
+        LOGI("CV2P20 FC image cache: %s (0.2.1 live working set and memory-pressure policy unless explicitly pinned)",strcmp(il,"0")?il:"host dynamic");
     }
 }
 /* P38: stock NXNative 0.1.11 has these same live encoder and

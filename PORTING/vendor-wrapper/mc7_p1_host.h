@@ -35,6 +35,13 @@ static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
 static inline bool p1_title(const char *id);
+/* Stock 0.2.1 includes a live scene working-set guard and PSI-driven
+ * cache budget. A pinned positive cap bypasses both. Preserve explicit
+ * overrides and the older hosts' historical compatibility policy. */
+static inline const char *mc7_fc_cache_default(const char *build,const char *override){
+    if(override&&*override)return override;
+    return p1_host_021(build)?"0":"1600";
+}
 /* MaliPeanutGPT Community Preview 1: Hogwarts uses dynamic rendering
  * and GPU texel-buffer writeback ON; FC and Stray keep writeback OFF.
  * This selects the existing host operation, not the bridge's separate
@@ -112,6 +119,11 @@ static inline bool mc7_cv6_performance(const char *build){
         setenv("DM_VK_POOL_FB","1",0);
         setenv("DM_VK_TABLE_PREMAKE","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
+        /* 11:21 capture ends with 780 MiB available and 172k major
+         * faults. The host's live budget must keep memory headroom,
+         * not evict the scene's known working set at a fixed cap. */
+        setenv("DM_VK_IMG_RESERVE_MB","1280",0);
+        setenv("DM_VK_IMG_PSI","1",0);
         setenv("DM_VK_GPUPROF","1200",0);
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
@@ -165,6 +177,14 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
     setenv("DM_VK_EAGER_TEX","1",0);
     if(p1_host_021(build)){
         setenv("DM_VK_POOL_FB","1",0);
+        /* Actual 11:19 trace: dynamic cache grew to 2332 MiB with
+         * only 512 MiB reserve; later available memory was 883 MiB
+         * with 160381 major faults. Reserve more RAM while retaining
+         * the host's live working-set and completed-fence guards.
+         * Do not remove file backing or enable unsafe dead-image sweep. */
+        setenv("DM_VK_IMG_RESERVE_MB","1024",0);
+        setenv("DM_VK_IMG_PSI","1",0);
+        setenv("DM_VK_PRUNE_MS","2",0);
         setenv("DM_VK_GPUPROF","1200",0);
     }
     setenv("MC7_SERIAL_DISPATCH","0",0);
