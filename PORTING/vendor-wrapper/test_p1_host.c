@@ -273,5 +273,10 @@ int main(void){
     assert(mc7_b2_tm_budget("8d8214e74b60")==1500);
     assert(mc7_b2_tm_budget("unreviewed")==3000);
     puts("MC7 b2 exact-title cache, prewarm and mirror search policy PASS");
+    assert(mc7_b5_fc_upload("8d8214e74b60"));
+    assert(!mc7_b5_fc_upload("unknown"));
+    assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(!mc7_b5_fc_upload("8d8214e74b60"));
+    puts("MC7 b5 FC upload policy scope PASS");
     return 0;
 }

@@ -83,6 +83,11 @@ static inline bool mc7_w6_witcher(const char *build){
 }
 /* B2: smaller search slices for the exact FC host; dirty copy replay
  * and two independent confirmations are not changed. */
+/* B5: FC exact host: use stock deswizzle worker count and threshold
+ * for loading/cutscene A/B. No dropped mips, no skipped draws. */
+static inline bool mc7_b5_fc_upload(const char *build){
+    return p1_host_021(build)&&p1_title("/0100C49025D3E000");
+}
 static inline unsigned mc7_b2_tm_budget(const char *build){
     return p1_host_021(build)&&p1_title("/0100C49025D3E000")?1500u:3000u;
 }

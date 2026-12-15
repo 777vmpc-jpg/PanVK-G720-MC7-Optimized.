@@ -900,7 +900,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
-            LOGI("MC7 b4: b2 performance profile restored; preserved compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
+            LOGI("MC7 b5: preserved b2 performance profile and compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
                 getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
                 getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
         (void)mc7_display_prepare();
@@ -4198,8 +4198,10 @@ static void p58_wide_upload(const char *build){
             (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
         if(p58){
             const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
-            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:"5",1);
-            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:"131072",1);
+            const bool fc114=mc7_b5_fc_upload(build);
+            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(fc114?"3":"5"),1);
+            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(fc114?"262144":"131072"),1);
+            if(fc114)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
         }
         LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
             p58?"on":"off",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",
