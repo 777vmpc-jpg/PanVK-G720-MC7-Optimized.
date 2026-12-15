@@ -504,6 +504,16 @@ int main(int argc,char **argv){
         mc7_tm_span(&im,15,5);CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
         atomic_store(&mc7_tm_dirty,0);
     }
+    {
+        VkBufferImageCopy a[3],b[3];
+        unsigned n=mc7_tm_regions(a,0,0,16384u*4u,4,16,VK_IMAGE_ASPECT_COLOR_BIT);
+        CHECK(n>0);memcpy(b,a,n*sizeof(*a));
+        CHECK(mc7_b3_same_regions(a,n,b,n));
+        b[0].bufferOffset+=4;CHECK(!mc7_b3_same_regions(a,n,b,n));
+        b[0]=a[0];b[0].imageSubresource.mipLevel++;CHECK(!mc7_b3_same_regions(a,n,b,n));
+        b[0]=a[0];b[0].imageOffset.y++;CHECK(!mc7_b3_same_regions(a,n,b,n));
+        CHECK(!mc7_b3_same_regions(a,n,b,0));
+    }
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     memset(pool,0,0x10000);

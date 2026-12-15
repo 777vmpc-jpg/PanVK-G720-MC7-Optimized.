@@ -99,6 +99,20 @@ static inline unsigned mc7_b2_tm_budget(const char *build){
  * and shader behavior. Only constrain background compilation at startup
  * and carry the compatible b2 pipeline/key cache across package labels.
  * Do not force a new cache identity or override explicit host settings. */
+/* B3 balanced A/B arm: use normal ADPF work reporting, without the
+ * extra frame-span floor. No GPU frequency promise and no thermal bypass. */
+static inline bool mc7_b3_balanced_adpf(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/0100C49025D3E000")&&!p1_title("/01003D100E9C6000")))return false;
+    const char *boost=getenv("MC7_BOOST");
+    if(boost&&!strcmp(boost,"0"))return false;
+    setenv("DM_VK_ADPF","1",0);
+    setenv("DM_VK_ADPF_GPU","1",0);
+    setenv("DM_VK_GPU_FLOOR","0",1);
+    setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
+    setenv("DM_VK_ADPF_SPAN","0",1);
+    setenv("DM_THERMAL_CAP","1",1);
+    return true;
+}
 static inline bool mc7_alt021_start(const char *build,unsigned avail){
     if(!p1_host_021(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
     const char *off=getenv("MC7_ALT021_PERF");
@@ -144,6 +158,7 @@ static inline bool mc7_cv6_performance(const char *build){
      * load/op/store emulation. Logs show missing textures independently;
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
+    if(fc||w3)(void)mc7_b3_balanced_adpf(build);
     if(fc){
         /* P68 was inadvertently disabled with the global output guard.
          * The prior device capture identified NaN bursts in float
@@ -220,17 +235,8 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
         setenv("DM_VK_ADPF","1",0);
         setenv("DM_VK_ADPF_GPU","1",0);
         setenv("DM_VK_ADPF_SPAN","100",0);
-        if(mc7_w6_witcher(build)){
-            /* B3: remove the bridge's explicit floor for the scoped
-             * Witcher host. Keep actual CPU/GPU ADPF work reporting and
-             * the 100% span target; on Mali any positive ADPF floor was
-             * an enable flag, not a guaranteed clock percentage.
-             * Leave the native governor and thermal protection in charge. */
-            setenv("DM_VK_GPU_FLOOR","0",1);
-            setenv("DM_VK_GPU_FLOOR_VIA","adpf",0);
-            setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
-            setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
-        }
+        (void)mc7_b3_balanced_adpf(build);
+        setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
     }
     setenv("DM_THERMAL_CAP","1",0);
     return true;

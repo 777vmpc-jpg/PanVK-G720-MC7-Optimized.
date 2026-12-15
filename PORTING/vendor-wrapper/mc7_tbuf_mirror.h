@@ -1006,6 +1006,22 @@ static void mc7_tm_state_log(void){
     }
     pthread_mutex_unlock(&mc7_tm_mu);
 }
+/* B3: identical consecutive replay jobs read the same stable source
+ * after the same pre-barrier. Keep nonidentical/overlapping jobs in order.
+ * Compare fields explicitly (no struct padding dependence). */
+static bool mc7_b3_same_region(const VkBufferImageCopy *a,const VkBufferImageCopy *b){
+    return a->bufferOffset==b->bufferOffset&&a->bufferRowLength==b->bufferRowLength&&a->bufferImageHeight==b->bufferImageHeight&&
+        a->imageSubresource.aspectMask==b->imageSubresource.aspectMask&&a->imageSubresource.mipLevel==b->imageSubresource.mipLevel&&
+        a->imageSubresource.baseArrayLayer==b->imageSubresource.baseArrayLayer&&a->imageSubresource.layerCount==b->imageSubresource.layerCount&&
+        a->imageOffset.x==b->imageOffset.x&&a->imageOffset.y==b->imageOffset.y&&a->imageOffset.z==b->imageOffset.z&&
+        a->imageExtent.width==b->imageExtent.width&&a->imageExtent.height==b->imageExtent.height&&a->imageExtent.depth==b->imageExtent.depth;
+}
+static bool mc7_b3_same_regions(const VkBufferImageCopy *a,unsigned na,const VkBufferImageCopy *b,unsigned nb){
+    if(!na||na!=nb)return false;
+    for(unsigned i=0;i<na;i++)if(!mc7_b3_same_region(a+i,b+i))return false;
+    return true;
+}
+static atomic_ullong mc7_b3_duplicate_replay;
 /* Before a render pass begins: copy the noted ranges from the pool buffer into the image rows, in GPU order. */
 static void mc7_tm_replay(VkCommandBuffer cb){
     unsigned long long passes=atomic_fetch_add_explicit(&mc7_tm_st_passes,1,memory_order_relaxed)+1;
@@ -1065,7 +1081,15 @@ static void mc7_tm_replay(VkCommandBuffer cb){
         VkMemoryBarrier pre={VK_STRUCTURE_TYPE_MEMORY_BARRIER,NULL,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT};
         VkMemoryBarrier post={VK_STRUCTURE_TYPE_MEMORY_BARRIER,NULL,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT};
         bar(cb,work,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&pre,0,NULL,0,NULL);
-        for(unsigned i=0;i<nj;i++)cp(cb,jobs[i].buf,jobs[i].img,jobs[i].layout,jobs[i].n,jobs[i].r);
+        for(unsigned i=0;i<nj;i++){
+            if(i&&jobs[i].buf==jobs[i-1].buf&&jobs[i].img==jobs[i-1].img&&jobs[i].layout==jobs[i-1].layout&&
+               mc7_b3_same_regions(jobs[i].r,jobs[i].n,jobs[i-1].r,jobs[i-1].n)){
+                unsigned long long dup=atomic_fetch_add_explicit(&mc7_b3_duplicate_replay,1,memory_order_relaxed)+1;
+                if(dup==1||!(dup&1023u))LOGI("MC7 b3 P47 identical consecutive replay jobs skipped=%llu",dup);
+                continue;
+            }
+            cp(cb,jobs[i].buf,jobs[i].img,jobs[i].layout,jobs[i].n,jobs[i].r);
+        }
         bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,work,0,1,&post,0,NULL,0,NULL);
     }
     pthread_mutex_unlock(&mc7_tm_mu);

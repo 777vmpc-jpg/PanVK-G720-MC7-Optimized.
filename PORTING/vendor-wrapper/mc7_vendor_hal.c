@@ -4280,14 +4280,8 @@ static void mc7_performance_defaults(void)
         if(boost&&p1_host_021(build)){
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
-            if(fc){
-                /* Actual FC trace reports GPU floor off despite ADPF
-                 * being present; restore governor hint, not fixed clocks. */
-                setenv("DM_VK_GPU_FLOOR","1",1);
-                setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
-                setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
-                setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
-            }
+            if((fc||w3)&&mc7_b3_balanced_adpf(build))
+                LOGI("MC7 b3 balanced ADPF: floor=%s span=%s CPU=%s GPU=%s thermal=%s",getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_ADPF"),getenv("DM_VK_ADPF_GPU"),getenv("DM_THERMAL_CAP"));
             if(fc||hog||db||w3){
                 /* Use the existing capacity-aware scheduler only within
                  * the app's allowed CPUs and honor host affinity controls. */

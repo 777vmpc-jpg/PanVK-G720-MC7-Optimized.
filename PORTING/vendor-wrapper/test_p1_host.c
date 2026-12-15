@@ -159,7 +159,7 @@ int main(void){
         assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
         assert(!strcmp(getenv("MC7_AUTO_20_9"),"1"));
         assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"0"));
-        assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100"));
+        assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"0"));
         assert(mc7_w6_witcher(h21));
         assert(!strcmp(getenv("DM_VK_EAGER_TEX"),"1"));
         assert(!strcmp(getenv("DM_VK_POOL_FB"),"1"));
@@ -167,10 +167,10 @@ int main(void){
         assert(!getenv("DM_VK_SB_PEEK")&&!getenv("DM_VK_UB_PEEK")&&!getenv("DM_VK_TEX_STATS"));
         assert(!getenv("DM_VK_NANSCAN")&&!getenv("MC7_SHADER_DUMP"));
         assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
-        assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0")&&!strcmp(getenv("DM_VK_GPU_FLOOR_VIA"),"adpf"));
+        assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0"));
         assert(!strcmp(getenv("DM_VK_GPU_FLOOR_ADPF"),"0"));
         assert(!strcmp(getenv("DM_VK_ADPF"),"1")&&!strcmp(getenv("DM_VK_ADPF_GPU"),"1"));
-        assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100")&&!strcmp(getenv("DM_THERMAL_CAP"),"1"));
+        assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"0")&&!strcmp(getenv("DM_THERMAL_CAP"),"1"));
         /* A launcher-provided old floor cannot revive the B2 request. */
         assert(!setenv("DM_VK_GPU_FLOOR","100",1));
         assert(!setenv("DM_VK_GPU_FLOOR_ADPF","1",1));
@@ -282,5 +282,17 @@ int main(void){
     assert(mc7_b2_tm_budget("8d8214e74b60")==1500);
     assert(mc7_b2_tm_budget("unreviewed")==3000);
     puts("MC7 b2 exact-title cache, prewarm and mirror search policy PASS");
+    assert(!setenv("DM_VK_GPU_FLOOR","100",1));
+    assert(!setenv("DM_VK_GPU_FLOOR_ADPF","1",1));
+    assert(!setenv("DM_VK_ADPF_SPAN","100",1));
+    assert(!mc7_b3_balanced_adpf("unknown"));
+    assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"100"));
+    assert(mc7_b3_balanced_adpf("8d8214e74b60"));
+    assert(!strcmp(getenv("DM_VK_GPU_FLOOR"),"0")&&!strcmp(getenv("DM_VK_GPU_FLOOR_ADPF"),"0"));
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"0"));
+    assert(!strcmp(getenv("DM_VK_ADPF_GPU"),"1")&&!strcmp(getenv("DM_THERMAL_CAP"),"1"));
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(!mc7_b3_balanced_adpf("8d8214e74b60"));
+    puts("MC7 b3 balanced ADPF scope PASS");
     return 0;
 }
