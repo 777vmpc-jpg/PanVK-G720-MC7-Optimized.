@@ -36,14 +36,14 @@ static uint32_t *mc7_ds_patch(const uint32_t *w,size_t n,size_t *on){
     bool frag=false;
     enum{MAXV=64};
     uint32_t loc_id[MAXV],loc_val[MAXV];size_t loc_at[MAXV];unsigned nl=0;
-    uint32_t idx_id[MAXV];unsigned ni=0;
+    unsigned ni=0;
     uint32_t outv[MAXV];unsigned no=0;
     for(size_t i=5;i<n;){
         uint32_t op=w[i]&0xffffu,len=w[i]>>16;
         if(!len||i+len>n)return NULL;
         if(op==15&&len>=3&&w[i+1]==4)frag=true;                         /* OpEntryPoint Fragment */
         else if(op==71&&len>=4&&w[i+2]==30){if(nl<MAXV){loc_id[nl]=w[i+1];loc_val[nl]=w[i+3];loc_at[nl]=i;nl++;}else return NULL;}
-        else if(op==71&&len>=4&&w[i+2]==32){if(ni<MAXV)idx_id[ni++]=w[i+1];else return NULL;}
+        else if(op==71&&len>=4&&w[i+2]==32){if(ni<MAXV)ni++;else return NULL;}
         else if(op==59&&len>=4&&w[i+3]==3){if(no<MAXV)outv[no++]=w[i+2];else return NULL;} /* OpVariable Output */
         else if(op==54)break;                                           /* OpFunction: past globals */
         i+=len;
