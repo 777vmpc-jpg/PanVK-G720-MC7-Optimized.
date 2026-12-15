@@ -242,7 +242,21 @@ static inline bool mc7_cv6_performance(const char *build){
          * retain the B5 fixed cache and never enable broad GPU eviction.
          * This is a physical regression candidate, not a proven visual
          * fix. Explicit launcher/user settings win, including 0. */
-        if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
+        if(p1_host_0221(build)){
+            /* B18 physical hotfix trace 200358: dead sweep enabled
+             * and descriptor reserve active, but replay still 30 ms
+             * median. P48's destroy-to-zero path is disabled because
+             * it previously broke crowd cards. Return to B5's image
+             * retention and native descriptor allocation defaults.
+             * Separately admit upstream's bounded fresh-target linger
+             * (two-frame age/32-object cap, same-storage/shape reuse).
+             * No shader change. This is a lifetime regression trial,
+             * not proof of the cause of the left goal's lighting.
+             * Respect explicit overrides. Older hosts unchanged. */
+            setenv("DM_VK_IMG_DEAD","0",0);
+            setenv("MC7_DESC_BATCH","0",0);
+            setenv("DM_VK_TEX_LINGER_FRESH","1",0);
+        }else if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
