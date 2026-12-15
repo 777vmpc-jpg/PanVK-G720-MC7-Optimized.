@@ -1,0 +1,37 @@
+name: MC7 TC2 public source access
+on:
+  push:
+    paths: ['.github/workflows/mc7-tc2-access.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check official TC2 manifest and runner capacity
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p results
+          df -h . | tee results/disk.txt
+          free -h | tee results/memory.txt
+          timeout 45 git ls-remote --exit-code https://gitlab.arm.com/arm-reference-solutions/arm-reference-solutions-manifest refs/tags/TC2-2023.10.04 >results/manifest.txt 2>results/manifest-error.txt
+          rc=$?
+          cat results/manifest.txt results/manifest-error.txt
+          echo "manifest_exit=$rc" | tee results/status.txt
+          if [ "$rc" = 0 ]; then
+            git clone --depth 1 --branch TC2-2023.10.04 https://gitlab.arm.com/arm-reference-solutions/arm-reference-solutions-manifest manifest
+            if [ -f manifest/tc2.xml ]; then
+              cp manifest/tc2.xml results/
+              grep -Ei 'mali|gpu|prebuilt|build-scripts|run-scripts' results/tc2.xml || true
+            fi
+          fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tc2-public-source-probe
+          path: results/
+          retention-days: 7
