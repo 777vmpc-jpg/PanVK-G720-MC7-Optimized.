@@ -895,6 +895,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("CV2P11 host policy giveback=%s texture_memo=%s vin=%s stamp=%s upload_helpers=%s; native resolution and fences retained",
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
+        if(mc7_b7_native_detail(getenv("DM_BUILD_COMMIT")))
+            LOGI("MC7 b7 native detail: DM_RES_SCALE=%s DM_VK_TEX_SOFT=%s; no reduced render scale or host mip omission; guest resolution, surface and SGSR unchanged",
+                 getenv("DM_RES_SCALE"),getenv("DM_VK_TEX_SOFT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))

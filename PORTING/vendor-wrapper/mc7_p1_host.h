@@ -137,6 +137,22 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     }
     return ok;
 }
+/* B7: original image detail for the exact W3/Hogwarts host only.
+ * Source reviewed: vka_resscale.inc reads DM_RES_SCALE once at device
+ * start; vka_tex.c uses DM_VK_TEX_SOFT to omit the finest mips.
+ * User explicitly requested original detail. Retain valid supersampling
+ * choices and leave SGSR/NDSR, swapchain and all FC policy alone.
+ * This does not repair game-side dynamic resolution or lighting. */
+static inline bool mc7_b7_native_detail(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+        !p1_title("/0100F7E00C70E000")))return false;
+    const char *s=getenv("DM_RES_SCALE");
+    bool supersample=s&&(!strcmp(s,"1.25")||!strcmp(s,"1.5")||!strcmp(s,"2"));
+    bool ok=true;
+    if(!supersample&&setenv("DM_RES_SCALE","1",1))ok=false;
+    if(setenv("DM_VK_TEX_SOFT","0",1))ok=false;
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -144,6 +160,7 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
+    (void)mc7_b7_native_detail(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;

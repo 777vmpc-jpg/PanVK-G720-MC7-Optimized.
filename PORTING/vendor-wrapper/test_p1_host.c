@@ -278,5 +278,30 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
     assert(!mc7_b5_fc_upload("8d8214e74b60"));
     puts("MC7 b5 FC upload policy scope PASS");
+    const char *titles[]={"/data/game/01003D100E9C6000","/data/game/0100F7E00C70E000","/data/game/0100C49025D3E000","/data/game/010035F022078000","/data/game/01003D100E9C6000x"};
+    const char *scales[]={"0.5","0.75","1","1.25","1.5","2","invalid",NULL};
+    for(unsigned i=0;i<sizeof(titles)/sizeof(titles[0]);i++){
+        assert(!setenv("DM_TEMP",titles[i],1));
+        for(unsigned j=0;j<sizeof(scales)/sizeof(scales[0]);j++){
+            assert(!unsetenv("DM_RES_SCALE"));
+            if(scales[j])assert(!setenv("DM_RES_SCALE",scales[j],1));
+            assert(!setenv("DM_VK_TEX_SOFT","1",1));
+            assert(!setenv("DM_VK_NDSR","4",1));
+            assert(!setenv("DM_VK_PRESENT_SGSR","1",1));
+            assert(!mc7_b7_native_detail("unknown"));
+            assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"1"));
+            assert(mc7_b7_native_detail("8d8214e74b60")==(i<2));
+            if(i<2){
+                assert(!strcmp(getenv("DM_RES_SCALE"),(j>=3&&j<=5)?scales[j]:"1"));
+                assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"0"));
+            }else{
+                assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"1"));
+                if(scales[j])assert(!strcmp(getenv("DM_RES_SCALE"),scales[j]));
+                else assert(!getenv("DM_RES_SCALE"));
+            }
+            assert(!strcmp(getenv("DM_VK_NDSR"),"4")&&!strcmp(getenv("DM_VK_PRESENT_SGSR"),"1"));
+        }
+    }
+    puts("MC7 b7 exact-title native detail policy PASS");
     return 0;
 }
