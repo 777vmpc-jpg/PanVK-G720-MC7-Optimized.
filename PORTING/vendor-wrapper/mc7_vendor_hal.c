@@ -715,6 +715,7 @@ static bool p68_hold_on(void){
 }
 #include "mc7_shader_io.h"
 #include "mc7_b8_shader_retry.h"
+#include "mc7_b9_visual.h"
 #include "mc7_w15.h"
 #include "mc7_cv5.h"
 #include "mc7_w16.h"
@@ -723,6 +724,7 @@ static bool p68_hold_on(void){
 #include "mc7_cv2_light.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
+#include "mc7_b9_exposure_audit.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -2551,6 +2553,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         }
     }
     VkShaderModuleCreateInfo m;
+    const bool b9_fog_original=ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)&&
+        mc7_b9_legacy_fog(getenv("DM_BUILD_COMMIT"),h,mc7_spv_stage(ci->pCode,ci->codeSize/4),p!=NULL);
     if(p){m=*ci;m.pCode=p;m.codeSize=bytes;ci=&m;}
     /* OpIsNan / OpIsInf as bit tests (mc7_nan_bits.h): opt-in since 118.40.52
      * (MC7_NAN_BITS=1). Decided once the title is known.
@@ -2573,7 +2577,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         }
     }
     uint32_t *nb=NULL;
-    if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+    if(!b9_fog_original&&on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t on_words=0;unsigned rw=0;
         nb=mc7_nan_bits(ci->pCode,ci->codeSize/4,&on_words,&rw);
         if(nb){m=*ci;m.pCode=nb;m.codeSize=on_words*4;ci=&m;
@@ -2676,7 +2680,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     /* P66 (118.40.120): last, so it covers every pass above */
     uint32_t *nk=NULL;VkShaderModuleCreateInfo nkm;const VkShaderModuleCreateInfo *pre_nk=use;
-    if(use&&use->pCode&&use->codeSize>=20&&!(use->codeSize%4)&&p66_on(dev)){
+    if(!b9_fog_original&&use&&use->pCode&&use->codeSize>=20&&!(use->codeSize%4)&&p66_on(dev)){
         struct mc7_nk_stats ks;size_t kn=0;
         nk=mc7_nk_apply(use->pCode,use->codeSize/4,&kn,&ks);
         if(nk){nkm=*use;nkm.pCode=nk;nkm.codeSize=kn*4;use=&nkm;
@@ -2860,7 +2864,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(!next)next=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
-    if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    if(dr==VK_SUCCESS){mc7_dd_notes(n,ci,out);mc7_b9_note_pipes(n,ci,out);}
     return dr;
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
@@ -2930,7 +2934,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
         uint32_t mask=0;int f32=0,u8=0;
-        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
+        for(const VkBaseInStructure *b=ci[i].renderPass?NULL:(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
                 if(r->pColorAttachmentFormats){
@@ -2938,7 +2942,9 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                         f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
                     u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
             }
-        if(!mask&&!f32&&!u8&&ci[i].renderPass){
+        /* Classic renderPass is authoritative: dynamic rendering
+         * formats do not describe a non-null renderPass pipeline. */
+        if(ci[i].renderPass){
             if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
             u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
         }
@@ -3002,7 +3008,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         }
     }
     VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
-    if(c&&r<0&&r!=VK_ERROR_DEVICE_LOST){
+    if(c&&r<0&&mc7_b8_shader_retry(r)){
         /* 118.40.123: a pipeline the driver refused with our copy is made again as the game asked */
         PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");
         for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
@@ -3041,8 +3047,11 @@ static bool p54_src1_match(const VkGraphicsPipelineCreateInfo *c,uint64_t *fs){
     if(!c->pStages||c->stageCount>6)return false;
     for(uint32_t k=0;k<c->stageCount;k++){
         if(c->pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
-        if(!mc7_ds_contains(c->pStages[k].module))return false;
-        *fs=mc7_mod_hash(c->pStages[k].module);return true;
+        /* B9: restore the exact B5 FC eligibility path after physical
+         * regression; no evidence that membership optimization was causal. */
+        size_t dn=0;uint32_t *dw=mc7_ds_words(c->pStages[k].module,&dn);
+        if(!dw)return false;
+        free(dw);*fs=mc7_mod_hash(c->pStages[k].module);return true;
     }
     return false;
 }
@@ -3157,7 +3166,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
             uint64_t st=atomic_fetch_add_explicit(&stores,g,memory_order_relaxed)+g;
             if(k<=4||!(k&1023u))LOGI("P40 NaN guard: %llu fragment modules, %llu output stores guarded (last result %d; MC7_NAN_GUARD=0 disables)",
                 (unsigned long long)k,(unsigned long long)st,r);
-            if(r==VK_SUCCESS)return r;
+            if(!mc7_b8_shader_retry(r))return r;
         }
     }
     if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
@@ -3548,7 +3557,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return mc7_uw_route(name,bridge_gdpa_inner(dev,name));
+    return mc7_b9_route(name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)));
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {

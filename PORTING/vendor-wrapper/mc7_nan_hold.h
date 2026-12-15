@@ -8,9 +8,9 @@
  * output's NaN made 0) the target holds zeros in those frames, and the
  * light came out brighter near the goal, where the bursts come. For a
  * pipeline whose colour targets are 32-bit floats the fragment module is
- * rewritten instead so that a NaN written is not written at all: before
+ * rewritten instead so that a NaN or infinity written is not written at all: before
  * each return of the entry point, every float Location output it stores is
- * read back, and when any component is NaN the invocation ends (OpKill;
+ * read back, and when any component is NaN or infinity the invocation ends (OpKill;
  * OpTerminateInvocation from SPIR-V 1.6). The host loads colour targets
  * (it clears only when the game does), so the texel keeps what it held: the
  * last frame's value. Applied to the module as the game made it (P40's
@@ -25,7 +25,7 @@
 
 enum { NH_OpEntryPoint=15, NH_OpDecorate=71, NH_OpTypeBool=20, NH_OpTypeFloat=22, NH_OpTypeVector=23, NH_OpTypePointer=32,
        NH_OpFunction=54, NH_OpFunctionEnd=56, NH_OpVariable=59, NH_OpLoad=61, NH_OpStore=62, NH_OpAccessChain=65,
-       NH_OpInBoundsAccessChain=66, NH_OpAny=154, NH_OpIsNan=156, NH_OpLogicalOr=166, NH_OpSelectionMerge=247, NH_OpLabel=248,
+       NH_OpInBoundsAccessChain=66, NH_OpAny=154, NH_OpIsNan=156, NH_OpIsInf=157, NH_OpLogicalOr=166, NH_OpSelectionMerge=247, NH_OpLabel=248,
        NH_OpBranchConditional=250, NH_OpKill=252, NH_OpReturn=253, NH_OpTerminateInvocation=4416,
        NH_DecBuiltIn=11, NH_DecLocation=30, NH_StorageOutput=3, NH_ModelFragment=4, NH_MAXOUT=8 };
 
@@ -91,8 +91,8 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned 
         bvec[oc[k]]=next++;decl[nd++]=(4u<<16)|NH_OpTypeVector;decl[nd++]=bvec[oc[k]];decl[nd++]=boolT;decl[nd++]=oc[k];}
     bvec[1]=boolT;
     const bool v16=w[1]>=0x00010600u;
-    /* per return: a load, a test and an any (4 words each) per output, an or (5) per output after the first, merge, branch, two labels, the end */
-    const size_t per=(size_t)no*17u+3u+4u+2u+1u+2u;
+    /* Per output: load, two tests, logical OR, optional vector Any, and accumulated OR. */
+    const size_t per=(size_t)no*26u+3u+4u+2u+1u+2u;
     size_t cap=n+nd+(size_t)nret*per;
     uint32_t *o=malloc(cap*sizeof(uint32_t));
     if(!o)goto fail;
@@ -108,8 +108,13 @@ static uint32_t *mc7_nan_hold(const uint32_t *w,size_t n,size_t *out_n,unsigned 
                 const uint32_t ld=next++,isn=next++;
                 o[k++]=(4u<<16)|NH_OpLoad;o[k++]=ot[q];o[k++]=ld;o[k++]=ov[q];
                 o[k++]=(4u<<16)|NH_OpIsNan;o[k++]=bvec[oc[q]];o[k++]=isn;o[k++]=ld;
-                uint32_t b=isn;
-                if(oc[q]>1){b=next++;o[k++]=(4u<<16)|NH_OpAny;o[k++]=boolT;o[k++]=b;o[k++]=isn;}
+                /* P68 data-only policy: infinity can poison the same
+                 * exposure accumulator as NaN. Do not zero finite colors. */
+                const uint32_t inf=next++,bad=next++;
+                o[k++]=(4u<<16)|NH_OpIsInf;o[k++]=bvec[oc[q]];o[k++]=inf;o[k++]=ld;
+                o[k++]=(5u<<16)|NH_OpLogicalOr;o[k++]=bvec[oc[q]];o[k++]=bad;o[k++]=isn;o[k++]=inf;
+                uint32_t b=bad;
+                if(oc[q]>1){b=next++;o[k++]=(4u<<16)|NH_OpAny;o[k++]=boolT;o[k++]=b;o[k++]=bad;}
                 if(acc){const uint32_t orr=next++;o[k++]=(5u<<16)|NH_OpLogicalOr;o[k++]=boolT;o[k++]=orr;o[k++]=acc;o[k++]=b;acc=orr;}
                 else acc=b;
             }

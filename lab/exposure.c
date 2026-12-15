@@ -10,6 +10,7 @@
 #include <vulkan/vulkan.h>
 #include "mc7_nan_keep.h"
 #include "mc7_nan_hold.h"
+#include "mc7_nan_bits.h"
 #define CK(x) do{VkResult e=(x);if(e!=VK_SUCCESS){fprintf(stderr,"%s: %d\n",#x,e);exit(1);}}while(0)
 #define REQUIRE(x) do{if(!(x)){fprintf(stderr,"failed: %s\n",#x);exit(1);}}while(0)
 static uint32_t *readspv(const char *path,size_t *n){
@@ -32,6 +33,9 @@ int main(int argc,char **argv){
     uint32_t *v=readspv(argv[1],&vn),*f=readspv(argv[2],&fn);
     uint32_t *k=mc7_nk_apply(f,fn,&kn,&stats);REQUIRE(k);
     uint32_t *h=mc7_nan_hold(k,kn,&hn,&held,&sites);REQUIRE(h&&held==1&&sites==1);
+    size_t bn=0;unsigned rewritten=0;
+    uint32_t *bits=mc7_nan_bits(h,hn,&bn,&rewritten);REQUIRE(bits&&rewritten==2);
+    free(h);h=bits;hn=bn;
     FILE *out=fopen(argv[3],"wb");REQUIRE(out);REQUIRE(fwrite(h,4,hn,out)==hn);REQUIRE(!fclose(out));
     VkApplicationInfo ai={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_2};
     VkInstanceCreateInfo ici={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&ai};
@@ -98,10 +102,12 @@ int main(int argc,char **argv){
         CK(vkQueueSubmit(q,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(q));
         const uint32_t *px=map;
         for(unsigned x=0;x<256;x++){
-            uint32_t z=px[x];bool ok=x<128?z==0x3e800000u:pass?z==0x3f400000u:((z&0x7f800000u)==0x7f800000u&&(z&0x007fffffu));
+            uint32_t z=px[x];bool ok=x<128?z==0x3e800000u:pass?z==0x3f400000u:
+                x<192?((z&0x7f800000u)==0x7f800000u&&(z&0x007fffffu)):
+                x<224?z==0x7f800000u:z==0xff800000u;
             if(!ok){fprintf(stderr,"exposure pass %u pixel %u = %08x\n",pass,x,z);return 1;}
         }
-        printf("exposure pass %u: 128 finite pixels unchanged; 128 %s PASS\n",pass,pass?"held pixels":"NaN pixels");
+        printf("exposure pass %u: 128 finite pixels unchanged; 128 %s PASS\n",pass,pass?"held nonfinite pixels":"NaN / infinity pixels");
         vkFreeCommandBuffers(d,pool,1,&cb);vkDestroyPipeline(d,pipeline,NULL);
     }
     vkDestroyCommandPool(d,pool,NULL);vkDestroyShaderModule(d,vs,NULL);vkDestroyShaderModule(d,fs[0],NULL);vkDestroyShaderModule(d,fs[1],NULL);

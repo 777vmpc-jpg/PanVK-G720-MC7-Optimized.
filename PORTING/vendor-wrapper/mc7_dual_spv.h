@@ -100,7 +100,7 @@ static void mc7_ds_forget(VkShaderModule m){
 /* B8: P54 needs only membership, not a duplicate SPIR-V allocation.
  * Check under the same lock as the copy path; the real dual-source
  * pipeline still takes its own owned copy and retains its fallback. */
-static bool mc7_ds_contains(VkShaderModule m){
+static inline bool mc7_ds_contains(VkShaderModule m){
     bool found=false;
     pthread_mutex_lock(&mc7_ds_mu);
     for(struct mc7_ds_entry *e=mc7_ds_map[mc7_ds_key(m)];e;e=e->next)
