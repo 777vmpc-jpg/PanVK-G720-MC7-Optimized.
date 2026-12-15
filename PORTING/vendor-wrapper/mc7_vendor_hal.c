@@ -900,7 +900,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
-            LOGI("MC7 Alternative 0.2.1 R1: b2 cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
+            LOGI("MC7 b2: preserved compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
                 getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
                 getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
         (void)mc7_display_prepare();
@@ -2951,7 +2951,12 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
         if(hold_on&&f32){
             static atomic_uint seen;
-            if(atomic_fetch_add(&seen,1)<16)LOGI("CV2P18 exposure pipeline float_kinds=%d narrow_mask=%x hold=%d historical_16f=%d stages=%u",f32,mask,hold,hold16,ci[i].stageCount);
+            const unsigned ix=atomic_fetch_add_explicit(&seen,1,memory_order_relaxed);
+            if(ix<64u||(!(ix&255u)&&ix<4096u)){
+                uint64_t fs=0;
+                for(uint32_t k=0;k<ci[i].stageCount;k++)if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT){fs=mc7_mod_hash(ci[i].pStages[k].module);break;}
+                LOGI("MC7 b2 exposure pipeline #%u fs=%016llx float_kinds=%d narrow_mask=%x hold=%d historical_16f=%d stages=%u",ix,(unsigned long long)fs,f32,mask,hold,hold16,ci[i].stageCount);
+            }
         }
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
@@ -4105,7 +4110,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     if(exact){
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
-        struct mc7_p38_budget b=mc7_p38_budget_for(avail,sdk>=37);
+        struct mc7_p38_budget b=mc7_b2_fc_budget(avail,sdk>=37,p1_host_021(build));
         atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
         /* The FC trace moved a saturated replay thread onto the slower
          * cluster. Keep it mobile across the allowed high-capacity cores. */

@@ -23,6 +23,14 @@ static inline struct mc7_p38_budget mc7_p38_budget_for(unsigned avail,bool andro
         return (struct mc7_p38_budget){"1024","16","48","2048"};
     return (struct mc7_p38_budget){"896","24","64","3072"};
 }
+/* B2: the exact Android 17 FC host fell from 3082 to 770 MiB free,
+ * with major faults accumulating. Preserve existing upload batch sizes,
+ * add a 256 MiB host reserve and limit only startup prewarm keys. */
+static inline struct mc7_p38_budget mc7_b2_fc_budget(unsigned avail,bool android17,bool exact021){
+    struct mc7_p38_budget b=mc7_p38_budget_for(avail,android17);
+    if(exact021&&android17&&avail<3584u){b.reserve="1536";b.prewarm="1024";}
+    return b;
+}
 static inline unsigned mc7_p38_pressure(unsigned avail,unsigned old){
     if(!avail)return old;
     if(avail<512u)return 2;

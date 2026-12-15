@@ -379,7 +379,7 @@ static atomic_llong mc7_tm_slice_st=-1;
 static unsigned mc7_tm_slice_steps;           /* addresses one search looks at, at most (0: no limit; a test aid) */
 static uint64_t mc7_tm_slice_us(void){
     long long v=atomic_load_explicit(&mc7_tm_slice_st,memory_order_relaxed);
-    if(v<0){const char *e=getenv("MC7_TM_SEARCH_US");long long x=e&&*e?strtoll(e,NULL,10):3000;
+    if(v<0){const char *e=getenv("MC7_TM_SEARCH_US");long long x=e&&*e?strtoll(e,NULL,10):(long long)mc7_b2_tm_budget(getenv("DM_BUILD_COMMIT"));
         if(x<0)x=0;
         if(x>1000000)x=1000000;
         v=x;atomic_store_explicit(&mc7_tm_slice_st,v,memory_order_relaxed);
@@ -487,14 +487,18 @@ static uint64_t mc7_tm_now_us(void){
 static int mc7_tm_pace_on(void){
     static atomic_int st=-1;int v=atomic_load(&st);
     if(v<0){const char *e=getenv("MC7_TM_SEARCH_PACE");v=!(e&&!strcmp(e,"0"));atomic_store(&st,v);
-        LOGI("P47 mirror: searches paced (after one of 2 ms or more, four times its time before the next): %s (MC7_TM_SEARCH_PACE=0 off)",v?"on":"off");}
+        LOGI("P47 mirror: searches paced (after the slice-dependent threshold, four times its time before the next): %s (MC7_TM_SEARCH_PACE=0 off)",v?"on":"off");}
     return v;
 }
 static void mc7_tm_search_done(uint64_t now,uint64_t dt){
     atomic_fetch_add_explicit(&mc7_tm_search_us,dt,memory_order_relaxed);
     unsigned long long m=atomic_load_explicit(&mc7_tm_search_max_us,memory_order_relaxed);
     while(dt>m&&!atomic_compare_exchange_weak_explicit(&mc7_tm_search_max_us,&m,dt,memory_order_relaxed,memory_order_relaxed)){}
-    if(dt>=2000u)atomic_store_explicit(&mc7_tm_search_next_us,now+4u*dt,memory_order_relaxed);
+    /* Keep pacing effective with a shorter slice, even when a search
+     * finishes just before the old 2 ms threshold. */
+    const uint64_t slice=mc7_tm_slice_us();
+    const uint64_t threshold=slice&&slice<3000u?(slice*2u/3u? slice*2u/3u:1u):2000u;
+    if(dt>=threshold)atomic_store_explicit(&mc7_tm_search_next_us,now+4u*dt,memory_order_relaxed);
 }
 /* Where in a pool buffer the storage of image `im` (its address known) starts, from a GPU copy seen into it. Caller holds mc7_tm_mu. */
 static int mc7_tm_storage(struct mc7_tm_img *im){

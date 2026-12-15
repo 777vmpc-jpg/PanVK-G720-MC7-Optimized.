@@ -259,11 +259,19 @@ int main(void){
     assert(!unsetenv("DM_VK_PCACHE"));
     assert(!unsetenv("DM_VK_PSO_SLOTS"));
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
+    assert(!setenv("DM_VK_PREWARM","4",1));
     assert(mc7_alt021_start("8d8214e74b60",3200));
+    assert(!strcmp(getenv("DM_VK_PREWARM"),"2"));
+    assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1024"));
+    assert(mc7_b2_tm_budget("8d8214e74b60")==3000);
     assert(!strcmp(getenv("DM_VK_PSO_SLOTS"),"2"));
     assert(!strcmp(getenv("DM_VK_PCACHE"),"/data/game/01003D100E9C6000/vk_pipelines-MC7_b2-fp0.bin"));
     assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000x",1));
     assert(!mc7_alt021_start("8d8214e74b60",3200));
-    puts("MC7 Alternative 0.2.1 R1 cache and startup policy PASS");
+    assert(mc7_b2_tm_budget("8d8214e74b60")==3000);
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(mc7_b2_tm_budget("8d8214e74b60")==1500);
+    assert(mc7_b2_tm_budget("unreviewed")==3000);
+    puts("MC7 b2 exact-title cache, prewarm and mirror search policy PASS");
     return 0;
 }

@@ -81,6 +81,11 @@ static inline bool mc7_w6_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W6");
     return mc7_w5_witcher(build)&&(!opt||strcmp(opt,"0"));
 }
+/* B2: smaller search slices for the exact FC host; dirty copy replay
+ * and two independent confirmations are not changed. */
+static inline unsigned mc7_b2_tm_budget(const char *build){
+    return p1_host_021(build)&&p1_title("/0100C49025D3E000")?1500u:3000u;
+}
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
@@ -100,7 +105,8 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     if(off&&!strcmp(off,"0"))return false;
     bool ok=true;
     if(setenv("DM_VK_PSO_SLOTS",avail&&avail<2048u?"1":"2",0))ok=false;
-    /* Native prewarm and frame-path policy remain unchanged. The engine
+    /* B2: cap both observed titles at two startup workers. Native
+     * asynchronous frame-path scheduling remains unchanged. The engine
      * has its own live memory gate; do not remove pixel-input cover pairs. */
     if(setenv("DM_VK_PREWARM_MEM_MB","2048",0))ok=false;
     if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2048",0))ok=false;
@@ -109,7 +115,7 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
      * startup prewarm worker creation, not the guest's asynchronous
      * graphics/compute policy or the validated cache entries.
      * Preserve explicit zero/one/two, including diagnostic off. */
-    if(p1_title("/0100C49025D3E000")){
+    if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)){
         const char *pre=getenv("DM_VK_PREWARM");
         char *end=NULL;
         long workers=pre?strtol(pre,&end,10):0;
@@ -194,6 +200,9 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
      * and its memory budget. Temporarily retain GPU-written images rather
      * than force this sweep; retention can increase RAM pressure. */
     setenv("DM_VK_IMG_DEAD","0",0);
+    /* B2: protect 1 GiB of host memory without changing image resolution,
+     * eviction lifetime rules or the user-selected frame cap. */
+    setenv("DM_VK_IMG_RESERVE_MB","1024",0);
     /* Retain W12 texture availability while dropping the W9 serialization
      * experiment, forced direct recording and all W10-W14 capture defaults. */
     /* Revert CV2P14 experiment: feedback also stamps live pool

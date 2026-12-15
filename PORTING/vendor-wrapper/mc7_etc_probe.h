@@ -389,7 +389,12 @@ inplace_done:
             unsigned extra_count=force_research?MC7_CV12_NATIVE_PROBE_COUNT:0u;
             for(unsigned k=0;k<8+MC7_CV12_NATIVE_PROBE_COUNT;k++){
                 if(k==8&&!force_research){
-                    if(strict&&(passed&r47_astc_mask())==r47_astc_mask())
+                    /* The b1 physical Mali passed all 12 research-only
+                     * kernels. Do not run inactive HDR/SNORM experiments
+                     * automatically in a cold game launch. Runtime ASTC
+                     * modes still execute their full hardware probes. */
+                    const char *auto_research=getenv("MC7_RESEARCH_AUTO");
+                    if(auto_research&&!strcmp(auto_research,"1")&&strict&&(passed&r47_astc_mask())==r47_astc_mask())
                         research_fd=cv17_native_probe_begin(cache_dir,&cache_props);
                     if(research_fd>=0)extra_count=MC7_CV12_NATIVE_PROBE_COUNT;
                 }
