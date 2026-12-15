@@ -898,9 +898,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
-            LOGI("MC7 b3 Witcher: NaN keep=%s bit tests=%s GPU floor=%s ADPF=%s GPU reports=%s span=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host",getenv("DM_VK_ADPF")?getenv("DM_VK_ADPF"):"host",getenv("DM_VK_ADPF_GPU")?getenv("DM_VK_ADPF_GPU"):"host",getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
-            LOGI("MC7 b2: preserved compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
+            LOGI("MC7 b4: b2 performance profile restored; preserved compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
                 getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
                 getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
         (void)mc7_display_prepare();
@@ -4280,8 +4280,14 @@ static void mc7_performance_defaults(void)
         if(boost&&p1_host_021(build)){
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
-            if((fc||w3)&&mc7_b3_balanced_adpf(build))
-                LOGI("MC7 b3 balanced ADPF: floor=%s span=%s CPU=%s GPU=%s thermal=%s",getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_ADPF"),getenv("DM_VK_ADPF_GPU"),getenv("DM_THERMAL_CAP"));
+            if(fc){
+                /* Actual FC trace reports GPU floor off despite ADPF
+                 * being present; restore governor hint, not fixed clocks. */
+                setenv("DM_VK_GPU_FLOOR","1",1);
+                setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
+                setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
+                setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
+            }
             if(fc||hog||db||w3){
                 /* Use the existing capacity-aware scheduler only within
                  * the app's allowed CPUs and honor host affinity controls. */

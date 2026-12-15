@@ -504,15 +504,23 @@ int main(int argc,char **argv){
         mc7_tm_span(&im,15,5);CHECK(im.nsp==2&&im.spio[1]==15*pitch&&im.spn[1]==pitch);
         atomic_store(&mc7_tm_dirty,0);
     }
+    /* B4: union of exact byte mappings, including reversed intervals,
+     * and preservation of holes, other buffers/images and shifted sources. */
     {
-        VkBufferImageCopy a[3],b[3];
-        unsigned n=mc7_tm_regions(a,0,0,16384u*4u,4,16,VK_IMAGE_ASPECT_COLOR_BIT);
-        CHECK(n>0);memcpy(b,a,n*sizeof(*a));
-        CHECK(mc7_b3_same_regions(a,n,b,n));
-        b[0].bufferOffset+=4;CHECK(!mc7_b3_same_regions(a,n,b,n));
-        b[0]=a[0];b[0].imageSubresource.mipLevel++;CHECK(!mc7_b3_same_regions(a,n,b,n));
-        b[0]=a[0];b[0].imageOffset.y++;CHECK(!mc7_b3_same_regions(a,n,b,n));
-        CHECK(!mc7_b3_same_regions(a,n,b,0));
+        struct mc7_b4_job a={.buf=(VkBuffer)(uintptr_t)1,.img=(VkImage)(uintptr_t)2,.layout=VK_IMAGE_LAYOUT_GENERAL,.bpt=4,.rows=16,.aspect=VK_IMAGE_ASPECT_COLOR_BIT,.boff=4096,.io=0,.bytes=8192};
+        struct mc7_b4_job b=a;b.io=4096;b.boff=8192;b.bytes=8192;
+        struct mc7_b4_job c=a;
+        CHECK(mc7_b4_merge_job(&c,&b)&&c.io==0&&c.boff==4096&&c.bytes==12288);
+        CHECK(check_regions(c.boff,c.io,c.bytes,c.bpt,c.rows,0));
+        c=b;CHECK(mc7_b4_merge_job(&c,&a)&&c.bytes==12288&&c.io==0);
+        c=a;b.io=8192;b.boff=12288;CHECK(mc7_b4_merge_job(&c,&b)&&c.bytes==16384);
+        c=a;b.io=8196;b.boff=12292;CHECK(!mc7_b4_merge_job(&c,&b));
+        c=a;b.io=4096;b.boff=8196;CHECK(!mc7_b4_merge_job(&c,&b));
+        b=a;b.buf=(VkBuffer)(uintptr_t)3;CHECK(!mc7_b4_merge_job(&c,&b));
+        b=a;b.img=(VkImage)(uintptr_t)3;CHECK(!mc7_b4_merge_job(&c,&b));
+        struct mc7_b4_job jobs[2]={a,a};unsigned nj=1;
+        mc7_b4_enqueue(jobs,&nj,true);CHECK(nj==1&&jobs[0].bytes==8192);
+        CHECK(atomic_load(&mc7_b4_saved)==8192);
     }
     /* 15. probes: none in constant data, several in random data, never the same place twice */
     uint32_t po[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];

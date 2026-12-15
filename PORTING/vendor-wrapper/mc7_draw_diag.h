@@ -23,6 +23,29 @@ static PFN_vkCmdDrawIndexed mc7_dd_drawi_n;
 static PFN_vkCmdDrawIndirect mc7_dd_drawn_n;
 static PFN_vkCmdDrawIndexedIndirect mc7_dd_drawin_n;
 static PFN_vkQueuePresentKHR mc7_dd_present_n;
+/* B4: bounded automatic exposure producer identification, no rendering
+ * changes. Only the exact FC host, actual 256x1 render area and an RGBA16F
+ * graphics pipeline. Avoid recording arbitrary game resources. */
+static __thread VkCommandBuffer mc7_b4_small_cb,mc7_b4_bound_cb;
+static PFN_vkCmdBeginRendering mc7_b4_begin_n,mc7_b4_beginkhr_n;
+static PFN_vkCmdEndRendering mc7_b4_end_n,mc7_b4_endkhr_n;
+static PFN_vkBeginCommandBuffer mc7_b4_cb_begin_n;
+static bool mc7_b4_exposure_on(void){
+    return p1_host_021(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000");
+}
+static void mc7_b4_render_area(VkCommandBuffer cb,const VkRenderingInfo *ri){
+    mc7_b4_small_cb=ri&&ri->colorAttachmentCount==1&&ri->renderArea.extent.width==256&&ri->renderArea.extent.height==1&&
+        !ri->renderArea.offset.x&&!ri->renderArea.offset.y&&ri->layerCount==1?cb:VK_NULL_HANDLE;
+}
+static VKAPI_ATTR void VKAPI_CALL mc7_b4_begin(VkCommandBuffer cb,const VkRenderingInfo *ri){mc7_b4_render_area(cb,ri);mc7_b4_begin_n(cb,ri);}
+static VKAPI_ATTR void VKAPI_CALL mc7_b4_beginkhr(VkCommandBuffer cb,const VkRenderingInfo *ri){mc7_b4_render_area(cb,ri);mc7_b4_beginkhr_n(cb,ri);}
+static VKAPI_ATTR void VKAPI_CALL mc7_b4_end(VkCommandBuffer cb){if(mc7_b4_small_cb==cb)mc7_b4_small_cb=VK_NULL_HANDLE;mc7_b4_end_n(cb);}
+static VKAPI_ATTR void VKAPI_CALL mc7_b4_endkhr(VkCommandBuffer cb){if(mc7_b4_small_cb==cb)mc7_b4_small_cb=VK_NULL_HANDLE;mc7_b4_endkhr_n(cb);}
+static VKAPI_ATTR VkResult VKAPI_CALL mc7_b4_cb_begin(VkCommandBuffer cb,const VkCommandBufferBeginInfo *bi){
+    if(mc7_b4_small_cb==cb)mc7_b4_small_cb=VK_NULL_HANDLE;
+    if(mc7_b4_bound_cb==cb){mc7_b4_bound_cb=VK_NULL_HANDLE;mc7_dd_cur=VK_NULL_HANDLE;}
+    return mc7_b4_cb_begin_n(cb,bi);
+}
 static int mc7_dd_init(void){
     if(mc7_dd_on>=0)return mc7_dd_on;
     const char *e=getenv("MC7_DRAW_LIST");mc7_dd_every=e?atoi(e):0;
@@ -73,7 +96,7 @@ static void mc7_dd_note(VkPipeline p,const VkGraphicsPipelineCreateInfo *ci){
     pthread_mutex_unlock(&mc7_dd_mu);
 }
 static void mc7_dd_notes(uint32_t n,const VkGraphicsPipelineCreateInfo *ci,const VkPipeline *out){
-    if(mc7_dd_init()<=0||!out)return;
+    if((mc7_dd_init()<=0&&!mc7_b4_exposure_on())||!out)return;
     for(uint32_t i=0;i<n;i++)mc7_dd_note(out[i],&ci[i]);
 }
 static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
@@ -82,6 +105,16 @@ static struct mc7_dd_pipe mc7_dd_find(VkPipeline p){
     pthread_mutex_lock(&mc7_dd_mu);
     for(int i=0;i<MC7_DD_N;i++){unsigned j=(k+i)%MC7_DD_N;if(!mc7_dd_tab[j].p)break;if(mc7_dd_tab[j].p==p){r=mc7_dd_tab[j];break;}}
     pthread_mutex_unlock(&mc7_dd_mu);return r;
+}
+static void mc7_b4_exposure_draw(VkCommandBuffer cb){
+    if(cb!=mc7_b4_small_cb||cb!=mc7_b4_bound_cb||!mc7_dd_cur)return;
+    struct mc7_dd_pipe pp=mc7_dd_find(mc7_dd_cur);
+    if(!pp.f||pp.fmt!=VK_FORMAT_R16G16B16A16_SFLOAT)return;
+    static uint64_t hashes[32];static unsigned count;
+    pthread_mutex_lock(&mc7_dd_mu);
+    unsigned i=0;for(;i<count;i++)if(hashes[i]==pp.f)break;
+    if(i==count&&count<32){hashes[count++]=pp.f;LOGI("MC7 b4 exposure producer: 256x1 RGBA16F fs=%016llx vs=%016llx dual=%d",(unsigned long long)pp.f,(unsigned long long)pp.v,pp.dual);}
+    pthread_mutex_unlock(&mc7_dd_mu);
 }
 /* Decides one draw: logs it when its frame is listed, returns 1 to skip it. */
 static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
@@ -113,20 +146,20 @@ static int mc7_dd_draw(const char *kind,uint32_t count,uint32_t inst){
     return hide;
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_bind(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipeline p){
-    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS)mc7_dd_cur=p;
+    if(bp==VK_PIPELINE_BIND_POINT_GRAPHICS){mc7_dd_cur=p;mc7_b4_bound_cb=cb;}
     mc7_dd_bind_n(cb,bp,p);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_draw_f(VkCommandBuffer cb,uint32_t vc,uint32_t ic,uint32_t fv,uint32_t fi){
-    if(mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
+    mc7_b4_exposure_draw(cb);if(mc7_dd_hooks&&mc7_dd_draw("arrays",vc,ic))return;mc7_dd_draw_n(cb,vc,ic,fv,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawi_f(VkCommandBuffer cb,uint32_t xc,uint32_t ic,uint32_t fx,int32_t vo,uint32_t fi){
-    if(mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
+    mc7_b4_exposure_draw(cb);if(mc7_dd_hooks&&mc7_dd_draw("indexed",xc,ic))return;mc7_dd_drawi_n(cb,xc,ic,fx,vo,fi);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawn_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
+    mc7_b4_exposure_draw(cb);if(mc7_dd_hooks&&mc7_dd_draw("indirect",dc,0))return;mc7_dd_drawn_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_dd_drawin_f(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t dc,uint32_t s){
-    if(mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
+    mc7_b4_exposure_draw(cb);if(mc7_dd_hooks&&mc7_dd_draw("indexed-indirect",dc,0))return;mc7_dd_drawin_n(cb,b,o,dc,s);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresentInfoKHR *pi){
     unsigned long long f=atomic_fetch_add(&mc7_dd_frame,1)+1;atomic_store(&mc7_dd_idx,0);
@@ -136,14 +169,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_dd_present_f(VkQueue q,const VkPresent
 }
 /* Last link of vkGetDeviceProcAddr: puts the hooks around whatever it chose. */
 static PFN_vkVoidFunction mc7_dd_wrap(const char *name,PFN_vkVoidFunction f){
-    if(!f||!name||mc7_dd_init()<=0||!mc7_dd_hooks)return f;
+    if(!f||!name)return f;
+    (void)mc7_dd_init();
+    const bool exposure=mc7_b4_exposure_on();
+    if(!mc7_dd_hooks&&!exposure)return f;
 #define DD(n,nat,my) if(!strcmp(name,n)){nat=(__typeof__(nat))f;return (PFN_vkVoidFunction)my;}
     DD("vkCmdBindPipeline",mc7_dd_bind_n,mc7_dd_bind)
     DD("vkCmdDraw",mc7_dd_draw_n,mc7_dd_draw_f)
     DD("vkCmdDrawIndexed",mc7_dd_drawi_n,mc7_dd_drawi_f)
     DD("vkCmdDrawIndirect",mc7_dd_drawn_n,mc7_dd_drawn_f)
     DD("vkCmdDrawIndexedIndirect",mc7_dd_drawin_n,mc7_dd_drawin_f)
-    DD("vkQueuePresentKHR",mc7_dd_present_n,mc7_dd_present_f)
+    if(exposure){
+        DD("vkBeginCommandBuffer",mc7_b4_cb_begin_n,mc7_b4_cb_begin)
+        DD("vkCmdBeginRendering",mc7_b4_begin_n,mc7_b4_begin)
+        DD("vkCmdBeginRenderingKHR",mc7_b4_beginkhr_n,mc7_b4_beginkhr)
+        DD("vkCmdEndRendering",mc7_b4_end_n,mc7_b4_end)
+        DD("vkCmdEndRenderingKHR",mc7_b4_endkhr_n,mc7_b4_endkhr)
+    }
+    if(mc7_dd_hooks){DD("vkQueuePresentKHR",mc7_dd_present_n,mc7_dd_present_f)}
 #undef DD
     return f;
 }
