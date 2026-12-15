@@ -329,5 +329,20 @@ int main(void){
     assert(mc7_alt021_start("8d8214e74b60",2400));
     assert(!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"4"));
     puts("MC7 b8 lighting and startup scope PASS");
+    for(unsigned i=0;i<3;i++){
+        assert(!setenv("DM_TEMP",titles[i],1));
+        assert(!unsetenv("DM_VK_PREWARM_MEM_MB"));
+        assert(!unsetenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"));
+        assert(mc7_alt021_start("8d8214e74b60",3200));
+        assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),i==1?"2560":"2048"));
+        assert(!strcmp(getenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"),i==1?"2560":"2048"));
+    }
+    assert(!setenv("DM_TEMP",titles[1],1));
+    assert(!setenv("DM_VK_PREWARM_MEM_MB","3072",1));
+    assert(!setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","3072",1));
+    assert(mc7_alt021_start("8d8214e74b60",3200));
+    assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),"3072"));
+    assert(!strcmp(getenv("DM_VK_PSO_PREP_MIN_AVAIL_MB"),"3072"));
+    puts("MC7 b8 Hogwarts 114 prewarm floor and title isolation PASS");
     return 0;
 }

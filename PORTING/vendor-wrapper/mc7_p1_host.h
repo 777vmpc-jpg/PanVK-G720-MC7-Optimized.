@@ -113,8 +113,13 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     /* B2: cap both observed titles at two startup workers. Native
      * asynchronous frame-path scheduling remains unchanged. The engine
      * has its own live memory gate; do not remove pixel-input cover pairs. */
-    if(setenv("DM_VK_PREWARM_MEM_MB","2048",0))ok=false;
-    if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2048",0))ok=false;
+    /* 118.40.114 P40 Hogwarts used 2560 MiB, but this early
+     * alternative host policy previously supplied 2048 before P40.
+     * Restore the old default only for Hogwarts; adapt the same floor
+     * to the 0.2.1 shader-preparation guard. Respect explicit settings. */
+    const char *floor=p1_title("/0100F7E00C70E000")?"2560":"2048";
+    if(setenv("DM_VK_PREWARM_MEM_MB",floor,0))ok=false;
+    if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",floor,0))ok=false;
     /* FC: the 114 ALT021 trace prepared 936 keys on four workers,
      * discarded 472 and then ran under severe memory pressure. Limit
      * startup prewarm worker creation, not the guest's asynchronous

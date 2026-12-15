@@ -18,6 +18,12 @@ jobs:
           set -euo pipefail
           test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_mirror.h)" = 88fdcd6e2720425260d2c7a638c251551fa1697e
           test "$(git hash-object PORTING/vendor-wrapper/test_tbuf_mirror.c)" = cf535386b019229cc67d4156653d37314b7b8906
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_atom.h)" = d189b626a0cdfff440b371b2c888fde178a0ac1b
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_bits.h)" = d550fc1151d61ad21a2befa2bd63a063b2675197
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_fbl_emu.h)" = 5b12a58c17a7cfbae41d574f7691883dbeec7898
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_hl_fog_zero.h)" = e5e0dc465a49b83c241fabe19815426cf4642675
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_p40_texel_auto.h)" = 9903f62d1947612cc40cd6d2fa62c70aff87770c
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_twin.h)" = 83e3a0b6705ee3bc57e12ad0da42af92d46f6b4c
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
           env -i PATH="$PATH" /tmp/test-p1-host
           clang -std=c11 -O1 -g -fsanitize=address,undefined PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host-san

@@ -630,6 +630,12 @@ jobs:
           /tmp/test-p1-host
           test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_mirror.h)" = 88fdcd6e2720425260d2c7a638c251551fa1697e
           test "$(git hash-object PORTING/vendor-wrapper/test_tbuf_mirror.c)" = cf535386b019229cc67d4156653d37314b7b8906
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_atom.h)" = d189b626a0cdfff440b371b2c888fde178a0ac1b
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_bits.h)" = d550fc1151d61ad21a2befa2bd63a063b2675197
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_fbl_emu.h)" = 5b12a58c17a7cfbae41d574f7691883dbeec7898
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_hl_fog_zero.h)" = e5e0dc465a49b83c241fabe19815426cf4642675
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_p40_texel_auto.h)" = 9903f62d1947612cc40cd6d2fa62c70aff87770c
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_twin.h)" = 83e3a0b6705ee3bc57e12ad0da42af92d46f6b4c
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w15.c -o /tmp/test-w15
           /tmp/test-w15
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv5.c -o /tmp/test-cv5
@@ -792,7 +798,7 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 b8 Integrated candidate ID9",
-                      description="B5 FC114, recovered b6 lighting, b7 native detail, Hogwarts bounded prep, redundant shader copy removed, terminal shader errors preserved. Sky and goal-area defects and FPS not yet resolved; physical validation pending.",
+                      description="B5 FC114, recovered b6 lighting, b7 native detail, Hogwarts bounded prep and restored 114 RAM floor, redundant shader copy removed, terminal shader errors preserved. Sky and goal-area defects and FPS not yet resolved; physical validation pending.",
                       author="MC7", packageVersion="MC7 b8 Integrated candidate ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
