@@ -22,3 +22,7 @@ jobs:
           env -i PATH="$PATH" /tmp/test-p1-host
           clang -std=c11 -O1 -g -fsanitize=address,undefined PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host-san
           env -i PATH="$PATH" ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/test-p1-host-san
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread PORTING/vendor-wrapper/test_b8_dual_membership.c -o /tmp/test-b8-dual
+          /tmp/test-b8-dual
+          clang -std=c11 -O1 -g -pthread -fsanitize=address,undefined PORTING/vendor-wrapper/test_b8_dual_membership.c -o /tmp/test-b8-dual-san
+          ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/test-b8-dual-san

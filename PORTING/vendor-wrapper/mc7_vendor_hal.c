@@ -3041,9 +3041,8 @@ static bool p54_src1_match(const VkGraphicsPipelineCreateInfo *c,uint64_t *fs){
     if(!c->pStages||c->stageCount>6)return false;
     for(uint32_t k=0;k<c->stageCount;k++){
         if(c->pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
-        size_t dn=0;uint32_t *dw=mc7_ds_words(c->pStages[k].module,&dn);
-        if(!dw)return false;
-        free(dw);*fs=mc7_mod_hash(c->pStages[k].module);return true;
+        if(!mc7_ds_contains(c->pStages[k].module))return false;
+        *fs=mc7_mod_hash(c->pStages[k].module);return true;
     }
     return false;
 }
