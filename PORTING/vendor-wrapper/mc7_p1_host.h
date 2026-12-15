@@ -35,6 +35,15 @@ static inline bool p1_host_20(const char *build){
 static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
+/* Official v0.2.2-1 tag, Gradle records --short=12 HEAD.
+ * Exact release only; no wildcard admission of dev or future revisions.
+ * Portable policies are not the old revision-specific replay ABI. */
+static inline bool p1_host_022(const char *build){
+    return build&&!strcmp(build,"7ee9f0c957e9");
+}
+static inline bool p1_host_portable(const char *build){
+    return p1_host_021(build)||p1_host_022(build);
+}
 static inline bool p1_title(const char *id);
 /* MaliPeanutGPT Community Preview 1: Hogwarts uses dynamic rendering
  * and GPU texel-buffer writeback ON; FC and Stray keep writeback OFF.
@@ -44,7 +53,7 @@ static inline bool mc7_mali_tbuf_writeback_default(bool hogwarts,bool ds2){
     return hogwarts||ds2;
 }
 static inline bool p1_021_profile(const char *build){
-    return p1_host_021(build)&&(p1_title("/0100C49025D3E000")||
+    return p1_host_portable(build)&&(p1_title("/0100C49025D3E000")||
         p1_title("/0100F2C0115B6000")||p1_title("/0100F7E00C70E000")||
         p1_title("/010035F022078000"));
 }
@@ -66,7 +75,7 @@ static inline bool p1_title(const char *id){
  * This is a diagnostic profile, not a proven lighting fix. */
 static inline bool mc7_w5_witcher(const char *build){
     const char *opt=getenv("MC7_WITCHER_W5");
-    return p1_host_021(build)&&p1_title("/01003D100E9C6000")&&
+    return p1_host_portable(build)&&p1_title("/01003D100E9C6000")&&
         (!opt||strcmp(opt,"0"));
 }
 /* Exact 4.04b pack used in the screen-space pass audit. */
@@ -86,10 +95,10 @@ static inline bool mc7_w6_witcher(const char *build){
 /* B5: FC exact host: use stock deswizzle worker count and threshold
  * for loading/cutscene A/B. No dropped mips, no skipped draws. */
 static inline bool mc7_b5_fc_upload(const char *build){
-    return p1_host_021(build)&&p1_title("/0100C49025D3E000");
+    return p1_host_portable(build)&&p1_title("/0100C49025D3E000");
 }
 static inline unsigned mc7_b2_tm_budget(const char *build){
-    return p1_host_021(build)&&p1_title("/0100C49025D3E000")?1500u:3000u;
+    return p1_host_portable(build)&&p1_title("/0100C49025D3E000")?1500u:3000u;
 }
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
@@ -105,7 +114,7 @@ static inline unsigned mc7_b2_tm_budget(const char *build){
  * and carry the compatible b2 pipeline/key cache across package labels.
  * B10 isolates the default FC cache; explicit host settings are retained. */
 static inline bool mc7_alt021_start(const char *build,unsigned avail){
-    if(!p1_host_021(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
+    if(!p1_host_portable(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
     const char *off=getenv("MC7_ALT021_PERF");
     if(off&&!strcmp(off,"0"))return false;
     bool ok=true;
@@ -154,7 +163,9 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
              * recovery attempt, not a confirmed cache corruption fix.
              * Keep the B5 graphics source and all explicit settings.
              * Do not delete or overwrite the old cache or its keys. */
-            const char *file=mc7_b5_fc_upload(build)?"vk_pipelines-MC7_b5-light-r1-fp0.bin":"vk_pipelines-MC7_b2-fp0.bin";
+            const char *file=p1_host_022(build)?
+                (mc7_b5_fc_upload(build)?"vk_pipelines-MC7_b5-light-r1-022-fp0.bin":"vk_pipelines-MC7_022-fp0.bin"):
+                (mc7_b5_fc_upload(build)?"vk_pipelines-MC7_b5-light-r1-fp0.bin":"vk_pipelines-MC7_b2-fp0.bin");
             int n=snprintf(cache,sizeof(cache),"%s/%s",temp,file);
             if(n<=0||(size_t)n>=sizeof(cache)||setenv("DM_VK_PCACHE",cache,0))ok=false;
         }
@@ -168,7 +179,7 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
  * choices and leave SGSR/NDSR, swapchain and all FC policy alone.
  * This does not repair game-side dynamic resolution or lighting. */
 static inline bool mc7_b7_native_detail(const char *build){
-    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+    if(!p1_host_portable(build)||(!p1_title("/01003D100E9C6000")&&
         !p1_title("/0100F7E00C70E000")))return false;
     const char *s=getenv("DM_RES_SCALE");
     bool supersample=s&&(!strcmp(s,"1.25")||!strcmp(s,"1.5")||!strcmp(s,"2"));
@@ -183,7 +194,7 @@ static inline bool mc7_b7_native_detail(const char *build){
  * B5 FC, Hogwarts light-grid workaround and W3 camera unchanged.
  * No shader-specific sky/goal-area claim; no blanket output rewrite. */
 static inline bool mc7_b8_lighting(const char *build){
-    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+    if(!p1_host_portable(build)||(!p1_title("/01003D100E9C6000")&&
         !p1_title("/0100F7E00C70E000")))return false;
     bool ok=true;
     if(setenv("MC7_NAN_KEEP","1",0))ok=false;
@@ -194,7 +205,7 @@ static inline bool mc7_b8_lighting(const char *build){
     return ok;
 }
 static inline bool mc7_cv6_performance(const char *build){
-    if(!p1_host_021(build))return false;
+    if(!p1_host_portable(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
     const bool db=p1_title("/010035F022078000");
     const bool w3=p1_title("/01003D100E9C6000");
@@ -233,8 +244,11 @@ static inline bool mc7_cv6_performance(const char *build){
     setenv("DM_VK_PASS_KEEP","1",0);
     setenv("DM_VK_BAR_KEEP","1",0);
     setenv("DM_VK_CHUNK_PASS","0",0);
-    setenv("DM_VK_UPLOAD_MT","5",0);
-    setenv("DM_VK_UPLOAD_MT_MIN","131072",0);
+    /* 0.2.2 fixes parallel upload races and splits >=512 KiB textures
+     * into row bands. Keep its stock 3-worker/256 KiB scheduling rather
+     * than the old wide-upload override; explicit host values survive here. */
+    setenv("DM_VK_UPLOAD_MT",p1_host_022(build)?"3":"5",0);
+    setenv("DM_VK_UPLOAD_MT_MIN",p1_host_022(build)?"262144":"131072",0);
     setenv("DM_THERMAL_CAP","1",0);
     /* Do not introduce a global NaN rewrite in Sparking; restore pre-P5
      * floating-point behavior and true atomic operations. The vendor
@@ -272,7 +286,7 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
      * images, so zero new images did not mean it was redundant.
      * Return to the CV2P13 texture availability policy. */
     setenv("DM_VK_EAGER_TEX","1",0);
-    if(p1_host_021(build))setenv("DM_VK_POOL_FB","1",0);
+    if(p1_host_portable(build))setenv("DM_VK_POOL_FB","1",0);
     setenv("MC7_SERIAL_DISPATCH","0",0);
     if(mc7_w6_witcher(build)){
         setenv("MC7_NAN_KEEP","1",0);
@@ -300,13 +314,13 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
 /* Set after the FC27 readiness check verifies the local pack and camera words. */
 static atomic_bool mc7_fc27_verified_pack;
 static inline bool mc7_fc27_docked_655360(const char *build,const char *pack,const char *mode){
-    if((!p1_host_20(build)&&!p1_host_021(build))||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
+    if((!p1_host_20(build)&&!p1_host_portable(build))||!p1_title("/0100C49025D3E000")||(mode&&*mode&&strcmp(mode,"1")))return false;
     if(!pack||!*pack)return atomic_load_explicit(&mc7_fc27_verified_pack,memory_order_relaxed);
     return !strcasecmp(pack,MC7_FC_BUILD_655360)||
         !strcasecmp(pack,MC7_FC_BUILD_655360 "00000000000000000000000000000000");
 }
 static inline bool p1_new_host(const char *build){
-    return !p1_host_021(build)&&(build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
+    return !p1_host_portable(build)&&(build||p1_mc7_host)&&((build&&!strcmp(build,"e446caefbb24"))||(build&&!strcmp(build,"ee7947e016f6"))||p1_host_recognized(build))&&
         (p1_title("/0100F2C0115B6000")||p1_title("/0100C49025D3E000"));
 }
 static inline bool p1_reviewed_host(const char *build){

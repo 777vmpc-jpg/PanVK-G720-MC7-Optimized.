@@ -39,7 +39,7 @@ static inline enum mc7_display_mode mc7_display_prepare(void){
     if(!mc7_display_enabled()&&!fcplan)return MC7_DISPLAY_HOST;
     if(ready&&!plan)return MC7_DISPLAY_HOST;
     const char *host=getenv("DM_BUILD_COMMIT");
-    if(!ready&&!p1_host_021(host)&&!p1_host_recognized(host)&&!fcplan)return MC7_DISPLAY_HOST;
+    if(!ready&&!p1_host_portable(host)&&!p1_host_recognized(host)&&!fcplan)return MC7_DISPLAY_HOST;
     if(mc7_w5_witcher(host)){
         const char *id=getenv("PN_BUILD_ID");
         const bool native=plan&&id&&strlen(id)>=32&&mc7_display_plan();

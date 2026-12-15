@@ -859,7 +859,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    const bool cv7_astc_only=nx_compat_mode()&&p1_host_021(astc_host);
+    const bool cv7_astc_only=nx_compat_mode()&&p1_host_portable(astc_host);
     bool astc_requested=cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0);
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
@@ -2378,7 +2378,7 @@ static bool r63_opt_enabled(void){
     /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
      * existing conservative validated graphics-only optimizer, not deep
      * mode, fast math, precision changes or shader skipping. */
-    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_021(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -4096,8 +4096,8 @@ static void mc7_fc_cache_limit(void){
 static void p38_fc_defaults(const char *build,bool reviewed){
     const char *off=getenv("MC7_FC_FRAME");
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
-    const bool exact=(reviewed||p1_host_021(build))&&p1_is_0111(build);
-    if(p1_host_021(build))mc7_fc_cache_limit();
+    const bool exact=(reviewed||p1_host_portable(build))&&p1_is_0111(build);
+    if(p1_host_portable(build))mc7_fc_cache_limit();
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
@@ -4110,7 +4110,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     if(exact){
         unsigned avail=r105_available_mib();
         int sdk=android_get_device_api_level();
-        struct mc7_p38_budget b=mc7_b2_fc_budget(avail,sdk>=37,p1_host_021(build));
+        struct mc7_p38_budget b=mc7_b2_fc_budget(avail,sdk>=37,p1_host_portable(build));
         atomic_store_explicit(&p38_fc_pressure,true,memory_order_relaxed);
         /* The FC trace moved a saturated replay thread onto the slower
          * cluster. Keep it mobile across the allowed high-capacity cores. */
@@ -4122,7 +4122,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PREWARM","2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
-        if(p1_host_021(build)){
+        if(p1_host_portable(build)){
             /* CV2P14 reduced batch size without an observed improvement.
              * Restore the earlier values; preserve real waits and cadence.
              * Limit only fence-aware cache pruning, not pool finalization. */
@@ -4199,8 +4199,9 @@ static void p58_wide_upload(const char *build){
         if(p58){
             const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
             const bool fc114=mc7_b5_fc_upload(build);
-            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(fc114?"3":"5"),1);
-            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(fc114?"262144":"131072"),1);
+            const bool stock=fc114||p1_host_022(build);
+            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(stock?"3":"5"),1);
+            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(stock?"262144":"131072"),1);
             if(fc114)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
         }
         LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
@@ -4267,10 +4268,10 @@ static void mc7_performance_defaults(void)
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
     if(!p1_reviewed_host(build)){
-        if(p1_021_profile(build))LOGI("N021: portable title profiles enabled; legacy command hooks disabled");
+        if(p1_021_profile(build))LOGI("%s: portable title profiles enabled; legacy command hooks disabled",p1_host_022(build)?"N022":"N021");
         const char *profile=getenv("MC7_POWER_PROFILE");
         if((!profile||strcmp(profile,"performance"))&&!p55&&!(boost&&mc7_w6_witcher(build))&&
-           !(boost&&p1_host_021(build)&&p1_title("/0100C49025D3E000"))){
+           !(boost&&p1_host_portable(build)&&p1_title("/0100C49025D3E000"))){
             setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
             if(!frame_work)setenv("DM_VK_ADPF_SPAN","0",1);
@@ -4279,7 +4280,7 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_PACE_LOG","5000",0);
         LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
              build?build:"unknown",!profile||strcmp(profile,"performance"));
-        if(boost&&p1_host_021(build)){
+        if(boost&&p1_host_portable(build)){
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
             if(fc){

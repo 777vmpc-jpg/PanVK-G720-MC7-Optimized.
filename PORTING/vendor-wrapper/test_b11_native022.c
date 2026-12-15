@@ -1,0 +1,46 @@
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include "mc7_display.h"
+int main(void){
+    const char *host="7ee9f0c957e9",*old="8d8214e74b60",*unknown="7ee9f0c957e8";
+    assert(p1_host_022(host)&&!p1_host_021(host)&&p1_host_portable(host));
+    assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
+    assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));
+    const char *titles[]={"/t/0100C49025D3E000","/t/01003D100E9C6000","/t/0100F7E00C70E000","/t/0100F2C0115B6000","/t/010035F022078000","/t/0000000000000000"};
+    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO"};
+    for(unsigned i=0;i<6;i++){
+        for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++)assert(!unsetenv(keys[k]));
+        assert(!setenv("DM_TEMP",titles[i],1));
+        assert(!setenv("DM_BUILD_COMMIT",host,1));
+        assert(!p1_new_host(host)&&!p1_reviewed_host(host)&&!p1_is_0111_exact(host));
+        assert(!p1_021_profile(unknown)&&!mc7_cv6_performance(unknown));
+        assert(p1_021_profile(host)==(i==0||i==2||i==3||i==4));
+        assert(mc7_b5_fc_upload(host)==(i==0));
+        assert(mc7_cv6_performance(host)==(i==0||i==1||i==2||i==4));
+        if(i==0||i==1||i==2||i==4){
+            assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"3"));
+            assert(!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"262144"));
+        }
+        if(i==1||i==2){
+            assert(!strcmp(getenv("DM_RES_SCALE"),"1")&&!strcmp(getenv("DM_VK_TEX_SOFT"),"0"));
+            assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
+        }
+        assert(mc7_alt021_start(host,3200)==(i<5));
+        if(i<5){
+            assert(strstr(getenv("DM_VK_PCACHE"),i==0?"b5-light-r1-022-fp0.bin":"MC7_022-fp0.bin"));
+            assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),i==2?"2560":"2048"));
+        }else assert(!getenv("DM_VK_PCACHE"));
+        assert(!getenv("DM_VK_REUP_SAME")&&!getenv("DM_VK_IMG_GPU_ONCE")&&!getenv("DM_VK_GAR_MEMO"));
+    }
+    assert(!setenv("DM_TEMP",titles[0],1));
+    assert(!setenv("DM_VK_PCACHE","/t/user.cache",1));
+    assert(mc7_alt021_start(host,3200)&&!strcmp(getenv("DM_VK_PCACHE"),"/t/user.cache"));
+    assert(mc7_fc27_docked_655360(host,MC7_FC_BUILD_655360,NULL));
+    assert(mc7_display_prepare()==MC7_DISPLAY_FC);
+    assert(!setenv("DM_TEMP",titles[1],1));
+    assert(!setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1));
+    assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
+    assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+    puts("B11 official 0.2.2 portable profiles, title isolation, legacy gate, cache, stock uploads and camera PASS");
+    return 0;
+}
