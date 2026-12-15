@@ -1,0 +1,66 @@
+name: MC7 TC2 provisioning audit
+on:
+  push:
+    branches: [lab/mc7-tc2-provisioning]
+    paths: ['.github/workflows/mc7-tc2-provisioning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check host resources and official public sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          { uname -m; df -h .; free -h; nproc; } | tee evidence/host.txt
+          export GIT_TERMINAL_PROMPT=0
+          git clone --depth 1 --branch TC2-2023.10.04 https://git.gitlab.arm.com/arm-reference-solutions/build-scripts.git build-scripts
+          git clone --depth 1 --branch TC2-2023.10.04 https://gitlab.arm.com/arm-reference-solutions/arm-reference-solutions-manifest.git manifest
+          git clone --depth 1 --branch TC2-2023.10.04 https://git.gitlab.arm.com/arm-reference-solutions/model-scripts.git model-scripts
+          git clone --depth 1 --branch TC2-2023.08.15 https://git.gitlab.arm.com/arm-reference-solutions/device-profile.git device-profile
+          git -C build-scripts grep -n -E 'GPU_(KERNEL_DRIVER|GRALLOC_DRIVER|USER_BINS|KERNEL_VERSION|GRALLOC_VERSION|USER_BINS_VERSION)|gpu_prebuilt|docker.*registry' > evidence/build-references.txt || true
+          git -C manifest grep -n -i -E 'mali|gpu|prebuilt' > evidence/manifest-references.txt || true
+          git -C device-profile grep -n -i -E 'mali|gpu_prebuilt' -- '*.mk' '*.bp' > evidence/device-references.txt || true
+          git -C model-scripts grep -n -i -E 'gpu|adb|android.img|fip-tc.bin' -- 'tc2/*' > evidence/model-references.txt || true
+          cat evidence/build-references.txt
+          cat evidence/manifest-references.txt
+      - name: Locate declared public Git endpoints without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, pathlib, subprocess, urllib.parse, os
+          refs = pathlib.Path('evidence/build-references.txt').read_text()
+          variables = ['GPU_KERNEL_DRIVER','GPU_GRALLOC_DRIVER','GPU_USER_BINS']
+          found = {}
+          for key in variables:
+              matches = re.findall(r'\b'+key+r'\s*=\s*["\x27]?(https://[^\s"\x27;<>]+)', refs)
+              found[key] = sorted(set(matches))
+          env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false')
+          with open('evidence/endpoints.txt','w') as out:
+              for key, urls in found.items():
+                  if not urls:
+                      print(key+': no literal public URL in scripts',file=out)
+                  for url in urls:
+                      u = urllib.parse.urlsplit(url)
+                      if u.hostname not in ('gitlab.arm.com','git.gitlab.arm.com','github.com','android.googlesource.com') or u.username or u.password or '$' in url:
+                          print(key+': skipped unresolved or non-allowlisted endpoint',file=out)
+                          continue
+                      try:
+                          p=subprocess.run(['git','ls-remote','--exit-code',url,'HEAD'],capture_output=True,text=True,timeout=30,env=env)
+                          print(key+': '+url+' status='+str(p.returncode),file=out)
+                      except subprocess.TimeoutExpired:
+                          print(key+': '+url+' timeout',file=out)
+          PY
+          cat evidence/endpoints.txt
+          echo 'Audit only: no Android boot, Mali execution, or runtime driver change' | tee evidence/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tc2-provisioning-audit
+          path: evidence/
+          retention-days: 7
