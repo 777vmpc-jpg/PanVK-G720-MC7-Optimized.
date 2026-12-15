@@ -46,6 +46,20 @@ jobs:
             fi
           done
           test -d build-scripts/.git && test -d model-scripts/.git
+      - name: Inspect official GPU prebuilt provisioning route
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          sed -n '1,115p;230,320p' build-scripts/build-android.sh > results/android-provisioning.txt
+          sed -n '1,220p' model-scripts/tc2/run_model.sh > results/model-invocation.txt
+          git -C build-scripts grep -n -i -E 'gpu_prebuilt|gpu_user_bins|hwr-prebuilt|wget|curl' -- '*.sh' '*.md' '*.mk' > results/prebuilt-references.txt || true
+          cat results/prebuilt-references.txt
+          # This is the public device-profile dependency from the pinned manifest.
+          git clone --depth 1 --branch TC2-2023.08.15 https://git.gitlab.arm.com/arm-reference-solutions/device-profile.git device-profile
+          git -C device-profile grep -n -i -E 'gpu_prebuilt|gpu_user_bins|mali_csffw|libGLES_mali|prebuilt.*gpu' -- '*.mk' '*.bp' '*.sh' '*.md' > results/device-gpu-references.txt || true
+          cat results/device-gpu-references.txt
+          echo 'Public source inspection only; no licensed binary downloaded and no bootable Android image obtained.' | tee results/provisioning-status.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
