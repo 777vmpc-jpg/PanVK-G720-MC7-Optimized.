@@ -1,0 +1,58 @@
+name: MC7 TC2 lab preflight
+on:
+  push:
+    branches: [lab/mc7-tc2-provisioning]
+    paths: ['.github/workflows/mc7-tc2-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate boot harness and compile Android Vulkan probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          bash -n lab/tc2_lab.sh
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [[ ! -d "$ndk" ]]; then
+            ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          fi
+          cc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          test -x "$cc"
+          "$cc" --version | tee evidence/compiler.txt
+          "$cc" -std=c11 -O2 -Wall -Wextra -Werror lab/vk_identity.c -o evidence/mc7_identity -lvulkan
+          readelf -h evidence/mc7_identity | tee evidence/elf.txt
+          grep -q AArch64 evidence/elf.txt
+          readelf -d evidence/mc7_identity | tee evidence/dependencies.txt
+          grep -q 'libvulkan.so' evidence/dependencies.txt
+          temp="$(mktemp -d)"
+          export TC2_WORKSPACE="$temp"
+          export TC2_MODEL="$temp/mock-fvp"
+          set +e
+          bash lab/tc2_lab.sh check > evidence/missing-images.txt 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 10
+          mkdir -p "$temp/output/android-fvp/deploy/tc2" "$temp/run-scripts/tc2"
+          for f in bl1-tc.bin fip-tc.bin scp_ramfw.bin scp_romfw.bin android.img ramdisk_uboot.img; do
+            printf 'fixture only' > "$temp/output/android-fvp/deploy/tc2/$f"
+          done
+          printf '#!/bin/bash\nexit 0\n' > "$TC2_MODEL"
+          chmod +x "$TC2_MODEL"
+          touch "$temp/run-scripts/tc2/run_model.sh"
+          bash lab/tc2_lab.sh check | tee evidence/fixture-check.txt
+          rm -rf "$temp"
+          echo 'PASS: shell syntax, missing-input gate, mock fixture gate, Android ARM64 Vulkan probe compilation. No real boot.' | tee evidence/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tc2-lab-preflight
+          path: evidence/
+          retention-days: 7
