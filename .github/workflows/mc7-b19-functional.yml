@@ -4,6 +4,9 @@ on:
     branches: [mali/mc7-b19-fc-camera-isolation]
     paths: ['.github/workflows/mc7-b19-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

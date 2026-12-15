@@ -62,7 +62,7 @@ static const struct mc7_bg_band mc7_bg_band_p69={0.775f,0.83f,0.98f,1.10f,1.29f}
  * from buffers; 2 = constant w with vertex attributes; 3 = constant w without. */
 static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls,const struct mc7_bg_band *band){
     *cls=0;
-    const bool scale=band->scale>0.0f;
+    const bool scale=band&&band->scale>0.0f;
     if(!w||nw<6||w[0]!=0x07230203u)return NULL;
     uint32_t bound=w[3];if(!bound||bound>(1u<<22))return NULL;
     uint32_t entry_fn=0,pos_var=0,pos_struct=0,pos_member=0,block_var=0,t_float=0,t_v4=0,t_int=0,t_bool=0;
@@ -129,6 +129,9 @@ static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls
     if(pos_var&&(!var_ptr[pos_var]||ptr_sc[var_ptr[pos_var]]!=3||ptr_pointee[var_ptr[pos_var]]!=t_v4))goto done;
     if(w_calc&&inputs)goto done;   /* the 3D world and its shadow maps: as drawn */
     int kind=w_calc?1:inputs?2:3;
+    /* Classification-only mode: identical structural checks, but no
+     * output allocation, instruction emission or discarded module. */
+    if(!band){*cls=kind;goto done;}
     uint32_t next=bound;
     uint32_t p_out_v4=0,c_member=0,new_int=0,new_bool=0;
     if(pos_var)block_var=0;
@@ -205,6 +208,11 @@ done:
     return out;
 }
 static uint32_t *mc7_bg_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){return mc7_bg_vs_ex(w,nw,out_n,cls,&mc7_bg_band_p62);}
+static inline int mc7_bg_classify(const uint32_t *w,size_t nw){
+    int cls=0;size_t ignored=0;
+    (void)mc7_bg_vs_ex(w,nw,&ignored,&cls,NULL);
+    return cls;
+}
 /* the log of the modules that got the snap (first 16, then every 64th) */
 static void mc7_bg_note(uint64_t h,int cls){
     static atomic_uint n,by[4];

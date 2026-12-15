@@ -2645,14 +2645,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
      * has no twin (uw_cls stays 0). The crowd's shader is left as drawn. */
     bool bg=false,uw_back=false;
     if(!uw&&h!=0xe38404aa6d2bcaa9ull&&mc7_bg_on()>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
-        size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);
-        if(uw){
-            mc7_bg_note(h,bc);bg=true;
-            if(mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))){
-                /* Keep eligibility for the existing P69 pipeline variant,
-                 * but compile the base module with its original projection. */
-                free(uw);uw=NULL;
-            }else{uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;}
+        if(mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))){
+            /* No throwaway P62 SPIR-V. Classify only when a P69
+             * variant is requested; base module remains unmodified. */
+            if(mc7_bg69_on()>0){
+                int bc=mc7_bg_classify(ci->pCode,ci->codeSize/4);
+                if(bc){mc7_bg_note(h,bc);bg=true;}
+            }
+        }else{
+            size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);
+            if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);bg=true;}
         }
     }
     uint32_t *ce=NULL;const VkShaderModuleCreateInfo *pre_ce=ci;VkShaderModuleCreateInfo cem;

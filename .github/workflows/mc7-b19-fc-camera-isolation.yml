@@ -4,6 +4,9 @@ on:
     branches: [mali/mc7-b19-fc-camera-isolation]
     paths: ['.github/workflows/mc7-b19-fc-camera-isolation.yml']
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -294,7 +297,7 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S vert PORTING/vendor-wrapper/test_uw_full.vert -o /tmp/w2-vs.spv
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_witcher_fb.c -o /tmp/test-witcher-fb -l:libvulkan.so.1
           VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" /tmp/test-witcher-fb /tmp/w2-vs.spv
-      - name: Test the FC 27 background fill (P62) and menu fill (P69), also drawn on lavapipe
+      - name: Test FC 27 background classification without duplicate output and P62/P69 on lavapipe
         run: |
           set -euxo pipefail
           for s in test_bg_pull test_bg_3d; do

@@ -33,6 +33,14 @@ static uint32_t *load(const char *p,size_t *n){
 static int run(const char *in,const char *out){
     size_t n=0,on=0;uint32_t *w=load(in,&n);if(!w){printf("cannot read %s\n",in);exit(2);}
     int cls=0;uint32_t *o=mc7_bg_on()>0?mc7_bg_vs(w,n,&on,&cls):NULL;
+    /* Classification alone must return no generated words and preserve
+     * the output-length sentinel. Compare against both emitted bands. */
+    size_t untouched=123456;int only=0;
+    uint32_t *discard=mc7_bg_vs_ex(w,n,&untouched,&only,NULL);
+    if(discard||untouched!=123456||only!=mc7_bg_classify(w,n)||
+       (mc7_bg_on()>0&&only!=(o?cls:0))){
+        printf("FAIL: classification-only divergence (%s)\n",in);exit(1);
+    }
     if(o){FILE *f=fopen(out,"wb");if(!f||fwrite(o,4,on,f)!=on)exit(2);fclose(f);}
     else{FILE *f=fopen(out,"wb");if(!f||fwrite(w,4,n,f)!=n)exit(2);fclose(f);}   /* as it was: spirv-val sees it too */
     /* P69: the same module with the wider band and the stretch */
@@ -68,6 +76,10 @@ static int registry(void){
 }
 int main(int argc,char **argv){
     if(argc<11)return 2;
+    uint32_t invalid[6]={0x07230203u,0x10000,0,2,0,0};
+    if(mc7_bg_classify(NULL,0)||mc7_bg_classify(invalid,6)){
+        puts("FAIL: invalid classification");return 1;
+    }
     const char *m=getenv("MC7_TEST_BG");const bool want=!m||strcmp(m,"off")!=0;
     unsetenv("PN_BUILD_ID");unsetenv("DM_ASPECT_PLAN");
     if(want){
@@ -94,7 +106,7 @@ int main(int argc,char **argv){
     int a=run(argv[1],argv[2]),b=run(argv[3],argv[4]),c=run(argv[5],argv[6]),d=run(argv[7],argv[8]),e=run(argv[9],argv[10]);
     printf("3D with attributes %d, full-screen %d, 3D pulled %d, 2D %d, 2D plain position %d\n",a,b,c,d,e);
     if(want?(a!=0||b!=3||c!=1||d!=2||e!=2):(a||b||c||d||e)){printf("FAIL\n");return 1;}
-    printf("PASS\n");
+    printf("PASS: classification-only equals generated P62/P69 eligibility; no output emitted\n");
     (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;(void)mc7_uw_vs;(void)mc7_uw_fs;(void)mc7_bg_note;
     return 0;
 }
