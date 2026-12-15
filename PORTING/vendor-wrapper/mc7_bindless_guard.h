@@ -63,9 +63,18 @@ static VKAPI_ATTR void VKAPI_CALL p48_update_sets(VkDevice dev,uint32_t n,const 
     if(!hit){mc7_tw_update_sets(dev,n,w,m,c);return;}
     size_t ni=0;
     for(uint32_t i=0;i<n;i++)if((uintptr_t)w[i].dstSet==set&&w[i].pImageInfo&&(w[i].dstBinding==0||w[i].dstBinding==2))ni+=w[i].descriptorCount;
-    VkWriteDescriptorSet *cw=malloc((size_t)n*sizeof(*cw));
-    VkDescriptorImageInfo *ci=malloc((ni?ni:1)*sizeof(*ci));
-    if(!cw||!ci){free(cw);free(ci);mc7_tw_update_sets(dev,n,w,m,c);return;}
+    /* B15: only FC on the exact 0.2.2 release. Small bindless writes
+     * do not need two heap allocations. Automatic storage remains
+     * valid until the synchronous update returns. No descriptor
+     * reuse, dropped writes, layout changes or new lifetime rules.
+     * Keep the old heap path for large writes and other titles. */
+    VkWriteDescriptorSet cw_small[16];
+    VkDescriptorImageInfo ci_small[64];
+    const bool small=n<=16u&&ni<=64u&&p1_host_022(getenv("DM_BUILD_COMMIT"))&&
+        p1_title("/0100C49025D3E000");
+    VkWriteDescriptorSet *cw=small?cw_small:malloc((size_t)n*sizeof(*cw));
+    VkDescriptorImageInfo *ci=small?ci_small:malloc((ni?ni:1)*sizeof(*ci));
+    if(!cw||!ci){if(!small){free(cw);free(ci);}mc7_tw_update_sets(dev,n,w,m,c);return;}
     size_t at=0;uint64_t nulls=0;
     pthread_mutex_lock(&p48_mu);
     bool rec=p48_alloc_locked();
@@ -82,7 +91,7 @@ static VKAPI_ATTR void VKAPI_CALL p48_update_sets(VkDevice dev,uint32_t n,const 
     }
     pthread_mutex_unlock(&p48_mu);
     mc7_tw_update_sets(dev,n,cw,m,c);
-    free(cw);free(ci);
+    if(!small){free(cw);free(ci);}
     if(nulls){
         uint64_t t=atomic_fetch_add(&p48_nulls,nulls)+nulls;
         if(t==nulls||(!(t&(t-1))&&t>=1024))LOGI("P48 bindless guard: %llu null views written as the zero texture",(unsigned long long)t);
