@@ -103,7 +103,7 @@ static inline unsigned mc7_b2_tm_budget(const char *build){
  * native engine async scheduling, working-set policy, texture formats,
  * and shader behavior. Only constrain background compilation at startup
  * and carry the compatible b2 pipeline/key cache across package labels.
- * Do not force a new cache identity or override explicit host settings. */
+ * B10 isolates the default FC cache; explicit host settings are retained. */
 static inline bool mc7_alt021_start(const char *build,unsigned avail){
     if(!p1_host_021(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
     const char *off=getenv("MC7_ALT021_PERF");
@@ -113,28 +113,84 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     /* B2: cap both observed titles at two startup workers. Native
      * asynchronous frame-path scheduling remains unchanged. The engine
      * has its own live memory gate; do not remove pixel-input cover pairs. */
-    if(setenv("DM_VK_PREWARM_MEM_MB","2048",0))ok=false;
-    if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB","2048",0))ok=false;
+    /* 118.40.114 P40 Hogwarts used 2560 MiB, but this early
+     * alternative host policy previously supplied 2048 before P40.
+     * Restore the old default only for Hogwarts; adapt the same floor
+     * to the 0.2.1 shader-preparation guard. Respect explicit settings. */
+    const char *floor=p1_title("/0100F7E00C70E000")?"2560":"2048";
+    if(setenv("DM_VK_PREWARM_MEM_MB",floor,0))ok=false;
+    if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",floor,0))ok=false;
     /* FC: the 114 ALT021 trace prepared 936 keys on four workers,
      * discarded 472 and then ran under severe memory pressure. Limit
      * startup prewarm worker creation, not the guest's asynchronous
      * graphics/compute policy or the validated cache entries.
      * Preserve explicit zero/one/two, including diagnostic off. */
-    if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)){
+    if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)||
+       p1_title("/0100F7E00C70E000")){
         const char *pre=getenv("DM_VK_PREWARM");
         char *end=NULL;
         long workers=pre?strtol(pre,&end,10):0;
         if(!pre||(end!=pre&&!*end&&workers>2))
             if(setenv("DM_VK_PREWARM","2",1))ok=false;
     }
+    /* B8: exact Hogwarts, startup pressure trial. The host's preparing
+     * step runs before game code and supports PSO_PREP_THREADS. Cap only
+     * the number of concurrent compilers; preserve cached entries, the
+     * minimum RAM guard, prefetch, and explicit lower worker settings.
+     * Do not claim this fixes the first-content image loading cost. */
+    if(p1_title("/0100F7E00C70E000")){
+        const char *s=getenv("DM_VK_PSO_PREP_THREADS");char *end=NULL;
+        long n=s?strtol(s,&end,10):0;
+        if(!s||(end!=s&&!*end&&n>2))
+            if(setenv("DM_VK_PSO_PREP_THREADS","2",1))ok=false;
+    }
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         const char *temp=getenv("DM_TEMP");
         char cache[1024];
         if(temp&&temp[0]=='/'){
-            int n=snprintf(cache,sizeof(cache),"%s/vk_pipelines-MC7_b2-fp0.bin",temp);
+            /* B10: isolate FC's compiled cache from b2-b9. The native
+             * cache validates the vendor UUID, but it is shared across
+             * our bridge revisions. A fresh namespace is a controlled
+             * recovery attempt, not a confirmed cache corruption fix.
+             * Keep the B5 graphics source and all explicit settings.
+             * Do not delete or overwrite the old cache or its keys. */
+            const char *file=mc7_b5_fc_upload(build)?"vk_pipelines-MC7_b5-light-r1-fp0.bin":"vk_pipelines-MC7_b2-fp0.bin";
+            int n=snprintf(cache,sizeof(cache),"%s/%s",temp,file);
             if(n<=0||(size_t)n>=sizeof(cache)||setenv("DM_VK_PCACHE",cache,0))ok=false;
         }
     }
+    return ok;
+}
+/* B7: original image detail for the exact W3/Hogwarts host only.
+ * Source reviewed: vka_resscale.inc reads DM_RES_SCALE once at device
+ * start; vka_tex.c uses DM_VK_TEX_SOFT to omit the finest mips.
+ * User explicitly requested original detail. Retain valid supersampling
+ * choices and leave SGSR/NDSR, swapchain and all FC policy alone.
+ * This does not repair game-side dynamic resolution or lighting. */
+static inline bool mc7_b7_native_detail(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+        !p1_title("/0100F7E00C70E000")))return false;
+    const char *s=getenv("DM_RES_SCALE");
+    bool supersample=s&&(!strcmp(s,"1.25")||!strcmp(s,"1.5")||!strcmp(s,"2"));
+    bool ok=true;
+    if(!supersample&&setenv("DM_RES_SCALE","1",1))ok=false;
+    if(setenv("DM_VK_TEX_SOFT","0",1))ok=false;
+    return ok;
+}
+/* B8: user confirmed B6 lighting in W3 and Hogwarts. Restore the
+ * actual precision and texture-availability defaults, independent of
+ * B6's changed deswizzle worker count. Keep B7 native-detail guard,
+ * B5 FC, Hogwarts light-grid workaround and W3 camera unchanged.
+ * No shader-specific sky/goal-area claim; no blanket output rewrite. */
+static inline bool mc7_b8_lighting(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+        !p1_title("/0100F7E00C70E000")))return false;
+    bool ok=true;
+    if(setenv("MC7_NAN_KEEP","1",0))ok=false;
+    if(setenv("MC7_NAN_BITS","1",0))ok=false;
+    if(setenv("MC7_NAN_GUARD","0",0))ok=false;
+    if(setenv("DM_VK_POOL_FB","1",0))ok=false;
+    if(setenv("DM_VK_TABLE_PREMAKE","1",0))ok=false;
     return ok;
 }
 static inline bool mc7_cv6_performance(const char *build){
@@ -144,6 +200,8 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
+    (void)mc7_b7_native_detail(build);
+    (void)mc7_b8_lighting(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;
