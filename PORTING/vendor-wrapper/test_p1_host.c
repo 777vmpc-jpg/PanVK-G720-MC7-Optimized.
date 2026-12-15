@@ -303,5 +303,31 @@ int main(void){
         }
     }
     puts("MC7 b7 exact-title native detail policy PASS");
+    const char *lightkeys[]={"MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","MC7_TBUF_ATOMIC","MC7_NAN_HOLD"};
+    for(unsigned i=0;i<sizeof(titles)/sizeof(titles[0]);i++){
+        assert(!setenv("DM_TEMP",titles[i],1));
+        for(unsigned j=0;j<sizeof(lightkeys)/sizeof(lightkeys[0]);j++)assert(!unsetenv(lightkeys[j]));
+        assert(!mc7_b8_lighting("unknown"));
+        assert(mc7_b8_lighting("8d8214e74b60")==(i<2));
+        if(i<2){
+            assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
+            assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
+            assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
+        }else assert(!getenv("MC7_NAN_KEEP"));
+        assert(!getenv("DM_VK_UPLOAD_MT")&&!getenv("DM_VK_UPLOAD_MT_MIN")&&!getenv("MC7_TBUF_ATOMIC")&&!getenv("MC7_NAN_HOLD"));
+    }
+    assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
+    assert(!setenv("DM_VK_PREWARM","4",1));
+    assert(!setenv("DM_VK_PSO_PREP_THREADS","4",1));
+    assert(mc7_alt021_start("8d8214e74b60",2400));
+    assert(!strcmp(getenv("DM_VK_PREWARM"),"2")&&!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"2"));
+    assert(!setenv("DM_VK_PSO_PREP_THREADS","1",1));
+    assert(mc7_alt021_start("8d8214e74b60",2400));
+    assert(!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"1"));
+    assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+    assert(!setenv("DM_VK_PSO_PREP_THREADS","4",1));
+    assert(mc7_alt021_start("8d8214e74b60",2400));
+    assert(!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"4"));
+    puts("MC7 b8 lighting and startup scope PASS");
     return 0;
 }

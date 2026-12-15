@@ -120,12 +120,24 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
      * startup prewarm worker creation, not the guest's asynchronous
      * graphics/compute policy or the validated cache entries.
      * Preserve explicit zero/one/two, including diagnostic off. */
-    if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)){
+    if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)||
+       p1_title("/0100F7E00C70E000")){
         const char *pre=getenv("DM_VK_PREWARM");
         char *end=NULL;
         long workers=pre?strtol(pre,&end,10):0;
         if(!pre||(end!=pre&&!*end&&workers>2))
             if(setenv("DM_VK_PREWARM","2",1))ok=false;
+    }
+    /* B8: exact Hogwarts, startup pressure trial. The host's preparing
+     * step runs before game code and supports PSO_PREP_THREADS. Cap only
+     * the number of concurrent compilers; preserve cached entries, the
+     * minimum RAM guard, prefetch, and explicit lower worker settings.
+     * Do not claim this fixes the first-content image loading cost. */
+    if(p1_title("/0100F7E00C70E000")){
+        const char *s=getenv("DM_VK_PSO_PREP_THREADS");char *end=NULL;
+        long n=s?strtol(s,&end,10):0;
+        if(!s||(end!=s&&!*end&&n>2))
+            if(setenv("DM_VK_PSO_PREP_THREADS","2",1))ok=false;
     }
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         const char *temp=getenv("DM_TEMP");
@@ -153,6 +165,22 @@ static inline bool mc7_b7_native_detail(const char *build){
     if(setenv("DM_VK_TEX_SOFT","0",1))ok=false;
     return ok;
 }
+/* B8: user confirmed B6 lighting in W3 and Hogwarts. Restore the
+ * actual precision and texture-availability defaults, independent of
+ * B6's changed deswizzle worker count. Keep B7 native-detail guard,
+ * B5 FC, Hogwarts light-grid workaround and W3 camera unchanged.
+ * No shader-specific sky/goal-area claim; no blanket output rewrite. */
+static inline bool mc7_b8_lighting(const char *build){
+    if(!p1_host_021(build)||(!p1_title("/01003D100E9C6000")&&
+        !p1_title("/0100F7E00C70E000")))return false;
+    bool ok=true;
+    if(setenv("MC7_NAN_KEEP","1",0))ok=false;
+    if(setenv("MC7_NAN_BITS","1",0))ok=false;
+    if(setenv("MC7_NAN_GUARD","0",0))ok=false;
+    if(setenv("DM_VK_POOL_FB","1",0))ok=false;
+    if(setenv("DM_VK_TABLE_PREMAKE","1",0))ok=false;
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -161,6 +189,7 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
     (void)mc7_b7_native_detail(build);
+    (void)mc7_b8_lighting(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;
