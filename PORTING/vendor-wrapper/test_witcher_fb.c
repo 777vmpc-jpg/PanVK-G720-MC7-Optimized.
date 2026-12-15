@@ -24,6 +24,12 @@ static void scope(void){
     setenv("DM_BUILD_COMMIT","8d8214e74b61",1);
     assert(!mc7_witcher_plain_fb(&ci,&out));
     setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
+    assert(mc7_witcher_plain_fb(&ci,&out));
+    setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1);
+    assert(mc7_witcher_plain_fb(&ci,&out));
+    setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1);
+    assert(!mc7_witcher_plain_fb(&ci,&out));
+    setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1);
     setenv("DM_TEMP","/temp/0100C49025D3E000",1);
     assert(!mc7_witcher_plain_fb(&ci,&out));
     setenv("DM_TEMP","/temp/01003D100E9C6000",1);

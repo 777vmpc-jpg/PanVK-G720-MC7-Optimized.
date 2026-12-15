@@ -217,7 +217,7 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
 }
 #include "mc7_cv8_astc_chain.h"
-static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_021(getenv("DM_BUILD_COMMIT"));}
+static bool cv7_astc_only(void){return nx_compat_mode()&&p1_host_portable(getenv("DM_BUILD_COMMIT"));}
 static bool cv12_sparking_compat(void){
     return cv7_astc_only()&&p1_title("/010035F022078000");
 }

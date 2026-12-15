@@ -18,7 +18,7 @@ static inline bool mc7_witcher_plain_fb(const VkFramebufferCreateInfo *ci,
        fa->pNext||fa->attachmentImageInfoCount)return false;
     const char *build=getenv("DM_BUILD_COMMIT"),*pack=getenv("PN_BUILD_ID");
     const char *opt=getenv("MC7_WITCHER_EMPTY_FB");
-    if((!p1_host_20(build)&&!p1_host_021(build))||!p1_title("/01003D100E9C6000")||
+    if((!p1_host_20(build)&&!p1_host_portable(build))||!p1_title("/01003D100E9C6000")||
        (opt&&!strcmp(opt,"0"))||!pack||
        (strcasecmp(pack,"4bc4a8a814fd46a4831b3aa8e689886b")&&
         strcasecmp(pack,"4bc4a8a814fd46a4831b3aa8e689886b0104c339000000000000000000000000")))

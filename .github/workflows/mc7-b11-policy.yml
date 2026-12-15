@@ -37,6 +37,9 @@ jobs:
           ]:
               assert s.count(new)==1, 'unexpected HAL change'
               s=s.replace(new,old)
+          for name,expected in [('mc7_witcher_fb.h','ab3ed4dc97f45d4a47eb60a7331484d2fde6d948'),('mc7_bc_upload.h','d52974a24d852cbe4ab9f8cc7f2f642c4b98d962')]:
+              original=Path('PORTING/vendor-wrapper',name).read_bytes().replace(b'p1_host_portable(',b'p1_host_021(')
+              assert hashlib.sha1(b'blob '+str(len(original)).encode()+b'\0'+original).hexdigest()==expected, name+' beyond host gate changes'
           s=s.replace(b'p1_host_portable(',b'p1_host_021(')
           assert hashlib.sha1(b'blob '+str(len(s)).encode()+b'\0'+s).hexdigest()=='be9de91a7fed0b4c5e619ea3a8324256d6252bd1', 'B5 HAL beyond portable gate changes'
           PY
