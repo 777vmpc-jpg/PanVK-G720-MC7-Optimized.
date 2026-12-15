@@ -61,8 +61,31 @@ static VKAPI_ATTR void VKAPI_CALL p48_update_sets(VkDevice dev,uint32_t n,const 
     bool hit=false;
     if(set&&zv&&w&&p48_on())for(uint32_t i=0;i<n&&!hit;i++)hit=(uintptr_t)w[i].dstSet==set&&w[i].pImageInfo&&(w[i].dstBinding==0||w[i].dstBinding==2);
     if(!hit){mc7_tw_update_sets(dev,n,w,m,c);return;}
+    const bool fc022=p1_host_022(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000");
     size_t ni=0;
-    for(uint32_t i=0;i<n;i++)if((uintptr_t)w[i].dstSet==set&&w[i].pImageInfo&&(w[i].dstBinding==0||w[i].dstBinding==2))ni+=w[i].descriptorCount;
+    bool needs_zero=false;
+    for(uint32_t i=0;i<n;i++)if((uintptr_t)w[i].dstSet==set&&w[i].pImageInfo&&(w[i].dstBinding==0||w[i].dstBinding==2)){
+        ni+=w[i].descriptorCount;
+        if(fc022&&!needs_zero)for(uint32_t k=0;k<w[i].descriptorCount;k++)
+            if(!w[i].pImageInfo[k].imageView){needs_zero=true;break;}
+    }
+    /* B16: if no guarded image view is null, the original write array
+     * is already the exact array the old P48 path would submit.
+     * Keep registry and bloom updates in original order, with the same
+     * lock and zero-view bookkeeping. Forward every write and copy,
+     * including pNext, to the same downstream texel twin wrapper. */
+    if(fc022&&!needs_zero){
+        pthread_mutex_lock(&p48_mu);
+        if(p48_alloc_locked())for(uint32_t i=0;i<n;i++){
+            if((uintptr_t)w[i].dstSet!=set||!w[i].pImageInfo||(w[i].dstBinding!=0&&w[i].dstBinding!=2))continue;
+            for(uint32_t k=0;k<w[i].descriptorCount;k++){
+                uintptr_t v=(uintptr_t)w[i].pImageInfo[k].imageView;
+                p48_put(w[i].dstBinding,w[i].dstArrayElement+k,v==zv?0:(uint64_t)v);
+            }
+        }
+        pthread_mutex_unlock(&p48_mu);
+        mc7_tw_update_sets(dev,n,w,m,c);return;
+    }
     /* B15: only FC on the exact 0.2.2 release. Small bindless writes
      * do not need two heap allocations. Automatic storage remains
      * valid until the synchronous update returns. No descriptor
@@ -70,8 +93,7 @@ static VKAPI_ATTR void VKAPI_CALL p48_update_sets(VkDevice dev,uint32_t n,const 
      * Keep the old heap path for large writes and other titles. */
     VkWriteDescriptorSet cw_small[16];
     VkDescriptorImageInfo ci_small[64];
-    const bool small=n<=16u&&ni<=64u&&p1_host_022(getenv("DM_BUILD_COMMIT"))&&
-        p1_title("/0100C49025D3E000");
+    const bool small=n<=16u&&ni<=64u&&fc022;
     VkWriteDescriptorSet *cw=small?cw_small:malloc((size_t)n*sizeof(*cw));
     VkDescriptorImageInfo *ci=small?ci_small:malloc((ni?ni:1)*sizeof(*ci));
     if(!cw||!ci){if(!small){free(cw);free(ci);}mc7_tw_update_sets(dev,n,w,m,c);return;}

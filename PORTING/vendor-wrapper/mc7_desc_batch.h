@@ -7,7 +7,7 @@
 #define R61_DESC_MAX 8u
 struct r60_desc_pool {
     VkDevice dev; VkDescriptorPool pool; VkDescriptorSetLayout layout,last;
-    VkDescriptorSet pending[R61_DESC_MAX-1]; unsigned count,streak; bool abandoned,small_only;
+    VkDescriptorSet pending[R61_DESC_MAX-1]; unsigned count,streak; bool abandoned,small_only,fc022;
     VkDescriptorSetLayout other_layout,previous;
     VkDescriptorSet other[R61_DESC_MAX-1];unsigned other_count;
     VkDescriptorSetLayout previous2,previous3;
@@ -95,7 +95,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_create_desc_pool(VkDevice dev,const Vk
     VkResult r=fn(dev,ci,a,out);
     if(!r&&!a&&r60_desc_enabled()&&r60_desc_shape(ci)){
         struct r60_desc_pool *p=calloc(1,sizeof(*p));
-        if(p){p->dev=dev;p->pool=*out;p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);pthread_mutex_lock(&r60_desc_mu);
+        if(p){p->dev=dev;p->pool=*out;
+            p->fc022=p1_host_022(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100C49025D3E000");
+            p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);pthread_mutex_lock(&r60_desc_mu);
             p->next=r60_desc_pools;r60_desc_pools=p;
             atomic_fetch_add_explicit(&r61_pool_epoch,1,memory_order_release);
             pthread_mutex_unlock(&r60_desc_mu);}
@@ -165,6 +167,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
          * The original one-set request still gets its chance. */
         atomic_fetch_add_explicit(&r60_desc_fallbacks,1,memory_order_relaxed);
         if(batch_size==R61_DESC_MAX)p->small_only=true;
+        /* B16: this host advances to another conventional pool on a
+         * failed original request. After speculative batch capacity
+         * failure, keep returning existing fresh reserves, but issue
+         * only original single allocations until successful reset.
+         * No premature failure, no reuse, and no stale handle. */
+        if(p->fc022&&(r==VK_ERROR_OUT_OF_POOL_MEMORY||r==VK_ERROR_FRAGMENTED_POOL))p->abandoned=true;
         if(r!=VK_ERROR_OUT_OF_POOL_MEMORY&&r!=VK_ERROR_FRAGMENTED_POOL&&r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
     }
     return fn(dev,ai,out);

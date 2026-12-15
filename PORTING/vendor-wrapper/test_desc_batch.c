@@ -161,6 +161,19 @@ int main(void){
     for(unsigned k=0;k<17;k++){assert(!r60_alloc_desc(d,&ai,&more[k]));for(unsigned j=0;j<k;j++)assert(more[k]!=more[j]);}
     assert(calls-before==4);
     printf("\nB13 FC 0.2.2: 17 fresh set requests, %u native allocations; exact pool/title/host gates PASS\n",calls-before);
+    assert(!r60_reset_desc_pool(d,pool,0));remaining=3;
+    before=calls;
+    assert(!r60_alloc_desc(d,&ai,&seen[0]));
+    assert(!r60_alloc_desc(d,&ai,&seen[1])); /* batch fails, single succeeds */
+    assert(r60_desc_pools->abandoned&&calls==before+3);
+    assert(!r60_alloc_desc(d,&ai,&seen[2])); /* no second failed batch */
+    assert(calls==before+4);
+    assert(r60_alloc_desc(d,&ai,&seen[3])==VK_ERROR_OUT_OF_POOL_MEMORY&&calls==before+5);
+    assert(!r60_reset_desc_pool(d,pool,0)&&!r60_desc_pools->abandoned);
+    before=calls;
+    for(unsigned k=0;k<17;k++)assert(!r60_alloc_desc(d,&ai,&more[k]));
+    assert(calls==before+4);
+    puts("B16 FC 0.2.2: failed speculation stops until reset; single fallback and new batching PASS");
     r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;

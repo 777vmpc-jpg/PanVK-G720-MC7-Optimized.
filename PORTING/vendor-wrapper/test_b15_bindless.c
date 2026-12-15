@@ -19,12 +19,13 @@ static unsigned allocs,frees,calls;
 static const VkWriteDescriptorSet *original;
 static uint32_t expected_n,expected_m;
 static const VkCopyDescriptorSet *expected_c;
-static bool bypass;
+static bool bypass,expect_original;
 static void *b15_malloc(size_t n){allocs++;return malloc(n);}
 static void b15_free(void *p){if(p)frees++;free(p);}
 static void mc7_tw_update_sets(VkDevice d,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
     (void)d;calls++;
     assert(n==expected_n&&m==expected_m&&c==expected_c);
+    if(expect_original)assert(w==original);
     for(uint32_t i=0;i<n;i++){
         const VkWriteDescriptorSet *a=&original[i],*b=&w[i];
         assert(a->sType==b->sType&&a->pNext==b->pNext&&a->dstSet==b->dstSet&&a->dstBinding==b->dstBinding&&
@@ -78,8 +79,23 @@ int main(void){
     assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
     assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));run(3,w,2);
     assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));run(3,w,2);
-    bypass=true;run(1,w+2,0); /* non-bindless writes forwarded unchanged */
+    /* All valid image views, including the explicit zero view, should
+     * reach the same downstream call without temporary copies or heap. */
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    for(unsigned i=0;i<65;i++)image[i].imageView=H(VkImageView,200+i);
+    image[0].imageView=H(VkImageView,99);
+    w[0].descriptorCount=63;
+    uint64_t null_count=atomic_load(&p48_nulls);
+    expect_original=true;run(17,w,0);expect_original=false;
+    assert(p48_slot[0][0]==0&&p48_slot[0][1]==201&&p48_slot[0][62]==262);
+    assert(p48_slot[2][4]==0&&p48_slot[2][5]==201);
+    assert(p48_bloom[p48_h(201)]==2&&atomic_load(&p48_nulls)==null_count);
+    assert(!setenv("DM_TEMP","/t/0100F7E00C70E000",1));run(17,w,2);
+    assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
+    w[0].descriptorCount=2;image[0].imageView=VK_NULL_HANDLE;
+    run(3,w,0);assert(atomic_load(&p48_nulls)==null_count+2);
+    bypass=true;expect_original=true;run(1,w+2,0); /* non-bindless writes forwarded unchanged */
     free(p48_slot[0]);free(p48_slot[2]);
-    puts("B15 P48 exact 0.2.2 FC scratch: small/large/other-title equivalence, null substitution, source immutability and copy forwarding PASS");
+    puts("B16 P48 exact FC 0.2.2: original valid writes forwarded; null, small/large, other-title, registry and copy equivalence PASS");
     return 0;
 }
