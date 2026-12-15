@@ -204,6 +204,36 @@ static inline bool mc7_b8_lighting(const char *build){
     if(setenv("DM_VK_TABLE_PREMAKE","1",0))ok=false;
     return ok;
 }
+/* B12: physical 0.2.2 FC trace (2026-12-15 18:02) showed 39.3
+ * fps median, 24.7 ms replay and ~600 MiB available late in the match.
+ * The old P49 fixed 1600 MiB limit disables the engine's PSI, working
+ * set protection and GPU-once retention (vka_tex.c img_limit_update).
+ * Test the actual 0.2.2 policy, not a blanket shader/output rewrite.
+ * Respect both the user's native limit and the bridge's old override.
+ * No global baseline promotion: same-byte texture suppression remains
+ * profile gated; the observed uploads are mostly GPU writes.
+ */
+static inline bool mc7_b12_fc_engine(const char *build){
+    if(!p1_host_022(build)||!p1_title("/0100C49025D3E000"))return false;
+    bool ok=true;
+    const char *limit=getenv("MC7_IMG_LIMIT_MB");
+    const char *native=getenv("DM_VK_IMG_LIMIT_MB");
+    if(!native&&(!limit||!*limit||!strcmp(limit,"0"))){
+        if(setenv("DM_VK_IMG_LIMIT_MB","0",0))ok=false;
+        if(setenv("DM_VK_IMG_RESERVE_MB","1536",0))ok=false;
+        if(setenv("DM_VK_IMG_PSI","1",0))ok=false;
+        if(setenv("DM_VK_IMG_GPU_ONCE","1",0))ok=false;
+    }else if(native&&!strcmp(native,"0")){
+        if(setenv("DM_VK_IMG_RESERVE_MB","1536",0))ok=false;
+        if(setenv("DM_VK_IMG_PSI","1",0))ok=false;
+        if(setenv("DM_VK_IMG_GPU_ONCE","1",0))ok=false;
+    }
+    /* Exact-size clean uniform shadows, not guessed data. Upstream
+     * vka_ub_memo_prev checks the other-write generation, address and size;
+     * the full pending-write reconstruction remains the fallback. */
+    if(setenv("DM_VK_UB_INC","1",0))ok=false;
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_portable(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -211,6 +241,7 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
+    (void)mc7_b12_fc_engine(build);
     (void)mc7_b7_native_detail(build);
     (void)mc7_b8_lighting(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);

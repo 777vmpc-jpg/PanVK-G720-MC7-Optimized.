@@ -7,7 +7,7 @@ int main(void){
     assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
     assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));
     const char *titles[]={"/t/0100C49025D3E000","/t/01003D100E9C6000","/t/0100F7E00C70E000","/t/0100F2C0115B6000","/t/010035F022078000","/t/0000000000000000"};
-    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO"};
+    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_LIMIT_MB","MC7_IMG_LIMIT_MB","DM_VK_IMG_RESERVE_MB","DM_VK_IMG_PSI","DM_VK_UB_INC"};
     for(unsigned i=0;i<6;i++){
         for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++)assert(!unsetenv(keys[k]));
         assert(!setenv("DM_TEMP",titles[i],1));
@@ -30,7 +30,9 @@ int main(void){
             assert(strstr(getenv("DM_VK_PCACHE"),i==0?"b5-light-r1-022-fp0.bin":"MC7_022-fp0.bin"));
             assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),i==2?"2560":"2048"));
         }else assert(!getenv("DM_VK_PCACHE"));
-        assert(!getenv("DM_VK_REUP_SAME")&&!getenv("DM_VK_IMG_GPU_ONCE")&&!getenv("DM_VK_GAR_MEMO"));
+        assert(!getenv("DM_VK_REUP_SAME")&&!getenv("DM_VK_GAR_MEMO"));
+        if(i==0)assert(!strcmp(getenv("DM_VK_IMG_GPU_ONCE"),"1"));
+        else assert(!getenv("DM_VK_IMG_GPU_ONCE"));
     }
     assert(!setenv("DM_TEMP",titles[0],1));
     assert(!setenv("DM_VK_PCACHE","/t/user.cache",1));

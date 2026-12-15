@@ -10,7 +10,7 @@ grep -Fx "#define VK_HEADER_VERSION 363" "$headers/vulkan/vulkan_core.h"
 export C_INCLUDE_PATH="$headers"
 mkdir -p "$out"
 cd "$out"
-for t in p1_host b11_native022 p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light; do
+for t in p1_host b11_native022 b12_fc_engine p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light; do
   cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "test-$t"
   "./test-$t"
 done
