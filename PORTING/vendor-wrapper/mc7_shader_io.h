@@ -121,7 +121,18 @@ static int mc7_hl_fog_mode(void){   /* 0 keep, 1 zero, 2 no-op */
 static uint32_t *mc7_hl_fog_nop(uint64_t h,size_t *size){
     int i=0;while(i<16&&mc7_hl_fog_mods[i].h!=h)i++;
     if(i==16)return NULL;
-    int mode=mc7_hl_fog_mode();if(!mode)return NULL;
+    int mode=mc7_hl_fog_mode();
+    if(!mode){
+        /* Only 16 known fog producers, once each per process. No extra
+         * draw hooks, disk writes, waits or change to the original code. */
+        if(p1_host_021(getenv("DM_BUILD_COMMIT"))&&p1_title("/0100F7E00C70E000")){
+            static atomic_uint seen;
+            unsigned bit=1u<<(unsigned)i;
+            if(!(atomic_fetch_or_explicit(&seen,bit,memory_order_relaxed)&bit))
+                LOGI("MC7 b8 Hogwarts fog producer %016llx original retained",(unsigned long long)h);
+        }
+        return NULL;
+    }
     const uint32_t *w=mode==1?mc7_hl_fog_mods[i].w:mc7_nop_cs444;
     size_t n=mode==1?mc7_hl_fog_mods[i].bytes:sizeof(mc7_nop_cs444);
     uint32_t *b=malloc(n);if(!b)return NULL;

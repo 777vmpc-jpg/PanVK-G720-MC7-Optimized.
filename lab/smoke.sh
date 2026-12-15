@@ -37,6 +37,8 @@ if [[ -f "$src/test_b8_dual_membership.c" ]]; then
   cc -std=c11 -O2 -Wall -Wextra -Werror -pthread "$src/test_b8_dual_membership.c" -o test-b8-dual
   ./test-b8-dual
 fi
+cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_b8_shader_retry.c" -o test-b8-retry
+./test-b8-retry
 for t in w17 w18; do
   spirv-as --target-env vulkan1.1 --preserve-numeric-ids "$src/test_$t.spvasm" -o "$t-in.spv"
   spirv-val --target-env vulkan1.1 "$t-in.spv"

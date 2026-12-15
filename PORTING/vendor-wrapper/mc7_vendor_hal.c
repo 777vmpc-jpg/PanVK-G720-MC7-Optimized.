@@ -714,6 +714,7 @@ static bool p68_hold_on(void){
     return atomic_load(&st);
 }
 #include "mc7_shader_io.h"
+#include "mc7_b8_shader_retry.h"
 #include "mc7_w15.h"
 #include "mc7_cv5.h"
 #include "mc7_w16.h"
@@ -2690,7 +2691,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     VkResult r=r63_create_shader_inner(dev,use,a,out);
     if(nk){
-        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){
+        if(mc7_b8_shader_retry(r)){
             unsigned k=atomic_fetch_add(&p66_refused,1)+1;
             if(k<=8||!(k&63u))LOGI("P66 NaN kept: module %016llx refused by the driver (%d; %u refused), made again without it",(unsigned long long)h,r,k);
             use=pre_nk;r=r63_create_shader_inner(dev,use,a,out);
@@ -2700,32 +2701,31 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(dn){
         static atomic_uint dnk;unsigned k=atomic_fetch_add(&dnk,1)+1;
         if(k<=4||!(k&1023u))LOGI("P41 DenormPreserve: %u modules, last result %d",k,r);
-        if(r!=VK_SUCCESS)r=r63_create_shader_inner(dev,ci,a,out);
+        if(mc7_b8_shader_retry(r))r=r63_create_shader_inner(dev,ci,a,out);
         free(dn);
     }
-    if(lg&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P64 loop guard: module %016llx refused by the driver (%d), original kept",(unsigned long long)h,r);
+    if(lg&&mc7_b8_shader_retry(r)){LOGI("P64 loop guard: module %016llx refused by the driver (%d), original kept",(unsigned long long)h,r);
         ci=pre_lg;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(ce&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(ce&&mc7_b8_shader_retry(r)){LOGI("MaliPeanutGPT ClipDistance: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ce;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(uw&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P42/P62 vertex pass: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(uw&&mc7_b8_shader_retry(r)){LOGI("P42/P62 vertex pass: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_uw;r=r63_create_shader_inner(dev,ci,a,out);uw_back=true;}
     if(uw&&r==VK_SUCCESS&&out&&(ci==&uwm||(ci==&lgm&&pre_lg==&uwm)))mc7_uw_remember(*out,uw_cls);
     if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
-    if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(ta&&mc7_b8_shader_retry(r)){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(tb&&mc7_b8_shader_retry(r)){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_tb;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(sb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
+    if(sb&&mc7_b8_shader_retry(r)){LOGI("P41 integer-bit texel buffer stores: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_sb;r=r63_create_shader_inner(dev,ci,a,out);}
-    if(w18_previous&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&
-       r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
+    if(w18_previous&&mc7_b8_shader_retry(r)){
         LOGI("CV2P11 specialization %016llx rejected (%d), retrying previous module",(unsigned long long)h,r);
         ci=&w18_retry;
         r=r63_create_shader_inner(dev,ci,a,out);
         witcher_patch="previous-fallback";
     }
     if(witcher_patch){
-        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
+        if(mc7_b8_shader_retry(r)){
             LOGI("W18 shader %016llx rejected (%d), retrying host module",(unsigned long long)h,r);
             ci=original;
             r=r63_create_shader_inner(dev,ci,a,out);
