@@ -74,6 +74,13 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* B19: the official hotfix FC camera keeps its native aspect plan.
+ * Only allow the pipeline-local background variant, never bake the
+ * P62 heuristic into a module shared by HDR/data/replay passes.
+ * This does not prove that an 8-bit target is a menu. */
+static inline bool mc7_b19_menu_variant_only(const char *host){
+    return p1_host_0221(host)&&p1_title("/0100C49025D3E000");
+}
 /* W5: the exact Witcher 3 / stock 0.2.1 path observed in the 06:52 log.
  * Restore native projection and atomic semantics for comparison. The game
  * keeps its own resolution, HDR values and framebuffer compatibility.

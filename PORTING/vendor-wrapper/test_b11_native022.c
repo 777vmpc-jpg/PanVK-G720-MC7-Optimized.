@@ -18,6 +18,11 @@ int main(int argc,char **argv){
         assert(!p1_021_profile(unknown)&&!mc7_cv6_performance(unknown));
         assert(p1_021_profile(host)==(i==0||i==2||i==3||i==4));
         assert(mc7_b5_fc_upload(host)==(i==0));
+        assert(mc7_b19_menu_variant_only(host)==(i==0&&p1_host_0221(host)));
+        assert(!mc7_b19_menu_variant_only(old));
+        assert(!mc7_b19_menu_variant_only(unknown));
+        assert(!mc7_b19_menu_variant_only("7011ebca382d"));
+        assert(!mc7_b19_menu_variant_only("b208b0cc8ca5"));
         assert(mc7_cv6_performance(host)==(i==0||i==1||i==2||i==4));
         if(i==0)assert(getenv("DM_VK_IMG_DEAD")&&!strcmp(getenv("DM_VK_IMG_DEAD"),"1"));
         else assert(!getenv("DM_VK_IMG_DEAD"));
