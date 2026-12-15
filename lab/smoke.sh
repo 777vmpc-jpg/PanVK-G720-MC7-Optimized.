@@ -32,7 +32,11 @@ env -u DM_TEMP MC7_TBUF_MIRROR=1 ./test-tbuf-mirror 1
 env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 ./test-tbuf-mirror 1
 env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 ./test-tbuf-mirror 0
 env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 ./test-tbuf-mirror 1
-env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_SEARCH_US=0 ./test-tbuf-mirror 1
+# B8 keeps the exact 114 P47 implementation; later search-budget tests do not apply.
+if [[ -f "$src/test_b8_dual_membership.c" ]]; then
+  cc -std=c11 -O2 -Wall -Wextra -Werror -pthread "$src/test_b8_dual_membership.c" -o test-b8-dual
+  ./test-b8-dual
+fi
 for t in w17 w18; do
   spirv-as --target-env vulkan1.1 --preserve-numeric-ids "$src/test_$t.spvasm" -o "$t-in.spv"
   spirv-val --target-env vulkan1.1 "$t-in.spv"
