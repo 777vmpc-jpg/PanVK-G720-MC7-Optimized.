@@ -38,8 +38,13 @@ static inline bool p1_host_021(const char *build){
 /* Official v0.2.2-1 tag, Gradle records --short=12 HEAD.
  * Exact release only; no wildcard admission of dev or future revisions.
  * Portable policies are not the old revision-specific replay ABI. */
+/* Official v0.2.2.1-1 hotfix. Backend Vulkan sources are unchanged
+ * from v0.2.2-1; only exact release IDs enter this family. */
+static inline bool p1_host_0221(const char *build){
+    return build&&!strcmp(build,"b208b0cc8ca4");
+}
 static inline bool p1_host_022(const char *build){
-    return build&&!strcmp(build,"7ee9f0c957e9");
+    return (build&&!strcmp(build,"7ee9f0c957e9"))||p1_host_0221(build);
 }
 static inline bool p1_host_portable(const char *build){
     return p1_host_021(build)||p1_host_022(build);

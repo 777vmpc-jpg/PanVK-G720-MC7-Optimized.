@@ -1,8 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include "mc7_display.h"
-int main(void){
-    const char *host="7ee9f0c957e9",*old="8d8214e74b60",*unknown="7ee9f0c957e8";
+int main(int argc,char **argv){
+    const char *host=argc>1?argv[1]:"7ee9f0c957e9",*old="8d8214e74b60",*unknown="7ee9f0c957e8";
+    assert(p1_host_0221("b208b0cc8ca4")&&!p1_host_0221("7ee9f0c957e9"));
+    assert(!p1_host_portable("b208b0cc8ca5")&&!p1_host_portable("b208b0cc8ca"));
     assert(p1_host_022(host)&&!p1_host_021(host)&&p1_host_portable(host));
     assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
     assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));

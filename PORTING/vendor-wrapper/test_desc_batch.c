@@ -38,7 +38,8 @@ static PFN_vkVoidFunction r56_cached_proc(VkDevice d,const char *n){
 }
 #include "mc7_p1_host.h"
 #include "mc7_desc_batch.h"
-int main(void){
+int main(int argc,char **argv){
+    const char *host=argc>1?argv[1]:"7ee9f0c957e9";
     assert(p1_reviewed_host("21d8242068b9"));
     assert(!setenv("DM_TEMP","/tmp/0100F2C0115B6000",1));
     assert(p5_push_allowed("e446caefbb24","1"));
@@ -139,7 +140,7 @@ int main(void){
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
     assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    assert(!setenv("DM_BUILD_COMMIT",host,1));
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
     assert(!unsetenv("MC7_DESC_BATCH"));
     assert(r60_desc_enabled());
@@ -151,7 +152,7 @@ int main(void){
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
     assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));assert(!r60_desc_enabled());
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    assert(!setenv("DM_BUILD_COMMIT",host,1));
     VkDescriptorPoolCreateInfo wrong=ci;wrong.maxSets=1023;
     assert(!r60_create_desc_pool(d,&wrong,NULL,&pool));assert(!r60_desc_pools);
     r60_destroy_desc_pool(d,pool,NULL);

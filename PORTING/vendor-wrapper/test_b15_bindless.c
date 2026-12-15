@@ -56,9 +56,10 @@ static void run(uint32_t n,const VkWriteDescriptorSet *w,unsigned heap){
     p48_update_sets(H(VkDevice,1),n,w,1,&c);
     assert(calls==k+1&&allocs==a+heap&&frees==f+heap);
 }
-int main(void){
+int main(int argc,char **argv){
+    const char *host=argc>1?argv[1]:"7ee9f0c957e9";
     (void)p48_destroy_view;(void)p48_begin;
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    assert(!setenv("DM_BUILD_COMMIT",host,1));
     assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
     VkDescriptorImageInfo image[65];
     for(unsigned i=0;i<65;i++)image[i]=(VkDescriptorImageInfo){H(VkSampler,55),i%2?H(VkImageView,100+i):VK_NULL_HANDLE,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -81,7 +82,7 @@ int main(void){
     assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));run(3,w,2);
     /* All valid image views, including the explicit zero view, should
      * reach the same downstream call without temporary copies or heap. */
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    assert(!setenv("DM_BUILD_COMMIT",host,1));
     for(unsigned i=0;i<65;i++)image[i].imageView=H(VkImageView,200+i);
     image[0].imageView=H(VkImageView,99);
     w[0].descriptorCount=63;
