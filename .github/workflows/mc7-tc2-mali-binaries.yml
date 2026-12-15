@@ -1,0 +1,72 @@
+name: MC7 TC2 Mali binary validation
+on:
+  push:
+    branches: [lab/mc7-tc2-provisioning]
+    paths: ['.github/workflows/mc7-tc2-mali-binaries.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Resolve and retrieve pinned public ARM components
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p evidence
+          base=https://git.gitlab.arm.com/arm-reference-solutions
+          version=r41p0-01eac0
+          for component in mali-kernel-driver gralloc mali-prebuilt-binaries; do
+            git ls-remote --exit-code "$base/$component.git" "refs/heads/$version" "refs/tags/$version" | tee "evidence/$component-ref.txt"
+            GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch "$version" "$base/$component.git" "$component"
+            git -C "$component" rev-parse HEAD | tee "evidence/$component-sha.txt"
+            git -C "$component" ls-tree -rl HEAD > "evidence/$component-tree.txt"
+          done
+      - name: Check binary payloads and ARM64 ELF headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mali-prebuilt-binaries
+          git lfs install --local
+          git lfs ls-files > ../evidence/lfs-files.txt
+          git lfs pull --include='*libGLES_mali.so,*vulkan*.so,*mali_csffw.bin,*arm.mali.platform*.so' --exclude=''
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, struct
+          entries=[]
+          for p in Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts: continue
+              n=p.name.lower()
+              if not ('vulkan' in n or n in ('libgles_mali.so','mali_csffw.bin') or 'arm.mali.platform' in n): continue
+              with p.open('rb') as f:
+                  head=f.read(64)
+              elf=head[:4]==b'\x7fELF'
+              machine=struct.unpack_from('<H' if head[5]==1 else '>H',head,18)[0] if elf and len(head)>=20 else None
+              pointer=head.startswith(b'version https://git-lfs.github.com/spec/v1')
+              digest=hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
+              entries.append((str(p),p.stat().st_size,elf,machine,pointer,digest))
+          with open('../evidence/binary-inventory.txt','w') as f:
+              for e in entries: print(*e,sep=' | ',file=f)
+          assert entries, 'No candidate files found'
+          assert not any(e[4] for e in entries), 'Unresolved LFS objects'
+          assert any('libgles_mali.so' in e[0].lower() and e[3]==183 for e in entries), 'No ARM64 Mali userspace ELF'
+          assert any('mali_csffw.bin' in e[0].lower() and e[1]>1024 for e in entries), 'No CSF firmware payload'
+          print('PASS: ARM64 Mali ELF and CSF payload verified; Vulkan exports checked separately')
+          PY
+          cat ../evidence/binary-inventory.txt
+          while IFS= read -r -d '' lib; do
+            echo "=== $lib ==="
+            readelf -h "$lib"
+            readelf --dyn-syms --wide "$lib" | grep -E 'vkGetInstanceProcAddr|vkCreateInstance|HAL_MODULE_INFO_SYM| HMI$' || true
+            readelf -d "$lib" | grep NEEDED || true
+          done < <(find . -type f \( -name libGLES_mali.so -o -name 'vulkan*.so' \) -print0) > ../evidence/elf-vulkan.txt
+          cat ../evidence/elf-vulkan.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mali-binary-verification-metadata
+          path: evidence/
+          retention-days: 7
