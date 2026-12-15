@@ -139,6 +139,29 @@ int main(void){
     assert(!r60_alloc_desc(d,&ai,&seen[0]));
     assert(atomic_load(&r71_pool_fast)>0&&atomic_load(&r71_pool_slow)>=2);
     r60_desc_cleanup(d,VK_NULL_HANDLE,true);assert(!r60_desc_pools);
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
+    assert(!unsetenv("MC7_DESC_BATCH"));
+    assert(r60_desc_enabled());
+    assert(!setenv("MC7_DESC_BATCH","0",1));assert(!r60_desc_enabled());
+    assert(!unsetenv("MC7_DESC_BATCH"));
+    assert(!setenv("DM_TEMP","/tmp/0100F7E00C70E000",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_TEMP","/tmp/01003D100E9C6000",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_TEMP","/tmp/0100C49025D3E0000",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));
+    VkDescriptorPoolCreateInfo wrong=ci;wrong.maxSets=1023;
+    assert(!r60_create_desc_pool(d,&wrong,NULL,&pool));assert(!r60_desc_pools);
+    r60_destroy_desc_pool(d,pool,NULL);
+    assert(!r60_create_desc_pool(d,&ci,NULL,&pool));assert(r60_desc_pools);
+    assert(!r60_reset_desc_pool(d,pool,0));
+    l=H(VkDescriptorSetLayout,9);before=calls;
+    for(unsigned k=0;k<17;k++){assert(!r60_alloc_desc(d,&ai,&more[k]));for(unsigned j=0;j<k;j++)assert(more[k]!=more[j]);}
+    assert(calls-before==4);
+    printf("\nB13 FC 0.2.2: 17 fresh set requests, %u native allocations; exact pool/title/host gates PASS\n",calls-before);
+    r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
 }

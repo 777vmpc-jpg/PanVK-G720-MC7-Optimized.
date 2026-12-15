@@ -29,7 +29,12 @@ static bool r60_desc_enabled(void){
     const char *host=getenv("DM_BUILD_COMMIT"),*opt=getenv("MC7_DESC_BATCH");
     /* Exact conventional pool shape is still checked at creation.
      * No reuse of sets already returned to the application. */
-    return nx_compat_mode()&&p1_reviewed_host(host)&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
+    /* B13: source-reviewed 0.2.2 vka_draw.c still creates exactly the
+     * conventional 1024-set, eight-type pool checked below. Admit only
+     * FC, not the rest of the portable host or any legacy ABI hooks.
+     * Fresh unwritten sets only; no change to descriptors or shaders. */
+    const bool fc022=p1_host_022(host)&&p1_title("/0100C49025D3E000");
+    return nx_compat_mode()&&(p1_reviewed_host(host)||fc022)&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
     if(!ci||ci->pNext||ci->flags||ci->maxSets!=1024||ci->poolSizeCount!=8||!ci->pPoolSizes)return false;
