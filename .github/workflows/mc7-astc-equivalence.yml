@@ -8,7 +8,12 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: ubuntu-24.04
+    name: BC5 comparison (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -59,7 +64,7 @@ jobs:
               return bytes((x,y))+sum(v<<(3*i) for i,v in enumerate(indices)).to_bytes(6,'little')
           def randch():
               return r.getrandbits(64).to_bytes(8,'little')
-          blocks=[randch()+randch() for _ in range(2048)]
+          blocks=[randch()+randch() for _ in range(8192)]
           # Both constant, one channel constant, narrow ranges, both orders
           # of endpoints, signed midpoint and -128/-127 edge cases.
           for x,y in [(0,0),(255,255),(128,129),(127,128),(0,255),(255,0),(1,254),(126,127),(127,126),(0,1),(1,0),(100,105),(105,100)]:
@@ -97,6 +102,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: BC5-equivalence-evidence
+          name: BC5-equivalence-evidence-${{ matrix.runner }}
           path: results/
           retention-days: 7

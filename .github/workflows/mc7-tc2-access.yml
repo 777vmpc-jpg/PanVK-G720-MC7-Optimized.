@@ -60,6 +60,17 @@ jobs:
           git -C device-profile grep -n -i -E 'gpu_prebuilt|gpu_user_bins|mali_csffw|libGLES_mali|prebuilt.*gpu' -- '*.mk' '*.bp' '*.sh' '*.md' > results/device-gpu-references.txt || true
           cat results/device-gpu-references.txt
           echo 'Public source inspection only; no licensed binary downloaded and no bootable Android image obtained.' | tee results/provisioning-status.txt
+      - name: Identify exact Mali dependency and host capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          # These are public scripts from the already pinned official release.
+          # Inspect, do not execute the installer or publish any binary.
+          sed -n '75,150p' build-scripts/build-android.sh | tee results/gpu-fetch-function.txt
+          git -C build-scripts grep -n -i -E 'GPU_DDK|GPU_PREBUILT|GPU_USER_BINS|GPU_REPO|MALI.*(URL|REPO|VERSION)|GIT.*GPU' -- '*.sh' '*.mk' | tee results/gpu-dependency-variables.txt || true
+          df -BG . | tee results/host-storage.txt
+          free -m | tee results/host-memory.txt
+          echo 'No Android build or boot attempted; access and capacity inventory only.' | tee results/boot-status.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
