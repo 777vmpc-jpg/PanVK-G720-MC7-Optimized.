@@ -230,6 +230,14 @@ static inline bool mc7_cv6_performance(const char *build){
         setenv("DM_VK_POOL_FB","1",0);
         setenv("DM_VK_TABLE_PREMAKE","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
+        /* B14: FC 0.2.2 only. Device trace 185012 reports up to
+         * 89 superseded GPU-written images (294.9 MiB) kept because
+         * the title baseline disables the new native lifetime sweep.
+         * Use the host's own age, ownership and completed-fence checks;
+         * retain the B5 fixed cache and never enable broad GPU eviction.
+         * This is a physical regression candidate, not a proven visual
+         * fix. Explicit launcher/user settings win, including 0. */
+        if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
