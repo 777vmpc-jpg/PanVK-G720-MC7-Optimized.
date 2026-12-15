@@ -46,6 +46,10 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -DVK_NO_PROTOTYPES -Iheaders/include harness/PORTING/vendor-wrapper/test_b15_bindless.c -o /tmp/b15-bindless
           /tmp/b15-bindless | tee results/b15-bindless.txt
           /tmp/b15-bindless b208b0cc8ca4 | tee results/b17-hotfix-bindless.txt
+      - name: Verify observed exposure format on software Vulkan before packaging
+        run: |
+          set -euo pipefail
+          bash harness/lab/hdr16.sh harness results/hdr16 headers/include | tee results/hdr16.log
       - name: Prepare isolated BC5 candidate and deterministic fixtures
         run: |
           set -euo pipefail

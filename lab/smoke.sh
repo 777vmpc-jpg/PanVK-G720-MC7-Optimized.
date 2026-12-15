@@ -64,4 +64,7 @@ glslangValidator -V --target-env vulkan1.1 "$script_dir/exposure.frag" -o exposu
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$src" "$script_dir/exposure.c" -o test-exposure -l:libvulkan.so.1
 VK_ICD_FILENAMES="$icd" ./test-exposure exposure-vs.spv exposure-fs.spv exposure-patched.spv
 spirv-val --target-env vulkan1.1 exposure-patched.spv
+if [[ -f "$script_dir/hdr16.sh" ]]; then
+  bash "$script_dir/hdr16.sh" "$(realpath "$src/../..")" "$out/hdr16" "$headers"
+fi
 printf '%s\n' 'MC7 functional software smoke PASS (not Mali hardware)' > result.txt
