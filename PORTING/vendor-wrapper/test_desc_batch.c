@@ -143,9 +143,21 @@ int main(int argc,char **argv){
     assert(!setenv("DM_BUILD_COMMIT",host,1));
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
     assert(!unsetenv("MC7_DESC_BATCH"));
+    if(p1_host_0221(host)){
+        assert(!r60_desc_enabled());
+        assert(!r60_create_desc_pool(d,&ci,NULL,&pool));
+        assert(!r60_desc_pools&&!atomic_load(&r60_tracked_pools));
+        uint64_t fast0=atomic_load(&r71_pool_fast),slow0=atomic_load(&r71_pool_slow);
+        before=calls;l=H(VkDescriptorSetLayout,9);
+        for(unsigned k=0;k<17;k++)assert(!r60_alloc_desc(d,&ai,&more[k]));
+        assert(calls-before==17&&atomic_load(&r71_pool_fast)==fast0&&atomic_load(&r71_pool_slow)==slow0);
+        r60_destroy_desc_pool(d,pool,NULL);
+        assert(!setenv("MC7_DESC_BATCH","1",1));
+    }
     assert(r60_desc_enabled());
     assert(!setenv("MC7_DESC_BATCH","0",1));assert(!r60_desc_enabled());
     assert(!unsetenv("MC7_DESC_BATCH"));
+    if(p1_host_0221(host))assert(!setenv("MC7_DESC_BATCH","1",1));
     assert(!setenv("DM_TEMP","/tmp/0100F7E00C70E000",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_TEMP","/tmp/01003D100E9C6000",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E0000",1));assert(!r60_desc_enabled());
@@ -176,6 +188,8 @@ int main(int argc,char **argv){
     assert(calls==before+4);
     puts("B16 FC 0.2.2: failed speculation stops until reset; single fallback and new batching PASS");
     r60_destroy_desc_pool(d,pool,NULL);assert(!r60_desc_pools);
+    assert(!atomic_load(&r60_tracked_pools));
+    puts("\nB18 stock allocation on hotfix, empty registry fast path, explicit reserve opt-in and pool lifecycle PASS");
     puts("\nR61 adaptive descriptor batches, uniqueness, fallback, layout and pool lifecycle tests passed");
     return 0;
 }

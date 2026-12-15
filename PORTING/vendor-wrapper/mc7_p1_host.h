@@ -243,6 +243,14 @@ static inline bool mc7_cv6_performance(const char *build){
          * This is a physical regression candidate, not a proven visual
          * fix. Explicit launcher/user settings win, including 0. */
         if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
+        /* B18: exact observed 256x1 texture size, bounded native
+         * render-target tracing, no GPU readback or shader rewrite.
+         * May find no pass if the image is only a sampled/storage
+         * texture. Keep user's explicit diagnostic choices. */
+        if(p1_host_0221(build)){
+            setenv("DM_VK_RT_LOG","256x1",0);
+            setenv("DM_VK_RT_LOG_LINES","256",0);
+        }
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented

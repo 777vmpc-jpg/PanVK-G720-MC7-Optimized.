@@ -17,6 +17,7 @@ struct r60_desc_pool {
 };
 static pthread_mutex_t r60_desc_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct r60_desc_pool *r60_desc_pools;
+static atomic_uint r60_tracked_pools;
 static atomic_uint_fast64_t r60_desc_saved,r60_desc_batches,r60_desc_fallbacks,r61_large_batches,r70_other_hits,r70_other_batches;
 /* Vulkan externally synchronizes allocation/reset/destroy of each pool.
  * Registry mutations use the mutex. A positive TLS hit needs no registry
@@ -34,6 +35,12 @@ static bool r60_desc_enabled(void){
      * FC, not the rest of the portable host or any legacy ABI hooks.
      * Fresh unwritten sets only; no change to descriptors or shaders. */
     const bool fc022=p1_host_022(host)&&p1_title("/0100C49025D3E000");
+    /* B18: restore the B5 native single-allocation path on the hotfix.
+     * B17 device trace still spends 19.06 us/draw in descriptor writes
+     * with hundreds of thousands of speculative batches. No measured
+     * benefit from R60 on this release; do not increase the reserve.
+     * Explicit opt-in retained for controlled comparisons. */
+    if(fc022&&p1_host_0221(host)&&(!opt||strcmp(opt,"1")))return false;
     return nx_compat_mode()&&(p1_reviewed_host(host)||fc022)&&!r58_push_requested()&&(!opt||strcmp(opt,"0"));
 }
 static bool r60_desc_shape(const VkDescriptorPoolCreateInfo *ci){
@@ -83,7 +90,8 @@ static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all){
     struct r60_desc_pool **p=&r60_desc_pools;
     while(*p){
         if((*p)->dev==dev&&(all||(*p)->pool==pool)){
-            struct r60_desc_pool *x=*p;*p=x->next;atomic_fetch_add_explicit(&r61_pool_epoch,1,memory_order_release);free(x);
+            struct r60_desc_pool *x=*p;*p=x->next;atomic_fetch_add_explicit(&r61_pool_epoch,1,memory_order_release);
+            atomic_fetch_sub_explicit(&r60_tracked_pools,1,memory_order_release);free(x);
         }else p=&(*p)->next;
     }
     pthread_mutex_unlock(&r60_desc_mu);
@@ -100,6 +108,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_create_desc_pool(VkDevice dev,const Vk
             p->layout_epoch=atomic_load_explicit(&r71_layout_epoch,memory_order_acquire);pthread_mutex_lock(&r60_desc_mu);
             p->next=r60_desc_pools;r60_desc_pools=p;
             atomic_fetch_add_explicit(&r61_pool_epoch,1,memory_order_release);
+            atomic_fetch_add_explicit(&r60_tracked_pools,1,memory_order_release);
             pthread_mutex_unlock(&r60_desc_mu);}
     }
     return r;
@@ -110,7 +119,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r60_alloc_desc(VkDevice dev,const VkDescri
         return fn?fn(dev,ai,out):VK_ERROR_INITIALIZATION_FAILED;
     }
     VkDescriptorSetLayout l=ai->pSetLayouts[0];
-    struct r60_desc_pool *p=r60_desc_find(dev,ai->descriptorPool);
+    /* A device cannot allocate from a newly created tracked pool
+     * before creation returns. The empty-registry path uses the same
+     * native allocation as an ordinary registry miss, without TLS
+     * hashing, counter increments or a registry mutex. */
+    struct r60_desc_pool *p=atomic_load_explicit(&r60_tracked_pools,memory_order_acquire)?
+        r60_desc_find(dev,ai->descriptorPool):NULL;
     if(!p){
         PFN_vkAllocateDescriptorSets fn=(PFN_vkAllocateDescriptorSets)r56_cached_proc(dev,"vkAllocateDescriptorSets");
         return fn?fn(dev,ai,out):VK_ERROR_INITIALIZATION_FAILED;}
