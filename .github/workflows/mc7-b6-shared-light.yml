@@ -1,0 +1,25 @@
+name: MC7 b6 shared lighting policy
+on:
+  push:
+    branches: [mali/mc7-b6-fc-goal-area]
+    paths: ['PORTING/vendor-wrapper/mc7_p1_host.h','PORTING/vendor-wrapper/test_p1_host.c','.github/workflows/mc7-b6-shared-light.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify unchanged FC crowd and existing host policy
+        run: |
+          set -euo pipefail
+          test "$(git hash-object PORTING/vendor-wrapper/mc7_tbuf_mirror.h)" = 88fdcd6e2720425260d2c7a638c251551fa1697e
+          test "$(git hash-object PORTING/vendor-wrapper/test_tbuf_mirror.c)" = cf535386b019229cc67d4156653d37314b7b8906
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host
+          env -i PATH="$PATH" /tmp/test-p1-host
+          clang -std=c11 -O1 -g -fsanitize=address,undefined PORTING/vendor-wrapper/test_p1_host.c -o /tmp/test-p1-host-san
+          env -i PATH="$PATH" ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/test-p1-host-san

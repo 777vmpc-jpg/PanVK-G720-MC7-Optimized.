@@ -895,6 +895,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("CV2P11 host policy giveback=%s texture_memo=%s vin=%s stamp=%s upload_helpers=%s; native resolution and fences retained",
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
+        if(mc7_b6_shared_light(getenv("DM_BUILD_COMMIT")))
+            LOGI("MC7 b6 shared light trial: keep=%s bits=%s guard=%s pool=%s premake=%s workers=%s threshold=%s; title-specific atomics and camera retained",
+                getenv("MC7_NAN_KEEP"),getenv("MC7_NAN_BITS"),getenv("MC7_NAN_GUARD"),getenv("DM_VK_POOL_FB"),getenv("DM_VK_TABLE_PREMAKE"),getenv("DM_VK_UPLOAD_MT"),getenv("DM_VK_UPLOAD_MT_MIN"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
@@ -4199,8 +4202,11 @@ static void p58_wide_upload(const char *build){
         if(p58){
             const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
             const bool fc114=mc7_b5_fc_upload(build);
-            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(fc114?"3":"5"),1);
-            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(fc114?"262144":"131072"),1);
+            const char *b6off=getenv("MC7_B6_SHARED_LIGHT");
+            const bool shared=mc7_b6_shared_titles(build)&&(!b6off||strcmp(b6off,"0"));
+            const bool stock=fc114||shared;
+            setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(stock?"3":"5"),1);
+            setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(stock?"262144":"131072"),1);
             if(fc114)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
         }
         LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",

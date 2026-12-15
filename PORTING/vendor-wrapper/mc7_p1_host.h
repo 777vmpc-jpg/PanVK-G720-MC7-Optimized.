@@ -88,6 +88,12 @@ static inline bool mc7_w6_witcher(const char *build){
 static inline bool mc7_b5_fc_upload(const char *build){
     return p1_host_021(build)&&p1_title("/0100C49025D3E000");
 }
+/* B6: transfer the shared, host-supported FC b5 upload policy to the
+ * two other requested titles only. Do not transplant FC crowd shaders. */
+static inline bool mc7_b6_shared_titles(const char *build){
+    return p1_host_021(build)&&(p1_title("/01003D100E9C6000")||
+        p1_title("/0100F7E00C70E000"));
+}
 static inline unsigned mc7_b2_tm_budget(const char *build){
     return p1_host_021(build)&&p1_title("/0100C49025D3E000")?1500u:3000u;
 }
@@ -137,6 +143,24 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     }
     return ok;
 }
+/* B6: shared precision and texture preparation trial. Leave P68,
+ * per-title atomics, D16, camera and eager-image lifetime rules alone.
+ * P66 still checks native FP32 preservation and validates shader output.
+ * This is not an assertion that the three games have the same root cause. */
+static inline bool mc7_b6_shared_light(const char *build){
+    if(!mc7_b6_shared_titles(build))return false;
+    const char *off=getenv("MC7_B6_SHARED_LIGHT");
+    if(off&&!strcmp(off,"0"))return false;
+    bool ok=true;
+    if(setenv("MC7_NAN_KEEP","1",0))ok=false;
+    if(setenv("MC7_NAN_BITS","1",0))ok=false;
+    if(setenv("MC7_NAN_GUARD","0",0))ok=false;
+    if(setenv("DM_VK_POOL_FB","1",0))ok=false;
+    if(setenv("DM_VK_TABLE_PREMAKE","1",0))ok=false;
+    if(setenv("DM_VK_UPLOAD_MT","3",0))ok=false;
+    if(setenv("DM_VK_UPLOAD_MT_MIN","262144",0))ok=false;
+    return ok;
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_021(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -144,6 +168,7 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
     if(!fc&&!db&&!w3&&!hog)return false;
+    (void)mc7_b6_shared_light(build);
     if(fc||db||hog)setenv("DM_VK_GIVEBACK_ASYNC","1",0);
     /* CV2P11: isolate blanket fragment-output zeroing and non-atomic
      * load/op/store emulation. Logs show missing textures independently;

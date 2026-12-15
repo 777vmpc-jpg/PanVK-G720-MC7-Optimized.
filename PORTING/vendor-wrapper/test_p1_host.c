@@ -278,5 +278,27 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/01003D100E9C6000",1));
     assert(!mc7_b5_fc_upload("8d8214e74b60"));
     puts("MC7 b5 FC upload policy scope PASS");
+    const char *keys[]={"MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","MC7_TBUF_ATOMIC","MC7_B6_SHARED_LIGHT"};
+    const char *titles[]={"/data/game/01003D100E9C6000","/data/game/0100F7E00C70E000","/data/game/0100C49025D3E000","/data/game/010035F022078000"};
+    for(unsigned i=0;i<4;i++){
+        for(unsigned j=0;j<sizeof(keys)/sizeof(keys[0]);j++)assert(!unsetenv(keys[j]));
+        assert(!setenv("DM_TEMP",titles[i],1));
+        assert(!mc7_b6_shared_light("unknown"));
+        assert(!getenv("MC7_NAN_KEEP"));
+        assert(mc7_b6_shared_light("8d8214e74b60")==(i<2));
+        if(i<2){
+            assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
+            assert(!strcmp(getenv("MC7_NAN_GUARD"),"0"));
+            assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
+            assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"3")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"262144"));
+            assert(!getenv("MC7_TBUF_ATOMIC")&&!getenv("MC7_NAN_HOLD"));
+            assert(!setenv("MC7_NAN_KEEP","0",1));
+            assert(mc7_b6_shared_light("8d8214e74b60"));
+            assert(!strcmp(getenv("MC7_NAN_KEEP"),"0"));
+            assert(!setenv("MC7_B6_SHARED_LIGHT","0",1));
+            assert(!mc7_b6_shared_light("8d8214e74b60"));
+        }else assert(!getenv("MC7_NAN_KEEP")&&!getenv("DM_VK_UPLOAD_MT"));
+    }
+    puts("MC7 b6 shared lighting policy isolation PASS");
     return 0;
 }
