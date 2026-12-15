@@ -29,16 +29,23 @@ jobs:
                       print(f.relative_to('manifest'),node.tag,node.attrib)
           PY
           echo 'Manifest accessible; no Android disk or GPU driver obtained' | tee results/status.txt
-      - name: Inspect available build and run script endpoints
+      - name: Fetch exact public scripts referenced by manifest
         shell: bash
         run: |
-          set -euo pipefail
-          # Probe public project metadata only, no credential or license workaround.
-          for name in build-scripts run-scripts; do
-            url="https://gitlab.arm.com/arm-reference-solutions/${name}.git"
-            printf '\n%s\n' "$url" | tee -a results/endpoints.txt
-            GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote "$url" HEAD 2>&1 | tee -a results/endpoints.txt || true
+          set -uo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          for project in build-scripts model-scripts; do
+            url="https://git.gitlab.arm.com/arm-reference-solutions/${project}.git"
+            if timeout 60 git clone --depth 1 --branch TC2-2023.10.04 "$url" "$project" > "results/$project-fetch.txt" 2>&1; then
+              echo "$project: accessible" | tee -a results/availability.txt
+              git -C "$project" rev-parse HEAD | tee -a results/availability.txt
+              git -C "$project" grep -n -i -E 'hwr-prebuilt|mali.*prebuilt|prebuilt.*mali|android.img|fip-tc.bin' -- '*.sh' '*.md' '*.mk' | head -100 | tee "results/$project-inventory.txt" || true
+            else
+              echo "$project: inaccessible" | tee -a results/availability.txt
+              cat "results/$project-fetch.txt"
+            fi
           done
+          test -d build-scripts/.git && test -d model-scripts/.git
       - uses: actions/upload-artifact@v4
         if: always()
         with:
