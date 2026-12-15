@@ -1,37 +1,52 @@
 {
-  "baseline": {
-    "name": "Faux123 PanVK v1.1.9",
-    "packageSha256": "b611ea3217b28b8e965cd6ecfc622f0fef59f00c19ea1b417092e13c23038630",
-    "librarySha256": "a9ac19b87640757fa17eb045a65a13326c9039fe2cc5a55e901b324fc2d75e61",
-    "mesaCommit": "5a07217f034b3e50d8c7c7794f97a2df1742613b",
-    "privatePatchCount": 49,
-    "privatePatchSourceAvailable": false
-  },
-  "publicBuildInputs": {
-    "kbasePatchRepository": "https://github.com/zenithblue-oss/panvk-kbase-android",
-    "kbasePatchCommit": "cf70e02b918e1864cbcd746a7fefa57b96c673ce",
-    "mesaCommit": "5a07217f034b3e50d8c7c7794f97a2df1742613b",
-    "csfV11Max": "233",
-    "jmV7WipMax": "0175",
-    "g720ReferenceRepository": "https://github.com/wonderkast02/panvk-g720-kbase-csf",
-    "g720ReferenceCommit": "4082e6abb551b5cc81751c7d7fa2510d76b13fe0",
-    "additionalReferenceRepository": "https://github.com/MineGraph-bilibili/panvk-Android",
-    "additionalReferenceCommit": "9e7214971a8839b8260654f650fd5712b486dc42"
-  },
   "target": {
-    "device": "Xiaomi 2412DPC0AG",
-    "soc": "MediaTek MT6899",
     "gpu": "Mali-G720 MC7",
-    "gpuId": "0xc8700010",
-    "panArch": 12,
-    "frontend": "CSF",
-    "androidApi": 36,
-    "kernel": "6.6"
+    "architecture": "aarch64",
+    "driver": "Android Mali Vendor HAL ID9"
+  },
+  "buildInputs": {
+    "vulkanHeaders": {
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
+    },
+    "xxHash": {
+      "repository": "https://github.com/Cyan4973/xxHash",
+      "commit": "e626a72bc2321cd320e953a0ccf1584cad60f363",
+      "headerBlob": "78fc2e8dbf6db809650fbb59762c5566a71677ca"
+    },
+    "androidAbi": [
+      {
+        "repository": "aosp-mirror/platform_hardware_libhardware",
+        "ref": "7e08958a6cbe2b02c9d80a66fba68fd8a864d73d",
+        "path": "include_all/hardware/hardware.h",
+        "blob": "bf076f6c34cddcd352c241c93147d56604f4a581",
+        "destination": "hardware/hardware.h"
+      },
+      {
+        "repository": "LineageOS/android_frameworks_native",
+        "ref": "lineage-24.0",
+        "path": "vulkan/include/hardware/hwvulkan.h",
+        "blob": "98bc8e3c46aea1d7671da6c1ed61de280effb175",
+        "destination": "hardware/hwvulkan.h"
+      },
+      {
+        "repository": "aosp-mirror/platform_system_core",
+        "ref": "main",
+        "path": "libcutils/include/cutils/native_handle.h",
+        "blob": "e46e7cdb54e498ddb17be5cbcf0fa62622552bec",
+        "destination": "cutils/native_handle.h"
+      }
+    ],
+    "bcCompatibility": {
+      "repository": "https://github.com/zolotvok/blobferry",
+      "commit": "6fd54caffceef71d4c2824c828db860e73268418",
+      "containsPanVKDerivedTextureCode": true,
+      "removalPendingIndependentReplacement": true
+    }
   },
   "policy": {
-    "doNotUseBuild177AsBase": true,
-    "doNotCopyMC8OnlyChangesWithoutReview": true,
-    "doNotEnableUntestedV12FeaturesByDefault": true,
-    "hardwareValidationRequired": true
+    "vendorOnlyDispatch": true,
+    "noPanVKDriverBuild": true,
+    "physicalValidationRequired": true
   }
 }

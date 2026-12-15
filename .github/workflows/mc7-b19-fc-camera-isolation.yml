@@ -167,13 +167,15 @@ jobs:
       - name: Fetch pinned Android HAL headers
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch v1.6.0 --filter=blob:none --sparse https://github.com/JimVulkan/mali-panvk.git headers
-          test "$(git -C headers rev-parse HEAD)" = 58f2c55854bd48b18df756edb11f187af9cd2fde
-          git -C headers sparse-checkout set include
-          git -C headers show HEAD:src/util/xxhash.h > headers/include/xxhash.h
+          git clone --depth 1 --branch v1.4.363 https://github.com/KhronosGroup/Vulkan-Headers.git headers
+          test "$(git -C headers rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+          test "$(git hash-object headers/include/vulkan/vulkan_core.h)" = f13e7c847cf2fc366539f8b1fd949aa0124a02e8
+          git clone --depth 1 --branch v0.8.3 https://github.com/Cyan4973/xxHash.git xxhash-upstream
+          test "$(git -C xxhash-upstream rev-parse HEAD)" = e626a72bc2321cd320e953a0ccf1584cad60f363
+          cp xxhash-upstream/xxhash.h headers/include/xxhash.h
           test "$(git hash-object headers/include/xxhash.h)" = 78fc2e8dbf6db809650fbb59762c5566a71677ca
           test -f headers/include/vk_video/vulkan_video_codec_av1std.h
-          test -f headers/include/android_stub/hardware/hwvulkan.h
+          test -f PORTING/vendor-wrapper/android-abi/hardware/hwvulkan.h
           grep -Fx '#define VK_HEADER_VERSION 363' headers/include/vulkan/vulkan_core.h
       - name: Fetch pinned BC shader sources and SPIR-V
         run: |
@@ -762,7 +764,7 @@ jobs:
           mkdir -p dist/package
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -DVK_USE_PLATFORM_ANDROID_KHR -O3 -march=armv8-a -flto=thin -fPIC \
             -Wall -Wextra -Werror -fvisibility=hidden \
-            -Iheaders/include/android_stub -Iheaders/include -Ibc-upstream/src/compat \
+            -IPORTING/vendor-wrapper/android-abi -Iheaders/include -Ibc-upstream/src/compat \
             -c PORTING/vendor-wrapper/mc7_vendor_hal.c -o /tmp/mc7-hal.o
           "$tool/aarch64-linux-android31-clang" -std=gnu11 -O3 -flto=thin -fPIC -fvisibility=hidden \
             -Wall -Wextra -Werror -Iheaders/include \
