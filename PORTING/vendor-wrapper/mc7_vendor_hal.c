@@ -898,7 +898,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
             LOGI("CV2P11 Witcher native camera or 4.04b projected 20:9, other builds Fit, no Stretch; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
-            LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
+            LOGI("MC7 b3 Witcher: NaN keep=%s bit tests=%s GPU floor=%s ADPF=%s GPU reports=%s span=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host",getenv("DM_VK_ADPF")?getenv("DM_VK_ADPF"):"host",getenv("DM_VK_ADPF_GPU")?getenv("DM_VK_ADPF_GPU"):"host",getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
             LOGI("MC7 b2: preserved compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
                 getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",

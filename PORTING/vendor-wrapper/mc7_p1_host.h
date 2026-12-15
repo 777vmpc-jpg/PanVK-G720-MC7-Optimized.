@@ -221,11 +221,14 @@ static inline bool mc7_w5_witcher_defaults(const char *build){
         setenv("DM_VK_ADPF_GPU","1",0);
         setenv("DM_VK_ADPF_SPAN","100",0);
         if(mc7_w6_witcher(build)){
-            /* Existing upstream ADPF mechanism, not direct clock control.
-             * The governor and thermal protection retain authority. */
-            setenv("DM_VK_GPU_FLOOR","100",0);
+            /* B3: remove the bridge's explicit floor for the scoped
+             * Witcher host. Keep actual CPU/GPU ADPF work reporting and
+             * the 100% span target; on Mali any positive ADPF floor was
+             * an enable flag, not a guaranteed clock percentage.
+             * Leave the native governor and thermal protection in charge. */
+            setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_VIA","adpf",0);
-            setenv("DM_VK_GPU_FLOOR_ADPF","1",0);
+            setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
             setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
         }
     }
