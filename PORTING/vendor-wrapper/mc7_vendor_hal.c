@@ -2947,7 +2947,8 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         }
         /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
-        const bool fill=fill_on&&u8&&!mask&&!f32;
+        const bool fill=fill_on&&u8&&!mask&&!f32&&
+            (!mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))||mc7_b20_flat_fill(ci+i));
         bool hold16=false;
         if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
             /* Historical Mali capture identified this fragment writing

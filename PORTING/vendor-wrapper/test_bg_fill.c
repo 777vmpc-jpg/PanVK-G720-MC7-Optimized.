@@ -76,6 +76,21 @@ static int registry(void){
 }
 int main(int argc,char **argv){
     if(argc<11)return 2;
+    VkGraphicsPipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    VkPipelineDepthStencilStateCreateInfo depth={.sType=VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkDynamicState states[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dyn={.sType=VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,.dynamicStateCount=2,.pDynamicStates=states};
+    if(!mc7_b20_flat_fill(&ci)||mc7_b20_flat_fill(NULL))return 1;
+    ci.pDepthStencilState=&depth;ci.pDynamicState=&dyn;
+    if(!mc7_b20_flat_fill(&ci))return 1;
+    depth.depthTestEnable=VK_TRUE;if(mc7_b20_flat_fill(&ci))return 1;depth.depthTestEnable=VK_FALSE;
+    depth.depthWriteEnable=VK_TRUE;if(mc7_b20_flat_fill(&ci))return 1;depth.depthWriteEnable=VK_FALSE;
+    depth.depthBoundsTestEnable=VK_TRUE;if(mc7_b20_flat_fill(&ci))return 1;depth.depthBoundsTestEnable=VK_FALSE;
+    depth.stencilTestEnable=VK_TRUE;if(mc7_b20_flat_fill(&ci))return 1;depth.stencilTestEnable=VK_FALSE;
+    const VkDynamicState unsafe[]={VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE,VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE};
+    for(unsigned i=0;i<sizeof(unsafe)/sizeof(unsafe[0]);i++){states[1]=unsafe[i];if(mc7_b20_flat_fill(&ci))return 1;}
+    dyn.pDynamicStates=NULL;if(mc7_b20_flat_fill(&ci))return 1;
+    puts("B20: fixed/dynamic depth and stencil excluded from P69; flat viewport/scissor allowed PASS");
     uint32_t invalid[6]={0x07230203u,0x10000,0,2,0,0};
     if(mc7_bg_classify(NULL,0)||mc7_bg_classify(invalid,6)){
         puts("FAIL: invalid classification");return 1;

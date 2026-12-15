@@ -1,8 +1,8 @@
-name: MC7 b19 functional software and ARM64 validation
+name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-b19-fc-camera-isolation]
-    paths: ['.github/workflows/mc7-b19-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
+    branches: [mali/mc7-b20-vendor-integrated]
+    paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mc7-b19-functional-evidence
+          name: mc7-b20-functional-evidence
           path: |
             results/functional.log
             results/log-parser.txt
@@ -71,6 +71,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: mc7-b19-physical-mali-probes
+          name: mc7-b20-physical-mali-probes
           path: results/functional/android/
           retention-days: 7

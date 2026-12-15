@@ -241,6 +241,30 @@ static int mc7_bg69_on(void){
         LOGI("P69 FC 27 menu fill (tilted 16:9 pictures in the 8-bit frame stretched 1.29x over it): %s (MC7_FC_MENU_FILL2=0 off)",v?"on":"off");
     return atomic_load(&on);
 }
+/* B20: format alone is not enough to identify a menu. Keep the
+ * existing P69 variant away from depth/stencil-tested scene draws.
+ * Dynamic depth/stencil enables are unknown at pipeline creation;
+ * reject them rather than guess. This is a conservative heuristic,
+ * not proof that the remaining 8-bit pipelines are UI. */
+static inline bool mc7_b20_flat_fill(const VkGraphicsPipelineCreateInfo *ci){
+    if(!ci)return false;
+    const VkPipelineDepthStencilStateCreateInfo *ds=ci->pDepthStencilState;
+    if(ds&&(ds->depthTestEnable||ds->depthWriteEnable||ds->depthBoundsTestEnable||ds->stencilTestEnable))return false;
+    const VkPipelineDynamicStateCreateInfo *dyn=ci->pDynamicState;
+    if(dyn){
+        if(dyn->dynamicStateCount&&!dyn->pDynamicStates)return false;
+        for(uint32_t i=0;i<dyn->dynamicStateCount;i++){
+            switch(dyn->pDynamicStates[i]){
+            case VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE:
+            case VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE:
+            case VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE:
+            case VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE:return false;
+            default:break;
+            }
+        }
+    }
+    return true;
+}
 struct mc7_bg69_e { VkShaderModule m; uint64_t h; uint32_t *w; size_t n; struct mc7_bg69_e *next; };
 static struct mc7_bg69_e *mc7_bg69_map[64];
 static pthread_mutex_t mc7_bg69_mu=PTHREAD_MUTEX_INITIALIZER;

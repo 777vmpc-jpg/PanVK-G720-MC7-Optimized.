@@ -1,7 +1,7 @@
-name: MC7 b19 exact native 0.2.2/0.2.2.1 policy
+name: MC7 b20 exact native 0.2.2/0.2.2.1 policy
 on:
   push:
-    branches: [mali/mc7-b19-fc-camera-isolation]
+    branches: [mali/mc7-b20-vendor-integrated]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -36,6 +36,7 @@ jobs:
           from pathlib import Path
           s=Path('PORTING/vendor-wrapper/mc7_vendor_hal.c').read_bytes()
           for new,old in [
+              ("        const bool fill=fill_on&&u8&&!mask&&!f32&&\n            (!mc7_b19_menu_variant_only(getenv(\"DM_BUILD_COMMIT\"))||mc7_b20_flat_fill(ci+i));".encode(),"        const bool fill=fill_on&&u8&&!mask&&!f32;".encode()),
               ("        if(mc7_b19_menu_variant_only(getenv(\"DM_BUILD_COMMIT\"))){\n            /* No throwaway P62 SPIR-V. Classify only when a P69\n             * variant is requested; base module remains unmodified. */\n            if(mc7_bg69_on()>0){\n                int bc=mc7_bg_classify(ci->pCode,ci->codeSize/4);\n                if(bc){mc7_bg_note(h,bc);bg=true;}\n            }\n        }else{\n            size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);\n            if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);bg=true;}\n        }".encode(),"        size_t un=0;int bc=0;uw=mc7_bg_vs(ci->pCode,ci->codeSize/4,&un,&bc);\n        if(uw){uwm=*ci;uwm.pCode=uw;uwm.codeSize=un*4;ci=&uwm;mc7_bg_note(h,bc);bg=true;}".encode()),
               ("            const bool fc114=mc7_b5_fc_upload(build);\n            const bool stock=fc114||p1_host_022(build);\n            setenv(\"DM_VK_UPLOAD_MT\",mt&&*mt?mt:(stock?\"3\":\"5\"),1);\n            setenv(\"DM_VK_UPLOAD_MT_MIN\",mn&&*mn?mn:(stock?\"262144\":\"131072\"),1);".encode(),"            const bool fc114=mc7_b5_fc_upload(build);\n            setenv(\"DM_VK_UPLOAD_MT\",mt&&*mt?mt:(fc114?\"3\":\"5\"),1);\n            setenv(\"DM_VK_UPLOAD_MT_MIN\",mn&&*mn?mn:(fc114?\"262144\":\"131072\"),1);".encode()),
               ("        if(p1_021_profile(build))LOGI(\"%s: portable title profiles enabled; legacy command hooks disabled\",p1_host_022(build)?\"N022\":\"N021\");".encode(),"        if(p1_021_profile(build))LOGI(\"N021: portable title profiles enabled; legacy command hooks disabled\");".encode()),
