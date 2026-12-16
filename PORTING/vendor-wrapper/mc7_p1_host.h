@@ -77,9 +77,13 @@ static inline bool p1_title(const char *id){
 /* B19: the official hotfix FC camera keeps its native aspect plan.
  * Only allow the pipeline-local background variant, never bake the
  * P62 heuristic into a module shared by HDR/data/replay passes.
- * This does not prove that an 8-bit target is a menu. */
+ * This does not prove that an 8-bit target is a menu.
+ * B22: back to the 114/B5 fill on the hotfix too (user: B5 light
+ * about 80 % right, b19-b21 darker). The B19/B20 isolation is kept
+ * only as an explicit diagnostic: MC7_FC_FILL_ISOLATE=1. */
 static inline bool mc7_b19_menu_variant_only(const char *host){
-    return p1_host_0221(host)&&p1_title("/0100C49025D3E000");
+    const char *e=getenv("MC7_FC_FILL_ISOLATE");
+    return e&&!strcmp(e,"1")&&p1_host_0221(host)&&p1_title("/0100C49025D3E000");
 }
 /* W5: the exact Witcher 3 / stock 0.2.1 path observed in the 06:52 log.
  * Restore native projection and atomic semantics for comparison. The game
@@ -242,33 +246,11 @@ static inline bool mc7_cv6_performance(const char *build){
         setenv("DM_VK_POOL_FB","1",0);
         setenv("DM_VK_TABLE_PREMAKE","1",0);
         setenv("DM_VK_PRUNE_MS","2",0);
-        /* B14: FC 0.2.2 only. Device trace 185012 reports up to
-         * 89 superseded GPU-written images (294.9 MiB) kept because
-         * the title baseline disables the new native lifetime sweep.
-         * Use the host's own age, ownership and completed-fence checks;
-         * retain the B5 fixed cache and never enable broad GPU eviction.
-         * This is a physical regression candidate, not a proven visual
-         * fix. Explicit launcher/user settings win, including 0. */
-        if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
-        /* B21: no zero-shared images for FC. Every large FC target the
-         * host made zero-shared got memory of its own at its first write
-         * within a frame or two (host logs 123/124/b20: 3840x1080,
-         * 2400x1080 and 2926x1365 BGRA8, 1920x1080 targets), so sharing
-         * saves nothing here; each swap bumps the host's texture
-         * generation and the next frame's recording took 330-520 ms of
-         * replay CPU (124 log frames 99, 102, 237, 319, 509, 579, 1306)
-         * in loading, menus and cutscenes. Images are simply made with
-         * their own memory, as before zero-sharing. Host switch, live for
-         * images made from then on; an explicit setting wins. */
-        setenv("DM_VK_ZSHARE","0",0);
-        /* B18: exact observed 256x1 texture size, bounded native
-         * render-target tracing, no GPU readback or shader rewrite.
-         * May find no pass if the image is only a sampled/storage
-         * texture. Keep user's explicit diagnostic choices. */
-        if(p1_host_0221(build)){
-            setenv("DM_VK_RT_LOG","256x1",0);
-            setenv("DM_VK_RT_LOG_LINES","256",0);
-        }
+        /* B22: B5 FC policy on 0.2.2/0.2.2.1. No forced dead-image
+         * sweep (B14), no zero-share switch (B21: match draw path rose
+         * from ~22 to ~34 us a draw against b20) and no render-target
+         * trace (B18). The host's own FC defaults apply to all three;
+         * explicit launcher or user settings are untouched. */
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
