@@ -34,7 +34,7 @@
 #include "mc7_panvk_policy.h"
 #include "panvk_mc7_policy.h"
 
-#define MC7_PVK_NAME "MC7 PanVK27 G720 b26"
+#define MC7_PVK_NAME "MC7 PanVK27 G720 b27"
 
 static pthread_mutex_t mc7_pvk_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool mc7_pvk_applied;
@@ -207,6 +207,10 @@ mc7_pvk_write_log(const struct mc7_pvk_policy *p, const char *when)
                   p->e[i].changed ? "" : " (kept)");
    mc7_pvk_out(fd, "mesa log: %s\n", mc7_pvk_mesa_name[0] ? mc7_pvk_mesa_name : "not changed");
    close(fd);
+   /* Use PanVK's existing periodic image reports. The second plane
+    * of emulated BC images is already part of VkMemoryRequirements. */
+   if (mc7_pvk_log_path[0] && p->fc && p->host022)
+      setenv("PANVK_IMAGE_STATS_FILE", mc7_pvk_log_path, 0);
 }
 
 static void

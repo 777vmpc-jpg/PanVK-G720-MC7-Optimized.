@@ -4,7 +4,7 @@
  * driver library is loaded (before the host reads it; the b23 bridge set it
  * at HAL open and at device creation).
  *
- * Same switches, values and precedence as b23 on the portable hosts
+ * Derived from b23 on the portable hosts
  * (Native 0.2.1 8d8214e74b60, 0.2.2 7ee9f0c957e9, 0.2.2.1 b208b0cc8ca4) for
  * FC 27, DRAGON BALL Sparking! ZERO, Hogwarts Legacy, The Witcher 3 and TOTK,
  * and b23's generic part for every title. Only switches the host itself
@@ -16,6 +16,7 @@
  *
  * "forced" entries replace a launcher value exactly where b23 did; all the
  * others never replace a launcher, Extra environment or user value.
+ * b27 tunes submission splits and image lifetimes for b208b0cc8ca4 FC only.
  * Nothing is set outside a Peanuts title process (DM_TEMP).
  */
 #pragma once
@@ -116,7 +117,7 @@ mc7_pvk_host_draw_key(const char *key)
    static const char *const keys[] = {
       "DM_VK_SB_GW", "DM_VK_TBUF_GW", "DM_VK_CLASSIC_RP", "DM_VK_GAR_MEMO",
       "DM_VK_UBM_HASH", "DM_VK_GMEM_BYPASS", "DM_VK_TEX_RETYPE", "DM_VK_IMG_RETYPE",
-      "DM_VK_CHUNK_PASS", "DM_VK_DRV_MEMO", "DM_VK_DRV_STAMP", "DM_VK_TEX_MEMO",
+      "DM_VK_DRV_MEMO", "DM_VK_DRV_STAMP", "DM_VK_TEX_MEMO",
    };
    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
       if (!strcmp(key, keys[i]))
@@ -176,6 +177,11 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
    const bool ds2 = p->ds2 = mc7_pvk_title(MC7_PVK_TITLE_DS2);
    const bool portable = p->portable;
    const bool host022 = p->host022;
+   bool fc27_pacing = false;
+#ifdef MC7_PVK_HOST_DRAW_DEFAULTS
+   fc27_pacing = fc && build && !strcmp(build, "b208b0cc8ca4") &&
+                 !mc7_pvk_off("MC7_FC_FRAME");
+#endif
    /* b23 p1_021_profile(), mc7_w5_witcher(), mc7_w6_witcher(), MC7_BOOST. */
    const bool profile = portable && (fc || totk || hog || db);
    const bool w5 = portable && w3 && !mc7_pvk_off("MC7_WITCHER_W5");
@@ -221,7 +227,16 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
       mc7_pvk_set(p, "DM_VK_TEX_MEMO", "1", false);
       mc7_pvk_set(p, "DM_VK_PASS_KEEP", "1", false);
       mc7_pvk_set(p, "DM_VK_BAR_KEEP", "1", false);
+      /* The FC trace has 150-280 draws/frame through the slow sections.
+       * Prefer a natural pass boundary. Keep a bounded in-pass split for
+       * long runs, to retain GPU/recording overlap in larger scenes. */
+      if (fc27_pacing) {
+         mc7_pvk_set(p, "DM_VK_CHUNK", "384", false);
+         mc7_pvk_set(p, "DM_VK_CHUNK_PASS", "512", false);
+      }
+#ifndef MC7_PVK_HOST_DRAW_DEFAULTS
       mc7_pvk_set(p, "DM_VK_CHUNK_PASS", "0", false);
+#endif
       mc7_pvk_set(p, "DM_VK_UPLOAD_MT", host022 ? "3" : "5", false);
       mc7_pvk_set(p, "DM_VK_UPLOAD_MT_MIN", host022 ? "262144" : "131072", false);
       mc7_pvk_set(p, "DM_THERMAL_CAP", "1", false);
@@ -332,12 +347,19 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
 
    /* 4d. b23 p38_fc_defaults(): FC frame and memory profile. */
    if (fc && !mc7_pvk_off("MC7_FC_FRAME")) {
-      /* P49: a fixed image cache limit keeps the crowd's pool-table textures
-       * (evicted after 9 frames otherwise, then read as dead slots). */
+      /* b208b0cc8ca4 disables the recent-working-set guard and PSI
+       * policy under a pinned limit. Let it account for the actual BC
+       * allocations, protect fresh textures and drop superseded images
+       * only after fence completion. Other hosts retain P49. */
+      if (fc27_pacing) {
+         mc7_pvk_set(p, "DM_VK_IMG_PSI", "1", false);
+         mc7_pvk_set(p, "DM_VK_IMG_DEAD", "1", false);
+         mc7_pvk_set(p, "DM_VK_TEX_LINGER_FRESH", "1", false);
+      }
       if (!getenv("DM_VK_IMG_LIMIT_MB")) {
          const char *il = getenv("MC7_IMG_LIMIT_MB");
          if (!il || !*il)
-            il = "1600";
+            il = fc27_pacing ? "0" : "1600";
          if (strcmp(il, "0"))
             mc7_pvk_set(p, "DM_VK_IMG_LIMIT_MB", il, true);
       }
@@ -371,8 +393,9 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
       mc7_pvk_set(p, "DM_VK_PREWARM", "2", false);
       mc7_pvk_set(p, "DM_VK_PSO_SLOTS", "2", false);
       mc7_pvk_set(p, "DM_VK_PREWARM_OVERLAP", "0", false);
-      mc7_pvk_set(p, "DM_VK_ENC_BATCH", "8192", true);
-      mc7_pvk_set(p, "DM_VK_ENC_TAIL", "32768", true);
+      /* Feed the encoder earlier when replay is contending with present. */
+      mc7_pvk_set(p, "DM_VK_ENC_BATCH", fc27_pacing ? "4096" : "8192", !fc27_pacing);
+      mc7_pvk_set(p, "DM_VK_ENC_TAIL", fc27_pacing ? "16384" : "32768", !fc27_pacing);
       if (mc7_pvk_is("MC7_FC_CROWD_TEST", "1")) {
          mc7_pvk_set(p, "DM_VK_BAR_KEEP", "0", false);
          mc7_pvk_set(p, "DM_VK_GPUPROF", "600", false);

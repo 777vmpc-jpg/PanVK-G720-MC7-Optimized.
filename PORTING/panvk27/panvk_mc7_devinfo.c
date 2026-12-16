@@ -54,4 +54,9 @@ panvk_mc7_policy_device(const struct panvk_physical_device *pdev,
             pdev->memory.heap_count ? pdev->memory.heaps[0].size >> 20 : 0,
             dev ? (int)dev->vk.enabled_features.memoryMapPlaced : -1);
    panvk_mc7_policy_note(line);
+
+   snprintf(line, sizeof(line), "memory types=%u first_flags=0x%x gpu_only_first=%d",
+            pdev->memory.type_count, (unsigned)pdev->memory.types[0].propertyFlags,
+            (int)(pdev->memory.types[0].propertyFlags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+   panvk_mc7_policy_note(line);
 }

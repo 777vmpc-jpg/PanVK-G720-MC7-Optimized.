@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b26 build
+name: MC7 PanVK27 G720 b27 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
   PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b26
+  PKG: MC7-PanVK27-G720-b27
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -35,13 +35,16 @@ jobs:
           set -euxo pipefail
           test "$(git -C mali-panvk rev-parse HEAD)" = "$PANVK_SHA"
           test "$(cat mali-panvk/VERSION)" = "27.0.0-devel"
-      - name: MC7 policy unit test (b23 host profile parity)
+      - name: Test MC7 runtime profile and kbase import retries
         run: |
           set -euxo pipefail
           cd harness/PORTING/panvk27
           cc -std=c11 -D_GNU_SOURCE -O1 -Wall -Wextra -Werror -I../vendor-wrapper -I. \
              test_mc7_panvk_policy.c -o "$RUNNER_TEMP/test_mc7_panvk_policy"
           "$RUNNER_TEMP/test_mc7_panvk_policy"
+          cc -std=c11 -D_GNU_SOURCE -O1 -Wall -Wextra -Werror -I. \
+             test_mc7_b27.c -o "$RUNNER_TEMP/test_mc7_b27"
+          "$RUNNER_TEMP/test_mc7_b27"
       - name: Add the MC7 changes to PanVK
         run: |
           set -euxo pipefail
@@ -51,6 +54,8 @@ jobs:
           grep -n "panvk_mc7_policy_late" panvk_instance.c panvk_physical_device.c
           grep -n "panvk_mc7_policy_device" panvk_physical_device.c
           grep -n "kbase_kmod_supports_dmabuf" panvk_device_memory.c
+          grep -n "mc7_is_g720" panvk_physical_device.c
+          test "$(grep -c 'mc7_import(' ../lib/kmod/kbase_kmod.c)" = 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -160,7 +165,7 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b26"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b27"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
@@ -174,15 +179,14 @@ jobs:
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b26",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b27",
                       description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
-                                  "Applies the MC7 b23 Peanuts Native profile when the game makes its Vulkan instance "
-                                  "(upload, memory and ADPF settings, per title; the host's draw path left at its "
-                                  "defaults), makes placed memory maps work on the MT6899 kbase driver, and writes "
-                                  "the profile, GPU facts and Mesa warnings to "
-                                  "Download. MC7_PANVK_POLICY=0 turns the profile off. Not tested on a device.",
-                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b26",
+                                  "Separate GPU-only memory, local dma-buf sharing on G720 MC7, placed maps, "
+                                  "and FC 27 frame pacing and adaptive image cache for Peanuts Native b208b0cc8ca4. "
+                                  "Profile and Mesa logs in Download. MC7_PANVK_POLICY=0 disables the host profile. "
+                                  "Experimental. Requires device testing.",
+                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b27",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")
