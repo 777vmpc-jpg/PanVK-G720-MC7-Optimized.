@@ -95,7 +95,27 @@ int main(int argc,char **argv){
     if(mc7_bg_classify(NULL,0)||mc7_bg_classify(invalid,6)){
         puts("FAIL: invalid classification");return 1;
     }
-    const char *m=getenv("MC7_TEST_BG");const bool want=!m||strcmp(m,"off")!=0;
+    const char *m=getenv("MC7_TEST_BG");
+    if(m&&(!strcmp(m,"hotfix")||!strcmp(m,"hotfix-on"))){
+        const bool enabled=!strcmp(m,"hotfix-on");
+        setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);
+        setenv("DM_TEMP","/t/0100C49025D3E000",1);
+        setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
+        setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1);
+        unsetenv("MC7_FC_BG_FILL");unsetenv("MC7_FC_MENU_FILL2");
+        if(enabled)setenv("MC7_FC_BG_FILL","1",1);
+        if(!mc7_fc_camera_plan_active()||mc7_bg_on()!=(int)enabled||
+           mc7_bg69_on()!=(int)enabled||
+           strcmp(getenv("DM_ASPECT_PLAN"),mc7_fc_camera_plan)){
+            puts("FAIL: hotfix fill isolation");return 1;
+        }
+        if(!enabled){
+            for(int k=1;k<11;k+=2)if(run(argv[k],argv[k+1]))return 1;
+        }
+        puts("B20-r2: exact hotfix fill default/explicit opt-in and unchanged native camera PASS");
+        return 0;
+    }
+    const bool want=!m||strcmp(m,"off")!=0;
     unsetenv("PN_BUILD_ID");unsetenv("DM_ASPECT_PLAN");
     if(want){
         unsetenv("DM_TEMP");

@@ -1,4 +1,4 @@
-name: MC7 b20 Native 0.2.2.1 gated candidate build
+name: MC7 b20-r2 Native 0.2.2.1 gated candidate build
 on:
   push:
     branches: [mali/mc7-b20-vendor-integrated]
@@ -324,6 +324,8 @@ jobs:
           MC7_FC_MENU_FILL2=0 /tmp/test-bg $args
           MC7_FC_BG_FILL=0 /tmp/test-bg $args
           MC7_TEST_BG=off /tmp/test-bg $args
+          MC7_TEST_BG=hotfix /tmp/test-bg $args
+          MC7_TEST_BG=hotfix-on /tmp/test-bg $args
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_bg_lvp.c -o /tmp/test-bg-lvp -l:libvulkan.so.1 -lm
           VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" /tmp/test-bg-lvp /tmp/test_uw_2d.spv /tmp/test_bg_pull.spv /tmp/test_bg_3d.spv /tmp/test_bg_frag.spv
       - name: Validate and embed ETC2/EAC GPU probe (no game image remap)
@@ -840,14 +842,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b20 Native 0.2.2.1 candidate ID9",
-                      description="FC 0.2.2.1: B18 stock allocation, B19 isolated background variant, no discarded shader generation, B20 depth/stencil exclusion, vendor source cleanup. Native 20:9. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b20 Native 0.2.2.1 candidate ID9",
+          meta = dict(schemaVersion=1, name="MC7 b20-r2 Native 0.2.2.1 candidate ID9",
+                      description="FC 0.2.2.1: B20-r2 native camera isolation, P62/P69 fill disabled by default only for exact FC hotfix; B20 performance and vendor cleanup retained. Menu borders possible. Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b20-r2 Native 0.2.2.1 candidate ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b20-VendorIntegrated-candidate-ID9.zip
+          archive=MC7-b20-r2-FC-NativeCamera-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -856,8 +858,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b20-VendorIntegrated-candidate-ID9
-          path: dist/MC7-b20-VendorIntegrated-candidate-ID9.zip
+          name: MC7-b20-r2-FC-NativeCamera-ID9
+          path: dist/MC7-b20-r2-FC-NativeCamera-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

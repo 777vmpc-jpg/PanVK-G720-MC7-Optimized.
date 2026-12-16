@@ -36,7 +36,17 @@ static int mc7_bg_on(void){
     if(!nx_compat_mode())return 0;
     const bool fc=mc7_fc_camera_build()||p1_title("/0100C49025D3E000");
     const char *t=getenv("DM_TEMP");
-    if(fc&&mc7_fc_camera_plan_active()){const char *e=getenv("MC7_FC_BG_FILL");v=!(e&&!strcmp(e,"0"));}
+    if(fc&&mc7_fc_camera_plan_active()){
+        const char *e=getenv("MC7_FC_BG_FILL");
+        /* B20-r2: physical FC hotfix log still showed two P69 pipelines
+         * and the user reported incorrect lighting. Keep the native P67
+         * 20:9 plan; default both heuristic fill paths off for this exact
+         * host/title. Explicit diagnostic opt-in remains available.
+         * This is an isolation test, not proof P69 caused the defect. */
+        if(mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT")))
+            v=e&&!strcmp(e,"1");
+        else v=!(e&&!strcmp(e,"0"));
+    }
     else if(t&&*t)v=0;     /* the title is known: not FC 27 with its camera plan */
     else return 0;         /* not decided yet (probe device, readiness open): asked again */
     int u=-1;
