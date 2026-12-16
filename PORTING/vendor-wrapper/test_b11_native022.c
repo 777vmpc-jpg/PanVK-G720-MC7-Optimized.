@@ -59,6 +59,28 @@ int main(int argc,char **argv){
     assert(!setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1));
     assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
     assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+    assert(!setenv("DM_TEMP",titles[2],1));
+    assert(!unsetenv("DM_ASPECT_PLAN"));
+    assert(!setenv("MC7_UW","1",1));
+    assert(!setenv("DM_VK_STRETCH","1",1));
+    assert(!setenv("DM_VK_PICTURE_ASPECT","20:9",1));
+    assert(!setenv("DM_RES_SCALE","1",1));
+    assert(mc7_display_prepare()==(p1_host_0221(host)?MC7_DISPLAY_HOST:MC7_DISPLAY_SHADER));
+    assert(!strcmp(getenv("DM_RES_SCALE"),"1"));
+    if(p1_host_0221(host)){
+        assert(!strcmp(getenv("MC7_UW"),"0")&&!strcmp(getenv("DM_VK_STRETCH"),"0"));
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
+        assert(!setenv("DM_ASPECT_PLAN","4bc4a8a814fd46a4831b3aa8e689886b,ratio_f32,m0x0,00000000",1));
+        assert(mc7_display_prepare()==MC7_DISPLAY_NATIVE);
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9")&&!strcmp(getenv("MC7_UW"),"0"));
+        assert(!unsetenv("DM_ASPECT_PLAN"));
+        assert(!setenv("DM_TEMP",titles[0],1));
+        assert(mc7_display_prepare()==MC7_DISPLAY_FC);
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        assert(!setenv("DM_TEMP",titles[1],1));
+        assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
+    }
+    puts("B20-r3 Hogwarts projection isolation, native-plan retention, FC/Witcher and resolution PASS");
     puts("B11 official 0.2.2 portable profiles, title isolation, legacy gate, cache, stock uploads and camera PASS");
     return 0;
 }

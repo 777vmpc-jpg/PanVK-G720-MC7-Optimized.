@@ -40,6 +40,20 @@ static inline enum mc7_display_mode mc7_display_prepare(void){
     if(ready&&!plan)return MC7_DISPLAY_HOST;
     const char *host=getenv("DM_BUILD_COMMIT");
     if(!ready&&!p1_host_portable(host)&&!p1_host_recognized(host)&&!fcplan)return MC7_DISPLAY_HOST;
+    /* B20-r3: Hogwarts on the exact 0.2.2.1 revision. P42 creates
+     * extra projected pipelines but cannot change the game's inverse
+     * camera matrices. The physical trace contains >=100 twins and
+     * nine depth feedback shaders at 1280x720. Isolate the synthetic
+     * projection, retain a verified native plan if present. No render
+     * scale changes. Temporary fit / possible bars without such plan. */
+    if(p1_host_0221(host)&&p1_title("/0100F7E00C70E000")){
+        const char *id=getenv("PN_BUILD_ID");
+        const bool native=id&&strlen(id)>=32&&mc7_display_plan();
+        if(setenv("MC7_UW","0",1)||setenv("DM_VK_STRETCH","0",1)||
+           setenv("DM_VK_PICTURE_ASPECT",native?"20:9":"16:9",1))
+            return MC7_DISPLAY_HOST;
+        return native?MC7_DISPLAY_NATIVE:MC7_DISPLAY_HOST;
+    }
     if(mc7_w5_witcher(host)){
         const char *id=getenv("PN_BUILD_ID");
         const bool native=plan&&id&&strlen(id)>=32&&mc7_display_plan();
