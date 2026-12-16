@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b25 build
+name: MC7 PanVK27 G720 b26 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -9,11 +9,11 @@ concurrency:
 permissions:
   contents: read
 env:
-  # JimVulkan/mali-panvk v1.7.0 (Mesa 27.0.0-devel PanVK for kbase), the same lineage as SyaVK.
-  PANVK_REPO: JimVulkan/mali-panvk
-  PANVK_SHA: f43437501d8cd8c0733327adaf87d818d86ce64b
+  # SyaVK v0.0.2-ahb-plain-20261204 (Mesa 27.0.0-devel PanVK for kbase), the published source.
+  PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
+  PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b25
+  PKG: MC7-PanVK27-G720-b26
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -42,10 +42,6 @@ jobs:
           cc -std=c11 -D_GNU_SOURCE -O1 -Wall -Wextra -Werror -I../vendor-wrapper -I. \
              test_mc7_panvk_policy.c -o "$RUNNER_TEMP/test_mc7_panvk_policy"
           "$RUNNER_TEMP/test_mc7_panvk_policy"
-      - name: BO pool bound test (the text apply.py inserts, with Mesa's list and macros)
-        run: |
-          set -euxo pipefail
-          python3 harness/PORTING/panvk27/test_bo_pool.py mali-panvk "$RUNNER_TEMP/bo-pool"
       - name: Add the MC7 changes to PanVK
         run: |
           set -euxo pipefail
@@ -54,7 +50,7 @@ jobs:
           grep -n "panvk_mc7_policy.c\|panvk_mc7_devinfo.c" meson.build
           grep -n "panvk_mc7_policy_late" panvk_instance.c panvk_physical_device.c
           grep -n "panvk_mc7_policy_device" panvk_physical_device.c
-          grep -n "PANVK_BO_POOL_HARD_CAP" panvk_mempool.h panvk_mempool.c
+          grep -n "kbase_kmod_supports_dmabuf" panvk_device_memory.c
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -85,7 +81,7 @@ jobs:
           meson setup build-host --native-file "$RUNNER_TEMP/native.ini" \
             -Dbuildtype=debugoptimized \
             -Dmesa-clc=enabled -Dprecomp-compiler=enabled \
-            -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms= -Dllvm=enabled \
+            -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms= -Dllvm=enabled -Dpanfrost-rust=false \
             -Dgles1=disabled -Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled \
             -Dtools= -Dvideo-codecs= \
             -Dallow-fallback-for=libdrm --force-fallback-for=libdrm,expat,zlib \
@@ -144,7 +140,7 @@ jobs:
             -Dandroid-libbacktrace=disabled \
             -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dvulkan-layers= -Dtools= -Dvideo-codecs= \
             -Dxclipse-gralloc-deps="$GRALLOC_DEPS" \
-            -Dmesa-clc=system -Dprecomp-compiler=system \
+            -Dmesa-clc=system -Dprecomp-compiler=system -Dpanfrost-rust=false \
             -Dllvm=disabled -Dzstd=disabled -Dlmsensors=disabled -Dperfetto=false \
             -Dglx=disabled -Dgbm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
             -Dallow-fallback-for=libdrm,perfetto --force-fallback-for=expat,libdrm,zlib \
@@ -164,7 +160,7 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b25"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b26"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
@@ -178,14 +174,15 @@ jobs:
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b25",
-                      description="PanVK (Mesa 27.0.0-devel, JimVulkan mali-panvk v1.7.0 f434375) for Mali-G720 MC7 "
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b26",
+                      description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
                                   "Applies the MC7 b23 Peanuts Native profile when the game makes its Vulkan instance "
-                                  "(FC 27 draw path, upload, memory and ADPF settings, per title), keeps command buffer "
-                                  "memory between frames, and writes the profile, GPU facts and Mesa warnings to "
+                                  "(upload, memory and ADPF settings, per title; the host's draw path left at its "
+                                  "defaults), makes placed memory maps work on the MT6899 kbase driver, and writes "
+                                  "the profile, GPU facts and Mesa warnings to "
                                   "Download. MC7_PANVK_POLICY=0 turns the profile off. Not tested on a device.",
-                      author="MC7 (PanVK: JimVulkan mali-panvk, Mesa)", packageVersion="b25",
+                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b26",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")

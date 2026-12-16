@@ -107,9 +107,31 @@ mc7_pvk_note(struct mc7_pvk_policy *p, const char *key, bool changed)
 }
 
 /* setenv(key, value, force) with a record for the log. */
+#ifdef MC7_PVK_HOST_DRAW_DEFAULTS
+/* The host's own draw path: these b23 switches assumed the b23 Arm vendor bridge (its
+ * texel-buffer mirrors among them), so a PanVK driver leaves them to the host. */
+static inline bool
+mc7_pvk_host_draw_key(const char *key)
+{
+   static const char *const keys[] = {
+      "DM_VK_SB_GW", "DM_VK_TBUF_GW", "DM_VK_CLASSIC_RP", "DM_VK_GAR_MEMO",
+      "DM_VK_UBM_HASH", "DM_VK_GMEM_BYPASS", "DM_VK_TEX_RETYPE", "DM_VK_IMG_RETYPE",
+      "DM_VK_CHUNK_PASS", "DM_VK_DRV_MEMO", "DM_VK_DRV_STAMP", "DM_VK_TEX_MEMO",
+   };
+   for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+      if (!strcmp(key, keys[i]))
+         return true;
+   return false;
+}
+#endif
+
 static inline void
 mc7_pvk_set(struct mc7_pvk_policy *p, const char *key, const char *value, bool force)
 {
+#ifdef MC7_PVK_HOST_DRAW_DEFAULTS
+   if (mc7_pvk_host_draw_key(key))
+      return;
+#endif
    const char *old = getenv(key);
    bool changed = false;
    if ((force || !old) && (!old || strcmp(old, value)))
