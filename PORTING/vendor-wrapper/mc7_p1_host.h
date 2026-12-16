@@ -250,6 +250,17 @@ static inline bool mc7_cv6_performance(const char *build){
          * This is a physical regression candidate, not a proven visual
          * fix. Explicit launcher/user settings win, including 0. */
         if(p1_host_022(build))setenv("DM_VK_IMG_DEAD","1",0);
+        /* B21: no zero-shared images for FC. Every large FC target the
+         * host made zero-shared got memory of its own at its first write
+         * within a frame or two (host logs 123/124/b20: 3840x1080,
+         * 2400x1080 and 2926x1365 BGRA8, 1920x1080 targets), so sharing
+         * saves nothing here; each swap bumps the host's texture
+         * generation and the next frame's recording took 330-520 ms of
+         * replay CPU (124 log frames 99, 102, 237, 319, 509, 579, 1306)
+         * in loading, menus and cutscenes. Images are simply made with
+         * their own memory, as before zero-sharing. Host switch, live for
+         * images made from then on; an explicit setting wins. */
+        setenv("DM_VK_ZSHARE","0",0);
         /* B18: exact observed 256x1 texture size, bounded native
          * render-target tracing, no GPU readback or shader rewrite.
          * May find no pass if the image is only a sampled/storage
