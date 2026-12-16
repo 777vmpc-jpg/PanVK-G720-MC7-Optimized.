@@ -1,0 +1,195 @@
+name: MC7 PanVK27 G720 b24 build
+on:
+  push:
+    branches: [mali/mc7-panvk27-g720]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  # JimVulkan/mali-panvk v1.7.0 (Mesa 27.0.0-devel PanVK for kbase), the same lineage as SyaVK.
+  PANVK_REPO: JimVulkan/mali-panvk
+  PANVK_SHA: f43437501d8cd8c0733327adaf87d818d86ce64b
+  NDK_VERSION: '29.0.14206865'
+  PKG: MC7-PanVK27-G720-b24
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: harness
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.PANVK_REPO }}
+          ref: ${{ env.PANVK_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: mali-panvk
+      - name: Verify pinned PanVK source
+        run: |
+          set -euxo pipefail
+          test "$(git -C mali-panvk rev-parse HEAD)" = "$PANVK_SHA"
+          test "$(cat mali-panvk/VERSION)" = "27.0.0-devel"
+      - name: MC7 policy unit test (b23 host profile parity)
+        run: |
+          set -euxo pipefail
+          cd harness/PORTING/panvk27
+          cc -std=c11 -D_GNU_SOURCE -O1 -Wall -Wextra -Werror -I../vendor-wrapper -I. \
+             test_mc7_panvk_policy.c -o "$RUNNER_TEMP/test_mc7_panvk_policy"
+          "$RUNNER_TEMP/test_mc7_panvk_policy"
+      - name: Add the MC7 policy to PanVK
+        run: |
+          set -euxo pipefail
+          python3 harness/PORTING/panvk27/apply.py mali-panvk
+          grep -n "panvk_mc7_policy.c" mali-panvk/src/panfrost/vulkan/meson.build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            llvm-19-dev libclang-19-dev clang-19 libclang-cpp19-dev libclc-19-dev \
+            libllvmspirvlib-19-dev glslang-tools pkg-config ninja-build bison flex
+          python3 -m pip install 'meson==1.8.5' mako pyyaml packaging
+          meson --version
+          command -v glslangValidator
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Install pinned Android NDK
+        run: |
+          set -euxo pipefail
+          sdkmanager "ndk;$NDK_VERSION"
+          echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Stage 1 - host tools (mesa_clc, vtn_bindgen2, panfrost_compile)
+        working-directory: mali-panvk
+        run: |
+          set -euxo pipefail
+          printf "[binaries]\nllvm-config = '/usr/lib/llvm-19/bin/llvm-config'\n" > "$RUNNER_TEMP/native.ini"
+          meson setup build-host --native-file "$RUNNER_TEMP/native.ini" \
+            -Dbuildtype=debugoptimized \
+            -Dmesa-clc=enabled -Dprecomp-compiler=enabled \
+            -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dplatforms= -Dllvm=enabled \
+            -Dgles1=disabled -Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled \
+            -Dtools= -Dvideo-codecs= \
+            -Dallow-fallback-for=libdrm --force-fallback-for=libdrm,expat,zlib \
+            -Dlibdrm:default_library=static
+          ninja -C build-host src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 \
+            src/panfrost/clc/panfrost_compile
+          mkdir -p build-host/bin
+          cp build-host/src/compiler/clc/mesa_clc build-host/src/compiler/spirv/vtn_bindgen2 \
+            build-host/src/panfrost/clc/panfrost_compile build-host/bin/
+          echo "$PWD/build-host/bin" >> "$GITHUB_PATH"
+      - name: Stage 2 - libvulkan_panfrost.so for Android arm64 (Dimensity 8400 tuning)
+        working-directory: mali-panvk
+        run: |
+          set -euxo pipefail
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$BIN/aarch64-linux-android31-clang"
+          test -x "$CC"
+          BUILD=build-android
+          mkdir -p "$BUILD/pkgconfig-empty"
+          # Gralloc: headers from android/gralloc, stand-in link stubs generated here (nothing from a device).
+          GRALLOC_DEPS="$PWD/$BUILD/gralloc"
+          rm -rf "$GRALLOC_DEPS"; mkdir -p "$GRALLOC_DEPS"
+          cp -r android/gralloc/include android/gralloc/abi_override "$GRALLOC_DEPS/"
+          python3 android/gralloc/mkstubs.py "$CC" "$GRALLOC_DEPS/libs-a12"
+          # Cortex-A725 (ARMv9.2) runs every ARMv8.2 feature used here; no SVE, no LTO.
+          TUNE="'-march=armv8.2-a+fp16+dotprod+rcpc', '-mtune=cortex-a725'"
+          if ! echo 'int mc7(int a){return a+1;}' | "$CC" -march=armv8.2-a+fp16+dotprod+rcpc -mtune=cortex-a725 -Werror -x c -c - -o /dev/null; then
+            TUNE="'-march=armv8.2-a+fp16+dotprod+rcpc'"
+          fi
+          cat > "$BUILD/cross.ini" <<EOF
+          [binaries]
+          c = '$CC'
+          cpp = '$BIN/aarch64-linux-android31-clang++'
+          ar = '$BIN/llvm-ar'
+          strip = '$BIN/llvm-strip'
+          pkg-config = 'pkg-config'
+
+          [properties]
+          pkg_config_libdir = ['$PWD/$BUILD/pkgconfig-empty']
+
+          [built-in options]
+          c_args = [$TUNE]
+          cpp_args = [$TUNE]
+          cpp_link_args = ['-static-libstdc++']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          EOF
+          cat "$BUILD/cross.ini"
+          meson setup "$BUILD" --cross-file "$BUILD/cross.ini" \
+            -Dbuildtype=release -Db_ndebug=true \
+            -Dplatforms=android -Dplatform-sdk-version=31 -Dandroid-stub=true -Dandroid-strict=false \
+            -Dandroid-libbacktrace=disabled \
+            -Dvulkan-drivers=panfrost -Dgallium-drivers= -Dvulkan-layers= -Dtools= -Dvideo-codecs= \
+            -Dxclipse-gralloc-deps="$GRALLOC_DEPS" \
+            -Dmesa-clc=system -Dprecomp-compiler=system \
+            -Dllvm=disabled -Dzstd=disabled -Dlmsensors=disabled -Dperfetto=false \
+            -Dglx=disabled -Dgbm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
+            -Dallow-fallback-for=libdrm,perfetto --force-fallback-for=expat,libdrm,zlib \
+            -Dlibdrm:default_library=static -Dexpat:default_library=static -Dzlib:default_library=static
+          ninja -C "$BUILD" src/panfrost/vulkan/libvulkan_panfrost.so
+          "$BIN/llvm-strip" -o "$BUILD/libvulkan_panfrost.so" "$BUILD/src/panfrost/vulkan/libvulkan_panfrost.so"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Check the driver
+        working-directory: mali-panvk
+        run: |
+          set -euxo pipefail
+          SO=build-android/libvulkan_panfrost.so
+          "$BIN/llvm-readelf" -h "$SO" | grep "AArch64"
+          if "$BIN/llvm-readelf" -S "$SO" | grep -E "\.symtab|\.debug_"; then
+            echo "driver is not stripped"; exit 1
+          fi
+          "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
+          "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
+          "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b24"
+          strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
+          ls -l "$SO"
+      - name: Package
+        run: |
+          set -euxo pipefail
+          mkdir -p dist/package
+          cp mali-panvk/build-android/libvulkan_panfrost.so dist/package/
+          cp mali-panvk/android/NOTICE.txt dist/package/NOTICE.txt
+          patch=$(sed -n 's/^#define VK_HEADER_VERSION \([0-9]*\)$/\1/p' mali-panvk/include/vulkan/vulkan_core.h)
+          test -n "$patch"
+          PATCH="$patch" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b24",
+                      description="PanVK (Mesa 27.0.0-devel, JimVulkan mali-panvk v1.7.0 f434375) for Mali-G720 MC7 "
+                                  "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
+                                  "Carries the MC7 b23 Peanuts Native profile (FC 27 draw path, upload, memory and "
+                                  "ADPF settings, per title). MC7_PANVK_POLICY=0 turns the profile off. Not tested on a device.",
+                      author="MC7 (PanVK: JimVulkan mali-panvk, Mesa)", packageVersion="b24",
+                      vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
+                      minApi=31, libraryName="libvulkan_panfrost.so")
+          Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+          PY
+          (cd dist/package && zip -9 -X "../$PKG.zip" libvulkan_panfrost.so meta.json NOTICE.txt)
+          unzip -tq "dist/$PKG.zip"
+          test "$(unzip -Z1 "dist/$PKG.zip" | sort)" = "$(printf '%s\n' NOTICE.txt libvulkan_panfrost.so meta.json)"
+          cat dist/package/meta.json
+          sha256sum "dist/$PKG.zip"
+      - name: Upload driver ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}
+          path: dist/${{ env.PKG }}.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
