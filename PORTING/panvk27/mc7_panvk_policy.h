@@ -349,11 +349,14 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
    if (fc && !mc7_pvk_off("MC7_FC_FRAME")) {
       /* b208b0cc8ca4 disables the recent-working-set guard and PSI
        * policy under a pinned limit. Let it account for the actual BC
-       * allocations, protect fresh textures and drop superseded images
-       * only after fence completion. Other hosts retain P49. */
+       * allocations and protect fresh textures. The sweep of superseded
+        * GPU-written images (DM_VK_IMG_DEAD) stays off: with it on, the
+        * b27 test showed white UI panels and a corrupted scene on entering
+        * a match. DM_VK_IMG_DEAD=1 in Extra environment turns it back on.
+        * Other hosts retain P49. */
       if (fc27_pacing) {
          mc7_pvk_set(p, "DM_VK_IMG_PSI", "1", false);
-         mc7_pvk_set(p, "DM_VK_IMG_DEAD", "1", false);
+         mc7_pvk_set(p, "DM_VK_IMG_DEAD", "0", false);
          mc7_pvk_set(p, "DM_VK_TEX_LINGER_FRESH", "1", false);
       }
       if (!getenv("DM_VK_IMG_LIMIT_MB")) {

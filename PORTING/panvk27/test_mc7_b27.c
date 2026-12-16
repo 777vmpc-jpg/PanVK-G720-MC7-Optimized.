@@ -85,7 +85,7 @@ int main(void)
       assert(!clearenv());
       run(&p, fc, host, i ? 4043 : 3599);
       assert(!getenv("DM_VK_IMG_LIMIT_MB") && mc7_pvk_is("DM_VK_IMG_PSI","1"));
-      assert(mc7_pvk_is("DM_VK_IMG_DEAD","1") && mc7_pvk_is("DM_VK_TEX_LINGER_FRESH","1"));
+      assert(mc7_pvk_is("DM_VK_IMG_DEAD","0") && mc7_pvk_is("DM_VK_TEX_LINGER_FRESH","1"));
       assert(mc7_pvk_is("DM_VK_CHUNK","384") && mc7_pvk_is("DM_VK_CHUNK_PASS","512"));
       assert(mc7_pvk_is("DM_VK_ENC_BATCH","4096") && mc7_pvk_is("DM_VK_ENC_TAIL","16384"));
       assert(mc7_pvk_is("DM_VK_IMG_RESERVE_MB","1152") && mc7_pvk_is("DM_VK_PSO_ASYNC","0"));
