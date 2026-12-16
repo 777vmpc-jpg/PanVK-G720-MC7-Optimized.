@@ -9,7 +9,7 @@ int main(int argc,char **argv){
     assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
     assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));
     const char *titles[]={"/t/0100C49025D3E000","/t/01003D100E9C6000","/t/0100F7E00C70E000","/t/0100F2C0115B6000","/t/010035F022078000","/t/0000000000000000"};
-    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_DEAD","DM_VK_RT_LOG","DM_VK_RT_LOG_LINES","DM_VK_ZSHARE","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_PRUNE_MS"};
+    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_DEAD","DM_VK_RT_LOG","DM_VK_RT_LOG_LINES","DM_VK_ZSHARE","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_PRUNE_MS","DM_VK_SB_GW","DM_VK_UBM_HASH","DM_VK_GMEM_BYPASS","MC7_TBUF_GW"};
     for(unsigned i=0;i<6;i++){
         for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++)assert(!unsetenv(keys[k]));
         assert(!setenv("DM_TEMP",titles[i],1));
@@ -48,7 +48,40 @@ int main(int argc,char **argv){
             assert(strstr(getenv("DM_VK_PCACHE"),i==0?"b5-light-r1-022-fp0.bin":"MC7_022-fp0.bin"));
             assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),i==2?"2560":"2048"));
         }else assert(!getenv("DM_VK_PCACHE"));
-        assert(!getenv("DM_VK_REUP_SAME")&&!getenv("DM_VK_IMG_GPU_ONCE")&&!getenv("DM_VK_GAR_MEMO"));
+        assert(!getenv("DM_VK_REUP_SAME")&&!getenv("DM_VK_IMG_GPU_ONCE"));
+        /* B23: FC on 0.2.2/0.2.2.1 only: no whole-index texel-buffer walk
+         * and 0.2.1 parity for the new data-path memos. */
+        if(i==0){
+            assert(!strcmp(getenv("DM_VK_SB_GW"),"0"));
+            assert(!strcmp(getenv("DM_VK_GAR_MEMO"),"0")&&!strcmp(getenv("DM_VK_UBM_HASH"),"0"));
+            assert(!strcmp(getenv("DM_VK_GMEM_BYPASS"),"0"));
+        }else{
+            assert(!getenv("DM_VK_SB_GW")&&!getenv("DM_VK_GAR_MEMO"));
+            assert(!getenv("DM_VK_UBM_HASH")&&!getenv("DM_VK_GMEM_BYPASS"));
+        }
+    }
+    /* B23 keys: never on 0.2.1 or unknown hosts, never over a user value. */
+    {
+        const char *b23[]={"DM_VK_SB_GW","DM_VK_GAR_MEMO","DM_VK_UBM_HASH","DM_VK_GMEM_BYPASS","MC7_TBUF_GW"};
+        assert(!setenv("DM_TEMP",titles[0],1));
+        for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
+        assert(mc7_cv6_performance(old));
+        for(unsigned k=0;k<5;k++)assert(!getenv(b23[k]));
+        assert(!mc7_cv6_performance(unknown));
+        for(unsigned k=0;k<5;k++)assert(!getenv(b23[k]));
+        assert(!setenv("DM_VK_SB_GW","1",1)&&!setenv("DM_VK_GAR_MEMO","1",1));
+        assert(mc7_cv6_performance(host));
+        assert(!strcmp(getenv("DM_VK_SB_GW"),"1")&&!strcmp(getenv("DM_VK_GAR_MEMO"),"1"));
+        assert(!strcmp(getenv("DM_VK_UBM_HASH"),"0")&&!strcmp(getenv("DM_VK_GMEM_BYPASS"),"0"));
+        for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
+        /* Texel-buffer write-back asked for: the store marks keep a reader. */
+        assert(!setenv("MC7_TBUF_GW","1",1));
+        assert(mc7_cv6_performance(host)&&!getenv("DM_VK_SB_GW"));
+        assert(!strcmp(getenv("DM_VK_GAR_MEMO"),"0"));
+        for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
+        assert(!setenv("MC7_TBUF_GW","0",1));
+        assert(mc7_cv6_performance(host)&&!strcmp(getenv("DM_VK_SB_GW"),"0"));
+        for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
     }
     assert(!setenv("DM_TEMP",titles[0],1));
     assert(!setenv("DM_VK_PCACHE","/t/user.cache",1));
@@ -91,6 +124,7 @@ int main(int argc,char **argv){
         assert(!setenv("DM_TEMP",titles[1],1));
         assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
     }
+    puts("B23 FC 0.2.2 draw path (SB_GW, MC7_TBUF_GW guard) and 0.2.1 parity switches PASS");
     puts("B20-r3 Hogwarts projection isolation, native-plan retention, FC/Witcher and resolution PASS");
     puts("B11 official 0.2.2 portable profiles, title isolation, legacy gate, cache, stock uploads and camera PASS");
     return 0;

@@ -220,6 +220,35 @@ static inline bool mc7_b8_lighting(const char *build){
     if(setenv("DM_VK_TABLE_PREMAKE","1",0))ok=false;
     return ok;
 }
+/* B23: FC 27 on the 0.2.2/0.2.2.1 hosts only (0.2.1 keeps B5 as is).
+ * 1. DM_VK_SB_GW=0. Source reviewed (vka_draw.c stage_writes and
+ *    make_images, vka_tex.c vka_tex_gw_tbuf_pending, vka_spanix.h): a
+ *    sized writable storage buffer marks its stores as a storage texel
+ *    buffer's, and every draw then asks "a texel-buffer store pending
+ *    anywhere?" three times (make_images and each stage). On 0.2.2 that
+ *    whole-memory question walks the new address index's whole cell table
+ *    under the texture lock; on 0.2.1 it read one entry. Logs: FC draw path
+ *    37.5 us (0.2.2.1) against 7.4 us (0.2.1), writes 19.4 against 2.1,
+ *    images+pass+key 12-14 against 1.9; the replay thread CPU-bound at
+ *    34-40 fps. The marks are read only through DM_VK_TBUF_GW, which
+ *    mc7_peanut_gpt.h already sets to 0 for FC: the walk had no reader.
+ *    MC7_TBUF_GW=1 (texel-buffer write-back asked for) keeps the default.
+ *    The stores stay tracked as opaque writes, as the host documents.
+ * 2. 0.2.1 parity for the three new 0.2.2 data-path switches FC can reach
+ *    (each documented as "0 ... as before"): GAR_MEMO (buffer address
+ *    translation memo), UBM_HASH (uniform shadow memo) and GMEM_BYPASS
+ *    (global-memory helper rewrite). Not a proven lighting fix.
+ * PN_LOCK_SPIN=50 is already on for FC (mc7_peanut_gpt.h; host log
+ * "ArbitrateLock spin: up to 50"). Never overwrites a launcher, Extra
+ * environment or user value. */
+static inline void mc7_b23_fc022(const char *build){
+    if(!p1_host_022(build)||!p1_title("/0100C49025D3E000"))return;
+    const char *tgw=getenv("MC7_TBUF_GW");
+    if(!(tgw&&*tgw&&strcmp(tgw,"0")))setenv("DM_VK_SB_GW","0",0);
+    setenv("DM_VK_GAR_MEMO","0",0);
+    setenv("DM_VK_UBM_HASH","0",0);
+    setenv("DM_VK_GMEM_BYPASS","0",0);
+}
 static inline bool mc7_cv6_performance(const char *build){
     if(!p1_host_portable(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
@@ -251,6 +280,7 @@ static inline bool mc7_cv6_performance(const char *build){
          * from ~22 to ~34 us a draw against b20) and no render-target
          * trace (B18). The host's own FC defaults apply to all three;
          * explicit launcher or user settings are untouched. */
+        mc7_b23_fc022(build);
     }
     /* Restore the 118.40.77 light-grid workaround only for Hogwarts.
      * The original split is not universally atomic; the documented
