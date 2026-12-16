@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * MC7 PanVK27 G720: one line of GPU facts in the MC7 log when the game's device is made, as
+ * the kernel reports them to PanVK: the shader cores, the thread and task limits that size each
+ * compute dispatch's workgroup memory, the compressed texture formats of the texture unit and
+ * the BC emulation path PanVK takes from them, the tiler heap and whether placed maps are on.
+ * Numbers only.
+ */
+#include <inttypes.h>
+#include <stdio.h>
+
+#include "panvk_bc_emu.h"
+#include "panvk_device.h"
+#include "panvk_mc7_policy.h"
+#include "panvk_physical_device.h"
+
+#include "pan_props.h"
+
+void
+panvk_mc7_policy_device(const struct panvk_physical_device *pdev,
+                        const struct panvk_device *dev)
+{
+   if (!pdev || !pdev->kmod.dev)
+      return;
+
+   const struct pan_kmod_dev_props *props = &pdev->kmod.dev->props;
+   const enum panvk_bc_emu_profile bc = panvk_bc_emu_profile(pdev);
+   const char *bc_name = bc == PANVK_BC_EMU_NONE ? "none" :
+                         bc == PANVK_BC_EMU_BC47 ? "bc4-bc7" : "all";
+   char line[640];
+
+   snprintf(line, sizeof(line),
+            "gpu id=0x%" PRIx64 " variant=%u cores=%u core_id_range=%u "
+            "shader_present=0x%" PRIx64 " compute_mask=0x%" PRIx64 " fragment_mask=0x%" PRIx64,
+            props->gpu_id, props->gpu_variant, pan_query_core_count(props),
+            pan_query_core_id_range(props), props->shader_present, pdev->compute_core_mask,
+            pdev->fragment_core_mask);
+   panvk_mc7_policy_note(line);
+
+   snprintf(line, sizeof(line),
+            "gpu threads/core=%u tasks/core=%u threads/wg=%u tls/core=%u "
+            "texture=0x%08x,0x%08x,0x%08x,0x%08x compressed=0x%08x afbc=0x%08x bc_emu=%s",
+            props->max_threads_per_core, (unsigned)props->max_tasks_per_core,
+            props->max_threads_per_wg, pan_query_thread_tls_alloc(props),
+            props->texture_features[0], props->texture_features[1], props->texture_features[2],
+            props->texture_features[3], pan_query_compressed_formats(props),
+            props->afbc_features, bc_name);
+   panvk_mc7_policy_note(line);
+
+   snprintf(line, sizeof(line),
+            "gpu tiler chunk_kib=%u initial=%u max=%u heap_mib=%" PRIu64 " placed_maps=%d",
+            pdev->csf.tiler.chunk_size >> 10, pdev->csf.tiler.initial_chunks,
+            pdev->csf.tiler.max_chunks,
+            pdev->memory.heap_count ? pdev->memory.heaps[0].size >> 20 : 0,
+            dev ? (int)dev->vk.enabled_features.memoryMapPlaced : -1);
+   panvk_mc7_policy_note(line);
+}

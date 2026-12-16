@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b24 build
+name: MC7 PanVK27 G720 b25 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: JimVulkan/mali-panvk
   PANVK_SHA: f43437501d8cd8c0733327adaf87d818d86ce64b
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b24
+  PKG: MC7-PanVK27-G720-b25
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -42,11 +42,19 @@ jobs:
           cc -std=c11 -D_GNU_SOURCE -O1 -Wall -Wextra -Werror -I../vendor-wrapper -I. \
              test_mc7_panvk_policy.c -o "$RUNNER_TEMP/test_mc7_panvk_policy"
           "$RUNNER_TEMP/test_mc7_panvk_policy"
-      - name: Add the MC7 policy to PanVK
+      - name: BO pool bound test (the text apply.py inserts, with Mesa's list and macros)
+        run: |
+          set -euxo pipefail
+          python3 harness/PORTING/panvk27/test_bo_pool.py mali-panvk "$RUNNER_TEMP/bo-pool"
+      - name: Add the MC7 changes to PanVK
         run: |
           set -euxo pipefail
           python3 harness/PORTING/panvk27/apply.py mali-panvk
-          grep -n "panvk_mc7_policy.c" mali-panvk/src/panfrost/vulkan/meson.build
+          cd mali-panvk/src/panfrost/vulkan
+          grep -n "panvk_mc7_policy.c\|panvk_mc7_devinfo.c" meson.build
+          grep -n "panvk_mc7_policy_late" panvk_instance.c panvk_physical_device.c
+          grep -n "panvk_mc7_policy_device" panvk_physical_device.c
+          grep -n "PANVK_BO_POOL_HARD_CAP" panvk_mempool.h panvk_mempool.c
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -156,7 +164,7 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b24"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b25"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
@@ -170,12 +178,14 @@ jobs:
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b24",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b25",
                       description="PanVK (Mesa 27.0.0-devel, JimVulkan mali-panvk v1.7.0 f434375) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
-                                  "Carries the MC7 b23 Peanuts Native profile (FC 27 draw path, upload, memory and "
-                                  "ADPF settings, per title). MC7_PANVK_POLICY=0 turns the profile off. Not tested on a device.",
-                      author="MC7 (PanVK: JimVulkan mali-panvk, Mesa)", packageVersion="b24",
+                                  "Applies the MC7 b23 Peanuts Native profile when the game makes its Vulkan instance "
+                                  "(FC 27 draw path, upload, memory and ADPF settings, per title), keeps command buffer "
+                                  "memory between frames, and writes the profile, GPU facts and Mesa warnings to "
+                                  "Download. MC7_PANVK_POLICY=0 turns the profile off. Not tested on a device.",
+                      author="MC7 (PanVK: JimVulkan mali-panvk, Mesa)", packageVersion="b25",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")
