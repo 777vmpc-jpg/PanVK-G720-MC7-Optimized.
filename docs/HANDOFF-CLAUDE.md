@@ -740,3 +740,20 @@ Mudanças (só FC 27; nada do que é desenhado muda):
 - Próximos passos (com o log novo): o passe de GPU mais caro nas cenas de luz e nos quadros de upload (P59); quantas threads
   disputam os 4 núcleos grandes e se os pequenos estão parados (P72); a velocidade de leitura da memória do guest; se o P73
   atrasou ou suavizou a queda do clock. Não testado em aparelho.
+
+## 118.40.125 — FC 27: o P73 (política de calor) sai por padrão; o P72 diz a revisão do host
+Usuário, depois do b24 (118.40.124): "B24 ficou péssimo o fps" (sem log; colou mensagens de um colaborador do host sobre o render graph do `core-v2`:
+`DM_VK_RG_RULES`, `DM_VK_RG_SHADOW`, PR #32 — chaves que o 0.2.2.1 (b208b0cc8ca4) não tem, e o ganho medido por ele é de 22 % menos barreiras com o
+mesmo fps; não serve de correção para o FC).
+- O único item do b24 que muda comportamento é o P73 (GPU floor, `DM_VK_GPU_FLOOR_ADPF` e `DM_VK_ADPF_SPAN` a 0 com o headroom ≥ 0,45). Num celular que já
+  começa morno (headroom 0,45 na largada) ele rodava desde o primeiro minuto, tirando o reforço de clock do ADPF de uma thread de replay limitada pela CPU.
+  Sem log não se pode provar que foi ele; por isso **desligado por padrão** (`MC7_SUSTAIN=1` liga). O P72 (censo de threads, núcleos, velocidade de
+  leitura da memória) e o P59 (GPU por passe, 1 quadro em 1800) ficam: não mudam o que é desenhado e não custam nada nos quadros comuns (o perfilador
+  só trabalha no quadro armado: `vka_gp_sub_begin` lê o `getenv` e volta).
+- O HAL só aplica a política do FC em revisões exatas do host (0.1.11 663e598b3c93, 0.2.0 24f42e1b109d, 0.2.1 8d8214e74b60, 0.2.2 7ee9f0c957e9, 0.2.2.1
+  b208b0cc8ca4; "no wildcard admission of dev or future revisions"; o pacote `dev.peanuts.app` do Core v2 também fica no modo nativo). Num host novo
+  (0.2.3, core-v2) o FPS cai sem mais nada: o P72 agora loga `host revision X, known to the FC policies: yes/NO` na linha que abre a sonda.
+- Medido no log do b23 (12:15), quadros longos (≥ 25 ms): o jogo espera o worker do replay em 1-2 % deles e o acquire em 0-4 %; as threads de jobs do jogo
+  seguram a main thread (guest waits ≥ 10 ms) em 71-83 %, a gravação do replay tem média de 26 ms e os fences de GPU pesam em 10-24 %. Logo
+  `DM_VK_WORKER_FRAMES=2` não ajudaria (descartado).
+- Pedido ao usuário: o `mc7_display_…txt` e o log do host do b24 (versão do host, linhas P72/P59). Não testado em aparelho.

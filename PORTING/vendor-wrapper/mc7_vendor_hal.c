@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.124-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.125-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2049,6 +2049,7 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 #include "mc7_desc_batch.h"
 /* P72/P73 (118.40.124): FC 27's frame-rate probe and heat policy. */
 #define P72_IS_FC() (nx_compat_mode()&&p1_title("/0100C49025D3E000"))
+#define P72_HOST_KNOWN() (p1_host_recognized(getenv("DM_BUILD_COMMIT")))
 #include "mc7_fps_probe.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs

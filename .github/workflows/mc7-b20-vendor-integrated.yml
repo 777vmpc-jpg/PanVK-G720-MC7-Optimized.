@@ -1,4 +1,4 @@
-name: MC7 b24 FPS probe Native 0.2.2.1 candidate build
+name: MC7 b25 FPS probe Native 0.2.2.1 candidate build
 on:
   push:
     branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b24-vendor-fps]
@@ -840,14 +840,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b24 FPS probe Native 0.2.2.1 ID9",
-                      description="B24: B23 (114/B5 graphics and FC policy, 720p handheld) plus, for FC 27 only: P72 probe (busiest threads and every core's busy % in the driver log every 5 s, read speed of the memory the host's texture uploads read), P59 GPU time by pass one frame in 1800, and P73 heat policy (GPU clock floor and ADPF span off while the thermal headroom is 0.45 or more). Nothing drawn changes. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b24 FPS probe Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b25 FPS probe Native 0.2.2.1 ID9",
+                      description="B25: B23 (114/B5 graphics and FC policy, 720p handheld) plus, for FC 27 only and with nothing drawn changed: P72 probe (busiest threads and every core's busy % in the driver log every 5 s, read speed of the memory the host's texture uploads read, the host revision and whether the FC policies know it) and P59 GPU time by pass one frame in 1800. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b25 FPS probe Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b24-FPS-ID9.zip
+          archive=MC7-b25-FPS-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -856,8 +856,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b24-vendor-fps'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b24-FPS-ID9
-          path: dist/MC7-b24-FPS-ID9.zip
+          name: MC7-b25-FPS-ID9
+          path: dist/MC7-b25-FPS-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

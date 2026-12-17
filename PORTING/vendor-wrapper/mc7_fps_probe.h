@@ -11,9 +11,10 @@
  *        the placed memory (the memory the host's texture uploads read) against a plain heap buffer. MC7_FPS_PROBE=0 turns it off.
  *   P73  a heat policy on the thermal headroom the telemetry worker already samples every 30 s: from 0.45 up, the GPU clock floor and the ADPF span reports
  *        (DM_VK_GPU_FLOOR, DM_VK_GPU_FLOOR_ADPF, DM_VK_ADPF_SPAN, all live host switches the HAL set at startup) go off, as MC7_POWER_PROFILE=cool does;
- *        back on under 0.40. Before the phone is warm nothing changes. In the hot phase the frame is limited by the CPU (the GPU idles half of it), and a GPU
- *        held at its top clock spends the power the CPU clusters are being throttled for. MC7_SUSTAIN=0 turns it off; MC7_SUSTAIN_ON / MC7_SUSTAIN_OFF set
- *        the two limits. A phone that starts hot (headroom 0.45 at launch) runs in the policy from the start.
+ *        back on under 0.40. In the hot phase the frame is limited by the CPU (the GPU idles half of it), and a GPU held at its top clock spends the power the
+ *        CPU clusters are being throttled for. 118.40.124 had it on and the 118.40.124 test came back with a bad frame rate (a phone that starts warm, headroom
+ *        0.45 at launch, runs in the policy from the first minute, with no CPU boost from the ADPF span either): from 118.40.125 it is OFF unless MC7_SUSTAIN=1;
+ *        MC7_SUSTAIN_ON / MC7_SUSTAIN_OFF set the two limits.
  * The HAL defines LOGI and P72_IS_FC() before including this file (the test defines stand-ins). */
 #pragma once
 #ifndef _GNU_SOURCE
@@ -231,7 +232,9 @@ static inline bool p72_enabled(void) {
     const char *e = getenv("MC7_FPS_PROBE");
     o = P72_IS_FC() && (!e || strcmp(e, "0")) ? 1 : 0;
     atomic_store(&p72_state, o);
-    LOGI("P72 FPS probe (threads, cores, guest memory read speed; P73 heat policy): %s (MC7_FPS_PROBE=0 off)", o ? "on" : "off");
+    const char *host = getenv("DM_BUILD_COMMIT");
+    LOGI("P72 FPS probe (threads, cores, guest memory read speed; P73 heat policy): %s (MC7_FPS_PROBE=0 off); host revision %s, known to the FC policies: %s", o ? "on" : "off",
+         host && *host ? host : "-", P72_HOST_KNOWN() ? "yes" : "NO (native fallback: the FC environment is not applied)");
     return o == 1;
 }
 /* One sample: what the threads and the cores did since the one before (the first call only keeps the counters). */
@@ -325,16 +328,16 @@ static void p72_probe_map(const void *p, size_t len) {
 }
 /* The telemetry worker's headroom sample (every 30 s). */
 static atomic_int p73_state = P73_COOL;
+static atomic_int p73_on_state = -1;
 static bool p73_enabled(void) {
-    static atomic_int on = -1;
-    int o = atomic_load(&on);
+    int o = atomic_load(&p73_on_state);
     if (o >= 0) return o == 1;
     if (!p72_enabled()) return false;
     const char *e = getenv("MC7_SUSTAIN"), *power = getenv("MC7_POWER_PROFILE");
     bool cool = power && (!strcmp(power, "cool") || !strcmp(power, "battery"));   /* already off at startup */
-    o = (!e || strcmp(e, "0")) && !cool ? 1 : 0;
-    atomic_store(&on, o);
-    LOGI("P73 heat policy: %s (GPU clock floor and ADPF span off while the thermal headroom is at or over %.2f, on again under %.2f; MC7_SUSTAIN=0 off)", o ? "on" : "off",
+    o = e && !strcmp(e, "1") && !cool ? 1 : 0;
+    atomic_store(&p73_on_state, o);
+    LOGI("P73 heat policy: %s (MC7_SUSTAIN=1 on: GPU clock floor and ADPF span off while the thermal headroom is at or over %.2f, on again under %.2f)", o ? "on" : "off",
          getenv("MC7_SUSTAIN_ON") ? atof(getenv("MC7_SUSTAIN_ON")) : 0.45, getenv("MC7_SUSTAIN_OFF") ? atof(getenv("MC7_SUSTAIN_OFF")) : 0.40);
     return o == 1;
 }

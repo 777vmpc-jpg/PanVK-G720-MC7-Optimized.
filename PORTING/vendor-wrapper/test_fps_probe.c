@@ -10,8 +10,10 @@
 #include <sys/syscall.h>
 static int g_logs;
 static bool g_fc = true;
+static bool g_host_known = true;
 #define LOGI(...) do { g_logs++; printf("  log: "); printf(__VA_ARGS__); printf("\n"); } while (0)
 #define P72_IS_FC() (g_fc)
+#define P72_HOST_KNOWN() (g_host_known)
 #include "mc7_fps_probe.h"
 
 /* A stat line with every field in place: after the state letter 6 fields, minflt, cminflt, majflt, cmajflt, utime, stime, 10 more up to itrealvalue,
@@ -135,10 +137,26 @@ static void test_gate(void) {
     setenv("DM_TEMP", "/t/0100C49025D3E000", 1);
     assert(p72_enabled());
     assert(atomic_load(&p72_state) == 1);
-    /* the heat policy follows the probe, then the headroom */
+    /* the heat policy is off unless MC7_SUSTAIN=1: a hot headroom changes nothing */
     setenv("DM_VK_GPU_FLOOR", "1", 1);
     setenv("DM_VK_GPU_FLOOR_ADPF", "1", 1);
     setenv("DM_VK_ADPF_SPAN", "100", 1);
+    unsetenv("MC7_SUSTAIN");
+    p73_feed(0.60f);
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"), "100") && !strcmp(getenv("DM_VK_GPU_FLOOR"), "1") && atomic_load(&p73_state) == P73_COOL);
+    setenv("MC7_SUSTAIN", "0", 1);
+    atomic_store(&p73_on_state, -1);
+    p73_feed(0.60f);
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"), "100"));
+    /* on with MC7_SUSTAIN=1, but not with the cool power profile (it is already off then) */
+    setenv("MC7_SUSTAIN", "1", 1);
+    setenv("MC7_POWER_PROFILE", "cool", 1);
+    atomic_store(&p73_on_state, -1);
+    p73_feed(0.60f);
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"), "100"));
+    unsetenv("MC7_POWER_PROFILE");
+    atomic_store(&p73_on_state, -1);
+    /* the heat policy follows the headroom */
     p73_feed(0.30f);
     assert(!strcmp(getenv("DM_VK_ADPF_SPAN"), "100"));
     p73_feed(0.48f);
