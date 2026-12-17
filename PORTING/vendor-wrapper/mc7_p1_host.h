@@ -302,16 +302,6 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool fc022=fc&&p1_host_022(build);
     setenv("DM_VK_UPLOAD_MT",fc022?"5":(p1_host_022(build)?"3":"5"),0);
     setenv("DM_VK_UPLOAD_MT_MIN",fc022?"131072":(p1_host_022(build)?"262144":"131072"),0);
-    if(fc022){
-        setenv("DM_VK_BAR_NARROW","1",0);
-        setenv("DM_VK_BAR_SCOPED","1",0);
-        setenv("DM_VK_UB_DEFER","1",0);
-        setenv("DM_VK_UB_DEFER_OUTSIDE","1",0);
-        setenv("DM_VK_POOL_FB_EARLY","1",0);
-        setenv("DM_VK_GW_SORT_KEEP","1",0);
-        setenv("DM_VK_MDI_GPU","1",0);
-        setenv("DM_VK_PUSH_DELTA","1",0);
-    }
     setenv("DM_THERMAL_CAP","1",0);
     /* Do not introduce a global NaN rewrite in Sparking; restore pre-P5
      * floating-point behavior and true atomic operations. The vendor
