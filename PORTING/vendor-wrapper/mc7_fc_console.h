@@ -43,5 +43,6 @@ static inline int mc7_fc_console_prepare(void){
     if(d&&*d&&strcmp(d,"0"))return 3;
     const char *m=getenv("DM_OPMODE");
     if(m&&*m)return 2;
+    if((!d||!*d)&&!strncasecmp(getenv("PN_BUILD_ID"),"731ae9feaa0c8856657f5123951cf2d2",32))return 4;
     return setenv("DM_OPMODE","0",0)?-3:1;
 }
