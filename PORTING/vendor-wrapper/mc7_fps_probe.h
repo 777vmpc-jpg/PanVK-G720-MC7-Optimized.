@@ -397,6 +397,14 @@ static inline void p74_squeeze(char *dst, size_t cap, const char *text) {
     }
     dst[o] = 0;
 }
+/* /sys/block/zram0/mm_stat: "orig_data_size compr_data_size mem_used_total mem_limit mem_used_max same_pages pages_compacted ..." in bytes; the swap's size
+ * before and after compression and the RAM it takes. Returns false when the text does not start with three numbers. */
+static inline bool p74_zram_line(char *dst, size_t cap, const char *text) {
+    unsigned long long orig = 0, compr = 0, used = 0;
+    if (!dst || cap < 64 || !text || sscanf(text, "%llu %llu %llu", &orig, &compr, &used) != 3) return false;
+    int n = snprintf(dst, cap, "P74 zram: swap holds %lluM, compressed to %lluM, taking %lluM of RAM", orig >> 20, compr >> 20, used >> 20);
+    return n > 0 && (size_t)n < cap;
+}
 /* VkMemoryPropertyFlags as words: bit 0 device-local, 1 host-visible, 2 host-coherent, 3 host-cached, 4 lazily-allocated, 5 protected (the rest in hex). */
 static inline void p74_flag_words(char *dst, size_t cap, unsigned f) {
     static const char *const names[6] = {"device-local", "host-visible", "host-coherent", "host-cached", "lazily-allocated", "protected"};
@@ -438,7 +446,7 @@ static inline int p74_format_memtypes(char *dst, size_t cap, unsigned nheaps, co
     return n;
 }
 /* smaps, grouped by what a mapping is called, to say where the process's memory is (and which of it was swapped out). */
-#define P74_MAXG 96u
+#define P74_MAXG 1024u   /* an Android process maps hundreds of libraries: a group per name and permissions */
 struct p74_group { char name[48]; unsigned long long rss, pss, swap; unsigned n; };
 struct p74_smaps { struct p74_group g[P74_MAXG]; unsigned ng; unsigned long long vmas; };
 /* The label of one header line of smaps ("start-end perms offset dev inode   path"): "[anon:scudo:primary] rw-", "libnxhost.so r-x", "memfd:x rw-",
@@ -476,7 +484,14 @@ static inline void p74_label(const char *line, char *out, size_t cap) {
 }
 static inline struct p74_group *p74_group_of(struct p74_smaps *s, const char *label) {
     for (unsigned i = 0; i < s->ng; i++) if (!strncmp(s->g[i].name, label, sizeof s->g[i].name - 1)) return &s->g[i];
-    if (s->ng == P74_MAXG) return &s->g[P74_MAXG - 1];   /* the last one takes what does not fit */
+    if (s->ng >= P74_MAXG - 1) {   /* the last slot takes what does not fit, under its own name */
+        if (s->ng == P74_MAXG - 1) {
+            struct p74_group *o = &s->g[s->ng++];
+            memset(o, 0, sizeof *o);
+            snprintf(o->name, sizeof o->name, "[others]");
+        }
+        return &s->g[P74_MAXG - 1];
+    }
     struct p74_group *g = &s->g[s->ng++];
     memset(g, 0, sizeof *g);
     snprintf(g->name, sizeof g->name, "%.*s", (int)(sizeof g->name - 1), label);   /* a longer label is cut (and compared cut) */
@@ -593,7 +608,7 @@ struct p72_state {
     long hz;
     unsigned ticks;                 /* P74 */
     long long vm_prev[P74_VMN];
-    bool vm_have, vm_note, sys_done;
+    bool vm_have, vm_note, sys_done, zram_note;
     long last_purge;                /* CLOCK_MONOTONIC seconds of the last purge, 0 = none yet */
 };
 /* ---- P74: the allocator and the memory census ---- */
@@ -646,8 +661,8 @@ static bool p74_mallinfo(size_t v[10]) {
 /* Once: the swap and reclaim settings and how likely the kernel is to kill the process. */
 static void p74_sys_once(void) {
     static const char *const files[] = {"/proc/swaps", "/proc/sys/vm/swappiness", "/proc/sys/vm/min_free_kbytes", "/proc/sys/vm/watermark_scale_factor", "/proc/sys/vm/page-cluster",
-                                        "/proc/self/oom_score_adj"};
-    static const char *const names[] = {"swaps", "swappiness", "min_free_kbytes", "watermark_scale_factor", "page-cluster", "oom_score_adj"};
+                                        "/proc/self/oom_score_adj", "/sys/kernel/mm/transparent_hugepage/enabled", "/sys/kernel/mm/lru_gen/enabled"};
+    static const char *const names[] = {"swaps", "swappiness", "min_free_kbytes", "watermark_scale_factor", "page-cluster", "oom_score_adj", "thp", "lru_gen"};
     char line[760], raw[1024], one[400];
     int n = snprintf(line, sizeof line, "P74 system:");
     for (unsigned i = 0; i < sizeof files / sizeof files[0] && n > 0 && (size_t)n < sizeof line; i++) {
@@ -687,6 +702,13 @@ static void p74_tick(struct p72_state *s, double secs) {
     } else if (!s->vm_note) {
         s->vm_note = true;
         LOGI("P74 vm: /proc/vmstat is not readable here");
+    }
+    char zr[256];
+    if (!s->zram_note) {
+        char zt[256];
+        size_t zk = p74_read_file("/sys/block/zram0/mm_stat", zt, sizeof zt);
+        if (zk && p74_zram_line(zr, sizeof zr, zt)) LOGI("%s", zr);
+        else { s->zram_note = true; LOGI("P74 zram: /sys/block/zram0/mm_stat is not readable here"); }
     }
     const char *pe = getenv("MC7_MALLOC_PURGE"), *fe = getenv("MC7_MALLOC_PURGE_FREE");
     long long below_kb = (pe && *pe ? atoll(pe) : 600) * 1024, free_min_mib = fe && *fe ? atoll(fe) : 64;

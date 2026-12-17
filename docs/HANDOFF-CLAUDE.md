@@ -795,8 +795,8 @@ Mudanças (só FC 27; nada do que é desenhado muda):
 - **P74.2 censo de memória** (a cada 5 s, mesma thread): `P74 mem` (MemAvailable/Free/Total, cached, anon, mapped, shmem, listas LRU, slab, "other" = o que os contadores
   do kernel não contam: páginas fixas da GPU, dma-buf, zram; swap usado, rss/anon/file/shmem/swapped do processo, PSI de memória/CPU/IO, mallinfo2 do alocador),
   `P74 vm` (por segundo: majfault, swapin/out, refault de arquivo e anônimo, scan/steal do kswapd e direto, stalls de reclaim direto e de compactação —
-  diz se os major faults são swap ou arquivo), `P74 system` (uma vez: swaps, swappiness, min_free_kbytes, watermark_scale_factor, page-cluster, oom_score_adj),
-  `P74 maps` (smaps agrupado por nome: aos 20 s e a cada 2 min; leva ~100 ms na thread do censo) e `P74 memory:` (uma vez, no 1º device real: tipos e heaps de
+  diz se os major faults são swap ou arquivo), `P74 system` (uma vez: swaps, swappiness, min_free_kbytes, watermark_scale_factor, page-cluster, oom_score_adj, THP, MGLRU), `P74 zram` (se `/sys/block/zram0/mm_stat` for legível: swap, comprimido, RAM que ocupa),
+  `P74 maps` (smaps agrupado por nome e permissões, até 1.023 grupos + "[others]": aos 20 s e a cada 2 min; leva ~100 ms na thread do censo) e `P74 memory:` (uma vez, no 1º device real: tipos e heaps de
   memória do driver com os flags por extenso; mostra se há tipo host-cached ou lazily-allocated).
 - **P74.3 purge sob pressão:** com MemAvailable < `MC7_MALLOC_PURGE` MiB (padrão 600; 0 desliga) **e** pelo menos `MC7_MALLOC_PURGE_FREE` MiB (padrão 64) livres e
   parados no alocador (mallinfo2; o churn por quadro do host é de algumas dezenas de MB e é reaproveitado na hora), no máximo a cada 30 s: `mallopt(M_PURGE, 0)` devolve

@@ -238,15 +238,17 @@ static void test_smaps(void) {
     w = p74_format_smaps(line, sizeof line, &s, 2);            /* the top two */
     assert(strstr(line, "libvulkan.so") && !strstr(line, "memfd"));
     /* more distinct names than the table holds: the last group takes the rest, nothing is lost or overrun */
-    char *many = malloc(100 * 128 + 1), *p = many;
+    unsigned total = P74_MAXG + 200;
+    char *many = malloc((size_t)total * 128 + 1), *p = many;
     assert(many);
-    for (int i = 0; i < 100; i++) p += sprintf(p, "7f00%08x000-7f00%08x100 r--p 00000000 fd:01 1 /data/file_%c%c\nRss: 4 kB\n", i, i, 'a' + i % 26, 'a' + i / 26);
+    for (unsigned i = 0; i < total; i++) p += sprintf(p, "7f00%08x000-7f00%08x100 r--p 00000000 fd:01 1 /data/file_%c%c%c\nRss: 4 kB\n", i, i, 'a' + i % 26, 'a' + (i / 26) % 26, 'a' + i / 676);
     memset(&s, 0, sizeof s);
     p74_smaps_text(&s, many);
-    assert(s.vmas == 100 && s.ng == P74_MAXG);
+    assert(s.vmas == total && s.ng == P74_MAXG);
     unsigned long long rss = 0;
     for (unsigned i = 0; i < s.ng; i++) rss += s.g[i].rss;
-    assert(rss == 400);
+    assert(rss == 4ull * total);
+    assert(!strcmp(s.g[P74_MAXG - 1].name, "[others]") && s.g[P74_MAXG - 1].n == 201);   /* the 1023 names that fit, the rest under one name */
     free(many);
     /* a very long header line is cut, not overrun */
     char longl[2000];
@@ -287,7 +289,15 @@ static void test_reuse(void) {
     assert(p74_reuse_after(fake_touch_none, 48, &first) == 0 && first == 0);
     assert(p74_reuse_after(fake_touch_now, 0, NULL) == 0);
 }
+static void test_zram(void) {
+    char line[200];
+    assert(p74_zram_line(line, sizeof line, "2147483648 536870912 570425344 0 600000000 12 0 0\n"));
+    assert(!strcmp(line, "P74 zram: swap holds 2048M, compressed to 512M, taking 544M of RAM"));
+    assert(!p74_zram_line(line, sizeof line, "") && !p74_zram_line(line, sizeof line, "12 34\n") && !p74_zram_line(line, sizeof line, NULL));
+    assert(!p74_zram_line(line, 20, "1 2 3"));
+}
 static void test_malloc(void) {
+    test_zram();
     test_reuse();
     int before = g_logs;
     setenv("MC7_MALLOC_CACHE", "0", 1);
