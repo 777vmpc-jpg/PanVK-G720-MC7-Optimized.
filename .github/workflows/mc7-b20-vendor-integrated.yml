@@ -1,4 +1,4 @@
-name: MC7 b25 FPS probe Native 0.2.2.1 candidate build
+name: MC7 b26 FPS memory Native 0.2.2.1 candidate build
 on:
   push:
     branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b24-vendor-fps]
@@ -655,7 +655,7 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cmd_memo.c -o /tmp/test-cmd-memo
           /tmp/test-cmd-memo
-      - name: Test the FPS probe and heat policy (P72/P73)
+      - name: Test the FPS probe, heat policy and memory census (P72/P73/P74)
         run: |
           set -euxo pipefail
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread PORTING/vendor-wrapper/test_fps_probe.c -o /tmp/test-fps-probe -lm -ldl
@@ -840,14 +840,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b25 FPS probe Native 0.2.2.1 ID9",
-                      description="B25: B23 (114/B5 graphics and FC policy, 720p handheld) plus, for FC 27 only and with nothing drawn changed: P72 probe (busiest threads and every core's busy % in the driver log every 5 s, read speed of the memory the host's texture uploads read, the host revision and whether the FC policies know it) and P59 GPU time by pass one frame in 1800. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b25 FPS probe Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b26 FPS memory Native 0.2.2.1 ID9",
+                      description="B26: B25 (B23 114/B5 graphics and FC policy, 720p handheld, plus the P72 probe and P59 GPU time by pass) plus, for FC 27 only and with nothing drawn changed: P74 memory (the allocator keeps blocks up to 16 MiB, which removes the page faults of the host's 8.9 MB texture copies; a memory, vmstat and mapping census in the driver log; the allocator's unused memory handed back under 600 MiB available; the memory types the driver offers). MC7_MALLOC_CACHE=0 and MC7_MALLOC_PURGE=0 turn the two actions off. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b26 FPS memory Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b25-FPS-ID9.zip
+          archive=MC7-b26-FPS-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -856,8 +856,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b24-vendor-fps'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b25-FPS-ID9
-          path: dist/MC7-b25-FPS-ID9.zip
+          name: MC7-b26-FPS-ID9
+          path: dist/MC7-b26-FPS-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

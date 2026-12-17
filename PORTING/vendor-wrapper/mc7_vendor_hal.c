@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.125-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.126-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -137,6 +137,8 @@ static void bridge_log(int priority,const char *fmt,...)
 /* P72/P73 (118.40.124, mc7_fps_probe.h, included below): the heat policy is fed by the thermal worker; the probe reads each placed map once it is made. */
 static void p73_feed(float headroom);
 static void p72_probe_map(const void *p,size_t len);
+/* P74 (118.40.126): the memory types the driver offers, logged once at the real device. */
+static void p74_log_memory_types(const VkPhysicalDeviceMemoryProperties *m);
 #include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
@@ -1213,6 +1215,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * exists. Recheck on the actual robust logical-device creation. */
     if(robust)mc7_performance_defaults();
     else p39_fc_defaults_fallback();
+    p74_log_memory_types(&d->memory);   /* P74: the memory types on offer (once, FC, when the title's environment exists) */
     p39_native_audit(pd,atomic_load(&p35_native_props),atomic_load(&native_enum_ext));
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
@@ -2051,6 +2054,20 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 #define P72_IS_FC() (nx_compat_mode()&&p1_title("/0100C49025D3E000"))
 #define P72_HOST_KNOWN() (p1_host_recognized(getenv("DM_BUILD_COMMIT")))
 #include "mc7_fps_probe.h"
+/* P74 (118.40.126): the memory types and heaps the driver offers (flags as words), once, FC only, at the first device made after the title's environment
+ * exists: whether any type is host-cached (the host reads guest memory, which is uncached here, at 0.9-1.7 GB/s) and whether one is lazily allocated. */
+static void p74_log_memory_types(const VkPhysicalDeviceMemoryProperties *m){
+    static atomic_int done;
+    if(!m||!p72_enabled()||atomic_exchange(&done,1))return;
+    unsigned long long hs[VK_MAX_MEMORY_HEAPS];
+    unsigned hf[VK_MAX_MEMORY_HEAPS],tf[VK_MAX_MEMORY_TYPES],th[VK_MAX_MEMORY_TYPES];
+    unsigned nh=m->memoryHeapCount<VK_MAX_MEMORY_HEAPS?m->memoryHeapCount:VK_MAX_MEMORY_HEAPS;
+    unsigned nt=m->memoryTypeCount<VK_MAX_MEMORY_TYPES?m->memoryTypeCount:VK_MAX_MEMORY_TYPES;
+    for(unsigned k=0;k<nh;k++){hs[k]=m->memoryHeaps[k].size;hf[k]=m->memoryHeaps[k].flags;}
+    for(unsigned k=0;k<nt;k++){tf[k]=m->memoryTypes[k].propertyFlags;th[k]=m->memoryTypes[k].heapIndex;}
+    char line[760];
+    if(p74_format_memtypes(line,sizeof line,nh,hs,hf,nt,tf,th)>0)LOGI("%s",line);
+}
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */

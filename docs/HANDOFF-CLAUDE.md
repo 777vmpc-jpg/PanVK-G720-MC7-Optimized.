@@ -757,3 +757,48 @@ mesmo fps; não serve de correção para o FC).
   seguram a main thread (guest waits ≥ 10 ms) em 71-83 %, a gravação do replay tem média de 26 ms e os fences de GPU pesam em 10-24 %. Logo
   `DM_VK_WORKER_FRAMES=2` não ajudaria (descartado).
 - Pedido ao usuário: o `mc7_display_…txt` e o log do host do b24 (versão do host, linhas P72/P59). Não testado em aparelho.
+
+## 118.40.126 — FC 27: memória (P74): cache do alocador para blocos grandes, censo de memória, purge sob pressão
+Usuário, depois do b25 (118.40.125, host 0.2.2.1, 18:25 local): mandou os logs (host 2.761 linhas, `mc7_display_…txt` 1.374) e pediu "pesquisa completa
+sobre isso e adicionar no nosso driver". O b25 (P73 desligado, nada de desenho mudou) reconheceu o host ("revision b208b0cc8ca4, known to the FC policies: yes").
+Diagnóstico do log:
+- Memória: MemAvailable 1.797 MiB na largada (o teste de 12:15 começou com 3.000) → 1.069 aos 15 s → ~500 MiB desde ~56 s (`P26 scratch pressure=2`); o
+  processo foi de 62 para 782.807 major faults em ~147 s (~5.500/s), CPU de sistema = 29 % da CPU do processo; as threads de jobs do jogo (0x100a/b/c) têm
+  3-6 mil major faults/s e a thread do replay 30-57 mil **minor** faults/s (17-20 % do tempo dela no kernel). `/proc/stat` não é legível para o jogo.
+- CPU/térmico: ~200-226 % do processo nos 4 núcleos grandes (máscara f0; os pequenos sem uso); clock 3000/3250 → 2000 MHz depois de ~150 s; headroom 0,48
+  na largada (celular já morno). FPS: menus 54-60, loading/lineup 17-43, começo do jogo 50-57, depois 35-48. GPU (P59): 11,6-14,4 ms; o passe principal
+  1280x720 `c0:122C d:126/130` custa 3,8-5,1 ms.
+- Memória do guest (placed maps, sem cache e coerente): leitura 866-1.733 MB/s (loads de 8 bytes; 2º passe) contra ~31 GB/s num buffer de heap; o upload
+  de 12 MB leva ~2,4 ms (memcpy real ≈ 5 GB/s). O driver só oferece o tipo de memória 0x7; a GPU é não coerente (COHERENCY_NONE), então memória do guest
+  com cache exigiria manutenção de cache: inviável só no driver.
+- Causa dos minor faults do replay: o host, com uma cópia de GPU pendente sobre o storage de uma textura (`vka_tex.c gw_content()`), faz `malloc(n)` + leitura
+  do storage inteiro: 8.912.896 B (16384x34x16 B) = **2.176 páginas = os ~2.178 faults por upload de 12 MB** (~20 por segundo ≈ 43 mil/s). O scudo (alocador do
+  Android) devolve ao kernel na hora do `free` todo bloco > 2 MiB (munmap), então cada cópia refaz as 2.176 páginas (mesmo número no log do PanVK: é do host).
+  Estimativa: ~3,5 µs por fault (com o munmap) → ~7 ms num quadro com o upload, ~2-3 ms em média na thread do replay.
+Pesquisa (fontes primárias): bionic `malloc.h` — `M_CACHE_COUNT_MAX (-200)` / `M_CACHE_SIZE_MAX (-201)` "Available since API level 31", `M_PURGE (-101)` API 28;
+scudo `wrappers_c.inc` mapeia `M_CACHE_SIZE_MAX` para `Option::MaxCacheEntrySize` e `secondary.h` `canCache(Size)` = contagem ≠ 0 e `Size ≤ MaxEntrySize`
+(o limite padrão do Android é 2 MiB); `main_malloc_common.cpp` do bionic põe `M_DECAY_TIME 1` na largada do app (no scudo = intervalo INT32_MAX): o bloco guardado
+não é liberado por idade. Também lidos: o blog da Arm sobre sincronização e caches não coerentes do Mali, e os commits do Dawn (memória host-cached para buffers de
+leitura; ~10x mais lento o memcpy em memória só host-coherent) — o caminho de cópia do host não pode usar essa memória aqui. HyperOS "Extensão de memória"
+(Configurações › Configurações adicionais): sem benchmark oficial; blogs dizem que pode atrapalhar jogos (sugestão ao usuário, não provado).
+Mudanças (só FC 27; nada do que é desenhado muda):
+- **P74.1 `p74_malloc_tune()`** (primeira ação da thread `mc7-probe`): `mallopt(M_CACHE_SIZE_MAX, 16 MiB)`. Mede-se no próprio log: um bloco de 5 MiB tocado duas vezes
+  antes e duas depois ("P74 allocator cache: ... before 1280 + 1280, after 1280 + 0 (the allocator keeps the block now)"; "no effect" = o scudo ainda devolve).
+  `MC7_MALLOC_CACHE=0` deixa o alocador em paz. Custo de memória: até 32 blocos x 16 MiB no pior caso (só os livres recentes; devolvidos pelo purge abaixo).
+- **P74.2 censo de memória** (a cada 5 s, mesma thread): `P74 mem` (MemAvailable/Free/Total, cached, anon, mapped, shmem, listas LRU, slab, "other" = o que os contadores
+  do kernel não contam: páginas fixas da GPU, dma-buf, zram; swap usado, rss/anon/file/shmem/swapped do processo, PSI de memória/CPU/IO, mallinfo2 do alocador),
+  `P74 vm` (por segundo: majfault, swapin/out, refault de arquivo e anônimo, scan/steal do kswapd e direto, stalls de reclaim direto e de compactação —
+  diz se os major faults são swap ou arquivo), `P74 system` (uma vez: swaps, swappiness, min_free_kbytes, watermark_scale_factor, page-cluster, oom_score_adj),
+  `P74 maps` (smaps agrupado por nome: aos 20 s e a cada 2 min; leva ~100 ms na thread do censo) e `P74 memory:` (uma vez, no 1º device real: tipos e heaps de
+  memória do driver com os flags por extenso; mostra se há tipo host-cached ou lazily-allocated).
+- **P74.3 purge sob pressão:** com MemAvailable < `MC7_MALLOC_PURGE` MiB (padrão 600; 0 desliga) **e** pelo menos `MC7_MALLOC_PURGE_FREE` MiB (padrão 64) livres e
+  parados no alocador (mallinfo2; o churn por quadro do host é de algumas dezenas de MB e é reaproveitado na hora), no máximo a cada 30 s: `mallopt(M_PURGE, 0)` devolve
+  essa memória ("P74 purge: ... allocator free X; process rss A -> B"). Sem evidência de ganho: se o log mostrar o rss quase igual, tirar.
+- **P72 estendido:** o probe do placed map agora cronometra `memcpy` (do map e de um buffer de heap), na mesma linha.
+- Teste: `test_fps_probe.c` (CI: "Test the FPS probe, heat policy and memory census (P72/P73/P74)"): meminfo/status/PSI/vmstat/smaps/squeeze/memory types, truncamento
+  seguro, o tune do alocador, os ticks e o purge; limpo no ASan/UBSan e nas flags do CI com gcc e clang. O HAL inteiro só compila no CI (falta o cabeçalho gerado); a
+  função nova do HAL foi compilada à parte com os cabeçalhos Vulkan. Não testado em aparelho.
+- Próximos passos (com o log novo): a linha "P74 allocator cache" diz se o tune pegou; `P72 threads … mn` da thread do replay deve cair de 30-57 mil para ~0-5 mil minor
+  faults/s; `P74 vm` diz de onde vêm os 5.500 major faults/s (swap-in = memória do guest/heap sendo trocada; refault de arquivo = páginas de arquivo despejadas);
+  `P74 maps` e "other" mostram quem segura a RAM. Sugestões ao usuário (não provadas): fechar apps antes (o b25 começou com 1,8 GB livres), testar com a Extensão de
+  memória do HyperOS desligada, celular frio e sem carregar.
