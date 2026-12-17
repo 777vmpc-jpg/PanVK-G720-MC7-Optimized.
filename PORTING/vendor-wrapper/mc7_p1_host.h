@@ -296,12 +296,10 @@ static inline bool mc7_cv6_performance(const char *build){
     setenv("DM_VK_BAR_KEEP","1",0);
     setenv("DM_VK_CHUNK_PASS","0",0);
     /* 0.2.2 fixes parallel upload races and splits >=512 KiB textures
-     * into row bands. FC 27 reads uncached coherent memoryType 0 during
-     * match/cutscene crowd updates (8.5-10.4 ms/frame), so use 5 workers
-     * from 128 KiB there while keeping 3/256 KiB elsewhere. */
-    const bool fc022=fc&&p1_host_022(build);
-    setenv("DM_VK_UPLOAD_MT",fc022?"5":(p1_host_022(build)?"3":"5"),0);
-    setenv("DM_VK_UPLOAD_MT_MIN",fc022?"131072":(p1_host_022(build)?"262144":"131072"),0);
+     * into row bands. Keep its stock 3-worker/256 KiB scheduling rather
+     * than the old wide-upload override; explicit host values survive here. */
+    setenv("DM_VK_UPLOAD_MT",p1_host_022(build)?"3":"5",0);
+    setenv("DM_VK_UPLOAD_MT_MIN",p1_host_022(build)?"262144":"131072",0);
     setenv("DM_THERMAL_CAP","1",0);
     /* Do not introduce a global NaN rewrite in Sparking; restore pre-P5
      * floating-point behavior and true atomic operations. The vendor

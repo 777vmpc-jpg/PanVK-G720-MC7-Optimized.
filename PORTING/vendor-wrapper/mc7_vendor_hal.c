@@ -782,6 +782,37 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
         if(atomic_fetch_add(&reported,1)<2)LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics reported to the host (vendor=0; MC7_VTX_STORES=0 disables)");
     }
 }
+static atomic_bool p40_pipe_robust_active;
+struct p40_cvs_ent{VkShaderModule m;struct p40_cvs_ent *next;};
+static struct p40_cvs_ent *p40_cvs_map[64];
+static pthread_mutex_t p40_cvs_mu=PTHREAD_MUTEX_INITIALIZER;
+static atomic_uint p40_cvs_cnt;
+static unsigned p40_cvs_key(VkShaderModule m){return (unsigned)(((uintptr_t)m^((uintptr_t)m>>9))&63u);}
+static void p40_crowd_vs_put(VkShaderModule m){
+    if(!m)return;
+    pthread_mutex_lock(&p40_cvs_mu);
+    unsigned k=p40_cvs_key(m);
+    for(struct p40_cvs_ent *e=p40_cvs_map[k];e;e=e->next)if(e->m==m){pthread_mutex_unlock(&p40_cvs_mu);return;}
+    struct p40_cvs_ent *e=malloc(sizeof(*e));
+    if(e){e->m=m;e->next=p40_cvs_map[k];p40_cvs_map[k]=e;atomic_fetch_add_explicit(&p40_cvs_cnt,1,memory_order_relaxed);}
+    pthread_mutex_unlock(&p40_cvs_mu);
+}
+static void p40_crowd_vs_forget(VkShaderModule m){
+    if(!m||!atomic_load_explicit(&p40_cvs_cnt,memory_order_relaxed))return;
+    pthread_mutex_lock(&p40_cvs_mu);
+    struct p40_cvs_ent **p=&p40_cvs_map[p40_cvs_key(m)];
+    while(*p&&(*p)->m!=m)p=&(*p)->next;
+    if(*p){struct p40_cvs_ent *e=*p;*p=e->next;free(e);atomic_fetch_sub_explicit(&p40_cvs_cnt,1,memory_order_relaxed);}
+    pthread_mutex_unlock(&p40_cvs_mu);
+}
+static bool p40_crowd_vs_has(VkShaderModule m){
+    if(!m||!atomic_load_explicit(&p40_cvs_cnt,memory_order_relaxed))return false;
+    bool hit=false;
+    pthread_mutex_lock(&p40_cvs_mu);
+    for(struct p40_cvs_ent *e=p40_cvs_map[p40_cvs_key(m)];e;e=e->next)if(e->m==m){hit=true;break;}
+    pthread_mutex_unlock(&p40_cvs_mu);
+    return hit;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -824,6 +855,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     bool ahb=false, dma=false, fd=false, map2=false, push_desc=false,feedback=false;
     bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false;
+    bool have_pr=false, pr_ext=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
         const char *n=info->ppEnabledExtensionNames[i];
         if (!strcmp(n,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) ahb=true;
@@ -833,13 +865,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if (!strcmp(n,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push_desc=true;
         if (!strcmp(n,VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME)) feedback=true;
         if (!strcmp(n,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) astc_ext=true;
+        if (!strcmp(n,VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME)) pr_ext=true;
     }
+    bool fc_title=p1_title("/0100C49025D3E000");
+    const char *cr_opt=getenv("MC7_CROWD_ROBUST");
+    bool fc_pr_want=fc_title&&!(cr_opt&&!strcmp(cr_opt,"0"));
     PFN_vkEnumerateDeviceExtensionProperties en=atomic_load(&native_enum_ext);
     const char *p8_opt=getenv("MC7_NATIVE_EXTENSIONS");
     bool p8=p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&(!p8_opt||strcmp(p8_opt,"0"));
     bool p8_available[P8_EXT_COUNT]={0};
     uint32_t count=0;
-    if ((map2||p8) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
+    if ((map2||p8||fc_pr_want) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
         VkExtensionProperties *ex=calloc(count,sizeof(*ex));
         if (ex && en(pd,NULL,&count,ex)==VK_SUCCESS)
             for (uint32_t i=0;i<count;i++) {
@@ -847,6 +883,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if (!strcmp(ex[i].extensionName,VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) have_dma=true;
                 if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
                 if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
+                if (!strcmp(ex[i].extensionName,VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME)) have_pr=true;
                 if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
                     if(!strcmp(ex[i].extensionName,p8_extensions[j]))p8_available[j]=true;
             }
@@ -862,8 +899,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const bool cv7_astc_only=nx_compat_mode()&&p1_host_portable(astc_host);
     bool astc_requested=cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0);
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
+    bool can_pr=fc_pr_want&&have_pr&&!pr_ext;
+    if ((add_ahb||add_dma||add_astc||p8||can_pr) && info->enabledExtensionCount<4096) {
+        names=calloc(info->enabledExtensionCount+5+P8_EXT_COUNT,sizeof(*names));
         if (names) {
             for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
             if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -889,7 +927,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDeviceMaintenance6FeaturesKHR m6={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR};
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT ds3_enable={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
-    bool robust=false;
+    VkPhysicalDevicePipelineRobustnessFeaturesEXT pr_sup={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+    VkPhysicalDevicePipelineRobustnessFeaturesEXT pr_en={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+    bool robust=false,pr_requested=false;
     if(nx_compat_mode()){
         if(mc7_cv6_performance(getenv("DM_BUILD_COMMIT")))
             LOGI("CV2P11 host policy giveback=%s texture_memo=%s vin=%s stamp=%s upload_helpers=%s; native resolution and fences retained",
@@ -908,7 +948,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
     /* Keep the older FC host's default after R107 mixed-copy rejections.
      * The 0.1.11 FC trial still requires the native feature and GPU probes. */
-    bool fc_title=p1_title("/0100C49025D3E000");
     bool fc_etc=p40_fc_etc_host(host_build);
     bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
         (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"))||p63_etc_title_host(host_build);
@@ -929,6 +968,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(p8&&p8_has_ext(&ci,"VK_EXT_subpass_merge_feedback")){sm.pNext=s13.pNext;s13.pNext=&sm;}
         if(p8&&p8_has_ext(&ci,"VK_KHR_maintenance6")){m6.pNext=s13.pNext;s13.pNext=&m6;}
         if(p8&&p8_has_ext(&ci,"VK_EXT_extended_dynamic_state3")){ds3.pNext=s13.pNext;s13.pNext=&ds3;}
+        if(fc_pr_want&&have_pr){pr_sup.pNext=s13.pNext;s13.pNext=&pr_sup;}
         query(pd,&supported);
         if(p8){
             /* Native feature enablement does not change the host's choice
@@ -973,24 +1013,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 allow_robust=p12.robustBufferAccessUpdateAfterBind;
             }
         }
-        /* P40 Hogwarts: the host turns core robustness off on purpose
+        /* P40 Hogwarts/FC 27: the host turns core robustness off on purpose
          * (vka_dev.c: "they cost and nothing needs them"), and translated
          * Switch shaders may read past a bound range as the console allows;
-         * robust access makes those reads 0. PanVK, which keeps the host's
-         * request, drew Hogwarts' lighting right on this phone while the
-         * forced bridge did not (118.40.23-27). Keep the host's choice for
-         * Hogwarts; MC7_ROBUST=1 forces robustness again. */
+         * robust access makes those reads 0 and broke FC 27 lighting when
+         * re-enabled on buffers in 9f00427. Keep the host's choice globally;
+         * crowd pipelines get per-pipeline robustness via VK_EXT_pipeline_robustness. */
         const char *rob_opt=getenv("MC7_ROBUST");
         bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!(rob_opt&&!strcmp(rob_opt,"1"));
         if(host_robust)LOGI("P40 %s core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
             fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
-        /* FC 27: the crowd's animated vertices come from texel buffers and
-         * deform when a read runs past the bound range (robustness off
-         * since 4e67f45); keep buffer robustness as in build 114 and leave
-         * only image robustness to the host (MC7_ROBUST_BUF=0 drops it). */
-        const char *rob_buf=getenv("MC7_ROBUST_BUF");
-        const bool fc_buf_robust=fc_title&&!(rob_buf&&!strcmp(rob_buf,"0"));
-        if(allow_robust&&(!host_robust||fc_buf_robust))c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        if(fc_pr_want&&host_robust&&pr_sup.pipelineRobustness&&(pr_ext||(have_pr&&names))){
+            if(!pr_ext&&!p8_has_ext(&ci,VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME))
+                names[ci.enabledExtensionCount++]=VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME;
+            if(!p8_has_feature(original_chain,pr_en.sType)){
+                pr_en.pipelineRobustness=VK_TRUE;
+                pr_en.pNext=c13.pNext;c13.pNext=&pr_en;
+            }
+            pr_requested=true;
+        }
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         /* Core 1.3 HDR feature is enabled only on the reviewed chain and
@@ -1024,6 +1066,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
+    if(fc_title){
+        bool pr_active=robust&&r==VK_SUCCESS&&pr_requested;
+        atomic_store(&p40_pipe_robust_active,pr_active);
+        LOGI("P40 FC pipeline_robustness=%d (listed=%d supported=%u; MC7_CROWD_ROBUST=0 off)",
+            pr_active,have_pr,pr_sup.pipelineRobustness);
+    }
     if(r==VK_SUCCESS&&p1_reviewed_host(host_build)){
         /* A failed augmented creation followed by success with the original
          * chain must not report the optional additions as enabled. */
@@ -2752,11 +2800,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);free(w18_previous);
+    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4)&&p1_title("/0100C49025D3E000")&&
+       mc7_spv_stage(ci->pCode,ci->codeSize/4)==0&&
+       (h==UINT64_C(0xe38404aa6d2bcaa9)||mc7_spv_has_buffer_image(ci->pCode,ci->codeSize/4)))
+        p40_crowd_vs_put(*out);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);p40_crowd_vs_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -3348,35 +3400,57 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     free(c);free(bs);free(at);
     return r;
 }
+static bool p40_crowd_vs_in_ci(const VkGraphicsPipelineCreateInfo *c){
+    if(!c||!c->pStages||c->stageCount>6)return false;
+    for(uint32_t j=0;j<c->stageCount;j++)
+        if(c->pStages[j].stage==VK_SHADER_STAGE_VERTEX_BIT&&p40_crowd_vs_has(c->pStages[j].module))return true;
+    return false;
+}
 static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const bool uses_dual=ci&&p40_dual_any(n,ci);
+    const bool pr_on=ci&&atomic_load_explicit(&p40_pipe_robust_active,memory_order_relaxed);
     if(uses_dual&&p1_title("/0100C49025D3E000")){
         static atomic_uint budget;
         for(uint32_t i=0;i<n;i++){
             if(!p40_dual_any(1,ci+i))continue;
-            if(atomic_fetch_add(&budget,1)>=64)break;
-            uint64_t fs=0;
-            for(uint32_t j=0;ci[i].pStages&&j<ci[i].stageCount;j++)
+            uint64_t fs=0,vs=0;
+            for(uint32_t j=0;ci[i].pStages&&j<ci[i].stageCount;j++){
                 if(ci[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci[i].pStages[j].module);
+                if(ci[i].pStages[j].stage==VK_SHADER_STAGE_VERTEX_BIT){
+                    vs=mc7_mod_hash(ci[i].pStages[j].module);
+                    p40_crowd_vs_put(ci[i].pStages[j].module);
+                }
+            }
+            if(atomic_fetch_add(&budget,1)>=64)continue;
             const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
             for(uint32_t j=0;b&&b->pAttachments&&j<b->attachmentCount;j++){
                 const VkPipelineColorBlendAttachmentState *x=b->pAttachments+j;
                 if(x->blendEnable&&(p40_dual_f(x->srcColorBlendFactor)||p40_dual_f(x->dstColorBlendFactor)||p40_dual_f(x->srcAlphaBlendFactor)||p40_dual_f(x->dstAlphaBlendFactor)))
-                    LOGI("P44 FC SRC1 audit fs=%016llx attachment=%u color=%d,%d alpha=%d,%d approx=%d dual_spv=%d",(unsigned long long)fs,j,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,p40_dual_approx_on(),mc7_ds_on());
+                    LOGI("P44 FC SRC1 audit fs=%016llx vs=%016llx attachment=%u color=%d,%d alpha=%d,%d approx=%d dual_spv=%d",(unsigned long long)fs,(unsigned long long)vs,j,x->srcColorBlendFactor,x->dstColorBlendFactor,x->srcAlphaBlendFactor,x->dstAlphaBlendFactor,p40_dual_approx_on(),mc7_ds_on());
+            }
+        }
+    }
+    bool any_pr=false;
+    if(pr_on){
+        for(uint32_t i=0;i<n;i++){
+            if((p40_dual_any(1,ci+i)||p40_crowd_vs_in_ci(ci+i))&&
+               !p8_has_feature(ci[i].pNext,VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT)){
+                any_pr=true;break;
             }
         }
     }
     const bool ds_on=uses_dual&&mc7_ds_on()>0;
     const bool approx_on=uses_dual&&p40_dual_approx_on();
-    if(!uses_dual||(!ds_on&&!approx_on))return next(dev,cache,n,ci,a,out);
+    if((!uses_dual||(!ds_on&&!approx_on))&&!any_pr)return next(dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=approx_on?malloc(n*sizeof(*bs)):NULL;
     VkPipelineColorBlendAttachmentState *at=approx_on?malloc((size_t)n*8*sizeof(*at)):NULL;
     VkPipelineShaderStageCreateInfo *st=ds_on?malloc((size_t)n*6*sizeof(*st)):NULL;
     VkShaderModule *tmp=ds_on?calloc(n,sizeof(*tmp)):NULL;
-    if(!c||(approx_on&&(!bs||!at))||(ds_on&&(!st||!tmp))){
-        free(c);free(bs);free(at);free(st);free(tmp);
+    VkPipelineRobustnessCreateInfoEXT *pr_ci=any_pr?calloc(n,sizeof(*pr_ci)):NULL;
+    if(!c||(approx_on&&(!bs||!at))||(ds_on&&(!st||!tmp))||(any_pr&&!pr_ci)){
+        free(c);free(bs);free(at);free(st);free(tmp);free(pr_ci);
         return next(dev,cache,n,ci,a,out);
     }
     PFN_vkCreateShaderModule mk=ds_on?(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule"):NULL;
@@ -3385,7 +3459,8 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     for(uint32_t i=0;i<n;i++){
         c[i]=ci[i];
         bool ds_patched=false;
-        if(ds_on&&mk&&rm&&p40_dual_any(1,ci+i)&&ci[i].pStages&&ci[i].stageCount<=6){
+        const bool is_dual=p40_dual_any(1,ci+i);
+        if(ds_on&&mk&&rm&&is_dual&&ci[i].pStages&&ci[i].stageCount<=6){
             for(uint32_t k=0;k<ci[i].stageCount;k++){
                 if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
                 size_t dn=0;uint32_t *dw=mc7_ds_words(ci[i].pStages[k].module,&dn);
@@ -3402,10 +3477,34 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
         }
         if(!ds_patched&&approx_on){
             const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
-            if(!b||!b->pAttachments||b->attachmentCount>8)continue;
-            bs[i]=*b;
-            for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
-            bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
+            if(b&&b->pAttachments&&b->attachmentCount<=8){
+                bs[i]=*b;
+                for(uint32_t k=0;k<b->attachmentCount;k++)at[i*8+k]=p40_dual_map(b->pAttachments[k]);
+                bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
+            }
+        }
+        if(pr_ci&&(is_dual||p40_crowd_vs_in_ci(ci+i))&&
+           !p8_has_feature(c[i].pNext,VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT)){
+            pr_ci[i]=(VkPipelineRobustnessCreateInfoEXT){
+                .sType=VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT,
+                .pNext=c[i].pNext,
+                .storageBuffers=VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_EXT,
+                .uniformBuffers=VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_EXT,
+                .vertexInputs=VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_EXT,
+                .images=VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DEVICE_DEFAULT_EXT
+            };
+            c[i].pNext=&pr_ci[i];
+            static atomic_uint pr_log;
+            unsigned k=atomic_fetch_add_explicit(&pr_log,1,memory_order_relaxed)+1;
+            if(k<=16||!(k&63u)){
+                uint64_t vs=0,fs=0;
+                for(uint32_t j=0;ci[i].pStages&&j<ci[i].stageCount;j++){
+                    if(ci[i].pStages[j].stage==VK_SHADER_STAGE_VERTEX_BIT)vs=mc7_mod_hash(ci[i].pStages[j].module);
+                    if(ci[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT)fs=mc7_mod_hash(ci[i].pStages[j].module);
+                }
+                LOGI("P40 FC crowd pipeline robustness #%u: dual=%d vs=%016llx fs=%016llx",
+                    k,is_dual,(unsigned long long)vs,(unsigned long long)fs);
+            }
         }
     }
     VkResult r=next(dev,cache,n,c,a,out);
@@ -3414,7 +3513,7 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
         static atomic_uint ds_cnt;unsigned k=atomic_fetch_add(&ds_cnt,ds_made)+ds_made;
         if(k<=16||!(k&63u))LOGI("P45 dual-source pipelines patched with Location 0 Index 1: %u total",k);
     }
-    free(c);free(bs);free(at);free(st);free(tmp);
+    free(c);free(bs);free(at);free(st);free(tmp);free(pr_ci);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -4494,11 +4593,10 @@ static void p58_wide_upload(const char *build){
         if(p58){
             const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
             const bool fc114=mc7_b5_fc_upload(build);
-            const bool fc022=p1_title("/0100C49025D3E000")&&p1_host_022(build);
-            const bool stock=!fc022&&(fc114||p1_host_022(build));
+            const bool stock=fc114||p1_host_022(build);
             setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(stock?"3":"5"),1);
             setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(stock?"262144":"131072"),1);
-            if(fc114&&!fc022)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
+            if(fc114)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
         }
         LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
             p58?"on":"off",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",

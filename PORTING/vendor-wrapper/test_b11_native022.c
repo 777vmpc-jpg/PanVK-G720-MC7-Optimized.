@@ -35,11 +35,7 @@ int main(int argc,char **argv){
             assert(!strcmp(getenv("MC7_NAN_GUARD"),"0")&&!strcmp(getenv("MC7_NAN_HOLD"),"1"));
             assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
         }
-        if(i==0){
-            assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"5"));
-            assert(!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
-        }
-        if(i==1||i==2||i==4){
+        if(i==0||i==1||i==2||i==4){
             assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"3"));
             assert(!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"262144"));
         }
