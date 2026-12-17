@@ -844,7 +844,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
                     if(searched&&!im->base){
                         unsigned long long t=atomic_fetch_add(&mc7_tm_st_tries,1)+1;
                         if(im->cand)im->skip=0;                       /* one search has answered: ask again at the next upload */
-                        else{im->tries++;im->skip=im->tries>=48?255:im->tries<3?(1u<<im->tries)-1:7;atomic_fetch_add(&mc7_tm_st_fail,1);}   /* after 48 searches without an answer: one in 256 uploads */
+                        else{im->tries++;im->skip=im->tries>=12?255:im->tries>=7?127:(1u<<im->tries)-1;atomic_fetch_add(&mc7_tm_st_fail,1);}   /* exponential backoff on unanswered searches */
                         if(t<=12)LOGI("P47 mirror: image 16384x%u: where it is is not settled (%s; unanswered searches %u)",im->rows,im->cand?"one search gave an address, a second must agree":"no search gave an address",im->tries);
                     }
                 }

@@ -78,7 +78,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     setenv("DM_VK_ADPF_GPU","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_SPAN","100",0);
-    setenv("DM_VK_ENC_SPIN","25",0);
+    setenv("DM_VK_ENC_SPIN",fc?"20":"25",0);
 
     /* Texture pipeline defaults */
     setenv("DM_VK_MALI_BC_DECODE",fc?"1":"2",0);

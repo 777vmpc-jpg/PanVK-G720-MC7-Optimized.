@@ -175,7 +175,7 @@ static int mc7_nr_f32(const VkFormat *f,uint32_t n){
     int kinds=0;
     for(uint32_t i=0;i<n&&i<8;i++){
         if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=1;
-        if(f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
+        if(f[i]==VK_FORMAT_R16_SFLOAT||f[i]==VK_FORMAT_R16G16_SFLOAT||f[i]==VK_FORMAT_R16G16B16_SFLOAT||f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
     }
     return kinds;
 }

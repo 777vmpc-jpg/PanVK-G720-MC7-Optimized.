@@ -2378,7 +2378,7 @@ static bool r63_opt_enabled(void){
     /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
      * existing conservative validated graphics-only optimizer, not deep
      * mode, fast math, precision changes or shader skipping. */
-    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(p1_reviewed_host(host)||p1_host_022(host)||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2913,13 +2913,228 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     }
     return o;
 }
+struct p68_twin_ent { VkPipeline orig, hold; };
+enum { P68_TWIN_CAP = 512, P68_CB_CAP = 256 };
+static struct p68_twin_ent p68_twin_tab[P68_TWIN_CAP];
+static pthread_mutex_t p68_mu = PTHREAD_MUTEX_INITIALIZER;
+static atomic_uint p68_twin_cnt;
+static struct { VkCommandBuffer cb; uint8_t in256; } p68_cb_tab[P68_CB_CAP];
+
+static unsigned p68_ptr_hash(uintptr_t v, unsigned mask) {
+    v ^= v >> 17; v *= (uintptr_t)0x9e3779b97f4a7c15ull; return (unsigned)(v >> 16) & mask;
+}
+static void p68_twin_put(VkPipeline orig, VkPipeline hold) {
+    if (!orig || !hold) return;
+    pthread_mutex_lock(&p68_mu);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1);
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (!p68_twin_tab[s].orig || p68_twin_tab[s].orig == orig) {
+            if (!p68_twin_tab[s].orig) atomic_fetch_add_explicit(&p68_twin_cnt, 1, memory_order_relaxed);
+            p68_twin_tab[s].orig = orig; p68_twin_tab[s].hold = hold; break;
+        }
+    }
+    pthread_mutex_unlock(&p68_mu);
+}
+static VkPipeline p68_twin_find(VkPipeline orig) {
+    if (!orig || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return VK_NULL_HANDLE;
+    VkPipeline out = VK_NULL_HANDLE;
+    pthread_mutex_lock(&p68_mu);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1);
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (p68_twin_tab[s].orig == orig) { out = p68_twin_tab[s].hold; break; }
+        if (!p68_twin_tab[s].orig) break;
+    }
+    pthread_mutex_unlock(&p68_mu);
+    return out;
+}
+static VkPipeline p68_twin_take(VkPipeline orig) {
+    if (!orig || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return VK_NULL_HANDLE;
+    VkPipeline hold = VK_NULL_HANDLE;
+    pthread_mutex_lock(&p68_mu);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1), found = P68_TWIN_CAP;
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (p68_twin_tab[s].orig == orig) { found = s; hold = p68_twin_tab[s].hold; break; }
+        if (!p68_twin_tab[s].orig) break;
+    }
+    if (found < P68_TWIN_CAP) {
+        unsigned hole = found;
+        for (unsigned j = (found + 1) & (P68_TWIN_CAP - 1); p68_twin_tab[j].orig; j = (j + 1) & (P68_TWIN_CAP - 1)) {
+            unsigned home = p68_ptr_hash((uintptr_t)p68_twin_tab[j].orig, P68_TWIN_CAP - 1);
+            int in = hole <= j ? (home > hole && home <= j) : (home > hole || home <= j);
+            if (!in) { p68_twin_tab[hole] = p68_twin_tab[j]; hole = j; }
+        }
+        p68_twin_tab[hole].orig = VK_NULL_HANDLE; p68_twin_tab[hole].hold = VK_NULL_HANDLE;
+    }
+    pthread_mutex_unlock(&p68_mu);
+    return hold;
+}
+static void p68_cb_set(VkCommandBuffer cb, bool in256) {
+    if (!cb) return;
+    pthread_mutex_lock(&p68_mu);
+    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
+    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
+        if (!p68_cb_tab[s].cb || p68_cb_tab[s].cb == cb) {
+            p68_cb_tab[s].cb = cb; p68_cb_tab[s].in256 = in256 ? 1 : 0; break;
+        }
+    }
+    pthread_mutex_unlock(&p68_mu);
+}
+static bool p68_cb_get(VkCommandBuffer cb) {
+    if (!cb || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return false;
+    bool res = false;
+    pthread_mutex_lock(&p68_mu);
+    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
+    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
+        if (p68_cb_tab[s].cb == cb) { res = p68_cb_tab[s].in256 != 0; break; }
+        if (!p68_cb_tab[s].cb) break;
+    }
+    pthread_mutex_unlock(&p68_mu);
+    return res;
+}
+static bool p68_is_static_256x1(const VkGraphicsPipelineCreateInfo *c) {
+    if (c->pDynamicState && c->pDynamicState->pDynamicStates) {
+        for (uint32_t i = 0; i < c->pDynamicState->dynamicStateCount; i++) {
+            VkDynamicState ds = c->pDynamicState->pDynamicStates[i];
+            if (ds == VK_DYNAMIC_STATE_VIEWPORT || ds == VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT) return false;
+        }
+    }
+    if (!c->pViewportState || c->pViewportState->viewportCount != 1 || !c->pViewportState->pViewports) return false;
+    const VkViewport *vp = &c->pViewportState->pViewports[0];
+    return vp->width > 0.0f && vp->width <= 256.0f && (vp->height == 1.0f || vp->height == -1.0f);
+}
+static bool p68_is_256x1_candidate(const VkGraphicsPipelineCreateInfo *c) {
+    if (c->pColorBlendState && c->pColorBlendState->attachmentCount) {
+        if (c->pColorBlendState->attachmentCount != 1 || !c->pColorBlendState->pAttachments) return false;
+        if (c->pColorBlendState->pAttachments[0].blendEnable) return false;
+    }
+    if (c->pDepthStencilState && (c->pDepthStencilState->depthTestEnable || c->pDepthStencilState->depthWriteEnable))
+        return false;
+    return true;
+}
+
+static _Atomic(PFN_vkBeginCommandBuffer) p68_n_begin;
+static _Atomic(PFN_vkResetCommandBuffer) p68_n_reset;
+static _Atomic(PFN_vkCmdBeginRenderPass) p68_n_rp;
+static _Atomic(PFN_vkCmdBeginRenderPass2) p68_n_rp2, p68_n_rp2khr;
+static _Atomic(PFN_vkCmdBeginRendering) p68_n_rend, p68_n_rendkhr;
+static _Atomic(PFN_vkCmdEndRenderPass) p68_n_erp;
+static _Atomic(PFN_vkCmdEndRenderPass2) p68_n_erp2, p68_n_erp2khr;
+static _Atomic(PFN_vkCmdEndRendering) p68_n_erend, p68_n_erendkhr;
+static _Atomic(PFN_vkCmdBindPipeline) p68_n_bind;
+static _Atomic(PFN_vkDestroyPipeline) p68_n_dp;
+
+static bool p68_area_256x1(VkRect2D area) {
+    return area.extent.width > 0 && area.extent.width <= 256 && area.extent.height == 1;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p68_begin_cb(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi) {
+    p68_cb_set(cb, false);
+    PFN_vkBeginCommandBuffer f = atomic_load(&p68_n_begin);
+    return f ? f(cb, bi) : VK_ERROR_INITIALIZATION_FAILED;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommandBufferResetFlags fl) {
+    p68_cb_set(cb, false);
+    PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
+    return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
+}
+static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
+    p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
+    if (f) f(cb, bi, sc);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
+    p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2);
+    if (f) f(cb, bi, si);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
+    p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2khr);
+    if (f) f(cb, bi, si);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
+    p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
+    if (f) f(cb, ri);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
+    p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
+    if (f) f(cb, ri);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_end_rp(VkCommandBuffer cb) {
+    p68_cb_set(cb, false);
+    PFN_vkCmdEndRenderPass f = atomic_load(&p68_n_erp);
+    if (f) f(cb);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_end_rp2(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
+    p68_cb_set(cb, false);
+    PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2);
+    if (f) f(cb, ei);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_end_rp2khr(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
+    p68_cb_set(cb, false);
+    PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2khr);
+    if (f) f(cb, ei);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_end_rend(VkCommandBuffer cb) {
+    p68_cb_set(cb, false);
+    PFN_vkCmdEndRendering f = atomic_load(&p68_n_erend);
+    if (f) f(cb);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
+    p68_cb_set(cb, false);
+    PFN_vkCmdEndRendering f = atomic_load(&p68_n_erendkhr);
+    if (f) f(cb);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
+    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
+        VkPipeline twin = p68_twin_find(pipe);
+        if (twin) {
+            static atomic_uint act;
+            unsigned k = atomic_fetch_add_explicit(&act, 1, memory_order_relaxed) + 1;
+            if (k <= 8 || !(k & 1023u))
+                LOGI("P68 NaN hold: active on 256x1 exposure/lighting pass (bind #%u, pipe %p -> %p)", k, (void *)pipe, (void *)twin);
+            pipe = twin;
+        }
+    }
+    PFN_vkCmdBindPipeline f = atomic_load(&p68_n_bind);
+    if (f) f(cb, point, pipe);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_destroy_pipe(VkDevice dev, VkPipeline pipe, const VkAllocationCallbacks *a) {
+    VkPipeline twin = p68_twin_take(pipe);
+    PFN_vkDestroyPipeline f = atomic_load(&p68_n_dp);
+    if (twin && f) f(dev, twin, a);
+    if (f) f(dev, pipe, a);
+}
+static PFN_vkVoidFunction mc7_p68_wrap(const char *name, PFN_vkVoidFunction real) {
+    if (!real || !name || !p68_hold_on() || !p1_title("/0100C49025D3E000")) return real;
+#define P68_W(N, P, F) if (!strcmp(name, N)) { atomic_store(&P, (PFN_##N)real); return (PFN_vkVoidFunction)F; }
+    P68_W("vkBeginCommandBuffer", p68_n_begin, p68_begin_cb)
+    P68_W("vkResetCommandBuffer", p68_n_reset, p68_reset_cb)
+    P68_W("vkCmdBeginRenderPass", p68_n_rp, p68_begin_rp)
+    P68_W("vkCmdBeginRenderPass2", p68_n_rp2, p68_begin_rp2)
+    if (!strcmp(name, "vkCmdBeginRenderPass2KHR")) { atomic_store(&p68_n_rp2khr, (PFN_vkCmdBeginRenderPass2)real); return (PFN_vkVoidFunction)p68_begin_rp2khr; }
+    P68_W("vkCmdBeginRendering", p68_n_rend, p68_begin_rend)
+    if (!strcmp(name, "vkCmdBeginRenderingKHR")) { atomic_store(&p68_n_rendkhr, (PFN_vkCmdBeginRendering)real); return (PFN_vkVoidFunction)p68_begin_rendkhr; }
+    P68_W("vkCmdEndRenderPass", p68_n_erp, p68_end_rp)
+    P68_W("vkCmdEndRenderPass2", p68_n_erp2, p68_end_rp2)
+    if (!strcmp(name, "vkCmdEndRenderPass2KHR")) { atomic_store(&p68_n_erp2khr, (PFN_vkCmdEndRenderPass2)real); return (PFN_vkVoidFunction)p68_end_rp2khr; }
+    P68_W("vkCmdEndRendering", p68_n_erend, p68_end_rend)
+    if (!strcmp(name, "vkCmdEndRenderingKHR")) { atomic_store(&p68_n_erendkhr, (PFN_vkCmdEndRendering)real); return (PFN_vkVoidFunction)p68_end_rendkhr; }
+    P68_W("vkCmdBindPipeline", p68_n_bind, p68_bind_pipe)
+    P68_W("vkDestroyPipeline", p68_n_dp, p68_destroy_pipe)
+#undef P68_W
+    return real;
+}
+
 /* Narrow integer RT wrapping (mc7_narrow_rt.h): pixel modules of pipelines
  * with an 8/16-bit integer colour target are replaced by a rewritten copy
  * for the one vkCreateGraphicsPipelines call. Supports both dynamic rendering
  * and classic VkRenderPass (DM_VK_CLASSIC_RP=1). 118.40.122: also the P68
  * NaN hold, for pipelines with a 32-bit float colour target (not those with
- * a dual-source blend, whose module P45 makes). 118.40.123: also P69, the
- * vertex module of a pipeline drawing into 8-bit UNORM / sRGB targets only. */
+ * a dual-source blend, whose module P45 makes) and any 256x1 float exposure
+ * pass on FC 27. 118.40.123: also P69, the vertex module of a pipeline
+ * drawing into 8-bit UNORM / sRGB targets only. */
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
@@ -2927,6 +3142,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     const bool hold_on=nr_on&&p68_hold_on();
     uint32_t held=0,filled=0;uint64_t fill_last=0;
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
+    uint8_t *twin_cand=NULL;
     PFN_vkCreateShaderModule mk=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     PFN_vkDestroyShaderModule rm=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     uint32_t made=0;
@@ -2949,14 +3165,15 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
         const bool fill=fill_on&&u8&&!mask&&!f32&&
             (!mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))||mc7_b20_flat_fill(ci+i));
-        bool hold16=false;
+        bool hold16=false,want_twin=false;
         if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
-            /* Historical Mali capture identified this fragment writing
-             * NaNs to a 256x1 RGBA16F exposure target. Do not extend
-             * discard behavior to every ordinary HDR color target. */
             for(uint32_t k=0;k<ci[i].stageCount;k++)
                 if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&
                    mc7_mod_hash(ci[i].pStages[k].module)==UINT64_C(0xb8e5d704c13cb6e0))hold16=true;
+            if(!hold16&&!mask&&!p40_dual_any(1,ci+i)){
+                if(p68_is_static_256x1(ci+i))hold16=true;
+                else if(p68_is_256x1_candidate(ci+i))want_twin=true;
+            }
         }
         const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
         if(hold_on&&f32){
@@ -2965,8 +3182,13 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(ix<64u||(!(ix&255u)&&ix<4096u)){
                 uint64_t fs=0;
                 for(uint32_t k=0;k<ci[i].stageCount;k++)if(ci[i].pStages[k].stage==VK_SHADER_STAGE_FRAGMENT_BIT){fs=mc7_mod_hash(ci[i].pStages[k].module);break;}
-                LOGI("MC7 b2 exposure pipeline #%u fs=%016llx float_kinds=%d narrow_mask=%x hold=%d historical_16f=%d stages=%u",ix,(unsigned long long)fs,f32,mask,hold,hold16,ci[i].stageCount);
+                LOGI("MC7 b2 exposure pipeline #%u fs=%016llx float_kinds=%d narrow_mask=%x hold=%d twin=%d stages=%u",ix,(unsigned long long)fs,f32,mask,hold,want_twin,ci[i].stageCount);
             }
+        }
+        if(want_twin&&!hold&&!fill&&!mask){
+            if(!twin_cand)twin_cand=calloc(n,1);
+            if(twin_cand)twin_cand[i]=1;
+            continue;
         }
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
@@ -3015,10 +3237,42 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         made=held=filled=0;
     }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+    if(twin_cand&&r==VK_SUCCESS&&mk&&rm){
+        for(uint32_t i=0;i<n;i++){
+            if(!twin_cand[i]||!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
+            for(uint32_t k=0;k<ci[i].stageCount;k++){
+                if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+                size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
+                if(!w)break;
+                size_t on=0;unsigned hv=0,hs=0;
+                uint32_t *o=p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
+                free(w);
+                if(!o)break;
+                VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
+                VkShaderModule nm=VK_NULL_HANDLE;
+                if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                    VkPipelineShaderStageCreateInfo tst[6];
+                    memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));
+                    tst[k].module=nm;
+                    VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
+                    VkPipeline hp=VK_NULL_HANDLE;
+                    if(p40_dual_create2(next,dev,cache,1,&tci,a,&hp)==VK_SUCCESS&&hp){
+                        p68_twin_put(out[i],hp);held++;
+                        static atomic_uint tlog;
+                        if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
+                            LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+                    }
+                    rm(dev,nm,NULL);
+                }
+                free(o);break;
+            }
+        }
+    }
+    free(twin_cand);
     if(made){static atomic_uint cnt;unsigned k=atomic_fetch_add(&cnt,made)+made;
         if(k<=8||!(k&255u))LOGI("P41 narrow integer RT wrapping: %u pixel modules rewritten so far",k);}
     if(held){static atomic_uint hc;unsigned k=atomic_fetch_add(&hc,held)+held;
-        if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit float colour targets so far (last result %d)",k,r);}
+        if(k<=8||!(k&63u))LOGI("P68 NaN hold: %u pipelines with 32-bit/256x1 float colour targets so far (last result %d)",k,r);}
     if(filled){static atomic_uint fc;unsigned k=atomic_fetch_add(&fc,filled)+filled;
         if(k<=16||!(k&63u))LOGI("P69 menu fill: %u pipelines into the 8-bit frame with the stretch so far (last vs %016llx, result %d)",k,(unsigned long long)fill_last,r);}
     return r;
@@ -3585,7 +3839,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     }
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
-    return mc7_dt_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real))))));
+    return mc7_p68_wrap(name,mc7_dt_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)))))));
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
@@ -4094,7 +4348,8 @@ static void mc7_fc_cache_limit(void){
      * 0 leaves the host's own limit. */
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
         const char *il=getenv("MC7_IMG_LIMIT_MB");
-        if(!il||!*il)il="1600";
+        const unsigned total_mib=mc7_total_ram_mib();
+        if(!il||!*il)il=(total_mib>0&&total_mib<=9216u)?"1280":"1600";
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
@@ -4133,13 +4388,16 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(p1_host_portable(build)){
-            /* CV2P14 reduced batch size without an observed improvement.
-             * Restore the earlier values; preserve real waits and cadence.
-             * Limit only fence-aware cache pruning, not pool finalization. */
-            setenv("DM_VK_ENC_BATCH","8192",1);
-            setenv("DM_VK_ENC_TAIL","32768",1);
-            LOGI("CV2P15 FC encoder=%s/%s prune_ms=%s table_premake=%s pool_feedback=%s",
+            /* Feed the encoder earlier (4K/16K on 0.2.2+) and split at
+             * pass boundaries after 384 draws to overlap CPU/GPU work in
+             * cutscenes, replays, goals and crowd scenes. */
+            const bool h022=p1_host_022(build);
+            setenv("DM_VK_ENC_BATCH",h022?"4096":"8192",1);
+            setenv("DM_VK_ENC_TAIL",h022?"16384":"32768",1);
+            if(h022)setenv("DM_VK_CHUNK","384",0);
+            LOGI("CV2P15 FC encoder=%s/%s chunk=%s prune_ms=%s table_premake=%s pool_feedback=%s",
                 getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
+                getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
                 getenv("DM_VK_PRUNE_MS")?getenv("DM_VK_PRUNE_MS"):"host",
                 getenv("DM_VK_TABLE_PREMAKE")?getenv("DM_VK_TABLE_PREMAKE"):"host",
                 getenv("DM_VK_POOL_FB")?getenv("DM_VK_POOL_FB"):"host");
