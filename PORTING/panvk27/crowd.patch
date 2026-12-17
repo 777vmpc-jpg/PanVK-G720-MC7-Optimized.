@@ -1,0 +1,198 @@
+--- a/src/panfrost/vulkan/mc7_tbuf_mirror.h
++++ b/src/panfrost/vulkan/mc7_tbuf_mirror.h
+@@ -47,7 +47,7 @@
+ enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=24, MC7_TM_RECENT=64,
+        MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=96, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=12, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=24<<20, MC7_TM_KNOWN=16 };
+ struct mc7_tm_mem { uint64_t h; uint8_t *p; uint64_t size; int placed; };
+-struct mc7_tm_buf { uint64_t h, mem, off; };
++struct mc7_tm_buf { uint64_t h, mem, off, size; };
+ struct mc7_tm_range { uint64_t buf, boff, io, n; uint8_t once; };
+ struct mc7_tm_img {
+     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
+@@ -62,7 +62,7 @@
+ static inline unsigned mc7_tm_slot(uint64_t h,unsigned mask){h^=h>>31;h*=0x9e3779b97f4a7c15ull;return (unsigned)(h>>40)&mask;}
+ /* open addressing with deletion by backward shift: no tombstones to wear the table */
+ #define MC7_TM_TABLE(NAME,TYPE,N) \
+-static TYPE NAME##_tab[N]; \
++static TYPE NAME##_tab[N]; static unsigned NAME##_count; \
+ static TYPE *NAME##_find(uint64_t h){ \
+     unsigned s=mc7_tm_slot(h,N-1); \
+     for(unsigned i=0;i<N;i++,s=(s+1)&(N-1)){if(NAME##_tab[s].h==h)return &NAME##_tab[s];if(!NAME##_tab[s].h)return NULL;} \
+@@ -71,13 +71,13 @@
+     unsigned s=mc7_tm_slot(h,N-1); \
+     for(unsigned i=0;i<N;i++,s=(s+1)&(N-1)){ \
+         if(NAME##_tab[s].h==h)return &NAME##_tab[s]; \
+-        if(!NAME##_tab[s].h){memset(&NAME##_tab[s],0,sizeof(TYPE));NAME##_tab[s].h=h;return &NAME##_tab[s];}} \
++        if(!NAME##_tab[s].h){if(NAME##_count>=N-1)return NULL;NAME##_count++;memset(&NAME##_tab[s],0,sizeof(TYPE));NAME##_tab[s].h=h;return &NAME##_tab[s];}} \
+     return NULL;} \
+ static void NAME##_del(uint64_t h){ \
+     unsigned s=mc7_tm_slot(h,N-1),i; \
+     for(i=0;i<N;i++,s=(s+1)&(N-1)){if(NAME##_tab[s].h==h)break;if(!NAME##_tab[s].h)return;} \
+     if(i==N)return; \
+-    unsigned hole=s; \
++    NAME##_count--;unsigned hole=s; \
+     for(unsigned j=(s+1)&(N-1);NAME##_tab[j].h;j=(j+1)&(N-1)){ \
+         unsigned home=mc7_tm_slot(NAME##_tab[j].h,N-1); \
+         int in=hole<=j?(home>hole&&home<=j):(home>hole||home<=j); \
+@@ -151,7 +151,7 @@
+     if(placed)*placed=0;
+     if(!buf||off>((uint64_t)1<<48)||n>((uint64_t)1<<40))return NULL;
+     struct mc7_tm_buf *b=mc7_tm_buf_find(buf);
+-    if(!b)return NULL;
++    if(!b||off>b->size||n>b->size-off)return NULL;
+     struct mc7_tm_mem *m=mc7_tm_mem_find(b->mem);
+     if(!m||!m->p||b->off>m->size)return NULL;
+     uint64_t o=b->off+off;
+@@ -242,7 +242,7 @@
+ }
+ /* Adds (or marks again) the part of a GPU copy that lands in a mapped image. Caller holds mc7_tm_mu. */
+ static void mc7_tm_range(struct mc7_tm_img *im,uint64_t dbuf,uint64_t doff,const uint8_t *d,uint64_t n){
+-    if(!im->base||!d||!n)return;
++    if(!im->base||!d||!n||!mc7_tm_ptr(dbuf,doff,n,NULL))return;
+     const uint8_t *ib=im->base,*ie=im->base+(uint64_t)MC7_TM_ROW*im->bpt*im->rows;
+     const uint8_t *lo=d>ib?d:ib,*hi=d+n<ie?d+n:ie;
+     if(lo>=hi)return;
+@@ -446,8 +446,9 @@
+         struct mc7_tm_mem *m=b?mc7_tm_mem_find(b->mem):NULL;
+         if(!m||!m->p||b->off>m->size)continue;
+         uint64_t so=c->doff-off,start=b->off+so;
+-        if(start>=m->size)continue;
++        if(start>=m->size||so>=b->size||mc7_tm_ptr(c->dbuf,so,1,NULL)!=im->base)continue;
+         uint64_t avail=m->size-start,n=total<avail?total:avail;
++        if(n>b->size-so)n=b->size-so;
+         n-=n%im->bpt;
+         if(!n)continue;
+         im->sbuf=c->dbuf;im->soff=so;im->sn=n;
+@@ -607,7 +608,9 @@
+     return r;
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_tm_free(VkDevice dev,VkDeviceMemory mem,const VkAllocationCallbacks *a){
+-    if(mem){pthread_mutex_lock(&mc7_tm_mu);mc7_tm_mem_del((uint64_t)(uintptr_t)mem);pthread_mutex_unlock(&mc7_tm_mu);}
++    if(mem){pthread_mutex_lock(&mc7_tm_mu);struct mc7_tm_mem *m=mc7_tm_mem_find((uint64_t)(uintptr_t)mem);
++        if(m&&m->p&&m->placed)mc7_forget_pool();
++        mc7_tm_mem_del((uint64_t)(uintptr_t)mem);pthread_mutex_unlock(&mc7_tm_mu);}
+     mc7_tm_n_free(dev,mem,a);
+ }
+ static void mc7_tm_mapped(VkDeviceMemory mem,VkDeviceSize off,void *p,int placed){
+@@ -619,22 +622,23 @@
+ static void mc7_tm_unmapped(VkDeviceMemory mem){
+     pthread_mutex_lock(&mc7_tm_mu);
+     struct mc7_tm_mem *m=mc7_tm_mem_find((uint64_t)(uintptr_t)mem);
++    if(m&&m->p&&m->placed)mc7_forget_pool();
+     if(m)m->p=NULL;
+     pthread_mutex_unlock(&mc7_tm_mu);
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map(VkDevice dev,VkDeviceMemory mem,VkDeviceSize off,VkDeviceSize size,VkMemoryMapFlags fl,void **pp){
+     VkResult r=mc7_tm_n_map(dev,mem,off,size,fl,pp);
+-    if(r==VK_SUCCESS&&pp&&*pp)mc7_tm_mapped(mem,off,*pp,0);
++    if(r==VK_SUCCESS&&size==VK_WHOLE_SIZE&&pp&&*pp)mc7_tm_mapped(mem,off,*pp,0);
+     return r;
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map2(VkDevice dev,const VkMemoryMapInfoKHR *i,void **pp){
+     VkResult r=mc7_tm_n_map2(dev,i,pp);
+-    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
++    if(r==VK_SUCCESS&&i&&i->size==VK_WHOLE_SIZE&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
+     return r;
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_map2khr(VkDevice dev,const VkMemoryMapInfoKHR *i,void **pp){
+     VkResult r=mc7_tm_n_map2khr(dev,i,pp);
+-    if(r==VK_SUCCESS&&i&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
++    if(r==VK_SUCCESS&&i&&i->size==VK_WHOLE_SIZE&&pp&&*pp)mc7_tm_mapped(i->memory,i->offset,*pp,(i->flags&VK_MEMORY_MAP_PLACED_BIT_EXT)!=0);
+     return r;
+ }
+ static VKAPI_ATTR void VKAPI_CALL mc7_tm_unmap(VkDevice dev,VkDeviceMemory mem){
+@@ -651,7 +655,7 @@
+ }
+ static void mc7_tm_bound(VkBuffer b,VkDeviceMemory m,VkDeviceSize off){
+     pthread_mutex_lock(&mc7_tm_mu);
+-    struct mc7_tm_buf *e=mc7_tm_buf_put((uint64_t)(uintptr_t)b);
++    struct mc7_tm_buf *e=mc7_tm_buf_find((uint64_t)(uintptr_t)b);
+     if(e){e->mem=(uint64_t)(uintptr_t)m;e->off=off;}
+     pthread_mutex_unlock(&mc7_tm_mu);
+ }
+@@ -672,7 +676,7 @@
+ }
+ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_cimg(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
+     VkResult r=mc7_tm_n_cimg(dev,ci,a,out);
+-    if(r==VK_SUCCESS&&ci&&out&&*out&&ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.width==MC7_TM_ROW&&ci->extent.height>=1&&
++    if(r==VK_SUCCESS&&ci&&out&&*out&&ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.width==MC7_TM_ROW&&mc7_crowd_image(ci)&&
+        ci->mipLevels==1&&ci->arrayLayers==1&&ci->samples==VK_SAMPLE_COUNT_1_BIT){
+         uint32_t bpt=mc7_tm_bpt(ci->format);
+         if(bpt&&(uint64_t)ci->extent.height*MC7_TM_ROW*bpt>MC7_TM_MAXBYTES){
+@@ -701,6 +705,9 @@
+ static VKAPI_ATTR void VKAPI_CALL mc7_tm_dbuf(VkDevice dev,VkBuffer b,const VkAllocationCallbacks *a){
+     uint64_t h=(uint64_t)(uintptr_t)b;
+     pthread_mutex_lock(&mc7_tm_mu);
++    struct mc7_tm_buf *old=mc7_tm_buf_find(h);
++    struct mc7_tm_mem *mem=old?mc7_tm_mem_find(old->mem):NULL;
++    if(mem&&mem->p&&mem->placed)mc7_forget_pool();
+     mc7_tm_buf_del(h);
+     for(unsigned k=0;k<mc7_tm_nkn;)if(mc7_tm_kn[k].buf==h)mc7_tm_known_drop(k);else k++;
+     for(unsigned i=0;i<mc7_tm_nimg;i++)if(mc7_tm_imgs[i].sbuf==h)mc7_tm_imgs[i].sbuf=0;
+@@ -809,6 +816,24 @@
+         LOGI("P53 mirror: host uploads of a mapped crowd image read the pool buffer (the GPU's bytes): %s (MC7_TM_POOL_UPLOAD=0 off)",v?"on":"off");}
+     return v;
+ }
++/* P53 has just scheduled the same rows from the very same buffer.
++ * Retire only complete ranges. A subsequent GPU write marks them again. */
++static void mc7_uploaded(struct mc7_tm_img *im,uint64_t first,uint64_t end){
++    for(unsigned k=0;k<im->nr;){
++        struct mc7_tm_range *r=&im->r[k];
++        if(r->buf==im->sbuf&&r->boff==im->soff+r->io&&r->io>=first&&r->io+r->n<=end){
++            im->pending[k]=0;
++            if(r->once){
++                im->nr--;
++                *r=im->r[im->nr];
++                im->pending[k]=im->pending[im->nr];
++                if(im->next>=im->nr)im->next=0;
++                continue;
++            }
++        }
++        k++;
++    }
++}
+ static atomic_ullong mc7_tm_st_poolup;
+ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkImage img,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
+     enum { PU_MAX=16 };
+@@ -817,6 +842,10 @@
+         uint64_t ih=(uint64_t)(uintptr_t)img,bh=(uint64_t)(uintptr_t)buf;
+         pthread_mutex_lock(&mc7_tm_mu);
+         struct mc7_tm_img *im=mc7_tm_img_find(ih);
++        if(im&&l!=VK_IMAGE_LAYOUT_GENERAL){
++            mc7_forget_pool();
++            im=NULL;
++        }
+         if(im){
+             unsigned long long nup=atomic_fetch_add_explicit(&mc7_tm_st_uploads,1,memory_order_relaxed)+1;
+             if(nup<=4)LOGI("P47 mirror: host upload into image 16384x%u: %u region(s), first at row %d with %u rows, row length %u, buffer %s",im->rows,n,r[0].imageOffset.y,
+@@ -867,7 +896,13 @@
+                     if(!c){pool=0;break;}
+                     npr+=c;
+                 }
+-                if(pool)pbuf=(VkBuffer)(uintptr_t)im->sbuf;
++                if(pool){
++                    pbuf=(VkBuffer)(uintptr_t)im->sbuf;
++                    for(uint32_t k=0;k<n;k++){
++                        const uint64_t first=(uint64_t)r[k].imageOffset.y*pitch;
++                        mc7_uploaded(im,first,first+(uint64_t)r[k].imageExtent.height*pitch);
++                    }
++                }
+             }
+             /* 118.40.105: an upload taken from the pool buffer already holds the GPU's bytes of the rows it writes, and leaves the other rows as
+              * they were: its rows are not copied in again before the next pass (in the 104 test the mirror copied ~450 MiB/s, most of it the
+@@ -916,11 +951,14 @@
+ static void mc7_tm_replay(VkCommandBuffer cb){
+     unsigned long long passes=atomic_fetch_add_explicit(&mc7_tm_st_passes,1,memory_order_relaxed)+1;
+     if(!(passes%12000))mc7_tm_state_log();
+-    if(!(passes%6000))
++    if(!(passes%6000)) {
++        pthread_mutex_lock(&mc7_tm_mu);
+         LOGI("P47 mirror: %llu GPU buffer copies seen (%llu of 16 KiB or more, %llu of them with no CPU mapping), %llu row uploads of the host, %llu images mapped (%llu of them at once, from a storage found before) of %u followed now, %llu refreshes (%llu KiB), %llu searches without an answer",
+              (unsigned long long)atomic_load(&mc7_tm_st_copies),(unsigned long long)atomic_load(&mc7_tm_st_big),(unsigned long long)atomic_load(&mc7_tm_st_nomap),
+              (unsigned long long)atomic_load(&mc7_tm_st_uploads),(unsigned long long)atomic_load(&mc7_tm_st_learned),(unsigned long long)atomic_load(&mc7_tm_st_known),mc7_tm_nimg,
+              (unsigned long long)atomic_load(&mc7_tm_st_replays),(unsigned long long)atomic_load(&mc7_tm_st_kib),(unsigned long long)atomic_load(&mc7_tm_st_fail));
++        pthread_mutex_unlock(&mc7_tm_mu);
++    }
+     if(!atomic_load_explicit(&mc7_tm_dirty,memory_order_acquire))return;
+     PFN_vkCmdCopyBufferToImage cp=mc7_tm_n_up;
+     PFN_vkCmdPipelineBarrier bar=mc7_tm_n_bar;

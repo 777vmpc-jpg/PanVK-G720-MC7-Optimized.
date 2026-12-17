@@ -86,7 +86,8 @@ int main(void)
       run(&p, fc, host, i ? 4043 : 3599);
       assert(!getenv("DM_VK_IMG_LIMIT_MB") && mc7_pvk_is("DM_VK_IMG_PSI","1"));
       assert(mc7_pvk_is("DM_VK_IMG_DEAD","0") && mc7_pvk_is("DM_VK_TEX_LINGER_FRESH","1"));
-      assert(mc7_pvk_is("DM_VK_CHUNK","384") && mc7_pvk_is("DM_VK_CHUNK_PASS","512"));
+      assert(mc7_pvk_is("DM_VK_CHUNK","512") && mc7_pvk_is("DM_VK_CHUNK_PASS","640"));
+      assert(mc7_pvk_is("DM_VK_PUSH_DELTA","1") && mc7_pvk_is("DM_VK_REUP_SAME","1"));
       assert(mc7_pvk_is("DM_VK_ENC_BATCH","4096") && mc7_pvk_is("DM_VK_ENC_TAIL","16384"));
       assert(mc7_pvk_is("DM_VK_IMG_RESERVE_MB","1152") && mc7_pvk_is("DM_VK_PSO_ASYNC","0"));
       assert(!getenv("DM_RES_SCALE") && !getenv("DM_VK_TEX_SOFT") && !getenv("DM_FPS_TARGET"));
@@ -96,7 +97,9 @@ int main(void)
    assert(!clearenv());
    assert(!setenv("DM_VK_IMG_LIMIT_MB","940",1) && !setenv("DM_VK_IMG_DEAD","0",1));
    assert(!setenv("DM_VK_CHUNK_PASS","0",1) && !setenv("DM_VK_ENC_BATCH","2048",1));
+   assert(!setenv("DM_VK_PUSH_DELTA","0",1) && !setenv("DM_VK_REUP_SAME","0",1));
    run(&p, fc, host, 1500);
+   assert(mc7_pvk_is("DM_VK_PUSH_DELTA","0") && mc7_pvk_is("DM_VK_REUP_SAME","0"));
    assert(mc7_pvk_is("DM_VK_IMG_LIMIT_MB","940") && mc7_pvk_is("DM_VK_IMG_DEAD","0"));
    assert(mc7_pvk_is("DM_VK_CHUNK_PASS","0") && mc7_pvk_is("DM_VK_ENC_BATCH","2048"));
    assert(mc7_pvk_is("DM_VK_PSO_SLOTS","1"));
@@ -105,10 +108,11 @@ int main(void)
    assert(mc7_pvk_is("DM_VK_IMG_LIMIT_MB","1600") && !getenv("DM_VK_CHUNK_PASS"));
    assert(!clearenv());
    run(&p, "/t" MC7_PVK_TITLE_HOGWARTS, host, 3599);
+   assert(!getenv("DM_VK_PUSH_DELTA") && !getenv("DM_VK_REUP_SAME"));
    assert(!getenv("DM_VK_CHUNK") && !getenv("DM_VK_CHUNK_PASS") && !getenv("DM_VK_IMG_DEAD"));
    assert(!clearenv());
    mc7_pvk_apply_with(&p, 3599, 7308, 37);
    assert(!p.peanuts && !p.n);
-   puts("MC7 b27 runtime policy and dma-buf import tests PASS");
+   puts("MC7 b30 runtime policy and dma-buf import tests PASS");
    return 0;
 }

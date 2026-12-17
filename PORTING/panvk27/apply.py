@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add the MC7 b29 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
+"""Add the MC7 b30 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
 
 usage: apply.py <SyaVK checkout>
 
@@ -48,7 +48,7 @@ PIN = "187d67e5ded4ad37e6d0657deb5f1327dccaa35c"  # SyaVK v0.0.2-ahb-plain-20261
 HERE = pathlib.Path(__file__).resolve().parent
 VK = pathlib.Path("src/panfrost/vulkan")
 PATCHES = sorted((HERE / "patches").glob("*.patch"))
-COPIED = ("panvk_mc7_policy.c", "panvk_mc7_devinfo.c", "panvk_mc7_policy.h", "mc7_panvk_policy.h")
+COPIED = ("panvk_mc7_crowd.c", "mc7_bc_regions.h", "panvk_mc7_policy.c", "panvk_mc7_devinfo.c", "panvk_mc7_policy.h", "mc7_panvk_policy.h")
 
 MEM_ALLOC_OLD = """\
       const bool shareable = can_be_exported;
@@ -83,8 +83,10 @@ CREATE_DEVICE_NEW = """\
    panvk_mc7_policy_late("vkCreateDevice");
    panvk_arch_dispatch_ret(arch, create_device, result, physical_device,
                            pCreateInfo, pAllocator, pDevice);
-   if (result == VK_SUCCESS)
+   if (result == VK_SUCCESS) {
       panvk_mc7_policy_device(physical_device, panvk_device_from_handle(*pDevice));
+      panvk_mc7_crowd_install(panvk_device_from_handle(*pDevice));
+   }
 
    return result;
 }
@@ -700,7 +702,7 @@ EDITS_B28 = [
     (KBASE, EXT_OLD, EXT_NEW),
     ("panvk_physical_device.c", TYPE_OLD, TYPE_NEW),
     ("meson.build", "  'panvk_bc_emu.c',\n",
-     "  'panvk_bc_emu.c',\n  'panvk_mc7_devinfo.c',\n  'panvk_mc7_policy.c',\n"),
+     "  'panvk_bc_emu.c',\n  'panvk_mc7_crowd.c',\n  'panvk_mc7_devinfo.c',\n  'panvk_mc7_policy.c',\n"),
     ("panvk_instance.c", INCLUDE_OLD, INCLUDE_NEW),
     ("panvk_instance.c", CREATE_INSTANCE_OLD, CREATE_INSTANCE_NEW),
     ("panvk_physical_device.c", INCLUDE_OLD, INCLUDE_NEW),
@@ -737,7 +739,38 @@ EDITS_B29 = [
     ("panvk_image.c", STATS_OLD, STATS_NEW),
 ]
 
-EDITS = EDITS_B28 + EDITS_B29
+BC_LOOP = """\
+   for (uint32_t i = 0; i < region_count; i++) {
+      const struct bc_emu_region *r = &regions[i];
+"""
+BC_COMPACT = """\
+   bool buffers_bound = false;
+   for (uint32_t i = 0; i < region_count; i++) {
+      struct bc_emu_region batch = regions[i];
+      if (!is_3d && !astc6) {
+         while (i + 1 < region_count && mc7_bc_join(&batch, &regions[i + 1]))
+            ++i;
+      }
+      const struct bc_emu_region *r = &batch;
+"""
+BC_BIND = """\
+      disp->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
+                                    ARRAY_SIZE(writes), writes);
+"""
+BC_BIND_IMAGES = """\
+      /* Bind the three constant buffers once per transcode. Only the two
+       * views change with the mip level, array layer or region. */
+      disp->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
+                                    buffers_bound ? 2 : ARRAY_SIZE(writes), writes);
+      buffers_bound = true;
+"""
+EDITS_B30 = [
+    ("panvk_vX_cmd_meta.c", "static void\nbc_emu_transcode(",
+     '#include "mc7_bc_regions.h"\n\nstatic void\nbc_emu_transcode('),
+    ("panvk_vX_cmd_meta.c", BC_LOOP, BC_COMPACT),
+    ("panvk_vX_cmd_meta.c", BC_BIND, BC_BIND_IMAGES),
+]
+EDITS = EDITS_B28 + EDITS_B29 + EDITS_B30
 
 
 def git_apply(tree, patch, check):
@@ -760,6 +793,7 @@ def main():
     vk = tree / VK
     copies = {name: name for name in COPIED}
     copies["../lib/kmod/mc7_kbase_import.h"] = "mc7_kbase_import.h"
+    copies["mc7_tbuf_mirror.h"] = "../vendor-wrapper/mc7_tbuf_mirror.h"
     for name in copies:
         if (vk / name).exists():
             sys.exit("error: %s already exists in the tree" % name)
@@ -781,13 +815,16 @@ def main():
 
     for name, source in copies.items():
         shutil.copyfile(HERE / source, vk / name)
+    ok, err = git_apply(tree, HERE / "crowd.patch", False)
+    if not ok:
+        sys.exit("error: P47 adaptation failed: " + err)
     for name, text in texts.items():
         (vk / name).write_text(text)
     for patch in PATCHES:
         ok, err = git_apply(tree, patch, False)
         if not ok:
             sys.exit("error: %s failed to apply after its check passed:\n%s" % (patch.name, err))
-    print("MC7 b29 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
+    print("MC7 b30 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
           % (PIN[:12], len(EDITS), len(texts), len(copies), len(PATCHES)))
 
 

@@ -7,6 +7,7 @@
 
 struct panvk_device;
 struct panvk_physical_device;
+void panvk_mc7_crowd_install(struct panvk_device *dev);
 
 /* Applies the MC7 host profile once the host has set its title's paths. Called from
  * vkCreateInstance and vkCreateDevice: Peanuts Native loads the driver for its readiness check

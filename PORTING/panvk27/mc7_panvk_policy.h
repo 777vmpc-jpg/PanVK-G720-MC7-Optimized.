@@ -227,12 +227,17 @@ mc7_pvk_apply_with(struct mc7_pvk_policy *p, unsigned avail_mib, unsigned total_
       mc7_pvk_set(p, "DM_VK_TEX_MEMO", "1", false);
       mc7_pvk_set(p, "DM_VK_PASS_KEEP", "1", false);
       mc7_pvk_set(p, "DM_VK_BAR_KEEP", "1", false);
-      /* The FC trace has 150-280 draws/frame through the slow sections.
-       * Prefer a natural pass boundary. Keep a bounded in-pass split for
-       * long runs, to retain GPU/recording overlap in larger scenes. */
+      /* FC match samples cluster around 400 draws. Avoid splitting off a
+       * tiny tail at 384. Retain overlap on heavier scenes and let a long
+       * tile pass run a little further before a forced store and reload. */
       if (fc27_pacing) {
-         mc7_pvk_set(p, "DM_VK_CHUNK", "384", false);
-         mc7_pvk_set(p, "DM_VK_CHUNK_PASS", "512", false);
+         mc7_pvk_set(p, "DM_VK_CHUNK", "512", false);
+         mc7_pvk_set(p, "DM_VK_CHUNK_PASS", "640", false);
+         /* b208 compares layout, binding metadata and descriptor contents.
+          * PanVK keeps unmodified slots across pushes in the same set. */
+         mc7_pvk_set(p, "DM_VK_PUSH_DELTA", "1", false);
+         /* Identical CPU pages only. The host excludes pending GPU writes. */
+         mc7_pvk_set(p, "DM_VK_REUP_SAME", "1", false);
       }
 #ifndef MC7_PVK_HOST_DRAW_DEFAULTS
       mc7_pvk_set(p, "DM_VK_CHUNK_PASS", "0", false);

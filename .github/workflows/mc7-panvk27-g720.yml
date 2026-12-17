@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b29 build
+name: MC7 PanVK27 G720 b30 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
   PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b29
+  PKG: MC7-PanVK27-G720-b30
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -66,6 +66,19 @@ jobs:
           grep -n "bc_emu_barrier(cmdbuf, false, true)" panvk_vX_cmd_meta.c
           grep -n "panvk_mem_available_mib" panvk_image.c
           grep -n "mapc" ../../compiler/glsl/bc_decoder.glsl
+      - name: Check B114 and the PanVK crowd and BC paths
+        run: |
+          set -euxo pipefail
+          V=panvk-src/src/panfrost/vulkan
+          cc -std=c11 -O2 -D_GNU_SOURCE -pthread -Ipanvk-src/include \
+             harness/PORTING/vendor-wrapper/test_tbuf_mirror.c -o "$RUNNER_TEMP/mirror"
+          DM_TEMP=/t/0100C49025D3E000 "$RUNNER_TEMP/mirror" 1
+          DM_TEMP=/t/other "$RUNNER_TEMP/mirror" 0
+          cc -std=c11 -O2 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread -Ipanvk-src/include -I"$V" \
+             harness/PORTING/panvk27/test_mc7_b30.c -o "$RUNNER_TEMP/b30"
+          "$RUNNER_TEMP/b30"
+          grep -n 'mc7_bc_join' "$V/panvk_vX_cmd_meta.c"
+          grep -n 'panvk_mc7_crowd_install' "$V/panvk_physical_device.c"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -175,7 +188,8 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b29"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b30"
+          strings "$SO" | grep -F "MC7 FC P47/P53 active"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
@@ -184,24 +198,32 @@ jobs:
           mkdir -p dist/package
           cp panvk-src/build-android/libvulkan_panfrost.so dist/package/
           cp panvk-src/android/NOTICE.txt dist/package/NOTICE.txt
+          {
+            printf '\nMC7 FC buffer mirror and PanVK adapter, GPL-3.0-or-later.\n'
+            printf 'Corresponding sources and build instructions\n'
+            printf 'https://github.com/%s/tree/%s/PORTING/\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf 'https://github.com/%s/tree/%s/.github/workflows/\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf 'https://github.com/%s/tree/%s\n' "$PANVK_REPO" "$PANVK_SHA"
+            cat /usr/share/common-licenses/GPL-3
+          } >> dist/package/NOTICE.txt
           patch=$(sed -n 's/^#define VK_HEADER_VERSION \([0-9]*\)$/\1/p' panvk-src/include/vulkan/vulkan_core.h)
           test -n "$patch"
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b29",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b30",
                       description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
                                   "Separate GPU-only memory, local dma-buf sharing, placed maps, the Mesa fixes of "
                                   "wonderkast02 PR 14 (timestamp copy barrier, descriptor copies, CS function "
                                   "size), the b25 submit path, no frame pacing in present, plain swapchain buffers, "
                                   "BC2/BC3 on ASTC 4x4 instead of RGBA8, narrow barriers around the BC "
-                                  "transcode, "
+                                  "transcode, merged BC strips, B114 P47/P53 crowd buffers, partial descriptor pushes, "
                                   "and FC 27 frame submission and image cache settings for Peanuts Native "
                                   "b208b0cc8ca4. Profile, GPU facts and Mesa messages in Download. "
                                   "MC7_PANVK_POLICY=0 disables the host profile. Experimental. Requires device "
                                   "testing.",
-                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b29",
+                      author="MC7 (PanVK, SyaVK, Mesa)", packageVersion="b30",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")

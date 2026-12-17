@@ -1,10 +1,33 @@
-# MC7 PanVK27 G720 b29
+# MC7 PanVK27 G720 b30
 
 Built from SyaVK v0.0.2, commit `187d67e5ded4ad37e6d0657deb5f1327dccaa35c` in
 `adesyaefull/panvk-kbase-android-g925-release`. The workflow applies the overlay
 to that checkout and packages the Android arm64 library. The SyaVK BC encoders (except
 the BC1-BC3 exact-block cases of b29), render resolution, command pool and clock limits are
 unchanged.
+
+## b30
+
+- Applies the B114 P47/P53 buffer texture mirror from the same repository
+  to the Peanuts b208b0cc8ca4 FC replay stream on G720 MC7 with placed memory.
+  The two observed images use format 0x2e (RGBA32F), width 16384 and heights
+  34 and 14. Only complete mappings of transfer sources are followed. Pool
+  teardown clears old matches. A confirmed GPU upload retires any pending
+  copies it already covers. Look for `MC7 FC P47/P53 active`, `P53 mirror` and
+  `P47 mirror: refresh` in the MC7 log. Activation alone is insufficient
+  evidence of a storage match. `MC7_TBUF_MIRROR=0` disables this path.
+- FC on that host uses 512/640 draw thresholds, partial descriptor writes
+  and the host's unchanged-page check. The existing adaptive image budget
+  and the b27 hotfix for white panels remain enabled. No resolution or
+  frame cap changes.
+- One transcode can combine adjacent 4x4-aligned strips of the same layer
+  and mip. Subsequent dispatches update just the two image views with the
+  same pipeline layout. No changes to block encoders, 3D or ASTC 6x6 region
+  boundaries. The B29 BC2/BC3 alpha precision trade-off remains.
+- The workflow tests mock transfers of both image sizes, a new GPU
+  write after a pool upload, teardown, device isolation, BC coverage,
+  the original B114 mirror and the existing driver policy. Hardware FPS,
+  flicker and colour still need a phone test.
 
 ## b29 on top of b28
 
