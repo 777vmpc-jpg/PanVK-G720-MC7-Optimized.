@@ -981,9 +981,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * forced bridge did not (118.40.23-27). Keep the host's choice for
          * Hogwarts; MC7_ROBUST=1 forces robustness again. */
         const char *rob_opt=getenv("MC7_ROBUST");
-        bool host_robust=p40_hogwarts_host(host_build)&&!(rob_opt&&!strcmp(rob_opt,"1"));
-        if(host_robust)LOGI("P40 Hogwarts core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
-            c2.features.robustBufferAccess,c13.robustImageAccess);
+        bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!(rob_opt&&!strcmp(rob_opt,"1"));
+        if(host_robust)LOGI("P40 %s core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
+            fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
         if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
@@ -2378,7 +2378,7 @@ static bool r63_opt_enabled(void){
     /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
      * existing conservative validated graphics-only optimizer, not deep
      * mode, fast math, precision changes or shader skipping. */
-    return nx_compat_mode()&&(p1_reviewed_host(host)||p1_host_022(host)||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_022(host)&&!p1_title("/0100C49025D3E000"))||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2445,7 +2445,7 @@ static int p66_on(VkDevice dev){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_NAN_KEEP");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    const bool want=e?strcmp(e,"0")!=0:cv5_float_profile();
+    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&!p1_host_022(getenv("DM_BUILD_COMMIT")));
     int keeps=-1;
     if(want){
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
@@ -2895,15 +2895,27 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     const uint32_t *cur=w;size_t cn=nw;
     if(mc7_dn_on()&&(dn=mc7_dn_inject(cur,cn,&dn_n))){cur=dn;cn=dn_n;}
     if(p66_on(dev)){struct mc7_nk_stats ks;if((nk=mc7_nk_apply(cur,cn,&kn,&ks))){cur=nk;cn=kn;}}
+    const uint32_t hold_base=cn>=4?cur[3]:0;
     uint32_t *o=mc7_nan_hold(cur,cn,on,held,sites);
     free(nk);free(dn);
     if(o){
         /* Newly inserted OpIsNan must receive the same bitwise lowering
          * as the original module hook. The prior pass ran before these
-         * instructions existed. */
+         * instructions existed. Upgrade P68's own checks (result >= hold_base)
+         * to >= 0x7f800000 (OpUGreaterThanEqual) to hold +/-Inf too. */
         size_t bn=0;unsigned rewritten=0;
         uint32_t *bits=mc7_nan_bits(o,*on,&bn,&rewritten);
-        if(bits){free(o);o=bits;*on=bn;}
+        if(bits){
+            free(o);o=bits;*on=bn;
+            if(hold_base){
+                for(size_t k=5;k<*on;){
+                    uint32_t wc=o[k]>>16,op=o[k]&0xffffu;
+                    if(!wc||wc>*on-k)break;
+                    if(op==172u&&wc==5u&&o[k+2]>=hold_base)o[k]=(wc<<16)|174u;
+                    k+=wc;
+                }
+            }
+        }
         else{free(o);o=NULL;return NULL;}
         char err[160]="";
         if(mc7_spv_validate(o,*on,err,sizeof err)!=1){
@@ -3003,10 +3015,9 @@ static bool p68_is_static_256x1(const VkGraphicsPipelineCreateInfo *c) {
     return vp->width > 0.0f && vp->width <= 256.0f && (vp->height == 1.0f || vp->height == -1.0f);
 }
 static bool p68_is_256x1_candidate(const VkGraphicsPipelineCreateInfo *c) {
-    if (c->pColorBlendState && c->pColorBlendState->attachmentCount) {
-        if (c->pColorBlendState->attachmentCount != 1 || !c->pColorBlendState->pAttachments) return false;
-        if (c->pColorBlendState->pAttachments[0].blendEnable) return false;
-    }
+    if (c->pColorBlendState && c->pColorBlendState->attachmentCount &&
+        (c->pColorBlendState->attachmentCount != 1 || !c->pColorBlendState->pAttachments))
+        return false;
     if (c->pDepthStencilState && (c->pDepthStencilState->depthTestEnable || c->pDepthStencilState->depthWriteEnable))
         return false;
     return true;
@@ -4097,6 +4108,17 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         }
         return (p3_sample_mode()||p37_enabled()||p40_auto())?intercept_device(name,real):real;
     }
+    {
+        const char *t=getenv("DM_TEMP"),*b=getenv("DM_BUILD_COMMIT");
+        if(t&&t[0]=='/'&&b&&*b){
+            static atomic_bool gipa_title_done;
+            if(!atomic_exchange_explicit(&gipa_title_done,true,memory_order_acq_rel)){
+                mc7_peanut_gpt_apply_defaults(false);
+                (void)mc7_cv6_performance(b);
+                (void)mc7_alt021_start(b,r105_available_mib());
+            }
+        }
+    }
     if(!strcmp(name,"vkGetPhysicalDeviceFormatProperties")){
         atomic_store(&bc_native_format,(PFN_vkGetPhysicalDeviceFormatProperties)real);
         return (PFN_vkVoidFunction)bc_format;
@@ -4349,7 +4371,7 @@ static void mc7_fc_cache_limit(void){
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
         const char *il=getenv("MC7_IMG_LIMIT_MB");
         const unsigned total_mib=mc7_total_ram_mib();
-        if(!il||!*il)il=(total_mib>0&&total_mib<=9216u)?"1280":"1600";
+        if(!il||!*il)il=(total_mib>0&&total_mib<=9216u)?"1536":"1600";
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
@@ -4388,13 +4410,12 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(p1_host_portable(build)){
-            /* Feed the encoder earlier (4K/16K on 0.2.2+) and split at
-             * pass boundaries after 384 draws to overlap CPU/GPU work in
-             * cutscenes, replays, goals and crowd scenes. */
+            /* Feed the encoder earlier (4K/16K on 0.2.2+) and split heavy
+             * >512-draw cutscenes/replays without fragmenting normal frames. */
             const bool h022=p1_host_022(build);
             setenv("DM_VK_ENC_BATCH",h022?"4096":"8192",1);
             setenv("DM_VK_ENC_TAIL",h022?"16384":"32768",1);
-            if(h022)setenv("DM_VK_CHUNK","384",0);
+            if(h022)setenv("DM_VK_CHUNK","512",0);
             LOGI("CV2P15 FC encoder=%s/%s chunk=%s prune_ms=%s table_premake=%s pool_feedback=%s",
                 getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
                 getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
@@ -4467,10 +4488,11 @@ static void p58_wide_upload(const char *build){
         if(p58){
             const char *mt=getenv("MC7_UPLOAD_MT"),*mn=getenv("MC7_UPLOAD_MT_MIN");
             const bool fc114=mc7_b5_fc_upload(build);
-            const bool stock=fc114||p1_host_022(build);
+            const bool fc022=p1_title("/0100C49025D3E000")&&p1_host_022(build);
+            const bool stock=!fc022&&(fc114||p1_host_022(build));
             setenv("DM_VK_UPLOAD_MT",mt&&*mt?mt:(stock?"3":"5"),1);
             setenv("DM_VK_UPLOAD_MT_MIN",mn&&*mn?mn:(stock?"262144":"131072"),1);
-            if(fc114)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
+            if(fc114&&!fc022)LOGI("MC7 b5 FC: exact 114 P47 source, stock upload worker threshold; compare loading, team selection and replays");
         }
         LOGI("P58 wider texture upload for uncached guest memory: %s (helpers %s, from %s bytes; MC7_UPLOAD_WIDE=0 off)",
             p58?"on":"off",getenv("DM_VK_UPLOAD_MT")?getenv("DM_VK_UPLOAD_MT"):"host",
@@ -4574,6 +4596,7 @@ static void mc7_performance_defaults(void)
             p38_fc_defaults(build,false);
             p58_wide_upload(build);
             p59_gpu_prof(build);
+            mc7_env_snapshot_log();
             perf_applied=true;
         }
         goto done;
