@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b30 build
+name: MC7 PanVK27 G720 b31 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
   PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b30
+  PKG: MC7-PanVK27-G720-b31
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -77,6 +77,11 @@ jobs:
           cc -std=c11 -O2 -D_GNU_SOURCE -Wall -Wextra -Werror -pthread -Ipanvk-src/include -I"$V" \
              harness/PORTING/panvk27/test_mc7_b30.c -o "$RUNNER_TEMP/b30"
           "$RUNNER_TEMP/b30"
+          cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -Ipanvk-src/include -I"$V" \
+             harness/PORTING/panvk27/test_mc7_b31.c -o "$RUNNER_TEMP/b31"
+          "$RUNNER_TEMP/b31"
+          grep -n 'mc7_bc_view_lookup' "$V/panvk_vX_cmd_meta.c"
+          grep -n 'mc7_android_cache_dir' "$V/panvk_physical_device.c"
           grep -n 'mc7_bc_join' "$V/panvk_vX_cmd_meta.c"
           grep -n 'panvk_mc7_crowd_install' "$V/panvk_physical_device.c"
       - uses: actions/setup-python@v5
@@ -188,7 +193,7 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b30"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b31"
           strings "$SO" | grep -F "MC7 FC P47/P53 active"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
@@ -211,7 +216,7 @@ jobs:
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b30",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b31",
                       description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
                                   "Separate GPU-only memory, local dma-buf sharing, placed maps, the Mesa fixes of "
@@ -219,11 +224,12 @@ jobs:
                                   "size), the b25 submit path, no frame pacing in present, plain swapchain buffers, "
                                   "BC2/BC3 on ASTC 4x4 instead of RGBA8, narrow barriers around the BC "
                                   "transcode, merged BC strips, B114 P47/P53 crowd buffers, partial descriptor pushes, "
+                                  "bounded per-transcode image-view reuse, array-layer batching, persistent app-private shader cache, "
                                   "and FC 27 frame submission and image cache settings for Peanuts Native "
                                   "b208b0cc8ca4. Profile, GPU facts and Mesa messages in Download. "
                                   "MC7_PANVK_POLICY=0 disables the host profile. Experimental. Requires device "
                                   "testing.",
-                      author="MC7 (PanVK, SyaVK, Mesa)", packageVersion="b30",
+                      author="MC7 (PanVK, SyaVK, Mesa)", packageVersion="b31",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")

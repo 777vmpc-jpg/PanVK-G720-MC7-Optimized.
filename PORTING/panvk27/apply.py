@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add the MC7 b30 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
+"""Add the MC7 b31 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
 
 usage: apply.py <SyaVK checkout>
 
@@ -48,7 +48,7 @@ PIN = "187d67e5ded4ad37e6d0657deb5f1327dccaa35c"  # SyaVK v0.0.2-ahb-plain-20261
 HERE = pathlib.Path(__file__).resolve().parent
 VK = pathlib.Path("src/panfrost/vulkan")
 PATCHES = sorted((HERE / "patches").glob("*.patch"))
-COPIED = ("panvk_mc7_crowd.c", "mc7_bc_regions.h", "panvk_mc7_policy.c", "panvk_mc7_devinfo.c", "panvk_mc7_policy.h", "mc7_panvk_policy.h")
+COPIED = ("panvk_mc7_crowd.c", "mc7_bc_regions.h", "mc7_bc_views.h", "mc7_cache_dir.h", "panvk_mc7_policy.c", "panvk_mc7_devinfo.c", "panvk_mc7_policy.h", "mc7_panvk_policy.h")
 
 MEM_ALLOC_OLD = """\
       const bool shareable = can_be_exported;
@@ -625,8 +625,7 @@ bc_emu_barrier(struct panvk_cmd_buffer *cmdbuf, bool gfx_copy, bool release)
       .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
       .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
       .dstStageMask = release ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
                               : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
       .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -745,6 +744,8 @@ BC_LOOP = """\
 """
 BC_COMPACT = """\
    bool buffers_bound = false;
+   struct mc7_bc_view_cache view_cache = {0};
+   VkImageView last_load = VK_NULL_HANDLE, last_store = VK_NULL_HANDLE;
    for (uint32_t i = 0; i < region_count; i++) {
       struct bc_emu_region batch = regions[i];
       if (!is_3d && !astc6) {
@@ -760,17 +761,123 @@ BC_BIND = """\
 BC_BIND_IMAGES = """\
       /* Bind the three constant buffers once per transcode. Only the two
        * views change with the mip level, array layer or region. */
-      disp->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
-                                    buffers_bound ? 2 : ARRAY_SIZE(writes), writes);
-      buffers_bound = true;
+      if (!buffers_bound || load_view != last_load || store_view != last_store) {
+         disp->CmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
+                                       buffers_bound ? 2 : ARRAY_SIZE(writes), writes);
+         buffers_bound = true;
+         last_load = load_view;
+         last_store = store_view;
+      }
 """
 EDITS_B30 = [
     ("panvk_vX_cmd_meta.c", "static void\nbc_emu_transcode(",
-     '#include "mc7_bc_regions.h"\n\nstatic void\nbc_emu_transcode('),
+     '#include "mc7_bc_regions.h"\n#include "mc7_bc_views.h"\n\nstatic void\nbc_emu_transcode('),
     ("panvk_vX_cmd_meta.c", BC_LOOP, BC_COMPACT),
     ("panvk_vX_cmd_meta.c", BC_BIND, BC_BIND_IMAGES),
 ]
-EDITS = EDITS_B28 + EDITS_B29 + EDITS_B30
+
+# b31: cache immutable meta views for a recording, not mutable texture contents.
+VIEW_CREATE_OLD = r"""      const VkImageViewUsageCreateInfo load_usage = {
+         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+         .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+      };
+      VkImageViewCreateInfo vi = {
+         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+         .pNext = &load_usage,
+         .flags = VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA,
+         .image = panvk_image_to_handle(img),
+         .viewType = is_3d ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+         .format = panvk_bc_emu_load_format(format),
+         .subresourceRange =
+            {
+               .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+               .baseMipLevel = r->sub.mipLevel,
+               .levelCount = 1,
+               .baseArrayLayer = is_3d ? 0 : r->sub.baseArrayLayer,
+               .layerCount = is_3d ? 1 : layers,
+            },
+      };
+      VkImageView load_view, store_view;
+      result = vk_meta_create_image_view(&cmdbuf->vk, &dev->meta, &vi, &load_view);
+      if (result != VK_SUCCESS)
+         break;
+
+      const VkImageViewUsageCreateInfo store_usage = {
+         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+         .usage = VK_IMAGE_USAGE_STORAGE_BIT,
+      };
+      vi.pNext = &store_usage;
+      vi.format = panvk_bc_emu_store_format(to_panvk_physical_device(dev->vk.physical), format);
+      vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
+      result = vk_meta_create_image_view(&cmdbuf->vk, &dev->meta, &vi, &store_view);
+      if (result != VK_SUCCESS)
+         break;
+
+"""
+VIEW_CREATE_NEW = r"""      const struct mc7_bc_view_key key = {r->sub.mipLevel,
+         is_3d ? 0 : r->sub.baseArrayLayer, is_3d ? 1 : layers};
+      VkImageView load_view, store_view;
+      if (!mc7_bc_view_lookup(&view_cache, key, &load_view, &store_view)) {
+         const VkImageViewUsageCreateInfo load_usage = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+         };
+         VkImageViewCreateInfo vi = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = &load_usage,
+            .flags = VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA,
+            .image = panvk_image_to_handle(img),
+            .viewType = is_3d ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+            .format = panvk_bc_emu_load_format(format),
+            .subresourceRange =
+               {
+                  .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                  .baseMipLevel = r->sub.mipLevel,
+                  .levelCount = 1,
+                  .baseArrayLayer = is_3d ? 0 : r->sub.baseArrayLayer,
+                  .layerCount = is_3d ? 1 : layers,
+               },
+         };
+         result = vk_meta_create_image_view(&cmdbuf->vk, &dev->meta, &vi, &load_view);
+         if (result != VK_SUCCESS)
+            break;
+
+         const VkImageViewUsageCreateInfo store_usage = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+            .usage = VK_IMAGE_USAGE_STORAGE_BIT,
+         };
+         vi.pNext = &store_usage;
+         vi.format = panvk_bc_emu_store_format(to_panvk_physical_device(dev->vk.physical), format);
+         vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
+         result = vk_meta_create_image_view(&cmdbuf->vk, &dev->meta, &vi, &store_view);
+         if (result != VK_SUCCESS)
+            break;
+
+         mc7_bc_view_insert(&view_cache, key, load_view, store_view);
+      }
+
+"""
+CACHE_INCLUDE_OLD = '#include <dlfcn.h>\n'
+CACHE_INCLUDE_NEW = '#include <dlfcn.h>\n#include "mc7_cache_dir.h"\n'
+CACHE_PATH_OLD = '   char dir[512] = {0};\n   const char *home = getenv("HOME");\n'
+CACHE_PATH_NEW = r"""   char dir[512] = {0};
+   /* Prefer persistent app-private storage over ephemeral launcher directories.
+    * An explicit Mesa cache directory still wins in disk_cache_create(). */
+   if (mc7_android_cache_dir(dir, sizeof(dir))) {
+      disk_cache_set_default_dir(dir);
+      panvk_mc7_policy_note("shader_cache=app_private_persistent");
+      return;
+   }
+   dir[0] = '\0';
+   const char *home = getenv("HOME");
+"""
+EDITS_B31 = [
+    ("panvk_vX_cmd_meta.c", VIEW_CREATE_OLD, VIEW_CREATE_NEW),
+    ("panvk_physical_device.c", CACHE_INCLUDE_OLD, CACHE_INCLUDE_NEW),
+    ("panvk_physical_device.c", CACHE_PATH_OLD, CACHE_PATH_NEW),
+]
+
+EDITS = EDITS_B28 + EDITS_B29 + EDITS_B30 + EDITS_B31
 
 
 def git_apply(tree, patch, check):
@@ -824,7 +931,7 @@ def main():
         ok, err = git_apply(tree, patch, False)
         if not ok:
             sys.exit("error: %s failed to apply after its check passed:\n%s" % (patch.name, err))
-    print("MC7 b30 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
+    print("MC7 b31 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
           % (PIN[:12], len(EDITS), len(texts), len(copies), len(PATCHES)))
 
 

@@ -34,7 +34,7 @@
 #include "mc7_panvk_policy.h"
 #include "panvk_mc7_policy.h"
 
-#define MC7_PVK_NAME "MC7 PanVK27 G720 b30"
+#define MC7_PVK_NAME "MC7 PanVK27 G720 b31"
 
 static pthread_mutex_t mc7_pvk_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool mc7_pvk_applied;

@@ -1,10 +1,35 @@
-# MC7 PanVK27 G720 b30
+# MC7 PanVK27 G720 b31
 
 Built from SyaVK v0.0.2, commit `187d67e5ded4ad37e6d0657deb5f1327dccaa35c` in
 `adesyaefull/panvk-kbase-android-g925-release`. The workflow applies the overlay
 to that checkout and packages the Android arm64 library. The SyaVK BC encoders (except
 the BC1-BC3 exact-block cases of b29), render resolution, command pool and clock limits are
 unchanged.
+
+## b31: Mali+ / GameNative audit
+- Reuse internal image-view pairs for a mip and layer range during one BC transcode
+  (bounded eight-entry lookup; the recording command buffer retains ownership).
+  Skip descriptor writes when the same pair is already bound. No cached texels
+  or mutable GPU state are reused across commands; there is no GPU readback.
+- Eliminate consecutive exact duplicate BC regions and merge adjacent explicit
+  array layers only when rectangles, mip, aspect and
+  depth match exactly. Keep all 3D and ASTC 6x6 exclusions from B30.
+- Preserve the existing BC4/BC5 SNORM raw carriers and sRGB rules. Do not
+  add a second wrapper or change compression policy, resolution, or frame cap.
+- Post-transcode dependency covers all graphics stages, not just vertex and
+  fragment shaders. This avoids under-scoping shader consumers.
+- Mesa's existing build-ID/GPU keyed shader cache now prefers a validated
+  app-private files directory on Android (including secondary users and colon
+  process suffixes). Existing explicit Mesa settings still take priority.
+  The cache falls back to the old behavior when the directory is unavailable.
+- Inspiration: WinlatorMaliPlus 1.2.1 R3, GameNative wrapper 1.3.303 and its
+  bundled BCn layer. No APK code or closed binary is linked. DXML was not
+  identified in the APK; direct SurfaceControl scanout and frame generation
+  belong to the host, and the kernel governor controls require root. A
+  cross-command texture-content disk cache needs GPU mutation tracking and
+  validation; it is not enabled.
+- GPU stability, actual frametime and visual correctness remain unverified
+  until the build is tested on G720 MC7.
 
 ## b30
 
