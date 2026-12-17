@@ -106,6 +106,7 @@ static void *r115_monitor(void *arg){
         float h=-1.f;
         if(mgr&&head&&!(sample%2))h=head(mgr,0);
         bool valid=isfinite(h)&&h>=0.f;
+        if(valid)p73_feed(h);   /* P73 (118.40.124): the heat policy follows the headroom */
         if(valid&&h>peak_h)peak_h=h;
         char hs[24],ph[24];
         if(valid)snprintf(hs,sizeof(hs),"%.3f",(double)h);else strcpy(hs,"NA");

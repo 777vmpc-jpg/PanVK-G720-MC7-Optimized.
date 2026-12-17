@@ -705,3 +705,38 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
   também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
   quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
   Não testado em aparelho.
+
+## 118.40.124 — FC 27: FPS (sonda de threads e núcleos, perfil de GPU, política de calor)
+Usuário (teste de 29631a2, 12:15 local, host 0.2.2.1, 720p portátil): visual e iluminação "ok", **FPS péssimo**; PanVK abandonado.
+Diagnóstico do log (host + HAL) e dos dois vídeos:
+- Começo da partida 52-58 fps (GPU p50 10,5-11,8 ms, gravação 12-14 ms); depois de ~5 min 29-40 fps. O relógio da CPU cai em
+  degraus de 3000/3250 para 2300 (t≈206 s), 2000 (276 s) e 1700 MHz (301 s) em todos os clusters, com o headroom térmico
+  0,29 → 0,59 e status 0 (o Android não avisa); a gravação do replay sobe de 12 para 19-26 ms e as threads do replay e do
+  encoder esperam 4-6 ms por quadro por um núcleo (mask f0 = só os 4 grandes; "replay waited for a core 6,0 ms, 11 preempted").
+- "Texture prepare" é 8,3-9,5 ms dos 12-14 ms de gravação (13,4 no fim) e é custo do **host**: o mesmo valor no PanVK b28 assim
+  que a torcida começa (0,3 ms antes, ~8 ms depois do quadro 7018, quando aparecem os uploads de 12,0 MB). A torcida (imagens de
+  linhas 16384xN de texels de 16 bytes, `tbuf_rows_copy` com os bytes da CPU, 134 write faults e ~25 mprotect por quadro,
+  ~2.180 minor faults por upload de 12 MB, igual no PanVK) não passa pelo driver. O mesmo quadro de upload tem GPU +8 ms
+  (p50; +20 ms no fim) e o jogo espera ~9 ms pelo worker. O HAL (hooks, bindless guard, twin, mirror) custa < 1,5 ms/quadro
+  na thread do encoder; o worker do replay fica ocioso 4-5 ms/quadro (o jogo espera 0,3 ms), então `DM_VK_WORKER_FRAMES=2`
+  não ajuda na média (e adianta a leitura da CPU em relação ao jogo: não tentar sem ver a torcida).
+- Cenas de iluminação do pré-jogo e repetições: 24-37 ms de GPU a 720p (840-1.400 draws); 1080p→720p só tirou ~20 % da GPU
+  (b2 25,6 ms a 1080p, 20,0 ms a 720p), ou seja, quase tudo é custo que não depende da resolução. Sem perfil de GPU não se
+  sabe qual passe (o P59 estava desligado e só valia no 0.1.11).
+- Descartado com dados: render targets sem AFBC (os alvos "mutable" têm 4,03-4,37 B/texel = AFBC), memória do guest sem
+  cache só no vendor (o PanVK também diz 0x7; o upload de 12 MB leva 2,4 ms no vendor e 1,0 ms no PanVK), página de
+  faults só do vendor (iguais), churn dos blocos de scratch do host (log "memory:" sem crescimento), ADPF só no vendor.
+Mudanças (só FC 27; nada do que é desenhado muda):
+- **P72 (`mc7_fps_probe.h`, `test_fps_probe.c`):** thread `mc7-probe` (nice 10, a cada 5 s): linha "P72 threads" com as 8 threads mais
+  ocupadas (CPU %, user/sys, minor/major faults, núcleo, máscara de afinidade) e "P72 cpu busy%" com o uso de cada núcleo
+  (/proc/stat, se legível). No 1º, 2º e 3º placed map de ≥ 1 MiB (`bridge_map2`): "P72 guest memory read speed" (placed map
+  nos 2 passes x heap normal). `MC7_FPS_PROBE=0` desliga.
+- **P59 de volta no FC:** `DM_VK_GPUPROF=1800` (um quadro a cada 30 s, "gpu prof:" no log do host) em qualquer host; antes só no 0.1.11
+  com `MC7_GPU_PROF`. `MC7_GPU_PROF=0` desliga.
+- **P73 (heat policy):** o worker térmico (a cada 30 s) alimenta `p73_feed(headroom)`: de 0,45 para cima `DM_VK_GPU_FLOOR`,
+  `DM_VK_GPU_FLOOR_ADPF` e `DM_VK_ADPF_SPAN` vão a 0 (como `MC7_POWER_PROFILE=cool`), voltam aos valores de antes abaixo de 0,40.
+  Antes de esquentar nada muda. Razão: quente, o quadro é limitado pela CPU e a GPU fica ociosa metade dele, e o piso de GPU
+  gasta a energia pela qual os clusters da CPU estão sendo limitados. `MC7_SUSTAIN=0` desliga; `MC7_SUSTAIN_ON/OFF` mudam os limites.
+- Próximos passos (com o log novo): o passe de GPU mais caro nas cenas de luz e nos quadros de upload (P59); quantas threads
+  disputam os 4 núcleos grandes e se os pequenos estão parados (P72); a velocidade de leitura da memória do guest; se o P73
+  atrasou ou suavizou a queda do clock. Não testado em aparelho.

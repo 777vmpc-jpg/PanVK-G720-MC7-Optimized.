@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.124-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -134,6 +134,9 @@ static void bridge_log(int priority,const char *fmt,...)
 }
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
+/* P72/P73 (118.40.124, mc7_fps_probe.h, included below): the heat policy is fed by the thermal worker; the probe reads each placed map once it is made. */
+static void p73_feed(float headroom);
+static void p72_probe_map(const void *p,size_t len);
 #include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
@@ -1987,6 +1990,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
             (unsigned long long)atomic_load_explicit(&p3_text_fail,memory_order_relaxed),
             (unsigned long long)(atomic_load(&validation_ns)/count/1000u));
     }
+    p72_probe_map(alias,len);   /* P72: the read speed of the memory the host's texture uploads read (the first three maps of 1 MiB or more) */
     return VK_SUCCESS;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
@@ -2043,6 +2047,9 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
+/* P72/P73 (118.40.124): FC 27's frame-rate probe and heat policy. */
+#define P72_IS_FC() (nx_compat_mode()&&p1_title("/0100C49025D3E000"))
+#include "mc7_fps_probe.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -4512,8 +4519,13 @@ static void p58_wide_upload(const char *build){
  * hitch every 15 s, and the profile has been read (112). */
 static void p59_gpu_prof(const char *build){
     const char *o=getenv("MC7_GPU_PROF");
-    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
-        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    p72_start();   /* 118.40.124: FC's census thread (P72) starts where the title is known */
+    /* 118.40.124: on FC 27 (any host) the profile is back, one frame in 1800 (30 s), to say what the GPU does in the lighting scenes and in the frames with
+     * the crowd's 12 MB upload (GPU 22-45 ms against 10-20 in the frames around them). MC7_GPU_PROF=0 or MC7_FPS_PROBE=0 turns it off. */
+    bool probe=false;
+    if(!o&&p72_enabled()){o="1800";probe=true;}
+    bool on=nx_compat_mode()&&o&&atoi(o)>0&&
+        (probe||(p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"))));
     if(on)setenv("DM_VK_GPUPROF",o,0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
