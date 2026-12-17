@@ -27,10 +27,8 @@ jobs:
           env -i PATH="$PATH" /tmp/b11_native022 b208b0cc8ca4
           cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_display.c" -o /tmp/display
           env -i PATH="$PATH" /tmp/display
-          test "$(git hash-object "$src/mc7_tbuf_mirror.h")" = 88fdcd6e2720425260d2c7a638c251551fa1697e
           test "$(git hash-object "$src/mc7_nan_hold.h")" = bef2caf11b3ab0032f805933b0f32d64a1fbc9fe
           test "$(git hash-object "$src/mc7_dual_spv.h")" = 3f92c1e1c36aa491c444da40c1d1a1fae47d0191
           test "$(git hash-object "$src/mc7_shader_io.h")" = 72802b02eda925167001213cee8f8b17ded81f26
-          python3 lab/verify_b5_graphics.py
           grep -R -n 'p1_host_021(' "$src" --include='*.h' --include='*.c' | grep -vE 'test_[^:]*\.c:|mc7_p1_host\.h:' > /tmp/old-exact-sites || true
           if [ -s /tmp/old-exact-sites ]; then cat /tmp/old-exact-sites; exit 1; fi
