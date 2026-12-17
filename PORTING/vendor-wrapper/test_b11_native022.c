@@ -9,7 +9,7 @@ int main(int argc,char **argv){
     assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
     assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));
     const char *titles[]={"/t/0100C49025D3E000","/t/01003D100E9C6000","/t/0100F7E00C70E000","/t/0100F2C0115B6000","/t/010035F022078000","/t/0000000000000000"};
-    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_DENORM","MC7_TBUF_BITS","MC7_SBUF_BITS","MC7_TBUF_TWIN","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_DEAD","DM_VK_RT_LOG","DM_VK_RT_LOG_LINES","DM_VK_ZSHARE","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_PRUNE_MS","DM_VK_SB_GW","DM_VK_UBM_HASH","DM_VK_GMEM_BYPASS","MC7_TBUF_GW"};
+    const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_DEAD","DM_VK_RT_LOG","DM_VK_RT_LOG_LINES","DM_VK_ZSHARE","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_PRUNE_MS","DM_VK_SB_GW","DM_VK_UBM_HASH","DM_VK_GMEM_BYPASS","MC7_TBUF_GW"};
     for(unsigned i=0;i<6;i++){
         for(unsigned k=0;k<sizeof(keys)/sizeof(keys[0]);k++)assert(!unsetenv(keys[k]));
         assert(!setenv("DM_TEMP",titles[i],1));
@@ -32,9 +32,7 @@ int main(int argc,char **argv){
         assert(!getenv("DM_VK_IMG_DEAD")&&!getenv("DM_VK_ZSHARE"));
         assert(!getenv("DM_VK_RT_LOG")&&!getenv("DM_VK_RT_LOG_LINES"));
         if(i==0){
-            assert(!strcmp(getenv("MC7_NAN_GUARD"),"1")&&!strcmp(getenv("MC7_NAN_HOLD"),"1"));
-            assert(!strcmp(getenv("MC7_DENORM"),"1")&&!strcmp(getenv("MC7_TBUF_BITS"),"1"));
-            assert(!strcmp(getenv("MC7_SBUF_BITS"),"1")&&!strcmp(getenv("MC7_TBUF_TWIN"),"1"));
+            assert(!strcmp(getenv("MC7_NAN_GUARD"),"0")&&!strcmp(getenv("MC7_NAN_HOLD"),"1"));
             assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
         }
         if(i==0||i==1||i==2||i==4){

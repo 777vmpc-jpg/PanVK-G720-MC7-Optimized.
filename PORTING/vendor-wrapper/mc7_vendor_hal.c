@@ -2891,7 +2891,7 @@ static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp
 }
 /* P68: the module the game made, with DenormPreserve and P66 as in the
  * module hook, then the NaN hold. NULL: not taken. */
-static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,unsigned *held,unsigned *sites){
+static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t *on,unsigned *held,unsigned *sites,bool hold_inf){
     uint32_t *dn=NULL,*nk=NULL;size_t dn_n=0,kn=0;
     const uint32_t *cur=w;size_t cn=nw;
     if(mc7_dn_on()&&(dn=mc7_dn_inject(cur,cn,&dn_n))){cur=dn;cn=dn_n;}
@@ -2903,12 +2903,13 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
         /* Newly inserted OpIsNan must receive the same bitwise lowering
          * as the original module hook. The prior pass ran before these
          * instructions existed. Upgrade P68's own checks (result >= hold_base)
-         * to >= 0x7f800000 (OpUGreaterThanEqual) to hold +/-Inf too. */
+         * to >= 0x7f800000 (OpUGreaterThanEqual) on 256x1 exposure targets
+         * only, so 2D R32_SFLOAT depth/AO targets keep valid +Inf sky depth. */
         size_t bn=0;unsigned rewritten=0;
         uint32_t *bits=mc7_nan_bits(o,*on,&bn,&rewritten);
         if(bits){
             free(o);o=bits;*on=bn;
-            if(hold_base){
+            if(hold_inf&&hold_base){
                 for(size_t k=5;k<*on;){
                     uint32_t wc=o[k]>>16,op=o[k]&0xffffu;
                     if(!wc||wc>*on-k)break;
@@ -3217,7 +3218,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     break;
                 }
                 char err[96]="";unsigned hv=0,hs=0;
-                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
+                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,hold16||p68_is_static_256x1(ci+i));
                 free(w);
                 if(!o)break;
                 if(hold){
@@ -3257,7 +3258,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
                 if(!w)break;
                 size_t on=0;unsigned hv=0,hs=0;
-                uint32_t *o=p68_hold_words(dev,w,bytes/4,&on,&hv,&hs);
+                uint32_t *o=p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,true);
                 free(w);
                 if(!o)break;
                 VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
@@ -3420,9 +3421,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         size_t gn=0;unsigned g=0;
         uint32_t *gw=mc7_nan_guard(ci->pCode,ci->codeSize/4,&gn,&g);
         if(gw){
-            size_t bn=0;unsigned rw=0;
-            uint32_t *bits=mc7_nan_bits(gw,gn,&bn,&rw);
-            if(bits){free(gw);gw=bits;gn=bn;}
             VkShaderModuleCreateInfo m=*ci;m.pCode=gw;m.codeSize=gn*4;
             VkResult r=fn(dev,&m,a,out);
             free(gw);

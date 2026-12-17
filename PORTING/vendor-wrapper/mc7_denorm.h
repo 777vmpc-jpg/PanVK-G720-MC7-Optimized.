@@ -10,12 +10,8 @@
 static atomic_int mc7_dn_state=-1;
 static int mc7_dn_on(void){
     int s=atomic_load(&mc7_dn_state);
-    if(s<0){
-        const char *e=getenv("MC7_DENORM");
-        if(!e&&!getenv("DM_TEMP"))return 0;
-        s=e&&strcmp(e,"0")!=0;atomic_store(&mc7_dn_state,s);
-        if(s)LOGI("P41 DenormPreserve for every shader: on (MC7_DENORM=1)");
-    }
+    if(s<0){const char *e=getenv("MC7_DENORM");s=e&&strcmp(e,"0")!=0;atomic_store(&mc7_dn_state,s);
+        if(s)LOGI("P41 DenormPreserve for every shader: on (MC7_DENORM=1)");}
     return s;
 }
 /* malloc'd copy with the mode added, or NULL (module already sets float controls, or not SPIR-V). */

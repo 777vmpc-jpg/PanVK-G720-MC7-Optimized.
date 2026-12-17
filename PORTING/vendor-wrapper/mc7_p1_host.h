@@ -264,19 +264,12 @@ static inline bool mc7_cv6_performance(const char *build){
      * these rollbacks are stability experiments, not proven lighting fixes.
      * Preserve the native camera, native resolution and existing fences. */
     if(fc){
-        /* Mali-G720 fixes for Switch/macOS-ported shaders:
-         * - MC7_NAN_GUARD=1 guards 16-bit/R11G11B10F HDR lighting & bloom
-         *   outputs against NaN while P68 still holds 256x1/R32F exposure.
-         * - MC7_DENORM=1 preserves fp32 denorms in intBitsToFloat flat
-         *   varyings so Mali does not flush small indices to zero.
-         * - MC7_TBUF_BITS / _SBUF_BITS / _TBUF_TWIN preserve raw bits on
-         *   R32_UINT texel buffer reads and stores on Mali. */
-        setenv("MC7_NAN_GUARD","1",0);
+        /* P68 was inadvertently disabled with the global output guard.
+         * The prior device capture identified NaN bursts in float
+         * exposure data. Retain last valid float-target output rather
+         * than zeroing ordinary fragment colors. */
+        setenv("MC7_NAN_GUARD","0",0);
         setenv("MC7_NAN_HOLD","1",0);
-        setenv("MC7_DENORM","1",0);
-        setenv("MC7_TBUF_BITS","1",0);
-        setenv("MC7_SBUF_BITS","1",0);
-        setenv("MC7_TBUF_TWIN","1",0);
         /* Keep the host's exact first-use texture-table preparation and
          * feedback active. Never eagerly allocate all registered slots. */
         setenv("DM_VK_POOL_FB","1",0);
