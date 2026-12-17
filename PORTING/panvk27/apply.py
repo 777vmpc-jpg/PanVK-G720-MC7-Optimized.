@@ -1,17 +1,33 @@
 #!/usr/bin/env python3
-"""Add the MC7 b27 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
+"""Add the MC7 b28 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
 
 usage: apply.py <SyaVK checkout>
 
-Use the pinned Mesa 27.0.0-devel PanVK for kbase as input. The overlay:
-- copies panvk_mc7_policy.c, panvk_mc7_devinfo.c, panvk_mc7_policy.h and mc7_panvk_policy.h
-  into src/panfrost/vulkan and lists the two sources in its meson.build;
-- applies the Peanuts host profile at vkCreateInstance and vkCreateDevice, and writes the GPU facts to the MC7 log;
-- makes host-visible memory of devices with memoryMapPlaced a dma-buf, so placed maps work on
-  the MT6899 kbase driver (which refuses MAP_FIXED on its own fd);
-- separates GPU-only allocations and requests local sharing on MC7 dma-buf imports.
+The pinned Mesa 27.0.0-devel PanVK for kbase (G720 in its model table, BC emulation, plain AHB
+buffers) is the input. The overlay:
 
-Every anchor must occur exactly once; nothing is written unless all of them do.
+MC7 policy and log
+- copies panvk_mc7_policy.c, panvk_mc7_devinfo.c, panvk_mc7_policy.h and mc7_panvk_policy.h into
+  src/panfrost/vulkan and lists the two sources in its meson.build; the Peanuts host profile is
+  applied at vkCreateInstance and vkCreateDevice and the GPU facts go to the MC7 log.
+
+G720 MC7 in the kbase backend (b27)
+- dma-bufs are imported inner shareable first (mc7_kbase_import.h, lib/kmod): SyaVK's
+  COHERENT_SYSTEM import took GPU_SHAREABILITY_FAULT (0x88) in the b26 log;
+- a device-local memory type of its own, so ordinary images do not each become a placed dma-buf;
+- host-visible memory of devices with memoryMapPlaced is a dma-buf, so placed maps work.
+
+Submit path and presentation (b28)
+- one cache clean+invalidate per queue and submission, a sync file only when one is exported,
+  a transfer that keeps the CSF group and sequence, a zeroed sync pool (the b25 base);
+- the frame pacing SyaVK turns on by default is off: it sleeps inside vkQueuePresentKHR (10-20 ms
+  in the b26 log) while Peanuts paces its own presents;
+- swapchain gralloc buffers on MediaTek Mali arch 12+ ask for CPU write usage too, so the
+  allocator cannot return a compressed buffer;
+- upstream Mesa fixes this base lacks, from wonderkast02/panvk-g720-kbase-csf PR 14 (patches/):
+  the timestamp query copy barrier, descriptor copies, the CS function size and others.
+
+Every anchor must occur exactly once and every patch must apply; nothing is written otherwise.
 """
 import pathlib
 import shutil
@@ -21,6 +37,7 @@ import sys
 PIN = "187d67e5ded4ad37e6d0657deb5f1327dccaa35c"  # SyaVK v0.0.2-ahb-plain-20261204
 HERE = pathlib.Path(__file__).resolve().parent
 VK = pathlib.Path("src/panfrost/vulkan")
+PATCHES = sorted((HERE / "patches").glob("*.patch"))
 COPIED = ("panvk_mc7_policy.c", "panvk_mc7_devinfo.c", "panvk_mc7_policy.h", "mc7_panvk_policy.h")
 
 MEM_ALLOC_OLD = """\
@@ -158,6 +175,343 @@ EXT_NEW = """\
    int ret = mc7_import(dev->fd, &dmabuf, 0xfull | BASE_MEM_SAME_VA, mc7, &req);
 """
 
+# ---- kbase: submit path of the b25 base ------------------------------------------------------
+
+KMOD_STRUCT_OLD = """\
+   /* Exports still waiting on the GPU, oldest first (see kbase_csf_fence_watchdog). */
+   struct kbase_csf_export exports[KBASE_CSF_MAX_EXPORTS];
+   unsigned nr_exports;
+};
+"""
+
+KMOD_STRUCT_NEW = """\
+   /* Exports still waiting on the GPU, oldest first (see kbase_csf_fence_watchdog). */
+   struct kbase_csf_export exports[KBASE_CSF_MAX_EXPORTS];
+   unsigned nr_exports;
+   /* KBASE_CSF_FLUSH_EVERY_CALL=1: clean+invalidate before every CALL, not once per queue. */
+   bool flush_every_call;
+};
+"""
+
+KMOD_INIT_OLD = """\
+   list_inithead(&c->groups);
+   kdev->csfq = c;
+   return true;
+"""
+
+KMOD_INIT_NEW = """\
+   list_inithead(&c->groups);
+   c->flush_every_call = debug_get_bool_option("KBASE_CSF_FLUSH_EVERY_CALL", false);
+   kdev->csfq = c;
+   return true;
+"""
+
+KMOD_SUBMIT_OLD = """\
+   /* The rings are only written from here, one submission at a time per group: the caller
+    * (a vk_queue) serialises submissions. */
+   for (unsigned i = 0; i < nr_calls; i++) {
+      if (!calls[i].size)
+         continue;
+      struct kbase_csf_ring *r = &g->ring[calls[i].queue];
+      if (!kbase_csf_ring_reserve(g, r, 6 * 8))
+         return 0;
+      kbase_csf_emit(r, cs_ins(CS_OP_MOVE32, V << 48));
+      kbase_csf_emit(r, cs_ins(CS_OP_FLUSH_CACHE2,
+                               (V << 40) | (2u << 8) | (3u << 4) | 3u)); /* clean+inv, slot 0 */
+      kbase_csf_emit(r, cs_ins(CS_OP_MOVE48, (A << 48) | calls[i].addr));
+      kbase_csf_emit(r, cs_ins(CS_OP_MOVE32, (V << 48) | calls[i].size));
+      kbase_csf_emit(r, cs_ins(CS_OP_WAIT, 1ull << 16));
+      kbase_csf_emit(r, cs_ins(CS_OP_CALL, (A << 40) | (V << 32)));
+   }
+"""
+
+KMOD_SUBMIT_NEW = """\
+   /* The rings are only written from here, one submission at a time per group: the caller
+    * (a vk_queue) serialises submissions. Every CPU write happened before this submit, so one
+    * clean+invalidate (and its WAIT) per queue, ahead of that queue's first CALL, covers all of
+    * them; what one CALL needs from an earlier one is the command stream's own barrier. A
+    * clean+invalidate before every CALL cost the G720 MC7 about 1.8x the GPU time of the same
+    * frames (b26 against b25). */
+   uint32_t flushed_queues = 0;
+   for (unsigned i = 0; i < nr_calls; i++) {
+      if (!calls[i].size)
+         continue;
+      struct kbase_csf_ring *r = &g->ring[calls[i].queue];
+      const bool flush =
+         c->flush_every_call || !(flushed_queues & BITFIELD_BIT(calls[i].queue));
+      if (!kbase_csf_ring_reserve(g, r, (flush ? 6 : 3) * 8))
+         return 0;
+      if (flush) {
+         flushed_queues |= BITFIELD_BIT(calls[i].queue);
+         kbase_csf_emit(r, cs_ins(CS_OP_MOVE32, V << 48));
+         kbase_csf_emit(r, cs_ins(CS_OP_FLUSH_CACHE2,
+                                  (V << 40) | (2u << 8) | (3u << 4) | 3u)); /* clean+inv, slot 0 */
+      }
+      kbase_csf_emit(r, cs_ins(CS_OP_MOVE48, (A << 48) | calls[i].addr));
+      kbase_csf_emit(r, cs_ins(CS_OP_MOVE32, (V << 48) | calls[i].size));
+      if (flush)
+         kbase_csf_emit(r, cs_ins(CS_OP_WAIT, 1ull << 16));
+      kbase_csf_emit(r, cs_ins(CS_OP_CALL, (A << 40) | (V << 32)));
+   }
+"""
+
+KMOD_LAZY_OLD = """\
+#define KS_SYNC_IOC_MERGE _IOWR('>', 3, struct ks_sync_merge_data)
+
+int
+pan_kmod_kbase_sync_merged_fd(const uint32_t *handles, unsigned count)
+"""
+
+KMOD_LAZY_NEW = """\
+#define KS_SYNC_IOC_MERGE _IOWR('>', 3, struct ks_sync_merge_data)
+
+/* Called with ks_lock held. A CSF submission gets no sync file when it is submitted: the KCPU
+ * fence behind one costs two ioctls and a kernel fence, and most signals are only ever waited on
+ * by the same group, on the GPU. Make one when something has to leave as a sync file. Lock order
+ * is ks_lock, then the CSF lock; the completion thread signals without holding the latter. */
+static void
+ks_lazy_fence(struct ks_obj *o)
+{
+   if (o->state != KS_SUBMITTED || o->fd >= 0 || !o->csf_group)
+      return;
+   o->fd = pan_kmod_kbase_csf_fence_fd((struct pan_kmod_kbase_csf_group *)o->csf_group,
+                                       o->csf_seq);
+}
+
+int
+pan_kmod_kbase_sync_merged_fd(const uint32_t *handles, unsigned count)
+"""
+
+KMOD_MERGED_OLD = """\
+      if (o && o->state == KS_SIGNALED)
+         continue;
+      if (!o || o->state != KS_SUBMITTED || o->fd < 0) {
+"""
+
+KMOD_MERGED_NEW = """\
+      if (o && o->state == KS_SIGNALED)
+         continue;
+      if (o)
+         ks_lazy_fence(o);
+      if (!o || o->state != KS_SUBMITTED || o->fd < 0) {
+"""
+
+KMOD_TRANSFER_OLD = """\
+      ks_set_state(d, s->state, s->fd >= 0 ? dup(s->fd) : -1);
+      d->external = s->external;
+"""
+
+KMOD_TRANSFER_NEW = """\
+      ks_set_state(d, s->state, s->fd >= 0 ? dup(s->fd) : -1);
+      d->external = s->external;
+      d->csf_group = s->csf_group;
+      d->csf_seq = s->csf_seq;
+"""
+
+KMOD_EXPORT_OLD = """\
+   if (o && o->state == KS_SUBMITTED) {
+      if (o->fd >= 0) {
+         /* The GPU is still at it: hand out the fence-trigger sync file. */
+"""
+
+KMOD_EXPORT_NEW = """\
+   if (o && o->state == KS_SUBMITTED) {
+      ks_lazy_fence(o);
+      if (o->fd >= 0) {
+         /* The GPU is still at it: hand out the fence-trigger sync file. */
+"""
+
+KMOD_DESTROY_OLD = """\
+   c->nr_exports = keep;
+   pthread_mutex_unlock(&c->lock);
+"""
+
+KMOD_DESTROY_NEW = """\
+   c->nr_exports = keep;
+   pthread_mutex_unlock(&c->lock);
+
+   /* A sync object still naming the group would make its sync file from freed rings. */
+   pthread_mutex_lock(&ks_lock);
+   for (uint32_t i = 0; i < ks_cap; i++) {
+      if (ks_objs[i].csf_group == g)
+         ks_objs[i].csf_group = NULL;
+   }
+   pthread_mutex_unlock(&ks_lock);
+"""
+
+# ---- PanVK CSF queue -------------------------------------------------------------------------
+
+QUEUE_SEQNO_OLD = """\
+                        struct panvk_cs_sync64, syncobj) {
+      syncobj->seqno = 1;
+   }
+"""
+
+QUEUE_SEQNO_NEW = """\
+                        struct panvk_cs_sync64, syncobj) {
+      *syncobj = (struct panvk_cs_sync64){.seqno = 1};
+   }
+"""
+
+QUEUE_ZERO_OLD = """\
+                          "Failed to allocate subqueue sync objects");
+
+   result = init_render_desc_ringbuf(queue);
+"""
+
+QUEUE_ZERO_NEW = """\
+                          "Failed to allocate subqueue sync objects");
+
+   /* The sync pool hands back memory it had before: a stale error word made finish_cs report
+    * a CS fault and lose the queue (mali-panvk PR 24, Mali-G615). */
+   memset(panvk_priv_mem_host_addr(queue->syncobjs), 0, alloc_info.size);
+
+   result = init_render_desc_ringbuf(queue);
+"""
+
+QUEUE_FENCE_OLD = """\
+      pan_kmod_kbase_sync_attach_csf(handles, vk_submit->signal_count, queue->kbase_group, seq);
+      const int fd = pan_kmod_kbase_csf_fence_fd(queue->kbase_group, seq);
+      if (fd >= 0) {
+         pan_kmod_kbase_sync_attach_fd(handles, vk_submit->signal_count, fd);
+         close(fd);
+      }
+"""
+
+QUEUE_FENCE_NEW = """\
+      /* The sync file is made only if one is exported (ks_lazy_fence). */
+      pan_kmod_kbase_sync_attach_csf(handles, vk_submit->signal_count, queue->kbase_group, seq);
+"""
+
+# ---- frame pacing off ------------------------------------------------------------------------
+
+PACING_OLD = """\
+   if (!debug_get_bool_option("PANVK_PACING", true))
+      return VK_SUCCESS;
+"""
+
+PACING_NEW = """\
+   /* MC7: off unless PANVK_PACING=1. The hook sleeps inside vkQueuePresentKHR to even out the
+    * intervals (10-20 ms in the b26 log, against 1 ms without it), while the Peanuts host
+    * paces its own presents and holds a lock across the call. */
+   if (!debug_get_bool_option("PANVK_PACING", false))
+      return VK_SUCCESS;
+"""
+
+# ---- plain swapchain buffers -----------------------------------------------------------------
+
+ANDROID_INCLUDE_OLD = """\
+#include "kmod/kbase_kmod.h"
+
+#include <errno.h>
+#include <poll.h>
+"""
+
+ANDROID_INCLUDE_NEW = """\
+#include "kmod/kbase_kmod.h"
+#include "panvk_mc7_policy.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <poll.h>
+#include <stdio.h>
+"""
+
+ANDROID_HELPER_OLD = """\
+VKAPI_ATTR VkResult VKAPI_CALL
+panvk_GetSwapchainGrallocUsageANDROID(VkDevice device, VkFormat format,
+"""
+
+ANDROID_HELPER_NEW = """\
+/* MC7 G720 (MediaTek, Mali arch 12+, Android 13+): the allocator can hand back a compressed
+ * buffer for a screen-size GPU render + composer buffer even with NO_AFBC (SyaVK measured it
+ * for AHardwareBuffer colour attachments, and asks for CPU write usage there: no compressed
+ * layout can serve it). The swapchain buffers get the same hint, so the display reads the plain
+ * layout this driver writes. MC7_PANVK_NO_PLAIN_GRALLOC=1 leaves it out. */
+#define MC7_GRALLOC_CPU_WRITE_RARELY 0x20u /* GRALLOC_USAGE_SW_WRITE_RARELY */
+
+static bool
+panvk_android_swapchain_plain(VkDevice device)
+{
+   static int plain = -1;
+   if (plain >= 0)
+      return plain;
+
+   VK_FROM_HANDLE(panvk_device, dev, device);
+   struct panvk_physical_device *phys_dev = to_panvk_physical_device(dev->vk.physical);
+   bool on = pan_arch(phys_dev->kmod.dev->props.gpu_id) >= 12 &&
+             !getenv("MC7_PANVK_NO_PLAIN_GRALLOC");
+   if (on) {
+      char v[PROP_VALUE_MAX] = {0};
+      bool mediatek =
+         (__system_property_get("ro.soc.manufacturer", v) > 0 &&
+          !strncasecmp(v, "mediatek", 8)) ||
+         (__system_property_get("ro.board.platform", v) > 0 && !strncasecmp(v, "mt", 2)) ||
+         (__system_property_get("ro.hardware", v) > 0 && !strncasecmp(v, "mt", 2));
+      char sdk[PROP_VALUE_MAX] = {0};
+      const long level = __system_property_get("ro.build.version.sdk", sdk) > 0
+                            ? strtol(sdk, NULL, 10) : 0;
+      on = mediatek && level >= 33;
+   }
+   plain = on;
+   return plain;
+}
+
+static void
+panvk_android_note_swapchain_usage(VkFormat format, VkImageUsageFlags image_usage,
+                                   uint64_t consumer, uint64_t producer, bool plain)
+{
+   char line[200];
+   snprintf(line, sizeof(line),
+            "swapchain gralloc usage: format %d image 0x%x consumer 0x%" PRIx64
+            " producer 0x%" PRIx64 " plain_hint %d",
+            (int)format, (unsigned)image_usage, consumer, producer, (int)plain);
+   panvk_mc7_policy_note(line);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+panvk_GetSwapchainGrallocUsageANDROID(VkDevice device, VkFormat format,
+"""
+
+ANDROID_V1_OLD = """\
+   if (result == VK_SUCCESS && panvk_android_is_kbase(device))
+      *grallocUsage |= MALI_GRALLOC_USAGE_NO_AFBC | GRALLOC_USAGE_HW_COMPOSER;
+   return result;
+"""
+
+ANDROID_V1_NEW = """\
+   if (result == VK_SUCCESS && panvk_android_is_kbase(device)) {
+      *grallocUsage |= MALI_GRALLOC_USAGE_NO_AFBC | GRALLOC_USAGE_HW_COMPOSER;
+      const bool plain = panvk_android_swapchain_plain(device);
+      if (plain)
+         *grallocUsage |= MC7_GRALLOC_CPU_WRITE_RARELY;
+      panvk_android_note_swapchain_usage(format, imageUsage, (uint32_t)*grallocUsage,
+                                         (uint32_t)*grallocUsage, plain);
+   }
+   return result;
+"""
+
+ANDROID_V2_OLD = """\
+   if (result == VK_SUCCESS && panvk_android_is_kbase(device)) {
+      *grallocProducerUsage |= MALI_GRALLOC_USAGE_NO_AFBC;
+      *grallocConsumerUsage |= GRALLOC_USAGE_HW_COMPOSER;
+   }
+   return result;
+"""
+
+ANDROID_V2_NEW = """\
+   if (result == VK_SUCCESS && panvk_android_is_kbase(device)) {
+      *grallocProducerUsage |= MALI_GRALLOC_USAGE_NO_AFBC;
+      *grallocConsumerUsage |= GRALLOC_USAGE_HW_COMPOSER;
+      const bool plain = panvk_android_swapchain_plain(device);
+      if (plain)
+         *grallocProducerUsage |= MC7_GRALLOC_CPU_WRITE_RARELY;
+      panvk_android_note_swapchain_usage(format, imageUsage, *grallocConsumerUsage,
+                                         *grallocProducerUsage, plain);
+   }
+   return result;
+"""
+
 EDITS = [
     (KBASE_HEADER, "struct pan_kmod_dev;\n", MC7_ID + "struct pan_kmod_dev;\n"),
     (KBASE, "static struct pan_kmod_bo *\nkbase_kmod_bo_import_dmabuf(",
@@ -173,7 +527,29 @@ EDITS = [
     ("panvk_physical_device.c", CREATE_DEVICE_OLD, CREATE_DEVICE_NEW),
     ("panvk_device_memory.c", MEM_INCLUDE_OLD, MEM_INCLUDE_NEW),
     ("panvk_device_memory.c", MEM_ALLOC_OLD, MEM_ALLOC_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_STRUCT_OLD, KMOD_STRUCT_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_INIT_OLD, KMOD_INIT_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_SUBMIT_OLD, KMOD_SUBMIT_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_LAZY_OLD, KMOD_LAZY_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_MERGED_OLD, KMOD_MERGED_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_TRANSFER_OLD, KMOD_TRANSFER_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_EXPORT_OLD, KMOD_EXPORT_NEW),
+    ("../lib/kmod/kbase_kmod.c", KMOD_DESTROY_OLD, KMOD_DESTROY_NEW),
+    ("csf/panvk_vX_gpu_queue.c", QUEUE_SEQNO_OLD, QUEUE_SEQNO_NEW),
+    ("csf/panvk_vX_gpu_queue.c", QUEUE_ZERO_OLD, QUEUE_ZERO_NEW),
+    ("csf/panvk_vX_gpu_queue.c", QUEUE_FENCE_OLD, QUEUE_FENCE_NEW),
+    ("panvk_frame_pacing.c", PACING_OLD, PACING_NEW),
+    ("panvk_android.c", ANDROID_INCLUDE_OLD, ANDROID_INCLUDE_NEW),
+    ("panvk_android.c", ANDROID_HELPER_OLD, ANDROID_HELPER_NEW),
+    ("panvk_android.c", ANDROID_V1_OLD, ANDROID_V1_NEW),
+    ("panvk_android.c", ANDROID_V2_OLD, ANDROID_V2_NEW),
 ]
+
+
+def git_apply(tree, patch, check):
+    cmd = ["git", "apply", "-p1", "--whitespace=nowarn"] + (["--check"] if check else [])
+    r = subprocess.run(cmd + [str(patch)], cwd=tree, capture_output=True, text=True)
+    return r.returncode == 0, r.stderr.strip()
 
 
 def main():
@@ -204,12 +580,21 @@ def main():
                      % (text.count(old), VK / name, old))
         texts[name] = text.replace(old, new)
 
+    for patch in PATCHES:
+        ok, err = git_apply(tree, patch, True)
+        if not ok:
+            sys.exit("error: %s does not apply:\n%s" % (patch.name, err))
+
     for name, source in copies.items():
         shutil.copyfile(HERE / source, vk / name)
     for name, text in texts.items():
         (vk / name).write_text(text)
-    print("MC7 b27 changes added to SyaVK %s (%d edits in %d files, %d files copied)"
-          % (PIN[:12], len(EDITS), len(texts), len(copies)))
+    for patch in PATCHES:
+        ok, err = git_apply(tree, patch, False)
+        if not ok:
+            sys.exit("error: %s failed to apply after its check passed:\n%s" % (patch.name, err))
+    print("MC7 b28 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
+          % (PIN[:12], len(EDITS), len(texts), len(copies), len(PATCHES)))
 
 
 if __name__ == "__main__":

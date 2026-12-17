@@ -1,0 +1,17 @@
+# Upstream Mesa fix, taken from wonderkast02/panvk-g720-kbase-csf PR 14.
+# panvk: fix timestamp query copy barrier
+# upstream commit 20f5b2fca9baa2b1dee7000d90d58d93391106f2, author Utku Iseri
+#
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
+index bcd83884..f6662bb6 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
+@@ -636,7 +636,7 @@ panvk_copy_timestamp_query_results(struct panvk_cmd_buffer *cmd,
+    deps.dst[PANVK_SUBQUEUE_COMPUTE].wait_subqueue_mask =
+       BITFIELD_MASK(PANVK_SUBQUEUE_COUNT) & ~BITFIELD_BIT(PANVK_SUBQUEUE_COMPUTE);
+    u_foreach_bit(i, deps.dst[PANVK_SUBQUEUE_COMPUTE].wait_subqueue_mask)
+-      deps.src[i].wait_sb_mask = SB_MASK(LS);
++      deps.src[i].wait_sb_mask = SB_MASK(LS) | SB_MASK(DEFERRED_SYNC);
+    panvk_per_arch(emit_barrier)(cmd, deps);
+ 
+    /* Step 2: Copy from the intermediate into the application buffer. */

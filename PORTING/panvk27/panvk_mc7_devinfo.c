@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#include "kmod/kbase_kmod.h"
 #include "panvk_bc_emu.h"
 #include "panvk_device.h"
 #include "panvk_mc7_policy.h"
@@ -58,5 +59,12 @@ panvk_mc7_policy_device(const struct panvk_physical_device *pdev,
    snprintf(line, sizeof(line), "memory types=%u first_flags=0x%x gpu_only_first=%d",
             pdev->memory.type_count, (unsigned)pdev->memory.types[0].propertyFlags,
             (int)(pdev->memory.types[0].propertyFlags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+   panvk_mc7_policy_note(line);
+
+   snprintf(line, sizeof(line),
+            "gpu supported_bo_flags=0x%x dma_heap=%d frame_pacing=%d",
+            (unsigned)props->supported_bo_flags,
+            pdev->kmod.dev ? (int)kbase_kmod_supports_dmabuf(pdev->kmod.dev) : -1,
+            dev ? (int)(dev->frame_pacing != NULL) : -1);
    panvk_mc7_policy_note(line);
 }

@@ -34,7 +34,7 @@
 #include "mc7_panvk_policy.h"
 #include "panvk_mc7_policy.h"
 
-#define MC7_PVK_NAME "MC7 PanVK27 G720 b27"
+#define MC7_PVK_NAME "MC7 PanVK27 G720 b28"
 
 static pthread_mutex_t mc7_pvk_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool mc7_pvk_applied;
@@ -176,7 +176,7 @@ mc7_pvk_mesa_log(void)
    if (n <= 0 || (size_t)n >= sizeof(path))
       return;
    setenv("MESA_LOG_FILE", path, 0);
-   setenv("MESA_LOG_LEVEL", "warning", 0);
+   setenv("MESA_LOG_LEVEL", "info", 0);
    snprintf(mc7_pvk_mesa_name, sizeof(mc7_pvk_mesa_name), "%s", name);
 }
 
@@ -196,7 +196,7 @@ mc7_pvk_write_log(const struct mc7_pvk_policy *p, const char *when)
    const char *build = getenv("DM_BUILD_COMMIT");
    char rev[16];
    snprintf(rev, sizeof(rev), "%.12s", build && *build ? build : "unset");
-   mc7_pvk_out(fd, MC7_PVK_NAME " | Mesa 27.0.0-devel PanVK (SyaVK v0.0.2 187d67e)\n");
+   mc7_pvk_out(fd, MC7_PVK_NAME " | Mesa 27.0.0-devel PanVK (SyaVK v0.0.2 187d67e, wonderkast02 PR 14 fixes)\n");
    mc7_pvk_out(fd, "run=%s applied=%s\n", mc7_pvk_stamp, when);
    mc7_pvk_out(fd, "host=%s native022=%d native021=%d title=%s sdk=%d avail_mib=%u total_mib=%u\n",
                rev, p->host022, p->host021, mc7_pvk_title_name(p), p->sdk, p->avail_mib,

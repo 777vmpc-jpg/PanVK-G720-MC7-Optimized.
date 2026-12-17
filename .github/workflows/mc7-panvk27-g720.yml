@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b27 build
+name: MC7 PanVK27 G720 b28 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
   PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b27
+  PKG: MC7-PanVK27-G720-b28
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -29,12 +29,12 @@ jobs:
           ref: ${{ env.PANVK_SHA }}
           fetch-depth: 1
           persist-credentials: false
-          path: mali-panvk
+          path: panvk-src
       - name: Verify pinned PanVK source
         run: |
           set -euxo pipefail
-          test "$(git -C mali-panvk rev-parse HEAD)" = "$PANVK_SHA"
-          test "$(cat mali-panvk/VERSION)" = "27.0.0-devel"
+          test "$(git -C panvk-src rev-parse HEAD)" = "$PANVK_SHA"
+          test "$(cat panvk-src/VERSION)" = "27.0.0-devel"
       - name: Test MC7 runtime profile and kbase import retries
         run: |
           set -euxo pipefail
@@ -48,14 +48,19 @@ jobs:
       - name: Add the MC7 changes to PanVK
         run: |
           set -euxo pipefail
-          python3 harness/PORTING/panvk27/apply.py mali-panvk
-          cd mali-panvk/src/panfrost/vulkan
+          python3 harness/PORTING/panvk27/apply.py panvk-src
+          cd panvk-src/src/panfrost/vulkan
           grep -n "panvk_mc7_policy.c\|panvk_mc7_devinfo.c" meson.build
           grep -n "panvk_mc7_policy_late" panvk_instance.c panvk_physical_device.c
           grep -n "panvk_mc7_policy_device" panvk_physical_device.c
           grep -n "kbase_kmod_supports_dmabuf" panvk_device_memory.c
           grep -n "mc7_is_g720" panvk_physical_device.c
           test "$(grep -c 'mc7_import(' ../lib/kmod/kbase_kmod.c)" = 2
+          grep -n "ks_lazy_fence" ../lib/kmod/kbase_kmod.c | head -3
+          grep -n "flushed_queues" ../lib/kmod/kbase_kmod.c | head -2
+          grep -n '"PANVK_PACING", false' panvk_frame_pacing.c
+          grep -n "MC7_GRALLOC_CPU_WRITE_RARELY" panvk_android.c | head -2
+          grep -n "SB_MASK(DEFERRED_SYNC)" csf/panvk_vX_cmd_query.c
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -79,7 +84,7 @@ jobs:
           sdkmanager "ndk;$NDK_VERSION"
           echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Stage 1 - host tools (mesa_clc, vtn_bindgen2, panfrost_compile)
-        working-directory: mali-panvk
+        working-directory: panvk-src
         run: |
           set -euxo pipefail
           printf "[binaries]\nllvm-config = '/usr/lib/llvm-19/bin/llvm-config'\n" > "$RUNNER_TEMP/native.ini"
@@ -98,7 +103,7 @@ jobs:
             build-host/src/panfrost/clc/panfrost_compile build-host/bin/
           echo "$PWD/build-host/bin" >> "$GITHUB_PATH"
       - name: Stage 2 - libvulkan_panfrost.so for Android arm64 (Dimensity 8400 tuning)
-        working-directory: mali-panvk
+        working-directory: panvk-src
         run: |
           set -euxo pipefail
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -154,7 +159,7 @@ jobs:
           "$BIN/llvm-strip" -o "$BUILD/libvulkan_panfrost.so" "$BUILD/src/panfrost/vulkan/libvulkan_panfrost.so"
           echo "BIN=$BIN" >> "$GITHUB_ENV"
       - name: Check the driver
-        working-directory: mali-panvk
+        working-directory: panvk-src
         run: |
           set -euxo pipefail
           SO=build-android/libvulkan_panfrost.so
@@ -165,28 +170,31 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b27"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b28"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
         run: |
           set -euxo pipefail
           mkdir -p dist/package
-          cp mali-panvk/build-android/libvulkan_panfrost.so dist/package/
-          cp mali-panvk/android/NOTICE.txt dist/package/NOTICE.txt
-          patch=$(sed -n 's/^#define VK_HEADER_VERSION \([0-9]*\)$/\1/p' mali-panvk/include/vulkan/vulkan_core.h)
+          cp panvk-src/build-android/libvulkan_panfrost.so dist/package/
+          cp panvk-src/android/NOTICE.txt dist/package/NOTICE.txt
+          patch=$(sed -n 's/^#define VK_HEADER_VERSION \([0-9]*\)$/\1/p' panvk-src/include/vulkan/vulkan_core.h)
           test -n "$patch"
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b27",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b28",
                       description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
-                                  "Separate GPU-only memory, local dma-buf sharing on G720 MC7, placed maps, "
-                                  "and FC 27 frame pacing and adaptive image cache for Peanuts Native b208b0cc8ca4. "
-                                  "Profile and Mesa logs in Download. MC7_PANVK_POLICY=0 disables the host profile. "
-                                  "Experimental. Requires device testing.",
-                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b27",
+                                  "Separate GPU-only memory, local dma-buf sharing, placed maps, the Mesa fixes of "
+                                  "wonderkast02 PR 14 (timestamp copy barrier, descriptor copies, CS function "
+                                  "size), the b25 submit path, no frame pacing in present, plain swapchain buffers, "
+                                  "and FC 27 frame submission and image cache settings for Peanuts Native "
+                                  "b208b0cc8ca4. Profile, GPU facts and Mesa messages in Download. "
+                                  "MC7_PANVK_POLICY=0 disables the host profile. Experimental. Requires device "
+                                  "testing.",
+                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b28",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")

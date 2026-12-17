@@ -1,0 +1,23 @@
+# Upstream Mesa fix, taken from wonderkast02/panvk-g720-kbase-csf PR 14.
+# panvk: hash immutable sampler descriptor count in layouts
+# upstream commit fc930002fc572fafc186949708179bc60ccc57f1, author Utku Iseri
+#
+diff --git a/src/panfrost/vulkan/panvk_vX_descriptor_set_layout.c b/src/panfrost/vulkan/panvk_vX_descriptor_set_layout.c
+index ecd1b3cf..e6382023 100644
+--- a/src/panfrost/vulkan/panvk_vX_descriptor_set_layout.c
++++ b/src/panfrost/vulkan/panvk_vX_descriptor_set_layout.c
+@@ -232,10 +232,13 @@ panvk_per_arch(CreateDescriptorSetLayout)(
+                layout->bindings[b].immutable_samplers[i];
+ 
+             /* We zalloc the object, so it's safe to hash the whole thing */
+-            if (sampler != NULL && sampler->vk.ycbcr_conversion != NULL)
++            if (sampler != NULL && sampler->vk.ycbcr_conversion != NULL) {
+                _mesa_blake3_update(&hash_ctx,
+                                    &sampler->vk.ycbcr_conversion->state,
+                                    sizeof(sampler->vk.ycbcr_conversion->state));
++               _mesa_blake3_update(&hash_ctx, &sampler->desc_count,
++                                   sizeof(sampler->desc_count));
++            }
+          }
+       }
+    }
