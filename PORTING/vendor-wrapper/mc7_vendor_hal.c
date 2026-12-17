@@ -974,17 +974,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 allow_robust=p12.robustBufferAccessUpdateAfterBind;
             }
         }
-        /* P40 Hogwarts/FC 27: the host turns core robustness off on purpose
-         * (vka_dev.c: "they cost and nothing needs them"), and translated
-         * Switch shaders may read past a bound range as the console allows;
-         * robust access makes those reads 0 and broke FC 27 lighting when
-         * re-enabled on buffers in 9f00427. Keep the host's choice (buffer=0
-         * image=0); MC7_ROBUST=1 forces it again. */
+        /* P40 Hogwarts/FC 27: the host turns core robustness off (Metal/macOS
+         * zero-fills OOB buffer reads natively, whereas Mali CSF faults with
+         * GROUP_ERROR_FATAL 0x250002c2 and deforms the crowd when buffer=0).
+         * Keep image robustness host-driven (0) and re-enable buffer=1 for FC
+         * (MC7_ROBUST_BUF=0 disables). */
         const char *rob_opt=getenv("MC7_ROBUST");
         bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!(rob_opt&&!strcmp(rob_opt,"1"));
         if(host_robust)LOGI("P40 %s core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
             fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
-        if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        const char *rob_buf=getenv("MC7_ROBUST_BUF");
+        const bool fc_buf_robust=fc_title&&!(rob_buf&&!strcmp(rob_buf,"0"));
+        if(allow_robust&&(!host_robust||fc_buf_robust))c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         /* Core 1.3 HDR feature is enabled only on the reviewed chain and
@@ -3419,6 +3420,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
         size_t gn=0;unsigned g=0;
         uint32_t *gw=mc7_nan_guard(ci->pCode,ci->codeSize/4,&gn,&g);
         if(gw){
+            size_t bn=0;unsigned rw=0;
+            uint32_t *bits=mc7_nan_bits(gw,gn,&bn,&rw);
+            if(bits){free(gw);gw=bits;gn=bn;}
             VkShaderModuleCreateInfo m=*ci;m.pCode=gw;m.codeSize=gn*4;
             VkResult r=fn(dev,&m,a,out);
             free(gw);
