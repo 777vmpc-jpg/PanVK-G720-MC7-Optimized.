@@ -984,7 +984,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!(rob_opt&&!strcmp(rob_opt,"1"));
         if(host_robust)LOGI("P40 %s core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
             fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
-        if(allow_robust&&!host_robust)c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        /* FC 27: the crowd's animated vertices come from texel buffers and
+         * deform when a read runs past the bound range (robustness off
+         * since 4e67f45); keep buffer robustness as in build 114 and leave
+         * only image robustness to the host (MC7_ROBUST_BUF=0 drops it). */
+        const char *rob_buf=getenv("MC7_ROBUST_BUF");
+        const bool fc_buf_robust=fc_title&&!(rob_buf&&!strcmp(rob_buf,"0"));
+        if(allow_robust&&(!host_robust||fc_buf_robust))c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         /* Core 1.3 HDR feature is enabled only on the reviewed chain and
