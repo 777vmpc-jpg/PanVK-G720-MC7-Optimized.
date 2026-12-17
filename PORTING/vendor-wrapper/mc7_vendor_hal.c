@@ -3108,21 +3108,21 @@ static VKAPI_ATTR void VKAPI_CALL p68_destroy_pipe(VkDevice dev, VkPipeline pipe
 }
 static PFN_vkVoidFunction mc7_p68_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name || !p68_hold_on() || !p1_title("/0100C49025D3E000")) return real;
-#define P68_W(N, P, F) if (!strcmp(name, N)) { atomic_store(&P, (PFN_##N)real); return (PFN_vkVoidFunction)F; }
-    P68_W("vkBeginCommandBuffer", p68_n_begin, p68_begin_cb)
-    P68_W("vkResetCommandBuffer", p68_n_reset, p68_reset_cb)
-    P68_W("vkCmdBeginRenderPass", p68_n_rp, p68_begin_rp)
-    P68_W("vkCmdBeginRenderPass2", p68_n_rp2, p68_begin_rp2)
+#define P68_W(N, P, F) if (!strcmp(name, #N)) { atomic_store(&P, (PFN_##N)real); return (PFN_vkVoidFunction)F; }
+    P68_W(vkBeginCommandBuffer, p68_n_begin, p68_begin_cb)
+    P68_W(vkResetCommandBuffer, p68_n_reset, p68_reset_cb)
+    P68_W(vkCmdBeginRenderPass, p68_n_rp, p68_begin_rp)
+    P68_W(vkCmdBeginRenderPass2, p68_n_rp2, p68_begin_rp2)
     if (!strcmp(name, "vkCmdBeginRenderPass2KHR")) { atomic_store(&p68_n_rp2khr, (PFN_vkCmdBeginRenderPass2)real); return (PFN_vkVoidFunction)p68_begin_rp2khr; }
-    P68_W("vkCmdBeginRendering", p68_n_rend, p68_begin_rend)
+    P68_W(vkCmdBeginRendering, p68_n_rend, p68_begin_rend)
     if (!strcmp(name, "vkCmdBeginRenderingKHR")) { atomic_store(&p68_n_rendkhr, (PFN_vkCmdBeginRendering)real); return (PFN_vkVoidFunction)p68_begin_rendkhr; }
-    P68_W("vkCmdEndRenderPass", p68_n_erp, p68_end_rp)
-    P68_W("vkCmdEndRenderPass2", p68_n_erp2, p68_end_rp2)
+    P68_W(vkCmdEndRenderPass, p68_n_erp, p68_end_rp)
+    P68_W(vkCmdEndRenderPass2, p68_n_erp2, p68_end_rp2)
     if (!strcmp(name, "vkCmdEndRenderPass2KHR")) { atomic_store(&p68_n_erp2khr, (PFN_vkCmdEndRenderPass2)real); return (PFN_vkVoidFunction)p68_end_rp2khr; }
-    P68_W("vkCmdEndRendering", p68_n_erend, p68_end_rend)
+    P68_W(vkCmdEndRendering, p68_n_erend, p68_end_rend)
     if (!strcmp(name, "vkCmdEndRenderingKHR")) { atomic_store(&p68_n_erendkhr, (PFN_vkCmdEndRendering)real); return (PFN_vkVoidFunction)p68_end_rendkhr; }
-    P68_W("vkCmdBindPipeline", p68_n_bind, p68_bind_pipe)
-    P68_W("vkDestroyPipeline", p68_n_dp, p68_destroy_pipe)
+    P68_W(vkCmdBindPipeline, p68_n_bind, p68_bind_pipe)
+    P68_W(vkDestroyPipeline, p68_n_dp, p68_destroy_pipe)
 #undef P68_W
     return real;
 }
