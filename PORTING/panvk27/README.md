@@ -1,9 +1,35 @@
-# MC7 PanVK27 G720 b28
+# MC7 PanVK27 G720 b29
 
 Built from SyaVK v0.0.2, commit `187d67e5ded4ad37e6d0657deb5f1327dccaa35c` in
 `adesyaefull/panvk-kbase-android-g925-release`. The workflow applies the overlay
-to that checkout and packages the Android arm64 library. The SyaVK BC encoders,
-render resolution, command pool and clock limits are unchanged.
+to that checkout and packages the Android arm64 library. The SyaVK BC encoders (except
+the BC1-BC3 exact-block cases of b29), render resolution, command pool and clock limits are
+unchanged.
+
+## b29 on top of b28
+
+Taken from the b28 test of FC 27 (host log, MC7 log, four videos). The menu ran at 60 fps with
+b28's submit path. In the match the frames went to 100-200 ms: the host log has 2000-6000 major
+page faults in those frames (system memory, MemAvailable down to 1.1-1.4 GB of 7.3 GB), a GPU time
+of 50 ms where the menu has 13 ms, and 90 ms in frames that upload 10 or more textures.
+
+- BC2 and BC3 ride on ASTC 4x4 (the transcoder already had the path, mali-panvk's b25 used it)
+  instead of RGBA8: 393 of the 1486 MiB of images were BC3's RGBA8 carriers, four times the size of
+  the blocks, and every sample read four times the bytes. Now the same size as the blocks.
+  The alpha of a block is quantised to four levels, as in b25. `PANVK_BC3_RGBA8=1` brings the old
+  carrier back.
+- The exact-block cases of mali-panvk's BC1/BC2/BC3 transcoders (`patches/mc7-0001`): BC1 with
+  black and one colour, transparent BC1 texels, BC2/BC3 with a single alpha value.
+- The two barriers around every BC transcode were ALL_COMMANDS to ALL_COMMANDS with MEMORY_READ
+  and MEMORY_WRITE: all three subqueues waited for each other, and the host domain in MEMORY_READ
+  cleaned the L2 and the load/store caches of every subqueue. Twice per uploaded texture. The copy
+  and the transcoder are compute dispatches, so the first now waits for compute and invalidates
+  the texture caches, the second lets later work wait for compute. `PANVK_BC_WIDE_BARRIER=1`
+  restores the old ones.
+- MC7 log: `avail` (MemAvailable) in every image report; `bc3=` and `bc7=` carriers in the GPU
+  facts line.
+
+Not tested on a device.
 
 ## b28 on top of b27
 

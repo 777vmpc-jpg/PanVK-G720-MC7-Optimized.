@@ -1,4 +1,4 @@
-name: MC7 PanVK27 G720 b28 build
+name: MC7 PanVK27 G720 b29 build
 on:
   push:
     branches: [mali/mc7-panvk27-g720]
@@ -13,7 +13,7 @@ env:
   PANVK_REPO: adesyaefull/panvk-kbase-android-g925-release
   PANVK_SHA: 187d67e5ded4ad37e6d0657deb5f1327dccaa35c
   NDK_VERSION: '29.0.14206865'
-  PKG: MC7-PanVK27-G720-b28
+  PKG: MC7-PanVK27-G720-b29
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -61,6 +61,11 @@ jobs:
           grep -n '"PANVK_PACING", false' panvk_frame_pacing.c
           grep -n "MC7_GRALLOC_CPU_WRITE_RARELY" panvk_android.c | head -2
           grep -n "SB_MASK(DEFERRED_SYNC)" csf/panvk_vX_cmd_query.c
+          grep -n "PANVK_BC3_RGBA8" panvk_bc_emu.c
+          grep -n "PANVK_BC_WIDE_BARRIER" panvk_vX_cmd_meta.c
+          grep -n "bc_emu_barrier(cmdbuf, false, true)" panvk_vX_cmd_meta.c
+          grep -n "panvk_mem_available_mib" panvk_image.c
+          grep -n "mapc" ../../compiler/glsl/bc_decoder.glsl
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -170,7 +175,7 @@ jobs:
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w vk_icdGetInstanceProcAddr
           "$BIN/llvm-nm" -D --defined-only "$SO" | grep -w HMI
           "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
-          strings "$SO" | grep -F "MC7 PanVK27 G720 b28"
+          strings "$SO" | grep -F "MC7 PanVK27 G720 b29"
           strings "$SO" | grep -F "vk_pipelines-MC7_panvk27-g720.bin"
           ls -l "$SO"
       - name: Package
@@ -184,17 +189,19 @@ jobs:
           PATCH="$patch" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b28",
+          meta = dict(schemaVersion=1, name="MC7 PanVK27 G720 b29",
                       description="PanVK (Mesa 27.0.0-devel, SyaVK v0.0.2 187d67e) for Mali-G720 MC7 "
                                   "(Dimensity 8400) on the stock kbase kernel driver, built for Cortex-A725. "
                                   "Separate GPU-only memory, local dma-buf sharing, placed maps, the Mesa fixes of "
                                   "wonderkast02 PR 14 (timestamp copy barrier, descriptor copies, CS function "
                                   "size), the b25 submit path, no frame pacing in present, plain swapchain buffers, "
+                                  "BC2/BC3 on ASTC 4x4 instead of RGBA8, narrow barriers around the BC "
+                                  "transcode, "
                                   "and FC 27 frame submission and image cache settings for Peanuts Native "
                                   "b208b0cc8ca4. Profile, GPU facts and Mesa messages in Download. "
                                   "MC7_PANVK_POLICY=0 disables the host profile. Experimental. Requires device "
                                   "testing.",
-                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b28",
+                      author="MC7 (PanVK: SyaVK, Mesa)", packageVersion="b29",
                       vendor="Mesa", driverVersion="Vulkan 1.4.%s" % os.environ["PATCH"],
                       minApi=31, libraryName="libvulkan_panfrost.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2) + "\n")

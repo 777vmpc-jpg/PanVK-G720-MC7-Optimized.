@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add the MC7 b28 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
+"""Add the MC7 b29 changes to the pinned SyaVK source (v0.0.2-ahb-plain-20261204).
 
 usage: apply.py <SyaVK checkout>
 
@@ -26,6 +26,16 @@ Submit path and presentation (b28)
   allocator cannot return a compressed buffer;
 - upstream Mesa fixes this base lacks, from wonderkast02/panvk-g720-kbase-csf PR 14 (patches/):
   the timestamp query copy barrier, descriptor copies, the CS function size and others.
+
+Memory and texture uploads (b29, from the b28 log of FC 27)
+- BC2 and BC3 ride on ASTC 4x4 instead of an RGBA8 carrier (a quarter of the memory and of the
+  texture reads); the BC3 carrier was 393 of the 1486 MiB of images. The exact-block cases of the
+  BC1/BC2/BC3 transcoders come from mali-panvk (patches/mc7-*). PANVK_BC3_RGBA8=1: old carrier;
+- the two barriers around every BC transcode wait for compute work only and no longer take in
+  the host domain (they drained the GPU and cleaned the L2 twice per uploaded texture);
+  PANVK_BC_WIDE_BARRIER=1: old barriers;
+- the MC7 log's image reports carry the system's MemAvailable, and the GPU facts line the BC
+  carriers.
 
 Every anchor must occur exactly once and every patch must apply; nothing is written otherwise.
 """
@@ -512,7 +522,177 @@ ANDROID_V2_NEW = """\
    return result;
 """
 
-EDITS = [
+BC_OPTION_OLD = """\
+DEBUG_GET_ONCE_BOOL_OPTION(no_bc_emu, "PANVK_NO_BC_EMU", false)
+"""
+
+BC_OPTION_NEW = """\
+DEBUG_GET_ONCE_BOOL_OPTION(no_bc_emu, "PANVK_NO_BC_EMU", false)
+DEBUG_GET_ONCE_BOOL_OPTION(bc3_rgba8, "PANVK_BC3_RGBA8", false)
+"""
+
+BC_COMMENT_OLD = """\
+   /* BC7 has a dedicated ASTC encoder. Use the existing carrier as a fallback where ASTC LDR is
+    * unavailable. BC2/BC3 keep RGBA8 because their independent alpha needs a different encoder. */
+   switch (format) {
+"""
+
+BC_COMMENT_NEW = """\
+   /* BC7 has a dedicated ASTC encoder. Use the existing carrier as a fallback where ASTC LDR is
+    * unavailable. BC2/BC3 ride on ASTC 4x4 as well (astc_from_bc23: the colour half on one plane
+    * of the block, the alpha on the other): an RGBA8 carrier is four times the size of the blocks
+    * it came from, and 393 of the 1486 MiB of images in the b28 log were BC3's. Texture reads
+    * cost a quarter of the bytes. PANVK_BC3_RGBA8=1 brings the RGBA8 carrier back. */
+   const bool bc23_astc = has_astc && !debug_get_option_bc3_rgba8();
+   switch (format) {
+"""
+
+BC_CASE_OLD = """\
+   case VK_FORMAT_BC2_UNORM_BLOCK:
+   case VK_FORMAT_BC3_UNORM_BLOCK:
+      return all ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_UNDEFINED;
+   case VK_FORMAT_BC2_SRGB_BLOCK:
+   case VK_FORMAT_BC3_SRGB_BLOCK:
+      return all ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_UNDEFINED;
+"""
+
+BC_CASE_NEW = """\
+   case VK_FORMAT_BC2_UNORM_BLOCK:
+   case VK_FORMAT_BC3_UNORM_BLOCK:
+      return !all ? VK_FORMAT_UNDEFINED
+             : bc23_astc ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+   case VK_FORMAT_BC2_SRGB_BLOCK:
+   case VK_FORMAT_BC3_SRGB_BLOCK:
+      return !all ? VK_FORMAT_UNDEFINED
+             : bc23_astc ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_R8G8B8A8_SRGB;
+"""
+
+META_INCLUDE_OLD = """\
+#include "panvk_tracepoints.h"
+"""
+
+META_INCLUDE_NEW = """\
+#include "panvk_tracepoints.h"
+#include "util/u_debug.h"
+"""
+
+META_BARRIER_OLD = """\
+static void
+bc_emu_barrier(struct panvk_cmd_buffer *cmdbuf)
+{
+   const VkMemoryBarrier2 barrier = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+      .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+   };
+"""
+
+META_BARRIER_NEW = """\
+DEBUG_GET_ONCE_BOOL_OPTION(bc_wide_barrier, "PANVK_BC_WIDE_BARRIER", false)
+
+/* The two barriers of a transcode: before it (release == false), the copy's writes into plane 0
+ * before the transcoder reads them; after it (release == true), the new plane 1 before anything
+ * samples it.
+ *
+ * Both were ALL_COMMANDS to ALL_COMMANDS with MEMORY_READ and MEMORY_WRITE. On CSF that makes the
+ * three subqueues wait for one another, so every uploaded texture drained the GPU twice, and as
+ * MEMORY_READ takes in the host domain it also cleaned the L2 and the load/store caches of every
+ * subqueue, twice. The b28 log has frames of the match with 20 to 60 uploads at 50 to 110 ms of
+ * GPU time, against 15 to 20 ms without.
+ *
+ * The copy and the transcoder are both compute dispatches (a copy into an AFBC image goes through
+ * the graphics pipeline, and keeps the wide scope), and to the application the transcode is part
+ * of the copy: its own barriers name the copy stage, which covers the compute subqueue. So the
+ * first barrier makes compute wait for compute and invalidates the texture caches, and the second
+ * lets later work of any subqueue wait for compute, with no host access in either.
+ * PANVK_BC_WIDE_BARRIER=1 brings the old barriers back. */
+static void
+bc_emu_barrier(struct panvk_cmd_buffer *cmdbuf, bool gfx_copy, bool release)
+{
+   const bool wide = debug_get_option_bc_wide_barrier() || (gfx_copy && !release);
+   const VkMemoryBarrier2 barrier = wide ? (VkMemoryBarrier2){
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+      .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+   } : (VkMemoryBarrier2){
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+      .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+      .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+      .dstStageMask = release ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                              : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+      .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+   };
+"""
+
+META_PRE_OLD = """\
+   /* The copy's writes, whichever pipeline made them, before the transcoder reads plane 0. */
+   bc_emu_barrier(cmdbuf);
+"""
+
+META_PRE_NEW = """\
+   /* The copy's writes, whichever pipeline made them, before the transcoder reads plane 0. */
+   bc_emu_barrier(cmdbuf, copy_to_image_use_gfx_pipeline(img), false);
+"""
+
+META_POST_OLD = """\
+   /* The new plane 1 before anything samples it. */
+   bc_emu_barrier(cmdbuf);
+"""
+
+META_POST_NEW = """\
+   /* The new plane 1 before anything samples it. */
+   bc_emu_barrier(cmdbuf, false, true);
+"""
+
+STATS_OLD = """\
+      fprintf(out, "images %" PRId64 " MiB, heap %" PRIu64 " MiB\\n",
+              image_stats_total >> 20,
+              (uint64_t)p_atomic_read(&phys_dev->memory.budget->heap_used) >> 20);
+"""
+
+STATS_NEW = """\
+      fprintf(out, "images %" PRId64 " MiB, heap %" PRIu64 " MiB, avail %" PRId64 " MiB\\n",
+              image_stats_total >> 20,
+              (uint64_t)p_atomic_read(&phys_dev->memory.budget->heap_used) >> 20,
+              panvk_mem_available_mib());
+"""
+
+STATS_FN_OLD = """\
+static simple_mtx_t image_stats_lock = SIMPLE_MTX_INITIALIZER;
+"""
+
+STATS_FN_NEW = """\
+/* MemAvailable of /proc/meminfo in MiB, -1 when it cannot be read: how close the system is to
+ * paging while the images grow. */
+static int64_t
+panvk_mem_available_mib(void)
+{
+   FILE *f = fopen("/proc/meminfo", "r");
+   if (!f)
+      return -1;
+
+   char line[128];
+   long long kib = -1;
+   while (fgets(line, sizeof(line), f)) {
+      if (sscanf(line, "MemAvailable: %lld kB", &kib) == 1)
+         break;
+   }
+   fclose(f);
+   return kib < 0 ? -1 : (int64_t)(kib >> 10);
+}
+
+static simple_mtx_t image_stats_lock = SIMPLE_MTX_INITIALIZER;
+"""
+
+
+EDITS_B28 = [
     (KBASE_HEADER, "struct pan_kmod_dev;\n", MC7_ID + "struct pan_kmod_dev;\n"),
     (KBASE, "static struct pan_kmod_bo *\nkbase_kmod_bo_import_dmabuf(",
      '#include "mc7_kbase_import.h"\n\nstatic struct pan_kmod_bo *\nkbase_kmod_bo_import_dmabuf('),
@@ -544,6 +724,20 @@ EDITS = [
     ("panvk_android.c", ANDROID_V1_OLD, ANDROID_V1_NEW),
     ("panvk_android.c", ANDROID_V2_OLD, ANDROID_V2_NEW),
 ]
+
+EDITS_B29 = [
+    ("panvk_bc_emu.c", BC_OPTION_OLD, BC_OPTION_NEW),
+    ("panvk_bc_emu.c", BC_COMMENT_OLD, BC_COMMENT_NEW),
+    ("panvk_bc_emu.c", BC_CASE_OLD, BC_CASE_NEW),
+    ("panvk_vX_cmd_meta.c", META_INCLUDE_OLD, META_INCLUDE_NEW),
+    ("panvk_vX_cmd_meta.c", META_BARRIER_OLD, META_BARRIER_NEW),
+    ("panvk_vX_cmd_meta.c", META_PRE_OLD, META_PRE_NEW),
+    ("panvk_vX_cmd_meta.c", META_POST_OLD, META_POST_NEW),
+    ("panvk_image.c", STATS_FN_OLD, STATS_FN_NEW),
+    ("panvk_image.c", STATS_OLD, STATS_NEW),
+]
+
+EDITS = EDITS_B28 + EDITS_B29
 
 
 def git_apply(tree, patch, check):
@@ -593,7 +787,7 @@ def main():
         ok, err = git_apply(tree, patch, False)
         if not ok:
             sys.exit("error: %s failed to apply after its check passed:\n%s" % (patch.name, err))
-    print("MC7 b28 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
+    print("MC7 b29 changes added to SyaVK %s (%d edits in %d files, %d files copied, %d patches)"
           % (PIN[:12], len(EDITS), len(texts), len(copies), len(PATCHES)))
 
 
