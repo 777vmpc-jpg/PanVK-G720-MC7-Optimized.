@@ -20,9 +20,12 @@
  *        the kernel. The minor faults are the host's own malloc: with a GPU copy pending over a texture's storage the host reads the whole storage into a
  *        malloc'd block (vka_tex.c gw_content), 8.9 MB (2,176 pages) for the crowd's 16384x34 image, about 20 times a second. Scudo, Android's allocator,
  *        gives a block over 2 MiB straight back to the kernel at free, so each copy faults in 2,176 fresh pages (the same count in the PanVK log).
- *        1. p74_malloc_tune: mallopt(M_CACHE_SIZE_MAX, 16 MiB), API 31 (bionic malloc.h, scudo secondary.h), so scudo keeps such a block for the next copy
- *           (the process runs with M_DECAY_TIME 1, so a kept block is not released by age). A 5 MiB block touched twice before and twice after is the
- *           measurement; the faults of each touch go in the log. MC7_MALLOC_CACHE=0 leaves the allocator alone.
+ *        1. p74_malloc_tune: mallopt(M_CACHE_SIZE_MAX, 16 MiB), API 31 (bionic malloc.h, scudo secondary.h), would let scudo keep such a block for the next copy.
+ *           But the Android configuration (scudo allocator_config.h: AndroidConfig, Secondary::Cache) also has a quarantine of 32 freed big blocks, a release
+ *           of cached blocks after 1 s and a limit of 14 MiB resident in the cache (newest sources): a freed block waits 32 frees before it can come back, so
+ *           raising the limit would keep about 32 blocks (hundreds of MB) resident for nothing. The driver measures first (1 MiB blocks made, touched and
+ *           freed 48 times: after how many frees one comes back) and raises the limit only when the very next block comes back at once; a 5 MiB block touched
+ *           twice before and twice after says whether it worked. MC7_MALLOC_CACHE=0 leaves the allocator alone (and no purge).
  *        2. The census thread logs every 5 s the memory the phone has (MemAvailable, swap, pressure stall times, "other" = what the kernel's counters leave
  *           out: GPU pinned pages, dma-buf, zram), the process's anon / file / shmem / swapped sizes, the allocator's, and what the page faults were
  *           (/proc/vmstat: swap-ins, file refaults, direct reclaim); at 20 s and every 2 min which mappings hold the memory (smaps grouped by name); once the
@@ -546,6 +549,24 @@ static inline unsigned long p74_touch_block(size_t bytes) {
     return (unsigned long)(b.ru_minflt - a.ru_minflt);
 }
 
+/* A freed block touched again took a tenth of the faults or less: the allocator handed it back at once. */
+static inline bool p74_kept(unsigned long first, unsigned long second) { return first >= 16 && second * 10 < first; }
+typedef unsigned long (*p74_touch_fn)(size_t);
+/* After how many frees the allocator hands a freed block back: 1 MiB blocks are made, touched and freed one after the other (up to `tries`); the result is the
+ * number of the first touch that took a tenth of the faults of the first one or less (1 = the very next block: nothing holds freed blocks back; 33 = a
+ * quarantine of 32), 0 when none did. *first = the faults of the first touch. */
+static inline unsigned p74_reuse_after(p74_touch_fn touch, unsigned tries, unsigned long *first) {
+    unsigned long f0 = 0;
+    unsigned found = 0;
+    for (unsigned i = 0; i < tries && !found; i++) {
+        unsigned long f = touch(1u << 20);
+        if (!i) f0 = f;
+        else if (p74_kept(f0, f)) found = i;
+    }
+    if (first) *first = f0;
+    return found;
+}
+
 /* ---------- the HAL side ---------- */
 static atomic_int p72_state = -1;   /* -1 not decided (the title's environment is not there yet), 0 off, 1 on */
 static inline bool p72_enabled(void) {
@@ -578,9 +599,12 @@ struct p72_state {
 /* ---- P74: the allocator and the memory census ---- */
 /* 1 = the allocator was asked to keep big blocks (and may be purged under pressure), 0 = left alone (MC7_MALLOC_CACHE=0), -1 = not decided. */
 static atomic_int p74_malloc_state = -1;
-/* Scudo gives a block over 2 MiB back to the kernel at free; the host's copy of a texture's storage (8.9 MB for the crowd, about 20 times a second) then
- * faults in every page again. mallopt(M_CACHE_SIZE_MAX) lets it keep blocks up to 16 MiB; the 5 MiB block touched twice before and twice after is the
- * measurement: a second touch with next to no faults means the block was kept. */
+/* Scudo gives a block over 2 MiB back to the kernel at free, so the host's copy of a texture's storage (8.9 MB for the crowd, about 20 times a second) faults in
+ * every page again. mallopt(M_CACHE_SIZE_MAX) could let it keep such blocks, but Android's scudo configuration also holds the last 32 freed big blocks in a
+ * quarantine (a freed block waits for 32 more frees before it can come back, and a block older than a second is released anyway): then raising the limit only
+ * keeps ~32 blocks (hundreds of MB) resident for nothing. So the allocator is measured first, with 1 MiB blocks (the default cache keeps blocks up to 2 MiB):
+ * the limit is raised only when the very next block comes back at once (no quarantine), and a 5 MiB block touched twice before and twice after says whether
+ * that worked. Otherwise the limit stays as it is and the log says after how many frees a block came back. */
 static void p74_malloc_tune(void) {
     if (atomic_load(&p74_malloc_state) >= 0) return;
     const char *e = getenv("MC7_MALLOC_CACHE");
@@ -590,13 +614,23 @@ static void p74_malloc_tune(void) {
         return;
     }
     atomic_store(&p74_malloc_state, 1);
-    const size_t blk = 5u << 20;
-    unsigned long b1 = p74_touch_block(blk), b2 = p74_touch_block(blk);
+    unsigned long f0 = 0;
+    unsigned after = p74_reuse_after(p74_touch_block, 48, &f0);
+    if (after != 1) {
+        if (after) LOGI("P74 allocator cache: a freed 1 MiB block (a touch takes %lu faults) came back after %u more frees: scudo holds freed big blocks in a quarantine; the cache limit is left as it is", f0, after - 1);
+        else LOGI("P74 allocator cache: no freed 1 MiB block came back in 48 frees (a touch takes %lu faults): the cache limit is left as it is", f0);
+        return;
+    }
+    const size_t big = 5u << 20;
+    unsigned long b1 = p74_touch_block(big), b2 = p74_touch_block(big);
+    if (p74_kept(b1, b2)) {
+        LOGI("P74 allocator cache: freed blocks come back at once (1 MiB touch %lu faults; 5 MiB %lu + %lu): nothing to change", f0, b1, b2);
+        return;
+    }
     int rc = mallopt(M_CACHE_SIZE_MAX, 16 << 20);
-    unsigned long a1 = p74_touch_block(blk), a2 = p74_touch_block(blk);
-    const char *verdict = b2 * 10 < b1 ? "the allocator already kept such blocks" : (rc && a2 * 10 < a1 ? "the allocator keeps the block now" : "the allocator still gives it back: no effect");
-    LOGI("P74 allocator cache: mallopt(M_CACHE_SIZE_MAX, 16 MiB) %s; minor faults of a 5 MiB block touched twice: before %lu + %lu, after %lu + %lu (%s)", rc ? "accepted" : "refused",
-         b1, b2, a1, a2, verdict);
+    unsigned long a1 = p74_touch_block(big), a2 = p74_touch_block(big);
+    LOGI("P74 allocator cache: freed blocks come back at once (1 MiB touch %lu faults), a 5 MiB block took %lu + %lu; mallopt(M_CACHE_SIZE_MAX, 16 MiB) %s, then %lu + %lu (%s)", f0, b1, b2,
+         rc ? "accepted" : "refused", a1, a2, rc && p74_kept(a1, a2) ? "the allocator keeps big blocks now" : "no effect");
 }
 /* struct mallinfo2 as the C library lays it out; v[4] mapped, v[7] in use, v[8] free. mallinfo2 is looked up (it is not in every library). */
 struct p74_mallinfo2 { size_t f[10]; };

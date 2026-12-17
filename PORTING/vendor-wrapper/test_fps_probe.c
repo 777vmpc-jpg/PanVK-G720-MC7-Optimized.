@@ -265,7 +265,30 @@ static void test_smaps(void) {
     assert(tot > 100);
     assert(!p74_smaps_read(&s, "/nonexistent/smaps"));
 }
+static int g_touches;
+static unsigned long fake_touch(size_t bytes) {                /* a quarantine of 32: the first 33 touches fault in every page, then a block comes back */
+    (void)bytes;
+    return g_touches++ < 33 ? 256 : 0;
+}
+static unsigned long fake_touch_now(size_t bytes) { (void)bytes; return g_touches++ == 0 ? 256 : 3; }   /* the next block comes back at once */
+static unsigned long fake_touch_never(size_t bytes) { (void)bytes; return 256; }
+static unsigned long fake_touch_none(size_t bytes) { (void)bytes; return 0; }
+static void test_reuse(void) {
+    assert(p74_kept(1280, 0) && p74_kept(1280, 127) && !p74_kept(1280, 128) && !p74_kept(1280, 1280));
+    assert(!p74_kept(0, 0) && !p74_kept(10, 0));               /* nothing to compare when the first touch took no faults */
+    unsigned long first = 99;
+    g_touches = 0;
+    assert(p74_reuse_after(fake_touch, 48, &first) == 33 && first == 256);   /* touch 33 (counting from 0) is the first to come back */
+    g_touches = 0;
+    assert(p74_reuse_after(fake_touch, 20, &first) == 0);      /* not within 20 */
+    g_touches = 0;
+    assert(p74_reuse_after(fake_touch_now, 48, &first) == 1 && first == 256);
+    assert(p74_reuse_after(fake_touch_never, 48, &first) == 0 && first == 256);
+    assert(p74_reuse_after(fake_touch_none, 48, &first) == 0 && first == 0);
+    assert(p74_reuse_after(fake_touch_now, 0, NULL) == 0);
+}
 static void test_malloc(void) {
+    test_reuse();
     int before = g_logs;
     setenv("MC7_MALLOC_CACHE", "0", 1);
     atomic_store(&p74_malloc_state, -1);
@@ -275,8 +298,10 @@ static void test_malloc(void) {
     assert(g_logs == before + 1);
     unsetenv("MC7_MALLOC_CACHE");
     atomic_store(&p74_malloc_state, -1);
-    p74_malloc_tune();                                         /* the self-test runs and says what it saw (the C library here may refuse the option) */
+    p74_malloc_tune();                                         /* the measurement runs and says what it saw (one line) */
     assert(atomic_load(&p74_malloc_state) == 1 && g_logs == before + 2);
+    p74_malloc_tune();
+    assert(g_logs == before + 2);
     size_t v[10];
     bool have = p74_mallinfo(v);
 #ifndef __SANITIZE_ADDRESS__                                   /* the sanitizer's allocator has no mallinfo2 numbers */

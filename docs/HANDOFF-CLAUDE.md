@@ -758,7 +758,7 @@ mesmo fps; não serve de correção para o FC).
   `DM_VK_WORKER_FRAMES=2` não ajudaria (descartado).
 - Pedido ao usuário: o `mc7_display_…txt` e o log do host do b24 (versão do host, linhas P72/P59). Não testado em aparelho.
 
-## 118.40.126 — FC 27: memória (P74): cache do alocador para blocos grandes, censo de memória, purge sob pressão
+## 118.40.126 — FC 27: memória (P74): medição do alocador (quarentena do scudo), censo de memória/vmstat/smaps, purge sob pressão
 Usuário, depois do b25 (118.40.125, host 0.2.2.1, 18:25 local): mandou os logs (host 2.761 linhas, `mc7_display_…txt` 1.374) e pediu "pesquisa completa
 sobre isso e adicionar no nosso driver". O b25 (P73 desligado, nada de desenho mudou) reconheceu o host ("revision b208b0cc8ca4, known to the FC policies: yes").
 Diagnóstico do log:
@@ -776,15 +776,22 @@ Diagnóstico do log:
   Android) devolve ao kernel na hora do `free` todo bloco > 2 MiB (munmap), então cada cópia refaz as 2.176 páginas (mesmo número no log do PanVK: é do host).
   Estimativa: ~3,5 µs por fault (com o munmap) → ~7 ms num quadro com o upload, ~2-3 ms em média na thread do replay.
 Pesquisa (fontes primárias): bionic `malloc.h` — `M_CACHE_COUNT_MAX (-200)` / `M_CACHE_SIZE_MAX (-201)` "Available since API level 31", `M_PURGE (-101)` API 28;
-scudo `wrappers_c.inc` mapeia `M_CACHE_SIZE_MAX` para `Option::MaxCacheEntrySize` e `secondary.h` `canCache(Size)` = contagem ≠ 0 e `Size ≤ MaxEntrySize`
-(o limite padrão do Android é 2 MiB); `main_malloc_common.cpp` do bionic põe `M_DECAY_TIME 1` na largada do app (no scudo = intervalo INT32_MAX): o bloco guardado
-não é liberado por idade. Também lidos: o blog da Arm sobre sincronização e caches não coerentes do Mali, e os commits do Dawn (memória host-cached para buffers de
-leitura; ~10x mais lento o memcpy em memória só host-coherent) — o caminho de cópia do host não pode usar essa memória aqui. HyperOS "Extensão de memória"
-(Configurações › Configurações adicionais): sem benchmark oficial; blogs dizem que pode atrapalhar jogos (sugestão ao usuário, não provado).
+scudo `wrappers_c.inc` mapeia `M_CACHE_SIZE_MAX` para `Option::MaxCacheEntrySize` e `secondary.h` `canCache(Size)` = contagem ≠ 0 e `Size ≤ MaxEntrySize`;
+`main_malloc_common.cpp` do bionic põe `M_DECAY_TIME 1` na largada do app. **Mas** o `allocator_config.h` do scudo (llvm-project, `AndroidConfig`, `Secondary::Cache`):
+`EntriesArraySize 256`, **`QuarantineSize 32`**, `DefaultMaxEntriesCount 32`, `DefaultMaxEntrySize 2 MiB` e, nas fontes mais novas, `DefaultMaxCacheResidentBytes 14 MiB` com
+intervalo de liberação limitado a 1000 ms. No `secondary.h` o `store()` põe todo bloco liberado primeiro numa quarentena circular de 32 posições e só o que sai dela vai
+para o cache (`retrieve()` só olha o cache): um bloco liberado espera 32 frees para poder voltar, e o `releaseOlderThan` solta as páginas dos com mais de 1 s. Ou seja:
+subir `M_CACHE_SIZE_MAX` para 16 MiB, com o host liberando ~20 blocos de 8,9 MB por segundo, só reteria ~20-32 blocos (180-285 MB, o que o celular não tem com 500 MiB livres)
+sem nunca devolver um bloco com as páginas quentes — por isso **não** é aplicado às cegas. Também lidos: o blog da Arm sobre sincronização e caches não coerentes do
+Mali, e os commits do Dawn (memória host-cached para buffers de leitura; ~10x mais lento o memcpy em memória só host-coherent) — o caminho de cópia do host não pode usar
+essa memória aqui. HyperOS "Extensão de memória" (Configurações › Configurações adicionais): sem benchmark oficial; blogs dizem que pode atrapalhar jogos
+(sugestão ao usuário, não provado). O `gw_content()` do host não tem nenhuma chave `DM_*`: o `malloc` é incondicional (só some quando as escritas pendentes já "pousaram",
+`w->fence <= done`). A saída real é o host usar um pool (ou o driver trocar o `malloc` do host por PLT/GOT, arriscado e não testável sem aparelho: fora desta versão).
 Mudanças (só FC 27; nada do que é desenhado muda):
-- **P74.1 `p74_malloc_tune()`** (primeira ação da thread `mc7-probe`): `mallopt(M_CACHE_SIZE_MAX, 16 MiB)`. Mede-se no próprio log: um bloco de 5 MiB tocado duas vezes
-  antes e duas depois ("P74 allocator cache: ... before 1280 + 1280, after 1280 + 0 (the allocator keeps the block now)"; "no effect" = o scudo ainda devolve).
-  `MC7_MALLOC_CACHE=0` deixa o alocador em paz. Custo de memória: até 32 blocos x 16 MiB no pior caso (só os livres recentes; devolvidos pelo purge abaixo).
+- **P74.1 `p74_malloc_tune()`** (primeira ação da thread `mc7-probe`): **mede antes de mexer**. Faz/toca/libera blocos de 1 MiB até 48 vezes e vê depois de quantos frees um
+  bloco volta (fault do toque cai a ≤ 10 %). Só se o **próximo** bloco já volta (sem quarentena) testa um bloco de 5 MiB e sobe `M_CACHE_SIZE_MAX` para 16 MiB (e confere
+  com 5 MiB duas vezes). Com a quarentena (o esperado) o limite fica como está e o log diz "came back after N more frees" (N=32 confirma a quarentena do `AndroidConfig`).
+  `MC7_MALLOC_CACHE=0` deixa o alocador em paz (e sem purge).
 - **P74.2 censo de memória** (a cada 5 s, mesma thread): `P74 mem` (MemAvailable/Free/Total, cached, anon, mapped, shmem, listas LRU, slab, "other" = o que os contadores
   do kernel não contam: páginas fixas da GPU, dma-buf, zram; swap usado, rss/anon/file/shmem/swapped do processo, PSI de memória/CPU/IO, mallinfo2 do alocador),
   `P74 vm` (por segundo: majfault, swapin/out, refault de arquivo e anônimo, scan/steal do kswapd e direto, stalls de reclaim direto e de compactação —
@@ -798,7 +805,9 @@ Mudanças (só FC 27; nada do que é desenhado muda):
 - Teste: `test_fps_probe.c` (CI: "Test the FPS probe, heat policy and memory census (P72/P73/P74)"): meminfo/status/PSI/vmstat/smaps/squeeze/memory types, truncamento
   seguro, o tune do alocador, os ticks e o purge; limpo no ASan/UBSan e nas flags do CI com gcc e clang. O HAL inteiro só compila no CI (falta o cabeçalho gerado); a
   função nova do HAL foi compilada à parte com os cabeçalhos Vulkan. Não testado em aparelho.
-- Próximos passos (com o log novo): a linha "P74 allocator cache" diz se o tune pegou; `P72 threads … mn` da thread do replay deve cair de 30-57 mil para ~0-5 mil minor
-  faults/s; `P74 vm` diz de onde vêm os 5.500 major faults/s (swap-in = memória do guest/heap sendo trocada; refault de arquivo = páginas de arquivo despejadas);
-  `P74 maps` e "other" mostram quem segura a RAM. Sugestões ao usuário (não provadas): fechar apps antes (o b25 começou com 1,8 GB livres), testar com a Extensão de
-  memória do HyperOS desligada, celular frio e sem carregar.
+- Próximos passos (com o log novo): a linha "P74 allocator cache" diz se o scudo do aparelho tem a quarentena (esperado: "came back after 32 more frees") — se sim, o limite
+  fica como está e os 30-57 mil minor faults/s da thread do replay (`P72 threads … mn`) continuam: aí só resta um pool de blocos grandes no `malloc` do host (PLT/GOT
+  ou mudança no host), decisão de risco; se o próximo bloco já voltar, o limite sobe para 16 MiB e o `mn` do replay deve cair para ~0-5 mil. `P74 vm` diz de onde vêm os
+  5.500 major faults/s (swap-in = memória do guest/heap trocada; refault de arquivo = páginas de arquivo despejadas); `P74 maps` e "other" mostram quem segura a RAM
+  (guest, GPU, zram). Sugestões ao usuário (não provadas): fechar apps antes (o b25 começou com 1,8 GB livres), testar com a Extensão de memória do HyperOS desligada,
+  celular frio e sem carregar.

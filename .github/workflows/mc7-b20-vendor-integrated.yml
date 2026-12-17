@@ -841,7 +841,7 @@ jobs:
           import json
           from pathlib import Path
           meta = dict(schemaVersion=1, name="MC7 b26 FPS memory Native 0.2.2.1 ID9",
-                      description="B26: B25 (B23 114/B5 graphics and FC policy, 720p handheld, plus the P72 probe and P59 GPU time by pass) plus, for FC 27 only and with nothing drawn changed: P74 memory (the allocator keeps blocks up to 16 MiB, which removes the page faults of the host's 8.9 MB texture copies; a memory, vmstat and mapping census in the driver log; the allocator's unused memory handed back under 600 MiB available; the memory types the driver offers). MC7_MALLOC_CACHE=0 and MC7_MALLOC_PURGE=0 turn the two actions off. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
+                      description="B26: B25 (B23 114/B5 graphics and FC policy, 720p handheld, plus the P72 probe and P59 GPU time by pass) plus, for FC 27 only and with nothing drawn changed: P74 memory (a measurement of how Android's allocator treats freed big blocks, which the host's 8.9 MB texture copies fault in again, and the cache limit raised only if that is safe; a memory, vmstat and mapping census in the driver log; the allocator's unused memory handed back under 600 MiB available when it holds 64 MiB or more; the memory types the driver offers). MC7_MALLOC_CACHE=0 and MC7_MALLOC_PURGE=0 turn the two actions off. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
                       author="MC7", packageVersion="MC7 b26 FPS memory Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
