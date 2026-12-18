@@ -811,3 +811,26 @@ Mudanças (só FC 27; nada do que é desenhado muda):
   5.500 major faults/s (swap-in = memória do guest/heap trocada; refault de arquivo = páginas de arquivo despejadas); `P74 maps` e "other" mostram quem segura a RAM
   (guest, GPU, zram). Sugestões ao usuário (não provadas): fechar apps antes (o b25 começou com 1,8 GB livres), testar com a Extensão de memória do HyperOS desligada,
   celular frio e sem carregar.
+
+## 118.40.129 — FC 27: pool dos blocos grandes do host (P78, sobre o b28 do outro branch: P75-P77 deles), torcida da 114 travada por CI, smaps fora
+Usuário, depois do b26 (19:21 local): "iluminação ainda não corrigida, muita queda de FPS, torcida toda bugada; pega a torcida da build 114 e nunca troca"; depois
+disse que em 1080p a luz do campo aumenta e em 720p fica normal ("vamos resolver isso no 1080p e o FPS também"). Sem vídeo nem log de 1080p nesta rodada.
+Diagnóstico do log do b26 (host 0.2.2.1, 720p portátil, 150 s):
+- O celular já tinha 3 GB em swap antes do jogo (8 GB de "extensão de memória"), MemAvailable 1.250 → 465 MiB, free 12 MiB no fim; o swap do próprio jogo chegou a
+  1,9 GB (memória do guest em swap: 7.700 major faults/s numa thread de jogo); no fim o tempo de kernel passou do de usuário e o FPS caiu a 12-15.
+- A thread do replay: 50.000 minor faults/s (o `malloc` de 8,9 MB do host, `vka_tex.c gw_content`, ~20x/s; o scudo mapeia e desmapeia cada bloco e tem quarentena de 32 blocos
+  liberados, então `M_CACHE_SIZE_MAX` não resolve). ~200 MB/s de páginas novas no alocador de páginas com 12 MiB livres = reclaim direto por página + mmap_lock de escrita em cada
+  map/unmap (para as faults das outras threads).
+- **Regressão do b26:** a leitura de `/proc/self/smaps` (a cada 2 min; 85 ms e 485 ms) parou o jogo: quadro de 457 ms exatamente no instante da leitura. Agora só com `MC7_PROBE_SMAPS=1`.
+- Travadas de ~470 ms CPU-bound na thread do replay (4 no b26, 6 no 12:15, 2 no b25): já existiam, causa não achada.
+- Torcida: o código (P47 e ajudantes, testes) é **byte a byte o da 114** (2862aa70); a diferença no b26 foi o estado do aparelho (espelho "image mapped" 318x contra 4 no 12:15,
+  vai-e-volta do x16 de 8 bytes sob lentidão). Nada foi mudado nela.
+Mudanças (só FC 27):
+- **P78 `mc7_host_pool.h`:** a lib do host (`libnxhost*.so`) chama `malloc`/`free` pelo GOT; as duas palavras do GOT passam a apontar para funções que seguram os blocos de 1 a 24 MiB
+  liberados num pool de 4 posições (48 MiB, bloco parado 8 s é liberado) e devolvem um deles ao próximo `malloc` de tamanho parecido (páginas ainda residentes). Sem lock (o host
+  tem handler de fault em sinal), só blocos que o próprio pool entregou, tamanho relido no free, só aplica se achar malloc **e** free na lib e todas as páginas virarem graváveis
+  (senão desfaz), só com `malloc` de libc. `MC7_HOST_POOL=0` desliga. Log: "P78 host pool: patched ..." e a cada 5 s "P78 host pool: N big mallocs ... from the pool". Teste
+  `test_host_pool.c` (lib de mentira com GOT, 8 threads, ASan): 12.294 → 2.051 faults em 6 ciclos de 8 MiB. Não testado em aparelho.
+- Removidos: o ajuste do cache do scudo e o purge (P74.1/P74.3). A torcida: `CROWD114.blobs` + passo no workflow de política que falha se algum arquivo da torcida mudar.
+- 1080p: nenhuma mudança (padrão continua 720p portátil, `MC7_FC_DOCKED`). Pedir log + vídeo em 1080p (mesma cena) para achar por que a luz sobe; o Builder (outra linha, commit bd52a21)
+  mexeu em feedback loop/NaN/afinidade em outro branch.

@@ -300,21 +300,26 @@ static void test_malloc(void) {
     test_zram();
     test_reuse();
     int before = g_logs;
-    setenv("MC7_MALLOC_CACHE", "0", 1);
-    atomic_store(&p74_malloc_state, -1);
-    p74_malloc_tune();
-    assert(atomic_load(&p74_malloc_state) == 0 && g_logs == before + 1);
-    p74_malloc_tune();                                         /* decided: once */
+    setenv("MC7_HOST_POOL", "0", 1);
+    atomic_store(&p78_state, -1);
+    p78_start();                                               /* switched off: one line, nothing patched */
+    assert(atomic_load(&p78_state) == 0 && g_logs == before + 1 && !mc7_hp_applied);
+    p78_start();                                               /* decided: once */
     assert(g_logs == before + 1);
-    unsetenv("MC7_MALLOC_CACHE");
-    atomic_store(&p74_malloc_state, -1);
-    p74_malloc_tune();                                         /* the measurement runs and says what it saw (one line) */
-    assert(atomic_load(&p74_malloc_state) == 1 && g_logs == before + 2);
-    p74_malloc_tune();
-    assert(g_logs == before + 2);
+    unsetenv("MC7_HOST_POOL");
+    g_host_known = false;
+    atomic_store(&p78_state, -1);
+    p78_start();                                               /* a host the FC policies do not know: left alone */
+    assert(atomic_load(&p78_state) == 0 && g_logs == before + 2 && !mc7_hp_applied);
+    g_host_known = true;
+    atomic_store(&p78_state, -1);
+    p78_start();                                               /* no libnxhost* in this process: says so, patches nothing */
+    assert(atomic_load(&p78_state) == 0 && g_logs == before + 3 && !mc7_hp_applied && mc7_hp_nlibs == 0);
+    p78_tick(5.0);                                             /* not active: nothing */
+    assert(g_logs == before + 3);
     size_t v[10];
     bool have = p74_mallinfo(v);
-#ifndef __SANITIZE_ADDRESS__                                   /* the sanitizer's allocator has no mallinfo2 numbers */
+#ifndef __SANITIZE_ADDRESS__
     assert(!have || v[7] > 0 || v[4] > 0);
 #else
     (void)have;
@@ -323,37 +328,18 @@ static void test_malloc(void) {
 static void test_p74_tick(void) {
     static struct p72_state st;
     st.hz = 100;
-    setenv("MC7_MALLOC_PURGE", "999999999", 1);                /* always short of memory ... */
-    setenv("MC7_MALLOC_PURGE_FREE", "999999", 1);              /* ... but the allocator never holds that much unused: no purge */
-    atomic_store(&p74_malloc_state, 1);
     int before = g_logs;
     p74_tick(&st, 0.0);
-    assert(g_logs - before >= 2 && st.ticks == 1 && st.last_purge == 0 && st.sys_done);   /* the system line and the memory line */
-    setenv("MC7_MALLOC_PURGE_FREE", "0", 1);                   /* any amount is enough: the purge runs, then not again for 30 s */
+    assert(g_logs - before >= 2 && st.ticks == 1 && st.sys_done);   /* the system line and the memory line */
     before = g_logs;
     p74_tick(&st, 5.0);
-    size_t mv[10];
-    if (p74_mallinfo(mv)) assert(st.last_purge != 0 && g_logs - before >= 3);   /* memory, vmstat, purge */
-    else assert(st.last_purge == 0);                           /* no allocator numbers: no purge */
-    long lp = st.last_purge;
+    assert(g_logs - before >= 1);                              /* memory (and vmstat where it can be read) */
     before = g_logs;
+    setenv("MC7_PROBE_SMAPS", "1", 1);                         /* smaps only when asked, at the fourth sample */
     p74_tick(&st, 5.0);
-    assert(g_logs - before >= 2 && st.last_purge == lp);       /* memory, vmstat: no second purge within 30 s */
-    before = g_logs;
-    p74_tick(&st, 5.0);                                        /* the fourth sample reads smaps */
-    assert(g_logs - before >= 3 && st.ticks == 4);
-    /* switched off, or the allocator left alone: no purge */
-    static struct p72_state st2;
-    setenv("MC7_MALLOC_PURGE", "0", 1);
-    p74_tick(&st2, 5.0);
-    assert(st2.last_purge == 0);
-    setenv("MC7_MALLOC_PURGE", "999999999", 1);
-    atomic_store(&p74_malloc_state, 0);
-    p74_tick(&st2, 5.0);
-    assert(st2.last_purge == 0);
-    unsetenv("MC7_MALLOC_PURGE");
-    atomic_store(&p74_malloc_state, 1);
-    p74_tick(&st2, 5.0);                                       /* the default limit is far under this machine's free memory (or the purge is harmless) */
+    p74_tick(&st, 5.0);
+    assert(st.ticks == 4 && g_logs - before >= 3);
+    unsetenv("MC7_PROBE_SMAPS");
     /* the copy speed */
     void *h = NULL, *d = NULL;
     assert(!posix_memalign(&h, 64, 1u << 20) && !posix_memalign(&d, 64, 1u << 20));

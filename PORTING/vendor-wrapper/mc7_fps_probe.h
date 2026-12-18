@@ -20,17 +20,12 @@
  *        the kernel. The minor faults are the host's own malloc: with a GPU copy pending over a texture's storage the host reads the whole storage into a
  *        malloc'd block (vka_tex.c gw_content), 8.9 MB (2,176 pages) for the crowd's 16384x34 image, about 20 times a second. Scudo, Android's allocator,
  *        gives a block over 2 MiB straight back to the kernel at free, so each copy faults in 2,176 fresh pages (the same count in the PanVK log).
- *        1. p74_malloc_tune: mallopt(M_CACHE_SIZE_MAX, 16 MiB), API 31 (bionic malloc.h, scudo secondary.h), would let scudo keep such a block for the next copy.
- *           But the Android configuration (scudo allocator_config.h: AndroidConfig, Secondary::Cache) also has a quarantine of 32 freed big blocks, a release
- *           of cached blocks after 1 s and a limit of 14 MiB resident in the cache (newest sources): a freed block waits 32 frees before it can come back, so
- *           raising the limit would keep about 32 blocks (hundreds of MB) resident for nothing. The driver measures first (1 MiB blocks made, touched and
- *           freed 48 times: after how many frees one comes back) and raises the limit only when the very next block comes back at once; a 5 MiB block touched
- *           twice before and twice after says whether it worked. MC7_MALLOC_CACHE=0 leaves the allocator alone (and no purge).
+ *        1. (118.40.129) The allocator's cache cannot keep such a block (scudo's quarantine, see mc7_host_pool.h), so P78 puts the host's big blocks in a pool
+ *           in the host's own library instead; the census thread starts it (MC7_HOST_POOL=0 off) and logs its use every 5 s.
  *        2. The census thread logs every 5 s the memory the phone has (MemAvailable, swap, pressure stall times, "other" = what the kernel's counters leave
- *           out: GPU pinned pages, dma-buf, zram), the process's anon / file / shmem / swapped sizes, the allocator's, and what the page faults were
- *           (/proc/vmstat: swap-ins, file refaults, direct reclaim); at 20 s and every 2 min which mappings hold the memory (smaps grouped by name); once the
- *           swap and reclaim settings. Under MC7_MALLOC_PURGE MiB available (600 by default, 0 = never) and with MC7_MALLOC_PURGE_FREE MiB (64) or more
- *           unused in the allocator (mallinfo2), at most every 30 s, it gives that memory back (M_PURGE) and logs the process size before and after.
+ *           out: GPU pinned pages, dma-buf, zram), the process's anon / file / shmem / swapped sizes, and what the page faults were (/proc/vmstat where it
+ *           can be read); once the swap and reclaim settings. The mappings' sizes (smaps) only with MC7_PROBE_SMAPS=1: reading it stopped the game for
+ *           0.5 s in the 118.40.126 test.
  *        3. The placed-map probe also times memcpy out of the map (the host's copy), and the first device logs the memory types the driver offers.
  * The HAL defines LOGI and P72_IS_FC() before including this file (the test defines stand-ins). */
 #pragma once
@@ -55,6 +50,7 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include "mc7_host_pool.h"
 
 #define P72_MAXT 256u
 #ifndef M_PURGE
@@ -612,40 +608,32 @@ struct p72_state {
     long last_purge;                /* CLOCK_MONOTONIC seconds of the last purge, 0 = none yet */
 };
 /* ---- P74: the allocator and the memory census ---- */
-/* 1 = the allocator was asked to keep big blocks (and may be purged under pressure), 0 = left alone (MC7_MALLOC_CACHE=0), -1 = not decided. */
-static atomic_int p74_malloc_state = -1;
-/* Scudo gives a block over 2 MiB back to the kernel at free, so the host's copy of a texture's storage (8.9 MB for the crowd, about 20 times a second) faults in
- * every page again. mallopt(M_CACHE_SIZE_MAX) could let it keep such blocks, but Android's scudo configuration also holds the last 32 freed big blocks in a
- * quarantine (a freed block waits for 32 more frees before it can come back, and a block older than a second is released anyway): then raising the limit only
- * keeps ~32 blocks (hundreds of MB) resident for nothing. So the allocator is measured first, with 1 MiB blocks (the default cache keeps blocks up to 2 MiB):
- * the limit is raised only when the very next block comes back at once (no quarantine), and a 5 MiB block touched twice before and twice after says whether
- * that worked. Otherwise the limit stays as it is and the log says after how many frees a block came back. */
-static void p74_malloc_tune(void) {
-    if (atomic_load(&p74_malloc_state) >= 0) return;
-    const char *e = getenv("MC7_MALLOC_CACHE");
-    if (e && !strcmp(e, "0")) {
-        atomic_store(&p74_malloc_state, 0);
-        LOGI("P74 allocator cache: left alone (MC7_MALLOC_CACHE=0)");
+/* P78 (118.40.129): the host's big temporary blocks wait in a pool instead of going back to the kernel (mc7_host_pool.h); started by the census thread. */
+static atomic_int p78_state = -1;   /* -1 not tried, 0 off / not applied, 1 in the host's library */
+static struct mc7_hp_stats p78_prev;
+static void p78_start(void) {
+    if (atomic_load(&p78_state) >= 0) return;
+    const char *e = getenv("MC7_HOST_POOL");
+    if ((e && !strcmp(e, "0")) || !P72_HOST_KNOWN()) {
+        atomic_store(&p78_state, 0);
+        LOGI("P78 host pool: left alone (%s)", e && !strcmp(e, "0") ? "MC7_HOST_POOL=0" : "host revision not known to the FC policies");
         return;
     }
-    atomic_store(&p74_malloc_state, 1);
-    unsigned long f0 = 0;
-    unsigned after = p74_reuse_after(p74_touch_block, 48, &f0);
-    if (after != 1) {
-        if (after) LOGI("P74 allocator cache: a freed 1 MiB block (a touch takes %lu faults) came back after %u more frees: scudo holds freed big blocks in a quarantine; the cache limit is left as it is", f0, after - 1);
-        else LOGI("P74 allocator cache: no freed 1 MiB block came back in 48 frees (a touch takes %lu faults): the cache limit is left as it is", f0);
-        return;
-    }
-    const size_t big = 5u << 20;
-    unsigned long b1 = p74_touch_block(big), b2 = p74_touch_block(big);
-    if (p74_kept(b1, b2)) {
-        LOGI("P74 allocator cache: freed blocks come back at once (1 MiB touch %lu faults; 5 MiB %lu + %lu): nothing to change", f0, b1, b2);
-        return;
-    }
-    int rc = mallopt(M_CACHE_SIZE_MAX, 16 << 20);
-    unsigned long a1 = p74_touch_block(big), a2 = p74_touch_block(big);
-    LOGI("P74 allocator cache: freed blocks come back at once (1 MiB touch %lu faults), a 5 MiB block took %lu + %lu; mallopt(M_CACHE_SIZE_MAX, 16 MiB) %s, then %lu + %lu (%s)", f0, b1, b2,
-         rc ? "accepted" : "refused", a1, a2, rc && p74_kept(a1, a2) ? "the allocator keeps big blocks now" : "no effect");
+    int rc = mc7_hp_install("libnxhost");
+    static const char *const why[] = {"patched", "no library named libnxhost* is loaded", "the library does not import both malloc and free", "a page of its GOT would not become writable",
+                                      "malloc is not libc's", "already patched"};
+    LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in a pool of %u slots, %u MiB at most, MC7_HOST_POOL=0 off",
+         why[rc < 6 ? rc : 4], mc7_hp_nlibs, mc7_hp_nm, mc7_hp_nf, (unsigned)(MC7_HP_MIN >> 20), (unsigned)(MC7_HP_MAX >> 20), MC7_HP_SLOTS, (unsigned)(MC7_HP_CAP >> 20));
+    atomic_store(&p78_state, rc == 0 ? 1 : 0);
+}
+static void p78_tick(double secs) {
+    if (atomic_load(&p78_state) != 1) return;
+    mc7_hp_trim(false);
+    struct mc7_hp_stats cur;
+    mc7_hp_snapshot(&cur);
+    char line[300];
+    if (secs > 0.05 && cur.big != p78_prev.big && mc7_hp_format(line, sizeof line, &p78_prev, &cur, secs, atomic_load(&mc7_hp_bytes)) > 0) LOGI("%s", line);
+    p78_prev = cur;
 }
 /* struct mallinfo2 as the C library lays it out; v[4] mapped, v[7] in use, v[8] free. mallinfo2 is looked up (it is not in every library). */
 struct p74_mallinfo2 { size_t f[10]; };
@@ -710,28 +698,13 @@ static void p74_tick(struct p72_state *s, double secs) {
         if (zk && p74_zram_line(zr, sizeof zr, zt)) LOGI("%s", zr);
         else { s->zram_note = true; LOGI("P74 zram: /sys/block/zram0/mm_stat is not readable here"); }
     }
-    const char *pe = getenv("MC7_MALLOC_PURGE"), *fe = getenv("MC7_MALLOC_PURGE_FREE");
-    long long below_kb = (pe && *pe ? atoll(pe) : 600) * 1024, free_min_mib = fe && *fe ? atoll(fe) : 64;
-    long long avail_kb = p74_kv_kb(mi, "MemAvailable");
-    /* short of memory, and the allocator holds enough unused memory (the per-frame churn of the host is a few tens of MB and is wanted back at once) to be worth it */
-    if (atomic_load(&p74_malloc_state) == 1 && below_kb > 0 && have_v && (long long)(v[8] >> 20) >= free_min_mib && avail_kb >= 0 && avail_kb < below_kb &&
-        (!s->last_purge || now.tv_sec - s->last_purge >= 30)) {
-        s->last_purge = now.tv_sec ? (long)now.tv_sec : 1;
-        long long r0 = p74_kv_kb(st, "VmRSS"), r1 = -1;
-        (void)mallopt(M_PURGE, 0);
-        char st2[4096];
-        if (p74_read_file("/proc/self/status", st2, sizeof st2)) r1 = p74_kv_kb(st2, "VmRSS");
-        LOGI("P74 purge: %lldM available; allocator free %zuM; process rss %lldM -> %lldM", P74_MIB(avail_kb), v[8] >> 20, P74_MIB(r0), P74_MIB(r1));
-    }
-    if (s->ticks == 4 || (s->ticks > 4 && (s->ticks - 4) % 24 == 0)) {
+    p78_tick(secs);
+    /* the mappings' sizes (smaps) walk every page table under the mmap lock and stopped the game for 0.5 s in the 118.40.126 test: only when asked */
+    const char *sm_on = getenv("MC7_PROBE_SMAPS");
+    if (sm_on && !strcmp(sm_on, "1") && s->ticks == 4) {
         static struct p74_smaps sm;
         memset(&sm, 0, sizeof sm);
-        struct timespec a, b;
-        clock_gettime(CLOCK_MONOTONIC, &a);
-        bool ok = p74_smaps_read(&sm, "/proc/self/smaps");
-        clock_gettime(CLOCK_MONOTONIC, &b);
-        if (ok && p74_format_smaps(line, sizeof line, &sm, 9) > 0) LOGI("%s (read in %.0f ms)", line, (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6);
-        else if (!ok) LOGI("P74 maps: /proc/self/smaps is not readable here");
+        if (p74_smaps_read(&sm, "/proc/self/smaps") && p74_format_smaps(line, sizeof line, &sm, 9) > 0) LOGI("%s", line);
     }
 }
 static void p72_tick(struct p72_state *s) {
@@ -773,7 +746,7 @@ static void *p72_main(void *arg) {
     (void)arg;
     pthread_setname_np(pthread_self(), "mc7-probe");
     (void)setpriority(PRIO_PROCESS, 0, 10);
-    p74_malloc_tune();   /* first: the crowd's copies start within seconds of the title's first frames */
+    p78_start();   /* first: the crowd's copies start within seconds of the title's first frames */
     static struct p72_state st;
     st.hz = sysconf(_SC_CLK_TCK);
     if (st.hz <= 0) st.hz = 100;
