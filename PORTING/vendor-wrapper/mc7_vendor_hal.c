@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.131-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.132-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -515,16 +515,19 @@ static unsigned r47_astc_mask(void);
  * (vertex e38404aa6d2bcaa9, fragment 447b673fb63da36f, stand fragment
  * 25847b9f4e6e7779) go through the module hook exactly as in 114: no NaN bit
  * tests (P40 on 118) and no P66 float controls (120), both added after 114
- * for the lighting passes. The device keeps 114's core robustness (buffer 1,
- * image 1). MC7_CROWD114=0 gives the 118 behaviour back. */
+ * for the lighting passes; the device keeps 114's core robustness (buffer 1,
+ * image 1). 118.40.131 had it on by default and the crowd started to flicker
+ * on the 0.2.2.1 host (the host's translator relies on OpIsNan / OpIsInf and
+ * the float controls), so 118.40.132 has it OFF by default: MC7_CROWD114=1
+ * turns it on. */
 static bool p79_crowd114_on(void){
     static atomic_int st=-1;
     int v=atomic_load(&st);
     if(v<0){
         const char *e=getenv("MC7_CROWD114");
-        v=!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000");
+        v=e&&!strcmp(e,"1")&&p1_title("/0100C49025D3E000");
         atomic_store(&st,v);
-        if(v)LOGI("P79 FC 27 crowd as build 114: its shaders skip NaN bit tests and P66, core robustness buffer=1 image=1 (MC7_CROWD114=0 off)");
+        LOGI("P79 FC 27 crowd shaders and robustness as build 114: %s (flickered on the 0.2.2.1 host in 118.40.131; MC7_CROWD114=1 on)",v?"on":"off");
     }
     return v;
 }

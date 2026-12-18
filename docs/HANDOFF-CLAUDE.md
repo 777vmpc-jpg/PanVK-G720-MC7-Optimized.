@@ -726,3 +726,11 @@ de bits de NaN (P40/118), P66 (SignedZeroInfNanPreserve + min/max exatos) e o lo
 - O usuário já testou `MC7_ROBUST=1`, `MC7_FBL_EMU=0`, `MC7_NAN_HOLD=0` sozinhos (sem efeito na luz/FPS); este é o primeiro conjunto da torcida junto. Se ainda aparecer o bug da torcida, o próximo
   passo precisa de vídeo/print do minuto exato (e a hash do shader do draw com `MC7_HIDE_VS`) porque o código dela já é idêntico ao da 114.
 Não testado em aparelho (o HAL completo só compila no CI).
+
+## 118.40.132 — P79 desligado por padrão (a torcida piscou na 131)
+Teste do usuário na 118.40.131: "Torcida começou pisca, pega alguma build que tinha resolvido isso". A 131 era a 130 + P79 (shaders da torcida sem NaN bits/P66/loop guard e robustez 1/1 do device); a 130
+(vídeos 22:57 e log 23:32) não tinha piscada visível. Sem log da 131, por eliminação o P79 foi o que mudou: o tradutor do host 0.2.2.1 usa OpIsNan/OpIsInf e os float controls, e na 114 (host 0.1.11)
+esses passes não existiam.
+- `p79_crowd114_on`: agora só com `MC7_CROWD114=1` (log `P79 ... off`). Comportamento padrão = 118.40.130 (torcida do b23/114-B5 + pool + encoder).
+- Menu: P69 (menu esticado 1,29x até a tela cheia) e P62 seguem ligados; partida: câmera 20:9 do próprio jogo (P67). Nada disso foi tocado.
+Não testado em aparelho.
