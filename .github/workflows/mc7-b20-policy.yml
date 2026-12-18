@@ -34,6 +34,11 @@ jobs:
           grep -q 'if(!il||!\*il)il="1600";' mc7_vendor_hal.c
           grep -q '^static int mc7_df_hold=16;' mc7_defer_destroy.h
           echo "crowd files identical to build 114 / b5: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
+          # P80 (118.40.134): the lighting set follows the console mode; the feedback-loop emulation file is bd52a21's (classic render passes)
+          grep -q 'static bool p80_light_a(void)' mc7_vendor_hal.c
+          grep -q 'p40_fbl_create_rp' mc7_fbl_emu.h
+          grep -q 'static int mc7_nr_expand' mc7_narrow_rt.h
+          echo "P80 lighting set present"
       - name: Old and new host gates
         run: |
           set -euo pipefail

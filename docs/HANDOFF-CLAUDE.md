@@ -722,3 +722,22 @@ Não repetido (regrediu na 131): isenção da torcida de NaN bits/P66/loop guard
 - Observação das medições antigas: nas corridas 129/130 o espelho P47 contou "images mapped" 1245 (≈5 imagens da torcida refeitas por segundo) na 129 e 3 na 130; a diferença entre as duas foi a separação dos
   núcleos do encoder (P24) e o P59. No log novo: se "images mapped … at once" crescer ~5/s, o host está refazendo as imagens da torcida (é o que pisca).
 Não testado em aparelho.
+
+## 118.40.134 — (branch mali/mc7-b23-baa800a-crowd) luz de 720p da 130 de volta, P57 no FC, P75 desligado
+Teste do usuário na 118.40.133 (06:29 local, 720p handheld: `DM_OPMODE=0`, 1280x720; 58 s: menu → escolha de time → partida → carregamento → pré-jogo; sem vídeo). Pedido: luz "muito embranquecida" nas cenas/replays,
+tela de carregamento, escolha de time (o personagem aparece) e "iniciar partida" com quedas de FPS, e no Dragon Ball Sparking! ZERO texturas bugadas e quedas de FPS (sem log do DB neste envio).
+- **Luz (P80, `p80_light_a`):** o baa800a do Builder (base da 133) desligou a emulação de feedback loop, o P66 no 0.2.2.x e os twins P68 de 16 bits / B10G11R11 para acertar as cores das cenas no 1080p; no 720p da 133 a luz
+  ficou "muito embranquecida", e as 129-130 (com esses três) foram "normais" a 720p (bd52a21: "720p a iluminação do campo fica normal"). Modo handheld (`DM_OPMODE=0` ou sem valor) volta ao conjunto da 130:
+  `mc7_fbl_emu.h` do bd52a21 (render pass clássico e dinâmico), P66 em todo shader, `mc7_nr_f32` com B10G11R11 e 32 bits multicanal (`mc7_nr_expand`), seleção de hold/twin como no bd52a21, `P68_TWIN_CAP` 1024. Docked mantém o baa800a.
+  `MC7_LIGHT_SET=1/0` força um ou outro. Log: `P80 FC 27 lighting set: ...`. Esse conjunto custa ~250 pipelines twin (RAM) e o STORE forçado dos passes clássicos com feedback loop: foi o que a 130 já pagava.
+- **P75 desligado** (`MC7_P75=1` liga): nos logs do FC "merges=0, repeated source decodes avoided=0"; o teste cobre só a função de junção, não o conversor que consome as regiões juntadas; texturas de DB (arrays, páginas de
+  virtual texture) são onde ele poderia agir.
+- **P57 ligado no FC** (as chamadas de imagem/memória/cópia; as escritas de descritor ficam sem tempo): os travamentos de 400-2200 ms da thread do replay não têm causa nomeada (o "new images ... with their first content" do
+  host soma o dele e o do driver). Log: `P57 slow driver call: ...` (≥ 20 ms) e `P57 driver call time since start: ...` a cada 30 s.
+- **Diagnóstico da 133 (host + driver):** 125 mil faltas de página maiores em 85 s (mesma ordem das 129/130: 95-114 mil), memória disponível 2,6 GB → 0,9 GB, RSS 2,2 GB (imagens 640 MiB, pools 450 MiB, scratch 80 MiB); a thread do
+  replay leva ~1,4 ms por falta (swap em flash — "Memory extension" — ou páginas de código/arquivo expulsas). Congelamento de 2,2 s no carregamento da partida (host t=41,7 s, quadro 1460): 190 imagens novas com 1007 faltas maiores
+  na thread do replay, 30 MB de textura em 657 ms; 583 quadros longos em 58 s, 300-430 ms esperando fence de GPU com a GPU ocupada 11-21 ms (a GPU também sofre sob pressão de memória). Cenas pesadas depois do carregamento:
+  GPU p50 29-31 ms com 620-700 draws (31-33 fps; provavelmente as cenas de entrada em campo), menu 150-260 draws a 40-59 fps. A conversão BC→ASTC chegou a 34.816 regiões / 41,6 M blocos / 4.440 imagens em 58 s (carregamento).
+  Pontos de memória que o driver controla já estão no limite (P49 fixo em 1600 MiB só protege a torcida; o host mantém 84-90 imagens "superseded", 150 MiB, porque `DM_VK_IMG_DEAD` está em 0).
+- **Torcida:** inalterada em relação à 133 (arquivos da 114 byte a byte, hold 16, P49 1600).
+Não testado em aparelho.

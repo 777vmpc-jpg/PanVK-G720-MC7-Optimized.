@@ -26,8 +26,9 @@ static bool p57_on(void){
         // D1A/B completed. Avoid two clock reads and shared counter
         // updates on each descriptor write/copy during ordinary play.
         if(!e&&!getenv("DM_TEMP"))return false;
-        bool quiet=p1_title("/01003D100E9C6000")||p1_title("/0100C49025D3E000")||
-                   p1_title("/010035F022078000");
+        /* 118.40.134: FC 27 times the new-image path again (its 400-2200 ms replay stalls in the 118.40.133 log have no named cause: the host's "new images ...
+         * with their first content" covers its work and the driver's together); the descriptor writes, thousands a frame, stay untimed for it (p57_ups_timed) */
+        bool quiet=p1_title("/01003D100E9C6000")||p1_title("/010035F022078000");
         o=nx_compat_mode()&&(e?strcmp(e,"0")!=0:!quiet);
         atomic_store(&on,o);
         LOGI("P57 slow driver call log: %s (calls of 20 ms or more; MC7_SLOW_LOG=0 off)",o?"on":"off");
@@ -131,8 +132,14 @@ static VKAPI_ATTR void VKAPI_CALL p57_copy_i2i(VkCommandBuffer cb,VkImage src,Vk
     r32_copy_image(cb,src,sl,dst,dl,n,regions);
     if(t0)p57_end(P57_COPY_I2I,t0,"%u regions, first %ux%u",n,n&&regions?regions[0].extent.width:0,n&&regions?regions[0].extent.height:0);
 }
+static bool p57_ups_timed(void){
+    static atomic_int st=-1;
+    int v=atomic_load_explicit(&st,memory_order_relaxed);
+    if(v<0){v=!p1_title("/0100C49025D3E000");atomic_store_explicit(&st,v,memory_order_relaxed);}
+    return v!=0;
+}
 static VKAPI_ATTR void VKAPI_CALL p57_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_ups_timed()?p57_start():0;
     p48_update_sets(dev,n,w,m,c);
     if(t0)p57_end(P57_UPDATE_SETS,t0,"%u writes, %u copies",n,m);
 }

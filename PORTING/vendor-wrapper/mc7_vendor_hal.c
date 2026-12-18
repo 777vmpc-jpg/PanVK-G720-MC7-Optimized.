@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.133-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.134-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -898,20 +898,40 @@ __attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd
 #include "mc7_fc_bg_fill.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
+/* P80 (118.40.134): FC 27's lighting set. The Builder's baa800a (118.40.133) turned off the feedback-loop emulation, P66 on the 0.2.2.x host and the
+ * 16-bit / B10G11R11 twins of P68 to get the scene colours right at 1080p; at 720p handheld (DM_OPMODE=0, the user's mode) that build's lighting was
+ * "muito embranquecido" (the 22:57 / 23:32 builds 118.40.129-130, which had them, were "normal" at 720p). Handheld therefore gets the 118.40.130 set again
+ * (feedback-loop emulation of dynamic and classic passes, P66 in every shader, the P68 hold twins for 16-bit float / B10G11R11 / multi-channel 32-bit float
+ * targets), docked keeps baa800a's. MC7_LIGHT_SET=1 forces the handheld set, 0 baa800a's. Decided once the title is known. */
+static atomic_int p80_state=-1;
+static bool p80_light_a(void){
+    int v=atomic_load_explicit(&p80_state,memory_order_relaxed);
+    if(v>=0)return v!=0;
+    if(!nx_compat_mode()||!getenv("DM_TEMP"))return false;       /* asked again once the title is known */
+    const char *e=getenv("MC7_LIGHT_SET"),*om=getenv("DM_OPMODE");
+    const bool handheld=!om||!*om||!strcmp(om,"0");
+    v=p1_title("/0100C49025D3E000")&&(e&&*e?strcmp(e,"0")!=0:handheld);
+    int expect=-1;
+    if(!atomic_compare_exchange_strong(&p80_state,&expect,v))return atomic_load_explicit(&p80_state,memory_order_relaxed)!=0;
+    mc7_nr_expand=v;
+    if(p1_title("/0100C49025D3E000"))
+        LOGI("P80 FC 27 lighting set: %s (%s; DM_OPMODE=%s; MC7_LIGHT_SET=0/1)",v?"118.40.130's: feedback-loop emulation, P66 in every shader, P68 twins for 16-bit / B10G11R11 / multi-channel float targets":
+             "baa800a's: no feedback-loop emulation, no P66 on 0.2.2.x, P68 only on 256x1",e&&*e?"MC7_LIGHT_SET":handheld?"handheld":"docked",om?om:"unset");
+    return v!=0;
+}
 static bool p40_fbl_emu(void){
-    /* 118.40.74: on by default for Hogwarts (MC7_FBL_EMU=0 turns it off).
-     * PanVK, which has the extensions, draws Hogwarts' light and shadow
-     * right on this phone: its host log shows fragment a11fb1bc400662ed
-     * sampling its own 128x128 colour attachment as a feedback loop. On
-     * the vendor driver the host could not say so, and the tiler mixed
-     * finished and stale tiles: square blocks of light and shadow. The
-     * 118.40.34 split turned the picture black because a pass with an
-     * unstored depth was left open; every attachment is stored now. */
+    /* 118.40.74: on by default for Hogwarts and FC 27 (MC7_FBL_EMU=0 turns it
+     * off). PanVK's FC 27 log shows fragment dc446d7f52c14ea6 sampling its own
+     * 1024x1024 colour attachment in 30->60 fps replay/cutscene passes while
+     * the vendor Mali driver lacks the feedback-loop extensions; splitting
+     * both dynamic and classic (DM_VK_CLASSIC_RP=1) passes flushes the tile
+     * buffer before self-sampling draws. 118.40.134: FC 27 only with the P80 handheld set. */
     const char *o=getenv("MC7_FBL_EMU");
     if(o&&!strcmp(o,"0"))return false;
-    bool on=nx_compat_mode()&&p40_hogwarts_host(getenv("DM_BUILD_COMMIT"));
+    const char *b=getenv("DM_BUILD_COMMIT");
+    bool on=nx_compat_mode()&&(p40_hogwarts_host(b)||(p40_fc_etc_host(b)&&p80_light_a()));
     static atomic_bool said;
-    if(on&&!atomic_exchange(&said,true))LOGI("P41 feedback loop emulation: on (default for Hogwarts; MC7_FBL_EMU=0 off); every attachment stored (MC7_FBL_STORE=0 keeps the host's), pass reopened before each self-sampling draw");
+    if(on&&!atomic_exchange(&said,true))LOGI("P41 feedback loop emulation: on (Hogwarts + FC 27 handheld; MC7_FBL_EMU=0 off); every attachment stored (MC7_FBL_STORE=0 keeps the host's), pass reopened before each self-sampling draw");
     return on;
 }
 static bool p40_push_emu(void){
@@ -2636,7 +2656,7 @@ static int p66_on(VkDevice dev){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_NAN_KEEP");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&!p1_host_022(getenv("DM_BUILD_COMMIT")));
+    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_light_a()));   /* 118.40.134: on the 0.2.2.x host with the P80 handheld set */
     int keeps=-1;
     if(want){
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
@@ -3062,7 +3082,8 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp(VkDevice dev,const VkRenderPassCreateInfo *ci,const VkAllocationCallbacks *a,VkRenderPass *out){
     PFN_vkCreateRenderPass fn=(PFN_vkCreateRenderPass)r56_cached_proc(dev,"vkCreateRenderPass");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=fn(dev,ci,a,out);
+    (void)p80_light_a();
+    VkResult r=p40_fbl_emu()?p40_fbl_create_rp(fn,dev,ci,a,out):fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out)mc7_nr_note_rp1(*out,ci);
     return r;
 }
@@ -3070,6 +3091,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp2(VkDevice dev,const VkRen
     PFN_vkCreateRenderPass2 fn=(PFN_vkCreateRenderPass2)r56_cached_proc(dev,"vkCreateRenderPass2");
     if(!fn)fn=(PFN_vkCreateRenderPass2)r56_cached_proc(dev,"vkCreateRenderPass2KHR");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    (void)p80_light_a();   /* mc7_nr_expand before the note classifies the targets */
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out)mc7_nr_note_rp2(*out,ci);
     return r;
@@ -3077,6 +3099,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp2(VkDevice dev,const VkRen
 static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp,const VkAllocationCallbacks *a){
     mc7_nr_rp_del(rp);
     PFN_vkDestroyRenderPass fn=(PFN_vkDestroyRenderPass)r56_cached_proc(dev,"vkDestroyRenderPass");
+    if(p40_fbl_emu())p40_fbl_destroy_rp(fn,dev,rp,a);
     if(fn)fn(dev,rp,a);
 }
 /* P68: the module the game made, with DenormPreserve and P66 as in the
@@ -3118,7 +3141,7 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     return o;
 }
 struct p68_twin_ent { VkPipeline orig, hold; };
-enum { P68_TWIN_CAP = 512, P68_CB_CAP = 256 };
+enum { P68_TWIN_CAP = 1024, P68_CB_CAP = 256 };   /* 118.40.134: 1024 again (the handheld set makes about 256 twins) */
 static struct p68_twin_ent p68_twin_tab[P68_TWIN_CAP];
 static pthread_mutex_t p68_mu = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint p68_twin_cnt;
@@ -3341,6 +3364,7 @@ static PFN_vkVoidFunction mc7_p68_wrap(const char *name, PFN_vkVoidFunction real
 static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const int nr_on=mc7_nr_on(),fill_on=mc7_bg69_on()>0;
+    const bool expand=p80_light_a();   /* P80: the 118.40.130 hold / twin selection (handheld) or baa800a's */
     if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
     const bool hold_on=nr_on&&p68_hold_on();
     uint32_t held=0,filled=0;uint64_t fill_last=0;
@@ -3379,6 +3403,8 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             }
         }
         const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
+        const bool hold_inf=expand?((f32&4)!=0||hold16||p68_is_static_256x1(ci+i)):(hold16||p68_is_static_256x1(ci+i));
+        if(expand&&hold&&!hold_inf&&p1_title("/0100C49025D3E000")&&p68_is_256x1_candidate(ci+i))want_twin=true;
         if(hold_on&&f32){
             static atomic_uint seen;
             const unsigned ix=atomic_fetch_add_explicit(&seen,1,memory_order_relaxed);
@@ -3388,10 +3414,10 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 LOGI("MC7 b2 exposure pipeline #%u fs=%016llx float_kinds=%d narrow_mask=%x hold=%d twin=%d stages=%u",ix,(unsigned long long)fs,f32,mask,hold,want_twin,ci[i].stageCount);
             }
         }
-        if(want_twin&&!hold&&!fill&&!mask){
+        if(want_twin&&(expand?(!fill&&!mask):(!hold&&!fill&&!mask))){
             if(!twin_cand)twin_cand=calloc(n,1);
             if(twin_cand)twin_cand[i]=1;
-            continue;
+            if(!expand||!hold)continue;
         }
         if(!mask&&!hold&&!fill)continue;
         for(uint32_t k=0;k<ci[i].stageCount;k++){
@@ -3408,7 +3434,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     break;
                 }
                 char err[96]="";unsigned hv=0,hs=0;
-                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,hold16||p68_is_static_256x1(ci+i));
+                o=mask?mc7_nr_patch(w,bytes/4,mask,&on,err,sizeof(err)):p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,hold_inf);
                 free(w);
                 if(!o)break;
                 if(hold){
@@ -4017,32 +4043,28 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = vendor_device_proc(dev, name);
-    if(p40_fbl_emu()){
-        if(!strcmp(name,"vkCmdSetAttachmentFeedbackLoopEnableEXT"))return (PFN_vkVoidFunction)p40_fbl_enable;
-        if(real&&!strcmp(name,"vkCmdDraw")){p40_fbl_draw_n=(PFN_vkCmdDraw)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_draw);}
-        if(real&&!strcmp(name,"vkCmdDrawIndexed")){p40_fbl_drawi_n=(PFN_vkCmdDrawIndexed)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawi);}
-        if(real&&!strcmp(name,"vkCmdDrawIndirect")){p40_fbl_drawn_n=(PFN_vkCmdDrawIndirect)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawn);}
-        if(real&&!strcmp(name,"vkCmdDrawIndexedIndirect")){p40_fbl_drawin_n=(PFN_vkCmdDrawIndexedIndirect)real;return mc7_dt_wrap(name,(PFN_vkVoidFunction)p40_fbl_drawin);}
-        if(real&&(!strcmp(name,"vkCmdBeginRendering")||!strcmp(name,"vkCmdBeginRenderingKHR"))){
-            atomic_store(&p40_fbl_begin_native,(PFN_vkCmdBeginRendering)real);return (PFN_vkVoidFunction)p40_fbl_begin;}
-        if(real&&(!strcmp(name,"vkCmdEndRendering")||!strcmp(name,"vkCmdEndRenderingKHR"))){
-            atomic_store(&p40_fbl_end_native,(PFN_vkCmdEndRendering)real);return (PFN_vkVoidFunction)p40_fbl_end;}
-        if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
-            PFN_vkVoidFunction next=intercept_device(name,real);
-            atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
-            return (PFN_vkVoidFunction)p40_fbl_pipelines;
-        }
-    }
     if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
+            if(p40_fbl_emu()){
+                atomic_store(&p40_fbl_pipes_next,p40_io_pipelines);
+                return (PFN_vkVoidFunction)p40_fbl_pipelines;
+            }
             return (PFN_vkVoidFunction)p40_io_pipelines;
         }
         if(real&&!strcmp(name,"vkDestroyShaderModule"))return (PFN_vkVoidFunction)p40_io_destroy_module;
+    }else if(p40_fbl_emu()&&real&&!strcmp(name,"vkCreateGraphicsPipelines")){
+        PFN_vkVoidFunction next=intercept_device(name,real);
+        atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
+        return (PFN_vkVoidFunction)p40_fbl_pipelines;
     }
+    if(p40_fbl_emu()&&!strcmp(name,"vkCmdSetAttachmentFeedbackLoopEnableEXT"))
+        return (PFN_vkVoidFunction)p40_fbl_enable;
     if (nx_compat_mode()&&(strstr(name, "MapMemory2") || strstr(name, "UnmapMemory2")))
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
-    return mc7_p68_wrap(name,mc7_dt_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,intercept_device(name, real)))))));
+    PFN_vkVoidFunction base = intercept_device(name, real);
+    if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
+    return mc7_p68_wrap(name,mc7_dt_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))));
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
