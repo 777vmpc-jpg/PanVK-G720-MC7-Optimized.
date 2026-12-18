@@ -8,6 +8,7 @@
 #include "bc/mc7_etc_runtime_spv.h"
 #include "bc/mc7_astc_spv.h"
 #include "mc7_copy_coalesce.h"
+#include "mc7_bc_batch.h"
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
 #include "mc7_cv12_copy.h"
@@ -53,10 +54,9 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
-    /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
-    bool fbl_in,fbl_classic,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
-    VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil;
-    VkRenderPass fbl_rp_load; VkFramebuffer fbl_fb; VkRect2D fbl_area; uint32_t fbl_nviews,fbl_ncol; VkImageView fbl_views[9]; };   /* P40 push emulation (mc7_push_emu.h) */
+    /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic pass */
+    bool fbl_in,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
+    VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil; };   /* P40 push emulation (mc7_push_emu.h) */
 static void p40_push_pools_reset(struct bc_cmd *c);
 static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped
@@ -287,8 +287,9 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     /* Keep small hot allocations at low headroom, avoiding a recreate
      * storm. Under critical pressure release only at safe reset points.
      * Do not touch active allocations or the hard allocation cap. */
-    if(pressure&&limit>(1ull<<20))limit=1ull<<20;
-    if(retain && pressure<2u && live<(64ull<<20)){
+    if(pressure&&limit>(512ull<<10))limit=512ull<<10;
+    const uint64_t live_cap=pressure?(16ull<<20):(64ull<<20);
+    if(retain && pressure<2u && live<live_cap){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
             if((*p)->capacity<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
@@ -301,7 +302,6 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
     c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
     mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
-    c->fbl_in=c->fbl_classic=c->fbl_drawn=false;c->fbl_aspects=0;
     return release;
 }
 static void bc_free_temps(VkDevice dev,struct bc_temp *list){
@@ -462,7 +462,7 @@ static struct bc_device *bc_init(VkDevice dev){
         VkSpecializationMapEntry maps[2]={{.constantID=0,.offset=0,.size=4},{.constantID=1,.offset=4,.size=4}};
         VkSpecializationInfo spec={.mapEntryCount=2,.pMapEntries=maps,.dataSize=sizeof(local),.pData=local};
         if(i==4)ci.stage.pSpecializationInfo=&spec;
-        r=cp(dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
+        r=p76_compute_call(cp,dev,VK_NULL_HANDLE,1,&ci,NULL,&d->pipe[i]);ds(dev,m,NULL);
         if(r){if(i<4)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
             LOGI("R62 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5)continue;break;}
@@ -603,6 +603,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL cv12_image_format2(VkPhysicalDevice pd,
 }
 static atomic_uint_fast64_t bc_caps_hits,bc_caps_misses,bc_inplace_regions,bc_inplace_bytes,r44_astc_uploads;
 static atomic_uint_fast64_t r45_astc_per_mode[10],r47_copy_regions_saved;
+static atomic_uint_fast64_t p75_layer_merges,p75_decode_reuses;
 static _Thread_local struct {
     VkDevice dev;uint64_t epoch;struct bc_etc_caps caps;
 } r69_caps_memo[8];
@@ -1383,6 +1384,16 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         if(!host_push){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     }
     const uint32_t block=panvk_bc_block_size(fmt),texel=mc7_bc_texel(fmt);
+    /* P75: the vendor decoder already has private scratch and a single
+     * descriptor set. Reduce dispatches instead of caching guest data. */
+    VkBufferImageCopy joined[256];
+    uint32_t merged=0,reused=0;
+    if(etc&&n>1){
+        uint32_t count=mc7_bc_batch_layers(joined,regions,n,block);
+        merged=n-count;
+        regions=joined;n=count;
+    }
+    bool repeat[256]={0};
     uint64_t total=0,inplace_regions=0,inplace_bytes=0;
     const bool can_inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
     const uint32_t dst_block=astc?16:block;
@@ -1401,6 +1412,16 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         if(etc&&n==1&&cv12_pack_upload((uint32_t)w,(uint32_t)h,z,block,row,slice,&compact)){
             source_row=row;source_slice=slice;
             row=compact.row;slice=compact.slice;in=compact.bytes;
+        }
+        /* Identical compressed source and geometry: both image writes
+         * consume the same immutable decoded bytes in this batch. */
+        if(etc&&i&&mc7_bc_same_source(&regions[i-1],r)){
+            decoded[i]=*r;
+            decoded[i].bufferOffset=decoded[i-1].bufferOffset;
+            decoded[i].bufferRowLength=decoded[i-1].bufferRowLength;
+            decoded[i].bufferImageHeight=decoded[i-1].bufferImageHeight;
+            repeat[i]=true;reused++;
+            continue;
         }
         uint64_t dst_row=etc?((w+3)/4)*dst_block:mc7_bc_row(w,texel);
         uint64_t rows=etc?(h+3)/4:h,out=dst_row*rows*z;
@@ -1466,7 +1487,13 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         }
         nc=compact.count;
     }
-    if(etc)nc=mc7_coalesce_copies(copies,nc);
+    if(etc){
+        if(reused){
+            nc=0;
+            for(uint32_t i=0;i<n;i++)if(!repeat[i])copies[nc++]=copies[i];
+        }
+        nc=mc7_coalesce_copies(copies,nc);
+    }
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
@@ -1477,6 +1504,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     uint64_t etc_blocks=0;
     for(uint32_t i=0;i<n;i++){
         if(etc){
+            if(repeat[i])continue;
             push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(etcpc[i]),etcpc[i]);
             dispatch(cb,(etcpc[i][10]+15)/16,(etcpc[i][11]+3)/4,(uint32_t)pc[i].depth);
             etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
@@ -1509,6 +1537,8 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     }
     if(etc){
         atomic_fetch_add_explicit(&r32_etc_blocks,etc_blocks,memory_order_relaxed);
+        if(merged)atomic_fetch_add_explicit(&p75_layer_merges,merged,memory_order_relaxed);
+        if(reused)atomic_fetch_add_explicit(&p75_decode_reuses,reused,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
         uint64_t done=atomic_fetch_add_explicit(&r32_etc_uploads,1,memory_order_relaxed)+1;
@@ -1518,6 +1548,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             (unsigned long long)atomic_load(&r32_etc_rejected),
             (unsigned long long)atomic_load(&bc_inplace_regions),(unsigned long long)(atomic_load(&bc_inplace_bytes)>>20));
         if(done%1024==0)LOGI("R62 scratch retained on completed resets=%llu",(unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed));
+        if(done<=8||done%1024==0)LOGI("P75 upload layer merges=%llu repeated source decodes avoided=%llu",
+            (unsigned long long)atomic_load_explicit(&p75_layer_merges,memory_order_relaxed),
+            (unsigned long long)atomic_load_explicit(&p75_decode_reuses,memory_order_relaxed));
         if(done%1024==0)LOGI("R62 merged upload copy regions cumulative=%llu",
             (unsigned long long)atomic_load_explicit(&r47_copy_regions_saved,memory_order_relaxed));
         return;
