@@ -1,4 +1,4 @@
-name: MC7 b26 FPS memory Native 0.2.2.1 candidate build
+name: MC7 b27 ID9 BC upload Native 0.2.2.1 candidate build
 on:
   push:
     branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b24-vendor-fps]
@@ -613,6 +613,8 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_copy_coalesce.c -o /tmp/test-copy-coalesce
           /tmp/test-copy-coalesce
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_bc_batch.c -o /tmp/test-bc-batch
+          /tmp/test-bc-batch
       - name: Test conservative graphics pool bind tracking
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_pool_bind.c -o /tmp/test-pool-bind
@@ -840,14 +842,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b26 FPS memory Native 0.2.2.1 ID9",
-                      description="B26: B25 (B23 114/B5 graphics and FC policy, 720p handheld, plus the P72 probe and P59 GPU time by pass) plus, for FC 27 only and with nothing drawn changed: P74 memory (a measurement of how Android's allocator treats freed big blocks, which the host's 8.9 MB texture copies fault in again, and the cache limit raised only if that is safe; a memory, vmstat and mapping census in the driver log; the allocator's unused memory handed back under 600 MiB available when it holds 64 MiB or more; the memory types the driver offers). MC7_MALLOC_CACHE=0 and MC7_MALLOC_PURGE=0 turn the two actions off. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b26 FPS memory Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b27 BC upload Native 0.2.2.1 ID9",
+                      description="B27 P75: reduce repeated BCn-to-ASTC/ETC2 compute dispatches and combine tight adjacent layer uploads without changing texture bytes, format, rendering or host configuration. Includes B26: B25 (B23 114/B5 graphics and FC policy, 720p handheld, plus the P72 probe and P59 GPU time by pass) plus, for FC 27 only and with nothing drawn changed: P74 memory (a measurement of how Android's allocator treats freed big blocks, which the host's 8.9 MB texture copies fault in again, and the cache limit raised only if that is safe; a memory, vmstat and mapping census in the driver log; the allocator's unused memory handed back under 600 MiB available when it holds 64 MiB or more; the memory types the driver offers). MC7_MALLOC_CACHE=0 and MC7_MALLOC_PURGE=0 turn the two actions off. The B24 heat policy (P73) is off unless MC7_SUSTAIN=1. Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b27 BC upload Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b26-FPS-ID9.zip
+          archive=MC7-b27-BC-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -856,8 +858,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b24-vendor-fps'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b26-FPS-ID9
-          path: dist/MC7-b26-FPS-ID9.zip
+          name: MC7-b27-BC-ID9
+          path: dist/MC7-b27-BC-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
