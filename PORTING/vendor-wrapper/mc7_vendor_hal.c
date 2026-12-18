@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.127-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.128-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -432,7 +432,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 #include "mc7_heap_budget.h"
 static unsigned r105_available_mib(void);
+struct p76_cache;
 struct tracked_device {
+    struct p76_cache *p76;
     VkDevice device;
     VkPhysicalDeviceMemoryProperties memory;
     VkPhysicalDevice physical;
@@ -579,6 +581,156 @@ static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *litera
         r56_proc_cache[slot].next=victim^1u;
     }
     return fn;
+}
+#include "mc7_p76_pipeline_cache.h"
+/* Only known NXNative application directories, private owner-checked.
+ * Never use arbitrary game paths or storage permissions. */
+static int p76_open_dir(void){
+    static const char *const pkgs[]={"dev.nxnative.android.peanuts","dev.peanuts.app","dev.asterwake.android"};
+    uid_t uid=getuid();char path[192];
+    for(unsigned i=0;i<sizeof pkgs/sizeof pkgs[0];i++){
+        snprintf(path,sizeof path,"/data/user/%u/%s/cache",(unsigned)(uid/100000u),pkgs[i]);
+        int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(parent<0)continue;
+        struct stat st;
+        if(fstat(parent,&st)||st.st_uid!=uid){close(parent);continue;}
+        const char *sub="mc7-p76-vk-pcache-v1";
+        if(mkdirat(parent,sub,0700)&&errno!=EEXIST){close(parent);continue;}
+        int dir=openat(parent,sub,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        close(parent);
+        if(dir<0)continue;
+        if(fstat(dir,&st)||st.st_uid!=uid||(st.st_mode&077)){close(dir);continue;}
+        return dir;
+    }
+    return -1;
+}
+static bool p76_memory_ok(void){return r105_available_mib()>=768;}
+static void p76_start_device(struct tracked_device *d){
+    const char *temp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
+    PFN_vkGetPhysicalDeviceProperties props=atomic_load(&p35_native_props);
+    if(!temp||temp[0]!='/'||!build||!*build||!props)return;
+    VkPhysicalDeviceProperties real={0};props(d->physical,&real);
+    if(real.vendorID!=0x13b5u||!strstr(real.deviceName,"G720"))return;
+    if(!p76_memory_ok()){LOGI("P76 pipeline cache skipped under memory pressure");return;}
+    int dir=p76_open_dir();
+    if(dir<0){LOGI("P76 private pipeline cache unavailable (original calls preserved)");return;}
+    d->p76=p76_new(dir,d->device,&real,
+        (PFN_vkCreatePipelineCache)r56_cached_proc(d->device,"vkCreatePipelineCache"),
+        (PFN_vkGetPipelineCacheData)r56_cached_proc(d->device,"vkGetPipelineCacheData"),
+        (PFN_vkDestroyPipelineCache)r56_cached_proc(d->device,"vkDestroyPipelineCache"),p76_memory_ok);
+    LOGI("P76 private Vulkan cache %s loaded=%zu background=%d",
+        d->p76?"ready":"unavailable",d->p76?d->p76->loaded:0,d->p76&&d->p76->started);
+}
+static struct p76_cache *p76_find(VkDevice dev){
+    struct p76_cache *p=NULL;
+    pthread_mutex_lock(&memory_lock);
+    for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){p=d->p76;break;}
+    pthread_mutex_unlock(&memory_lock);
+    return p; /* Vulkan externally synchronizes destruction of the device. */
+}
+static void p76_stop_device(VkDevice dev){
+    struct p76_cache *p=p76_find(dev);
+    if(!p)return;
+    LOGI("P76 private cache pipelines=%llu contention fallback=%llu compile calls over 16.67ms=%llu",
+        (unsigned long long)atomic_load(&p->built),(unsigned long long)atomic_load(&p->contention),
+        (unsigned long long)atomic_load(&p->slow_calls));
+    pthread_mutex_lock(&memory_lock);
+    for(struct tracked_device *d=devices;d;d=d->next)if(d->device==dev){d->p76=NULL;break;}
+    pthread_mutex_unlock(&memory_lock);
+    p76_delete(p);
+}
+static void p76_log_compile(struct p76_cache *p,uint64_t start,uint32_t n,VkResult r,const char *kind){
+    if(!p||!start)return;
+    uint64_t end=r101_now_us();if(end<start||end-start<16667)return;
+    uint64_t slow=atomic_fetch_add_explicit(&p->slow_calls,1,memory_order_relaxed)+1;
+    if(slow<=8||!(slow&255u))LOGI("P76 %s pipeline cache path: %.2f ms n=%u result=%d slow_calls=%llu",
+        kind,(double)(end-start)/1000.0,n,r,(unsigned long long)slow);
+}
+static VkResult p76_compute_call(PFN_vkCreateComputePipelines f,VkDevice dev,VkPipelineCache cache,
+    uint32_t n,const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
+    if(!f)return VK_ERROR_INITIALIZATION_FAILED;
+    if(cache||!n||!info)return f(dev,cache,n,info,a,out);
+    struct p76_cache *p=p76_find(dev);
+    for(uint32_t i=0;p&&i<n;i++)if(!p76_cacheable(info[i].flags,info[i].pNext))p=NULL;
+    VkPipelineCache selected=p76_acquire(p,cache);
+    uint64_t start=selected?r101_now_us():0;
+    VkResult r=f(dev,selected,n,info,a,out);
+    p76_release(p,selected,cache,r,n);
+    p76_log_compile(p,start,n,r,"compute");return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p76_graphics(VkDevice dev,VkPipelineCache cache,
+    uint32_t n,const VkGraphicsPipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
+    struct p76_cache *p=p76_find(dev);
+    PFN_vkCreateGraphicsPipelines f=p?atomic_load(&p->graphics):NULL;
+    if(!f)f=(PFN_vkCreateGraphicsPipelines)r56_cached_proc(dev,"vkCreateGraphicsPipelines");
+    if(!f)return VK_ERROR_INITIALIZATION_FAILED;
+    if(cache||!n||!info)return f(dev,cache,n,info,a,out);
+    for(uint32_t i=0;p&&i<n;i++)if(!p76_cacheable(info[i].flags,info[i].pNext))p=NULL;
+    VkPipelineCache selected=p76_acquire(p,cache);
+    uint64_t start=selected?r101_now_us():0;
+    VkResult r=f(dev,selected,n,info,a,out);
+    p76_release(p,selected,cache,r,n);
+    p76_log_compile(p,start,n,r,"graphics");return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p76_compute(VkDevice dev,VkPipelineCache cache,
+    uint32_t n,const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
+    struct p76_cache *p=p76_find(dev);
+    PFN_vkCreateComputePipelines f=p?atomic_load(&p->compute):NULL;
+    if(!f)f=(PFN_vkCreateComputePipelines)r56_cached_proc(dev,"vkCreateComputePipelines");
+    return p76_compute_call(f,dev,cache,n,info,a,out);
+}
+static PFN_vkVoidFunction p76_route(VkDevice dev,const char *name,PFN_vkVoidFunction next){
+    if(!next||!name)return next;
+    bool graphics=!strcmp(name,"vkCreateGraphicsPipelines");
+    if(!graphics&&strcmp(name,"vkCreateComputePipelines"))return next;
+    struct p76_cache *p=p76_find(dev);
+    if(!p)return next;
+    if(graphics){atomic_store(&p->graphics,(PFN_vkCreateGraphicsPipelines)next);return (PFN_vkVoidFunction)p76_graphics;}
+    atomic_store(&p->compute,(PFN_vkCreateComputePipelines)next);return (PFN_vkVoidFunction)p76_compute;
+}
+#include "mc7_p77_barriers.h"
+static _Atomic(PFN_vkCmdPipelineBarrier) p77_bar;
+static _Atomic(PFN_vkCmdPipelineBarrier2) p77_bar2,p77_bar2khr;
+static atomic_uint_fast64_t p77_saved;
+static VKAPI_ATTR void VKAPI_CALL p77_barrier(VkCommandBuffer cb,VkPipelineStageFlags src,VkPipelineStageFlags dst,
+    VkDependencyFlags flags,uint32_t n,const VkMemoryBarrier *mem,uint32_t nb,const VkBufferMemoryBarrier *buf,
+    uint32_t ni,const VkImageMemoryBarrier *img){
+    PFN_vkCmdPipelineBarrier f=atomic_load(&p77_bar);
+    VkMemoryBarrier out[P77_MAX];uint32_t k=p77_legacy(mem,n,out);
+    if(k<n){atomic_fetch_add_explicit(&p77_saved,n-k,memory_order_relaxed);mem=out;}
+    if(f)f(cb,src,dst,flags,k,mem,nb,buf,ni,img);
+}
+static void p77_barrier2_impl(PFN_vkCmdPipelineBarrier2 f,VkCommandBuffer cb,const VkDependencyInfo *info){
+    if(!f)return;
+    if(!info||info->pNext||info->sType!=VK_STRUCTURE_TYPE_DEPENDENCY_INFO){f(cb,info);return;}
+    VkMemoryBarrier2 out[P77_MAX];uint32_t k=p77_sync2(info->pMemoryBarriers,info->memoryBarrierCount,out);
+    if(k==info->memoryBarrierCount){f(cb,info);return;}
+    VkDependencyInfo copy=*info;copy.memoryBarrierCount=k;copy.pMemoryBarriers=out;
+    atomic_fetch_add_explicit(&p77_saved,info->memoryBarrierCount-k,memory_order_relaxed);f(cb,&copy);
+}
+static VKAPI_ATTR void VKAPI_CALL p77_barrier2(VkCommandBuffer cb,const VkDependencyInfo *info){
+    p77_barrier2_impl(atomic_load(&p77_bar2),cb,info);
+}
+static VKAPI_ATTR void VKAPI_CALL p77_barrier2_khr(VkCommandBuffer cb,const VkDependencyInfo *info){
+    p77_barrier2_impl(atomic_load(&p77_bar2khr),cb,info);
+}
+static PFN_vkVoidFunction p77_route(VkDevice dev,const char *name,PFN_vkVoidFunction next){
+    if(!name||!next)return next;
+    bool legacy=!strcmp(name,"vkCmdPipelineBarrier"),core=!strcmp(name,"vkCmdPipelineBarrier2");
+    if(!legacy&&!core&&strcmp(name,"vkCmdPipelineBarrier2KHR"))return next;
+    if(!p76_find(dev))return next;
+    /* Never replace an existing dispatch target with a different one:
+     * command buffers routed for the first device keep their original ABI. */
+    if(legacy){
+        PFN_vkCmdPipelineBarrier f=NULL,target=(PFN_vkCmdPipelineBarrier)next;
+        if(atomic_compare_exchange_strong(&p77_bar,&f,target)||f==target)return (PFN_vkVoidFunction)p77_barrier;
+    }else{
+        _Atomic(PFN_vkCmdPipelineBarrier2) *slot=core?&p77_bar2:&p77_bar2khr;
+        PFN_vkCmdPipelineBarrier2 f=NULL,target=(PFN_vkCmdPipelineBarrier2)next;
+        if(atomic_compare_exchange_strong(slot,&f,target)||f==target)
+            return core?(PFN_vkVoidFunction)p77_barrier2:(PFN_vkVoidFunction)p77_barrier2_khr;
+    }
+    return next;
 }
 #include "mc7_gpu_probe.h"
 static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
@@ -1207,6 +1359,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *thermal_opt=getenv("MC7_THERMAL_LOG");
     d->thermal_user=!thermal_opt||strcmp(thermal_opt,"0");
     if(d->thermal_user)r115_telemetry_get();
+    if(nx_compat_mode())p76_start_device(d);
     pthread_mutex_lock(&memory_lock);
     d->next = devices;
     devices = d;
@@ -1234,6 +1387,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     bc_destroy_device(dev);
+    p76_stop_device(dev);
+    LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
     struct tracked_memory **m = &memories[bucket];
@@ -3845,7 +4000,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return mc7_uw_route(name,bridge_gdpa_inner(dev,name));
+    return p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name))));
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
