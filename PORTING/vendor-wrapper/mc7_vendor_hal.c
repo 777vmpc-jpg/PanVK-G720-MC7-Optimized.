@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.123-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.133-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -137,6 +137,7 @@ static void bridge_log(int priority,const char *fmt,...)
 }
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
+#include "mc7_host_pool.h"
 #include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
@@ -4561,8 +4562,10 @@ static void mc7_fc_cache_limit(void){
      * 0 leaves the host's own limit. */
     if(p1_title("/0100C49025D3E000")&&!getenv("DM_VK_IMG_LIMIT_MB")){
         const char *il=getenv("MC7_IMG_LIMIT_MB");
-        const unsigned total_mib=mc7_total_ram_mib();
-        if(!il||!*il)il=(total_mib>0&&total_mib<=9216u)?"1024":"1600";
+        /* 118.40.133: 1600 MiB as in build 114 and b5 on every device (b23 had 1536 under 9 GiB, the Builder's baa800a 1024): the limit is
+         * what keeps the crowd's pool textures (and the 16384-wide row images P47 follows) from being evicted as "unused"; the images of a match are
+         * 0.2-0.5 GiB, so a cap this high costs no memory until a long session fills it. */
+        if(!il||!*il)il="1600";
         if(strcmp(il,"0"))setenv("DM_VK_IMG_LIMIT_MB",il,1);
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
@@ -4699,10 +4702,28 @@ static void p58_wide_upload(const char *build){
  * MC7_GPU_PROF=0 off, MC7_GPU_PROF=<n> another interval.
  * 118.40.118: off unless asked (MC7_GPU_PROF=<n>): the profiled frame is a
  * hitch every 15 s, and the profile has been read (112). */
+/* P78 (118.40.129): the host's big temporary blocks (the crowd's 8.9 MB texture copy, 20 times a second) wait in a pool instead of being mapped and unmapped
+ * each time (50,000 page faults a second on the replay thread in the 118.40.126 log); mc7_host_pool.h. FC 27 on the host revisions known to the FC policies
+ * only; MC7_HOST_POOL=0 leaves the allocator alone. */
+static void p78_host_pool(const char *build){
+    static atomic_int once;
+    const char *e=getenv("MC7_HOST_POOL");
+    if(!nx_compat_mode()||!p1_title("/0100C49025D3E000")||atomic_exchange(&once,1))return;
+    if((e&&!strcmp(e,"0"))||!p1_host_recognized(build)){LOGI("P78 host pool: left alone (%s)",e&&!strcmp(e,"0")?"MC7_HOST_POOL=0":"host revision not known to the FC policies");return;}
+    int rc=mc7_hp_install("libnxhost");
+    static const char *const why[]={"patched","no library named libnxhost* is loaded","the library does not import both malloc and free","a page of its GOT would not become writable","malloc is not libc's","already patched"};
+    LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in %u slots, %u MiB at most",why[rc<6?rc:4],
+        mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
+}
 static void p59_gpu_prof(const char *build){
+    p78_host_pool(build);
     const char *o=getenv("MC7_GPU_PROF");
-    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
-        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    /* 118.40.130: FC 27 on the known 0.2.2.x host: GPU time by pass, one frame in 1800 (in the 118.40.129 test the GPU p50 went from 11 to 15-21 ms in some scenes and
+     * nothing said which pass); the profiled frame is the only one that changes (the host's encoder is off in it). MC7_GPU_PROF=0 off. */
+    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="1800";
+    bool on=nx_compat_mode()&&o&&atoi(o)>0&&
+        ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
+         (p1_title("/0100C49025D3E000")&&p1_host_recognized(build)));
     if(on)setenv("DM_VK_GPUPROF",o,0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");

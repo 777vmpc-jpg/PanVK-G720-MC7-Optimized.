@@ -17,7 +17,7 @@ static atomic_uint_fast64_t mc7_df_compacts,mc7_df_released,mc7_df_enqueue_oom;
 static struct mc7_df_mem *mc7_df_mem[2048];
 static uint64_t mc7_df_stamp;
 static atomic_int mc7_df_state=-1;
-static int mc7_df_hold=8;
+static int mc7_df_hold=16;
 static PFN_vkDestroyBufferView mc7_df_bv_n;
 static PFN_vkDestroyImageView mc7_df_iv_n;
 static PFN_vkDestroyImage mc7_df_im_n;

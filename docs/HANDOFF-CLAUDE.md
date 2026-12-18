@@ -705,3 +705,20 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
   também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
   quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
   Não testado em aparelho.
+
+## 118.40.133 — (branch mali/mc7-b23-baa800a-crowd, sobre o baa800a do Builder, run 50254593556) torcida como na 114 / b5
+Pedido do usuário: "pegar essa versão [baa800a] e atualizar pra corrigir a torcida; pegar a build 114 ou a b5, que foi estável nas torcidas, e implementar nessa versão".
+Auditoria da torcida no baa800a contra a 114 (2862aa7) e a b5 (751b3c7): o espelho P47 (`mc7_tbuf_mirror.h`) só diferia da 114 num comentário (o Builder disse "intacto", mas não era byte a byte);
+`mc7_tbuf_refresh/bits/atom.h` e os testes iguais; os ganchos do HAL (`mc7_tm_/mc7_tr_/mc7_df_` na mesma ordem) iguais; P75 (lotes BC→ETC), P76 (cache de pipelines) e P77 (barreiras globais
+idênticas na mesma chamada) não tocam a torcida. O que o commit de "economia de RAM" do Builder enfraqueceu e a 114/b5 não tinham:
+- **P41 (`mc7_df_hold`) 16 → 8 submits**: é a correção da torcida piscando (views/imagens pequenas destruídas enquanto quadros em voo ainda as leem). Voltou a 16 (o arquivo fica idêntico ao da b5).
+- **P49 (limite do cache de imagens) 1024 MiB em aparelho ≤ 9 GiB**: na 114 e na b5 é 1600 (a b23 tinha 1536). O limite é o que impede o host de expulsar as texturas da torcida (lidas só pelo pool)
+  como "sem uso": com o limite fixo o host não mede pressão para imagens (`g_img_pinned`). As imagens de uma partida ficam em 0,2–0,5 GiB nos logs, então 1600 não custa memória até uma sessão longa. Voltou a 1600.
+- `mc7_tbuf_mirror.h` restaurado byte a byte da 114.
+Mantido do baa800a: FBL desligado no FC, P66 desligado no 0.2.2.x, P75-P77, P76, divisão replay/encoder (cpu6,7 / cpu4,5), M_PURGE sob pressão, upload 3 / 262144 (o "stock" da b5).
+Acrescentado da linha 129-132 (que o usuário testou): P78 (pool dos blocos grandes do host; `MC7_HOST_POOL=0` desliga) e P59 ligado no FC com host conhecido (`MC7_GPU_PROF=0` desliga).
+Não repetido (regrediu na 131): isenção da torcida de NaN bits/P66/loop guard e robustez 1/1 (P79).
+- CI: a política confere os 7 arquivos da torcida contra a 114 (`CROWD114.blobs`), `mc7_defer_destroy.h` contra a b5 (`CROWDB5.blobs`), e que o limite 1600 e o hold 16 existem.
+- Observação das medições antigas: nas corridas 129/130 o espelho P47 contou "images mapped" 1245 (≈5 imagens da torcida refeitas por segundo) na 129 e 3 na 130; a diferença entre as duas foi a separação dos
+  núcleos do encoder (P24) e o P59. No log novo: se "images mapped … at once" crescer ~5/s, o host está refazendo as imagens da torcida (é o que pisca).
+Não testado em aparelho.

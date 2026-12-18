@@ -1,7 +1,7 @@
 name: MC7 b20 exact native 0.2.2/0.2.2.1 policy
 on:
   push:
-    branches: [mali/mc7-b20-vendor-integrated]
+    branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b23-baa800a-crowd]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,6 +16,24 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: The crowd is build 114's and b5's, byte for byte, with their lifetime settings
+        run: |
+          set -euo pipefail
+          # FC 27's crowd (the P47 buffer-texture mirror, its refresh / bits / atom helpers and their tests) is build 114's (2862aa70), as the user asked;
+          # the deferred destroy of small image resources (P41: the crowd's flicker fix, 16 submits) is b5's. A change fails the build.
+          cd PORTING/vendor-wrapper
+          bad=0
+          for list in CROWD114.blobs CROWDB5.blobs; do
+            while read -r want f; do
+              got="$(git hash-object "$f")"
+              if [ "$got" != "$want" ]; then echo "CROWD CHANGED: $f is $got, $list has $want"; bad=1; fi
+            done < "$list"
+          done
+          test "$bad" = 0
+          # the image cache limit that keeps the crowd's textures (P49: 1600 MiB as in 114 / b5) and the 16-submit hold are not lowered
+          grep -q 'if(!il||!\*il)il="1600";' mc7_vendor_hal.c
+          grep -q '^static int mc7_df_hold=16;' mc7_defer_destroy.h
+          echo "crowd files identical to build 114 / b5: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
       - name: Old and new host gates
         run: |
           set -euo pipefail
