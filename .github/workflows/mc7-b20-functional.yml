@@ -37,8 +37,8 @@ jobs:
           src=PORTING/vendor-wrapper
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
           export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-          for t in p1_host b11_native022 p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light cv12_copy cv12_signed_view; do
-            clang -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Iheaders/include "$src/test_$t.c" -o "results/sanitizers/test-$t"
+          for t in p1_host b11_native022 p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light cv12_copy cv12_signed_view p82_position p83_trim; do
+            clang -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -pthread -Iheaders/include "$src/test_$t.c" -o "results/sanitizers/test-$t"
             "results/sanitizers/test-$t" 2>&1 | tee "results/sanitizers/$t.log"
           done
           echo 'PASS: selected CPU policy fixtures under ASan and UBSan' | tee results/sanitizers/status.txt

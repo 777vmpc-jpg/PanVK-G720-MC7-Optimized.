@@ -48,6 +48,12 @@ jobs:
             env -i PATH="$PATH" "/tmp/$t"
           done
           env -i PATH="$PATH" /tmp/b11_native022 b208b0cc8ca4
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_db_defaults.c" -o /tmp/test-db-defaults
+          env -i PATH="$PATH" /tmp/test-db-defaults
+          cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_p82_position.c" -o /tmp/test-p82-position
+          /tmp/test-p82-position
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread "$src/test_p83_trim.c" -o /tmp/test-p83-trim
+          /tmp/test-p83-trim
           cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_display.c" -o /tmp/display
           env -i PATH="$PATH" /tmp/display
           test "$(git hash-object "$src/mc7_nan_hold.h")" = bef2caf11b3ab0032f805933b0f32d64a1fbc9fe

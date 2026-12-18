@@ -193,8 +193,16 @@ int main(void){
     assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
-    assert(!strcmp(getenv("MC7_NAN_KEEP"),"0"));
-    assert(!strcmp(getenv("MC7_NAN_BITS"),"0"));
+    assert(!strcmp(getenv("MC7_NAN_KEEP"),"1"));
+    assert(!strcmp(getenv("MC7_NAN_BITS"),"1"));
+    assert(p82_position_profile("b208b0cc8ca4"));
+    assert(!p82_position_profile("8d8214e74b60"));
+    assert(!p82_position_profile("unknown"));
+    assert(!setenv("MC7_NAN_KEEP","0",1));
+    assert(!setenv("MC7_NAN_BITS","0",1));
+    assert(mc7_cv6_performance("b208b0cc8ca4"));
+    assert(!strcmp(getenv("MC7_NAN_KEEP"),"0")&&!strcmp(getenv("MC7_NAN_BITS"),"0"));
+    assert(!unsetenv("MC7_NAN_BITS"));
     assert(!strcmp(getenv("MC7_TBUF_ATOMIC"),"0"));
     assert(!unsetenv("DM_VK_GIVEBACK_ASYNC"));
     assert(!unsetenv("MC7_NAN_KEEP"));

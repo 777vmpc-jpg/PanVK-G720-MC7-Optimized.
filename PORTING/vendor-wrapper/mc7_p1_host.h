@@ -57,6 +57,11 @@ static inline bool p1_title(const char *id);
 static inline bool mc7_mali_tbuf_writeback_default(bool hogwarts,bool ds2){
     return hogwarts||ds2;
 }
+/* P82: use the conservative invariant pass on the exact reviewed native
+ * 0.2.2 family and two affected games only; Core-v2 owns its own module hook. */
+static inline bool p82_position_profile(const char *build){
+    return p1_host_022(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
+}
 static inline bool p1_021_profile(const char *build){
     return p1_host_portable(build)&&(p1_title("/0100C49025D3E000")||
         p1_title("/0100F2C0115B6000")||p1_title("/0100F7E00C70E000")||
@@ -301,13 +306,12 @@ static inline bool mc7_cv6_performance(const char *build){
     setenv("DM_VK_UPLOAD_MT",p1_host_022(build)?"3":"5",0);
     setenv("DM_VK_UPLOAD_MT_MIN",p1_host_022(build)?"262144":"131072",0);
     setenv("DM_THERMAL_CAP","1",0);
-    /* Do not introduce a global NaN rewrite in Sparking; restore pre-P5
-     * floating-point behavior and true atomic operations. The vendor
-     * texel-buffer atomic erratum may still be present: not a proven fix.
-     * Leave the existing loop guard and fence waits intact. */
+    /* 118.40.138: 137 enabled P40/P66 for Sparking, but this earlier
+     * profile supplied explicit zero before the module hook saw its default.
+     * Keep title-local native atomics and honor explicit diagnostic overrides. */
     if(db){
-        setenv("MC7_NAN_KEEP","0",0);
-        setenv("MC7_NAN_BITS","0",0);
+        setenv("MC7_NAN_KEEP","1",0);
+        setenv("MC7_NAN_BITS","1",0);
         setenv("MC7_TBUF_ATOMIC","0",0);
     }
     return true;

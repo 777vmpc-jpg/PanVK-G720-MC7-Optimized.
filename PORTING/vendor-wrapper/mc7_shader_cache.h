@@ -231,6 +231,39 @@ struct r103_ram_entry {
 static pthread_mutex_t r103_ram_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct r103_ram_entry r103_ram[R103_RAM_SLOTS];
 static uint64_t mc7_ram_clock;
+/* P83: trim only CPU-owned optimized shader copies. Live Vulkan objects,
+ * texture caches, in-flight memory and the on-disk namespace remain intact.
+ * A pressure level halves/quarters the ways in each LRU set. */
+static unsigned p83_ram_ways=MC7_RAM_WAYS; /* protected by r103_ram_mu */
+static inline unsigned p83_pressure_level(unsigned available,unsigned previous){
+    if(!available)return previous; /* meminfo unavailable */
+    if(available<512u)return 2;
+    if(available<768u)return previous==2?2:1;
+    if(previous==2&&available<896u)return 2;
+    if(available<1024u&&previous)return 1;
+    return 0;
+}
+static inline unsigned p83_trim_ram(unsigned level){
+    const unsigned cap=level>=2?1u:level==1?2u:MC7_RAM_WAYS;
+    unsigned removed=0;
+    pthread_mutex_lock(&r103_ram_mu);
+    if(cap<p83_ram_ways){
+        for(unsigned base=0;base<R103_RAM_SLOTS;base+=MC7_RAM_WAYS){
+            for(;;){
+                unsigned live=0;struct r103_ram_entry *oldest=NULL;
+                for(unsigned i=0;i<MC7_RAM_WAYS;i++){
+                    struct r103_ram_entry *e=&r103_ram[base+i];
+                    if(!e->payload)continue;
+                    live++;if(!oldest||e->stamp<oldest->stamp)oldest=e;
+                }
+                if(live<=cap)break;
+                free(oldest->payload);*oldest=(struct r103_ram_entry){0};removed++;
+            }
+        }
+    }
+    p83_ram_ways=cap;
+    pthread_mutex_unlock(&r103_ram_mu);return removed;
+}
 static inline unsigned mc7_ram_set(uint64_t h){
     return (unsigned)(h&(MC7_RAM_SETS-1))*MC7_RAM_WAYS;
 }
@@ -272,13 +305,15 @@ static void r103_ram_put(const uint32_t *src,size_t n,const uint32_t *out,size_t
     /* Explicit priority: exact match, first unused way, oldest live way.
      * Never let an empty way participate in LRU comparisons. */
     struct r103_ram_entry *match=NULL,*empty=NULL,*oldest=NULL;
+    unsigned live=0;
     for(unsigned i=0;i<MC7_RAM_WAYS;i++){
         struct r103_ram_entry *e=&r103_ram[base+i];
         if(mc7_ram_equal(e,h,src,n)){match=e;break;}
         if(!e->payload){if(!empty)empty=e;continue;}
+        live++;
         if(!oldest||e->stamp<oldest->stamp)oldest=e;
     }
-    struct r103_ram_entry *victim=match?match:empty?empty:oldest;
+    struct r103_ram_entry *victim=match?match:(empty&&live<p83_ram_ways)?empty:oldest;
     /* Never replace a validated positive entry with a negative one. */
     if(!on&&match&&match->on){
         match->stamp=++mc7_ram_clock;

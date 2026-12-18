@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.137-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.138-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -603,7 +603,11 @@ static int p76_open_dir(void){
     }
     return -1;
 }
-static bool p76_memory_ok(void){return r105_available_mib()>=768;}
+static void p83_pressure_observe(unsigned available);
+static bool p76_memory_ok(void){
+    unsigned available=r105_available_mib();p83_pressure_observe(available);
+    return available>=768;
+}
 static void p76_start_device(struct tracked_device *d){
     const char *temp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
     PFN_vkGetPhysicalDeviceProperties props=atomic_load(&p35_native_props);
@@ -2460,6 +2464,28 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_tex_probe_guard.h"
 #include "mc7_loop_guard.h"
 #include "mc7_shader_cache.h"
+/* P83: memory advice applies only to our private RAM cache. The host's
+ * texture eviction and FC's 114/B5 lifetime/cap do not change. The P76
+ * background worker also samples this, even between shader creations. */
+static pthread_mutex_t p83_pressure_mu=PTHREAD_MUTEX_INITIALIZER;
+static unsigned p83_level;
+static atomic_uint_fast64_t p83_last_poll;
+static void p83_pressure_observe(unsigned available){
+    if(!available)return;
+    pthread_mutex_lock(&p83_pressure_mu);
+    const unsigned next=p83_pressure_level(available,p83_level);
+    if(next!=p83_level){
+        unsigned removed=p83_trim_ram(next);p83_level=next;
+        LOGI("P83 shader RAM cache pressure=%u available=%u MiB evicted=%u (live images unchanged)",next,available,removed);
+    }
+    pthread_mutex_unlock(&p83_pressure_mu);
+}
+static void p83_pressure_poll(void){
+    uint64_t now=r101_now_us();uint_fast64_t prev=atomic_load_explicit(&p83_last_poll,memory_order_relaxed);
+    if(!now||now<prev||(prev&&now-prev<2000000u))return;
+    if(atomic_compare_exchange_strong_explicit(&p83_last_poll,&prev,now,memory_order_relaxed,memory_order_relaxed))
+        p83_pressure_observe(r105_available_mib());
+}
 
 /* The loader can still be attaching dispatch state while this callback
  * runs. Remember the queue for the reviewed host's initialization timeline,
@@ -2776,7 +2802,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             on=e?strcmp(e,"0")!=0:   /* 118.40.52: opt-in; it did not fix Hogwarts' shadows */
                 cv5_float_profile();
             atomic_store(&nb_on,on);
-            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
+            LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 / Sparking float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
     }
     uint32_t *nb=NULL;
@@ -3632,7 +3658,36 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     free(c);free(bs);free(at);free(st);free(tmp);
     return r;
 }
+#include "mc7_p82_position.h"
+static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out);
+/* P82: the already-rewritten module enters the existing optimizer/cache
+ * under its own byte-exact key. No original-hash or crowd-table mutation. */
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out){
+    if(nx_compat_mode()&&p82_position_profile(getenv("DM_BUILD_COMMIT"))&&
+       ci&&ci->pCode&&!ci->pNext&&!ci->flags&&!a&&!(ci->codeSize%4)){
+        const char *off=getenv("MC7_POS_INVARIANT");
+        if(!off||strcmp(off,"0")){
+            size_t n=0;uint32_t *w=p82_invariant(ci->pCode,ci->codeSize/4,&n);
+            if(w){
+                char err[160]={0};
+                if(mc7_spv_validate(w,n,err,sizeof err)==1){
+                    VkShaderModuleCreateInfo m=*ci;m.pCode=w;m.codeSize=n*4;
+                    VkResult r=r63_create_shader_base(dev,&m,a,out);free(w);
+                    if(r==VK_SUCCESS){static atomic_uint count;unsigned k=atomic_fetch_add(&count,1)+1;
+                        if(k<=4||!(k&255u))LOGI("P82 position invariant: %u accepted vertex modules",k);
+                        return r;
+                    }
+                    if(r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_HOST_MEMORY||r==VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
+                    LOGI("P82 position invariant HAL rejection %d, original module retained",r);
+                }else{free(w);LOGI("P82 position invariant refused by validator: %s",err);}
+            }
+        }
+    }
+    return r63_create_shader_base(dev,ci,a,out);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
     PFN_vkCreateShaderModule fn=(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -3671,6 +3726,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
     if(!candidate)return fn(dev,ci,a,out);
     /* P15: defer disk index setup until the first eligible graphics shader. */
     pthread_once(&r64_cache_once,r64_cache_init);
+    p83_pressure_poll();
     static atomic_uint_fast64_t ram_hits,ram_negative;
     bool fresh=false,from_disk=false;
     int memo=r103_ram_get(ci->pCode,input_n,&words,&n);

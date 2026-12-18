@@ -676,6 +676,14 @@ jobs:
           /tmp/test-p1-host
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_db_defaults.c -o /tmp/test-db-defaults
           /tmp/test-db-defaults
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p82_position.c -o /tmp/test-p82-position
+          /tmp/test-p82-position
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread PORTING/vendor-wrapper/test_p83_trim.c -o /tmp/test-p83-trim
+          /tmp/test-p83-trim
+          printf '%s\n' '#version 450' 'layout(location=0) in vec4 p;' 'void main(){gl_Position=p;}' >/tmp/p82.vert
+          glslangValidator -V /tmp/p82.vert -o /tmp/p82-original.spv
+          /tmp/test-p82-position /tmp/p82-original.spv /tmp/p82-invariant.spv
+          spirv-val --target-env vulkan1.1 /tmp/p82-invariant.spv
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_w15.c -o /tmp/test-w15
           /tmp/test-w15
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_cv5.c -o /tmp/test-cv5
@@ -848,14 +856,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 crowd 5 Native 0.2.2.1 ID9",
-                      description="B23: B22 (114/B5 graphics and FC policy) plus, for FC 27 on Native 0.2.2/0.2.2.1 only: no whole-index texel-buffer walk per draw (DM_VK_SB_GW=0; its marks have no reader with FC texel-buffer write-back off) and 0.2.1 behaviour for the new address, uniform-shadow and global-memory switches. P62/P69 fill on as B5; no forced dead-image sweep, zero-share switch or render-target trace. B5 Witcher 3 and B7/B8 W3/Hogwarts light retained. Hogwarts hotfix: disable synthetic P42 projection unless verified native plan; temporary 16:9 fit, original render scale, no global shader rewrite. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b23 114-B5 crowd 5 Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 138 Native 0.2.2.1 ID9",
+                      description="B23: B22 (114/B5 graphics and FC policy) plus, for FC 27 on Native 0.2.2/0.2.2.1 only: no whole-index texel-buffer walk per draw (DM_VK_SB_GW=0; its marks have no reader with FC texel-buffer write-back off) and 0.2.1 behaviour for the new address, uniform-shadow and global-memory switches. P62/P69 fill on as B5; no forced dead-image sweep, zero-share switch or render-target trace. B5 Witcher 3 and B7/B8 W3/Hogwarts light retained. Hogwarts hotfix: disable synthetic P42 projection unless verified native plan; temporary 16:9 fit, original render scale, no global shader rewrite. P82 vertex invariant for reviewed FC/Sparking; P83 private RAM shader cache trims under pressure; Sparking P40/P66 default conflict corrected, TBUF and sized SSBO GPU-write tracking retained. Core-v2 engine-owned graph/texture/PSO work remains host-side. Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 138 Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b23-114-B5-CROWD5-ID9.zip
+          archive=MC7-b23-114-B5-CV2-138-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -864,8 +872,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b23-114-B5-CROWD5-ID9
-          path: dist/MC7-b23-114-B5-CROWD5-ID9.zip
+          name: MC7-b23-114-B5-CV2-138-ID9
+          path: dist/MC7-b23-114-B5-CV2-138-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

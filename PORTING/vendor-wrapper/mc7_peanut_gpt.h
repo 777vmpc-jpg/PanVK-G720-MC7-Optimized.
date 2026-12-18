@@ -66,11 +66,12 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     const char *tgw_ovr=getenv("MC7_TBUF_GW");
     /* 118.40.137: Sparking! ZERO keeps the host's own default (1): the host's README for the game says DM_VK_TBUF_GW=1 stops skipped draws and missing cel-shaded
      * slashes and auras (a read-only texel buffer over a range a compute shader just wrote is read from the GPU's buffer, not from the CPU's older copy). The 0 above
-     * is for FC 27's and Stray's crowd tables. SB_GW=0 goes with it on the 0.2.2.x host (the whole-index "store pending anywhere?" question per draw, B23). */
+     * is for FC 27's and Stray's crowd tables. 138: when TBUF_GW is on, keep SB_GW on too: exact 0.2.2.1 vka_draw.c/vka_tbuf.h mark sized writable SSBOs as GPU-authoritative texel writes.
+     * Turning off their marks while TBUF_GW is enabled can make a subsequent buffer texture read stale CPU bytes. FC's existing TBUF_GW=0 policy stays independent. */
     const bool db=p1_title("/010035F022078000");
     if(tgw_ovr&&*tgw_ovr)setenv("DM_VK_TBUF_GW",tgw_ovr,1);
     else setenv("DM_VK_TBUF_GW",(mc7_mali_tbuf_writeback_default(hogwarts,ds2)||db)?"1":"0",1);
-    if(db&&!(tgw_ovr&&*tgw_ovr&&strcmp(tgw_ovr,"1")))setenv("DM_VK_SB_GW","0",0);
+    if(db&&!(tgw_ovr&&*tgw_ovr&&strcmp(tgw_ovr,"1")))setenv("DM_VK_SB_GW","1",0);
     if(fc)setenv("DM_VK_PSO_ASYNC","0",1);
     if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);
