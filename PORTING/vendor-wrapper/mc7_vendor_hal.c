@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.129-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.130-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2071,6 +2071,12 @@ static void p22_thread_policy(void){
     CPU_ZERO(&allowed);CPU_ZERO(&preferred);
     int saved=errno;
     if(sched_getaffinity(0,sizeof(allowed),&allowed)){LOGI("P22 thread=%s affinity unavailable errno=%d",name,errno);errno=saved;return;}
+    /* 118.40.130: the encoder is made by the replay thread, so it inherits the replay's narrowed mask (2 cores, c0 in the 118.40.129 log: affinity_applied=0,
+     * the encoder and the replay on the same two cores, 2.6 ms waiting for a core each). The encoder chooses from the process's mask (the main thread's). */
+    if(encoder){
+        cpu_set_t proc;CPU_ZERO(&proc);
+        if(!sched_getaffinity(getpid(),sizeof(proc),&proc)&&CPU_COUNT(&proc)>CPU_COUNT(&allowed))allowed=proc;
+    }
     unsigned before=0,after=0,max=0,min=UINT_MAX;
     unsigned caps[CPU_SETSIZE]={0};
     bool complete=true;
@@ -4535,8 +4541,12 @@ static void p78_host_pool(const char *build){
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
     const char *o=getenv("MC7_GPU_PROF");
-    bool on=nx_compat_mode()&&p1_is_0111(build)&&o&&atoi(o)>0&&
-        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    /* 118.40.130: FC 27 on the known 0.2.2.x host: GPU time by pass, one frame in 1800 (in the 118.40.129 test the GPU p50 went from 11 to 15-21 ms in some scenes and
+     * nothing said which pass); the profiled frame is the only one that changes (the host's encoder is off in it). MC7_GPU_PROF=0 off. */
+    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="1800";
+    bool on=nx_compat_mode()&&o&&atoi(o)>0&&
+        ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
+         (p1_title("/0100C49025D3E000")&&p1_host_recognized(build)));
     if(on)setenv("DM_VK_GPUPROF",o,0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");

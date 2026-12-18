@@ -705,3 +705,13 @@ início ao fim, menus também; esticar tudo do menu e início no FC; cenas trava
   também w 2→1,2, viewport invertido e inclinado ao contrário; painel ±0,5, ±0,76, ±0,86, caixa curta, além de 1,1 w,
   quadro cheio e 3D com atributos ficam iguais); syntax-check do HAL com o mesmo conjunto de erros da 122, 0 avisos.
   Não testado em aparelho.
+
+## 118.40.130 — (branch mali/mc7-b23-114b5-pool, sobre o bd52a21) encoder fora do núcleo do replay, perfil de GPU
+Teste do usuário (22:57 local, 118.40.129 = bd52a21 + P78): pool aplicado ("patched, malloc words 1, free words 2"), ~60 fps na maior parte (frame p50 16,7 ms, GPU p50 ~11 ms),
+quedas em cenas em que a GPU vai a 15-21 ms (replays/closes) e travadas de ~540 ms CPU-bound na thread do replay (como antes, causa não achada). Preparo de texturas 7,0-7,6 ms
+(era 8,6-9,3 antes do pool): o resto é a leitura da memória do guest sem cache pelo host. Vídeos 800x480: torcida cheia, sem piscar visível; luz do campo varia entre verde-limão
+e oliva conforme a câmera (sem quadro de flicker na medida de luma).
+- **Bug no P24:** o vk-enc nasce da thread do replay e herda a máscara dela (c0 = cpu6,7): `allowed_cpus=2 preferred_cpus=0 affinity_applied=0`; replay e encoder dividiam 2 núcleos
+  (esperas de 2,6 ms por núcleo cada). Agora o encoder escolhe a partir da máscara do processo (cpu4,5; o replay fica em 6,7).
+- **P59 ligado** no FC 0.2.2.x (`DM_VK_GPUPROF=1800`; `MC7_GPU_PROF=0` desliga) para dizer qual passe sobe a GPU nas cenas pesadas.
+- Torcida: byte a byte a da 114 (CROWD114.blobs, CI). Luz: sem mudança (falta o instante do vídeo e um log em 1080p). Textura: ASTC (nativa na Mali, mesmo tamanho do BC7).
