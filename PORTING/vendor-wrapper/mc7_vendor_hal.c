@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.138-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.139-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -902,27 +902,40 @@ __attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd
 #include "mc7_fc_bg_fill.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
-/* P80 (118.40.134): FC 27's lighting set. The Builder's baa800a (118.40.133) turned off the feedback-loop emulation, P66 on the 0.2.2.x host and the
- * 16-bit / B10G11R11 twins of P68 to get the scene colours right at 1080p; at 720p handheld (DM_OPMODE=0, the user's mode) that build's lighting was
- * "muito embranquecido" (the 22:57 / 23:32 builds 118.40.129-130, which had them, were "normal" at 720p). Handheld therefore gets the 118.40.130 set again
- * (feedback-loop emulation of dynamic and classic passes, P66 in every shader, the P68 hold twins for 16-bit float / B10G11R11 / multi-channel 32-bit float
- * targets), docked keeps baa800a's. MC7_LIGHT_SET=1 forces the handheld set, 0 baa800a's. Decided once the title is known. */
+/* P80 (118.40.134, rewritten in 118.40.139): FC 27's lighting set. Three sets, one per piece of evidence:
+ *   0  the Builder's baa800a (118.40.133): no feedback-loop emulation, no P66 on the 0.2.2.x host, P68 kinds without the multi-channel Inf hold. Crowd and scene
+ *      colours right at 1080p (no complaint on the crowd in the 118.40.133 test); at 720p handheld the picture was "muito embranquecido".
+ *   1  the handheld default of 118.40.139: baa800a's plus the Inf hold on multi-channel 32-bit float targets (mc7_nr_expand 2). The 118.40.134-136 builds put back
+ *      the whole 118.40.130 set (feedback-loop emulation of classic passes with every attachment stored, P66 in every shader, B10G11R11 twins) and with it the
+ *      complaints the Builder had removed those pieces for: crowd "demorando / bugada / não corrigida" and the lighting of scenes and animations. No FC log of
+ *      those builds ever had a pass reopened for a draw sampling its own attachment, and the 256x1 exposure pipelines are the same 63-65 with twins in both sets:
+ *      what differs for the lighting is the Inf hold of multi-channel 32-bit float targets, so that stays.
+ *   2  the full 118.40.130 set (MC7_LIGHT_SET=130): feedback-loop emulation, P66 in every shader, B10G11R11 twins.
+ * Docked (DM_OPMODE=1) keeps 0. MC7_LIGHT_SET=0 / 1 / 130 force a set. Decided once the title is known. */
 static atomic_int p80_state=-1;
-static bool p80_light_a(void){
+static int p80_mode(void){
     int v=atomic_load_explicit(&p80_state,memory_order_relaxed);
-    if(v>=0)return v!=0;
-    if(!nx_compat_mode()||!getenv("DM_TEMP"))return false;       /* asked again once the title is known */
+    if(v>=0)return v;
+    if(!nx_compat_mode()||!getenv("DM_TEMP"))return 0;           /* asked again once the title is known */
     const char *e=getenv("MC7_LIGHT_SET"),*om=getenv("DM_OPMODE");
     const bool handheld=!om||!*om||!strcmp(om,"0");
-    v=p1_title("/0100C49025D3E000")&&(e&&*e?strcmp(e,"0")!=0:handheld);
+    v=0;
+    if(p1_title("/0100C49025D3E000")){
+        if(e&&*e)v=!strcmp(e,"0")?0:(!strcmp(e,"130")||!strcmp(e,"2"))?2:1;
+        else v=handheld?1:0;
+    }
     int expect=-1;
-    if(!atomic_compare_exchange_strong(&p80_state,&expect,v))return atomic_load_explicit(&p80_state,memory_order_relaxed)!=0;
-    mc7_nr_expand=v;
+    if(!atomic_compare_exchange_strong(&p80_state,&expect,v))return atomic_load_explicit(&p80_state,memory_order_relaxed);
+    mc7_nr_expand=v==2?1:v==1?2:0;
     if(p1_title("/0100C49025D3E000"))
-        LOGI("P80 FC 27 lighting set: %s (%s; DM_OPMODE=%s; MC7_LIGHT_SET=0/1)",v?"118.40.130's: feedback-loop emulation, P66 in every shader, P68 twins for 16-bit / B10G11R11 / multi-channel float targets":
+        LOGI("P80 FC 27 lighting set: %s (%s; DM_OPMODE=%s; MC7_LIGHT_SET=0/1/130)",
+             v==2?"118.40.130's: feedback-loop emulation, P66 in every shader, P68 twins for 16-bit / B10G11R11 / multi-channel float targets":
+             v==1?"handheld: baa800a's plus the Inf hold on multi-channel 32-bit float targets (no feedback-loop emulation, no P66, no B10G11R11 twins)":
              "baa800a's: no feedback-loop emulation, no P66 on 0.2.2.x, P68 only on 256x1",e&&*e?"MC7_LIGHT_SET":handheld?"handheld":"docked",om?om:"unset");
-    return v!=0;
+    return v;
 }
+static bool p80_light_a(void){return p80_mode()!=0;}
+static bool p80_full(void){return p80_mode()==2;}
 static bool p40_fbl_emu(void){
     /* 118.40.74: on by default for Hogwarts and FC 27 (MC7_FBL_EMU=0 turns it
      * off). PanVK's FC 27 log shows fragment dc446d7f52c14ea6 sampling its own
@@ -933,9 +946,11 @@ static bool p40_fbl_emu(void){
     const char *o=getenv("MC7_FBL_EMU");
     if(o&&!strcmp(o,"0"))return false;
     const char *b=getenv("DM_BUILD_COMMIT");
-    bool on=nx_compat_mode()&&(p40_hogwarts_host(b)||(p40_fc_etc_host(b)&&p80_light_a()));
+    /* 118.40.139: FC 27 only with MC7_FBL_EMU=1 or the full 130 set (MC7_LIGHT_SET=130): in the 118.40.134-136 tests it never reopened a pass, stored every attachment of
+     * every classic single-subpass pass, and came with the crowd and scene-lighting complaints the Builder's baa800a had removed it for */
+    bool on=nx_compat_mode()&&(p40_hogwarts_host(b)||(p40_fc_etc_host(b)&&(p80_full()||(o&&!strcmp(o,"1")))));
     static atomic_bool said;
-    if(on&&!atomic_exchange(&said,true))LOGI("P41 feedback loop emulation: on (Hogwarts + FC 27 handheld; MC7_FBL_EMU=0 off); every attachment stored (MC7_FBL_STORE=0 keeps the host's), pass reopened before each self-sampling draw");
+    if(on&&!atomic_exchange(&said,true))LOGI("P41 feedback loop emulation: on (Hogwarts; FC 27 with MC7_FBL_EMU=1 or MC7_LIGHT_SET=130; MC7_FBL_EMU=0 off); every attachment stored (MC7_FBL_STORE=0 keeps the host's), pass reopened before each self-sampling draw");
     return on;
 }
 static bool p40_push_emu(void){
@@ -2685,7 +2700,9 @@ static int p66_on(VkDevice dev){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_NAN_KEEP");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_light_a()||p1_title("/010035F022078000")));   /* 118.40.134: on the 0.2.2.x host with the P80 handheld set; 118.40.137: and for Sparking! ZERO */
+    /* 118.40.134: on the 0.2.2.x host with the P80 handheld set; 118.40.137: and for Sparking! ZERO; 118.40.139: FC 27 on the 0.2.2.x host only with the full 130 set
+     * (MC7_LIGHT_SET=130) or MC7_NAN_KEEP=1: with it in every shader the Builder's scene colours were wrong at 1080p and the crowd and scenes of the 134-136 tests again */
+    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_full()||p1_title("/010035F022078000")));
     int keeps=-1;
     if(want){
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
@@ -4802,7 +4819,7 @@ static void p59_gpu_prof(const char *build){
     const char *o=getenv("MC7_GPU_PROF");
     /* 118.40.130: FC 27 on the known 0.2.2.x host: GPU time by pass, one frame in 1800 (in the 118.40.129 test the GPU p50 went from 11 to 15-21 ms in some scenes and
      * nothing said which pass); the profiled frame is the only one that changes (the host's encoder is off in it). MC7_GPU_PROF=0 off. */
-    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="600";   /* 118.40.134: one frame in 600 (every ~10 s; in the 118.40.133 log the profiled frame 1801 cost no visible hitch) */
+    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="3600";   /* 118.40.134: one frame in 600; 118.40.139: one in 3600 (once a minute; the profiled frame turns the host's encoder off) */
     /* 118.40.136: Sparking! ZERO the same, one frame in 900: its battle frames take 18-21 ms of replay recording (other records 8-11 ms) with the GPU at 14-15 ms p50 and
      * nothing in the 118.40.134 log says which pass or step. */
     if(!o&&nx_compat_mode()&&p1_title("/010035F022078000")&&p1_host_recognized(build))o="900";

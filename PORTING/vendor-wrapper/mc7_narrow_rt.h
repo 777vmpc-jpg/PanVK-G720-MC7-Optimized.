@@ -172,9 +172,11 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
 }
 /* P68 (118.40.122): 1 when a colour target is a 32-bit float (4 when multi-channel),
  * 2 when 16-bit float or B10G11R11_UFLOAT (256x1 twin candidates: mc7_nan_hold.h).
- * 118.40.134: mc7_nr_expand (set by the HAL's P80 lighting set) picks between this
- * classification (118.40.122-130, the handheld set) and the one of the Builder's
- * baa800a (32-bit kinds only as 1, 16-bit floats as 2, no B10G11R11). */
+ * 118.40.134: mc7_nr_expand (set by the HAL's P80 lighting set) picks the classification:
+ * 0 the Builder's baa800a (32-bit kinds only as 1, 16-bit floats as 2, no B10G11R11);
+ * 1 the 118.40.122-130 one (multi-channel 32-bit as 5, B10G11R11 with the 16-bit floats as 2);
+ * 2 (118.40.139, the handheld default) as 1 without B10G11R11: multi-channel 32-bit floats keep their Inf hold (the washed-out look of 118.40.133 at
+ *   720p), the B10G11R11 twins the Builder took out to get the scene colours right stay out. */
 static int mc7_nr_expand=0;
 static int mc7_nr_f32(const VkFormat *f,uint32_t n){
     int kinds=0;
@@ -183,7 +185,7 @@ static int mc7_nr_f32(const VkFormat *f,uint32_t n){
             if(f[i]==VK_FORMAT_R32_SFLOAT)kinds|=1;
             if(f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=5;
             if(f[i]==VK_FORMAT_R16_SFLOAT||f[i]==VK_FORMAT_R16G16_SFLOAT||f[i]==VK_FORMAT_R16G16B16_SFLOAT||
-               f[i]==VK_FORMAT_R16G16B16A16_SFLOAT||f[i]==VK_FORMAT_B10G11R11_UFLOAT_PACK32)kinds|=2;
+               f[i]==VK_FORMAT_R16G16B16A16_SFLOAT||(mc7_nr_expand==1&&f[i]==VK_FORMAT_B10G11R11_UFLOAT_PACK32))kinds|=2;
         }else{
             if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=1;
             if(f[i]==VK_FORMAT_R16_SFLOAT||f[i]==VK_FORMAT_R16G16_SFLOAT||f[i]==VK_FORMAT_R16G16B16_SFLOAT||f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
