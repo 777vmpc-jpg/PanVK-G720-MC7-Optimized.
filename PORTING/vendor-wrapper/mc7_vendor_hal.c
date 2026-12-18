@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.136-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.137-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2648,7 +2648,10 @@ static atomic_int p66_state=-1;
 static atomic_uint p66_mods,p66_modes,p66_minmax,p66_relaxed_mods,p66_relaxed,p66_f16,p66_refused;
 static bool cv5_float_profile(void){
     const char *host=getenv("DM_BUILD_COMMIT");
-    return p1_title("/0100C49025D3E000")&&p1_is_0111(host);
+    /* 118.40.137: Sparking! ZERO too. In the 118.40.136 screenshots its fighters (rendered at 768x432 and upscaled by one full-screen draw) are covered in black
+     * specks that move from frame to frame: the same kind of NaN the FC 27 scan found (the Unreal shaders' own isnan / isfinite guards folded to false by the vendor
+     * compiler, a NaN then reaching the temporal anti-aliasing history). FC's NaN bit tests and P66 are what stopped that there. */
+    return (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&p1_is_0111(host);
 }
 static int p66_on(VkDevice dev){
     int s=atomic_load(&p66_state);
@@ -2656,7 +2659,7 @@ static int p66_on(VkDevice dev){
     if(!nx_compat_mode())return 0;
     const char *e=getenv("MC7_NAN_KEEP");
     if(!e&&!getenv("DM_TEMP"))return 0;
-    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_light_a()));   /* 118.40.134: on the 0.2.2.x host with the P80 handheld set */
+    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_light_a()||p1_title("/010035F022078000")));   /* 118.40.134: on the 0.2.2.x host with the P80 handheld set; 118.40.137: and for Sparking! ZERO */
     int keeps=-1;
     if(want){
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
@@ -2670,7 +2673,7 @@ static int p66_on(VkDevice dev){
     int v=want&&keeps==1,expect=-1;
     if(!atomic_compare_exchange_strong(&p66_state,&expect,v))return atomic_load(&p66_state);
     LOGI("P66 NaN, infinity and signed zero kept in every shader (SignedZeroInfNanPreserve 32, min / max / clamp NaN-exact): %s (%s; device %s; MC7_NAN_KEEP=0/1)",
-         v?"on":"off",e?"MC7_NAN_KEEP":want?"FC 27 float profile":"default off for this title",
+         v?"on":"off",e?"MC7_NAN_KEEP":want?"float profile (FC 27, Sparking! ZERO)":"default off for this title",
          keeps<0?"not asked":keeps?"keeps fp32 NaN when asked":"does not keep fp32 NaN");
     return v;
 }
