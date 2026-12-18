@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* 118.40.138: the host switches the bridge sets for Sparking! ZERO, FC 27 and Hogwarts Legacy (mc7_peanut_gpt.h). */
+/* 118.40.141: the host switches the bridge sets for Sparking! ZERO, FC 27 and Hogwarts Legacy (mc7_peanut_gpt.h). */
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
@@ -14,17 +14,21 @@ static void reset(const char *temp){
     assert(!setenv("DM_TEMP",temp,1));
 }
 int main(void){
-    /* Sparking! ZERO: the host's own default for texel-buffer write-back (its README: no skipped draws, no missing slashes and auras); SB_GW also on to preserve sized SSBO -> texel reads */
+    /* Sparking! ZERO: 114 CPU snapshots and no forced SSBO writeback. */
     reset("/t/010035F022078000");
     mc7_peanut_gpt_apply_defaults(false);
-    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1"));
-    assert(!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0"));
+    assert(!getenv("DM_VK_SB_GW"));
     /* the user's value wins both ways */
     reset("/t/010035F022078000");
     assert(!setenv("MC7_TBUF_GW","0",1));
     mc7_peanut_gpt_apply_defaults(false);
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0"));
     assert(!getenv("DM_VK_SB_GW"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_TBUF_GW","1",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
     reset("/t/010035F022078000");
     assert(!setenv("DM_VK_SB_GW","0",1));
     mc7_peanut_gpt_apply_defaults(false);
@@ -45,8 +49,18 @@ int main(void){
     assert(!unsetenv("MC7_NAN_BITS")&&!unsetenv("MC7_NAN_KEEP"));
     mc7_peanut_gpt_apply_defaults(false);
     assert(mc7_cv6_performance("b208b0cc8ca4"));
+    assert(!strcmp(getenv("MC7_NAN_KEEP"),"0")&&!strcmp(getenv("MC7_NAN_BITS"),"0"));
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
+    assert(mc7_db114()&&!mc7_cv2_texture_profile("b208b0cc8ca4"));
+    assert(!p63_etc_title_host("b208b0cc8ca4")&&!p64_guard_title_host("b208b0cc8ca4"));
+    assert(!setenv("MC7_NAN_KEEP","1",1)&&!setenv("MC7_NAN_BITS","1",1));
+    assert(mc7_cv6_performance("b208b0cc8ca4"));
     assert(!strcmp(getenv("MC7_NAN_KEEP"),"1")&&!strcmp(getenv("MC7_NAN_BITS"),"1"));
-    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
-    puts("118.40.138 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
+    reset("/t/0100C49025D3E000");
+    assert(!mc7_db114()&&mc7_cv2_texture_profile("b208b0cc8ca4"));
+    assert(p63_etc_title_host("b208b0cc8ca4")&&!p64_guard_title_host("b208b0cc8ca4"));
+    reset("/t/0100F7E00C70E000");
+    assert(mc7_cv2_texture_profile("b208b0cc8ca4")&&p64_guard_title_host("b208b0cc8ca4"));
+    puts("118.40.141 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }

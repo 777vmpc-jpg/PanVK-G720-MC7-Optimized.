@@ -59,6 +59,12 @@ static inline bool mc7_mali_tbuf_writeback_default(bool hogwarts,bool ds2){
 }
 /* P82: use the conservative invariant pass on the exact reviewed native
  * 0.2.2 family and two affected games only; Core-v2 owns its own module hook. */
+/* P87: Sparking uses the original 114 BC decoder and shader behavior.
+ * Keep the reviewed portable host ABI, independently of texture policy. */
+static inline bool mc7_db114(void){return p1_title("/010035F022078000");}
+static inline bool mc7_cv2_texture_profile(const char *build){
+    return p1_host_portable(build)&&!mc7_db114();
+}
 static inline bool p82_position_profile(const char *build){
     return p1_host_022(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
 }
@@ -255,8 +261,8 @@ static inline void mc7_b23_fc022(const char *build){
     setenv("DM_VK_GMEM_BYPASS","0",0);
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
- * 0.2.2 family. FC restores the stock separate-draw path to isolate the
- * distorted crowd. No guest instance draw is removed. */
+ * 0.2.2 family. P87 restores the 114 policy: the launcher's instance
+ * setting takes precedence, with the old bridge fallback when unset. */
 static inline bool mc7_p85_detail(const char *build){
     if(!p1_host_022(build))return false;
     const bool fc=p1_title("/0100C49025D3E000"),db=p1_title("/010035F022078000");
@@ -265,8 +271,8 @@ static inline bool mc7_p85_detail(const char *build){
     if(!detail||strcmp(detail,"0"))setenv("DM_VK_TEX_SOFT","0",1);
     if(fc){
         const char *inst=getenv("MC7_FC_INSTANCE");
-        if(!inst||strcmp(inst,"1"))setenv("DM_VK_INSTANCE","0",1);
-        else setenv("DM_VK_INSTANCE","1",1);
+        if(inst&&(!strcmp(inst,"0")||!strcmp(inst,"1")))setenv("DM_VK_INSTANCE",inst,1);
+        else setenv("DM_VK_INSTANCE","0",0);
     }
     return true;
 }
@@ -339,12 +345,11 @@ static inline bool mc7_cv6_performance(const char *build){
     setenv("DM_VK_UPLOAD_MT",p1_host_022(build)?"3":"5",0);
     setenv("DM_VK_UPLOAD_MT_MIN",p1_host_022(build)?"262144":"131072",0);
     setenv("DM_THERMAL_CAP","1",0);
-    /* 118.40.138: 137 enabled P40/P66 for Sparking, but this earlier
-     * profile supplied explicit zero before the module hook saw its default.
-     * Keep title-local native atomics and honor explicit diagnostic overrides. */
+    /* P87: 114 predates the blanket float rewrites. Restore their off
+     * defaults for Sparking; retain native atomics and opt-in diagnostics. */
     if(db){
-        setenv("MC7_NAN_KEEP","1",0);
-        setenv("MC7_NAN_BITS","1",0);
+        setenv("MC7_NAN_KEEP","0",0);
+        setenv("MC7_NAN_BITS","0",0);
         setenv("MC7_TBUF_ATOMIC","0",0);
     }
     return true;
@@ -434,7 +439,7 @@ static inline bool p40_frame_host(const char *build){
  * faults and frames of 1-2.7 s, against 679 k with it in 116. */
 static inline bool p63_etc_title_host(const char *build){
     return p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/0100F2C0115B6000")||
-        p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
+        p1_title("/0100F7E00C70E000"));
 }
 /* P64 (118.40.117): the shader loop guard follows the 0.1.11 profile family
  * (0.1.11 and 2.0), on its own gate (ETC2 above has one too).
@@ -446,7 +451,7 @@ static inline bool p63_etc_title_host(const char *build){
  * user's reference for the players' shadows, had none. */
 static inline bool p64_guard_title_host(const char *build){
     return p1_is_0111(build)&&(p1_title("/0100F2C0115B6000")||
-        p1_title("/0100F7E00C70E000")||p1_title("/010035F022078000"));
+        p1_title("/0100F7E00C70E000"));
 }
 
 /* Native push is an explicit experiment, never a feature fabrication. */

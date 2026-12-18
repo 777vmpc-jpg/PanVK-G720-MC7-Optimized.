@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.140-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.141-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1058,8 +1058,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    const bool cv7_astc_only=nx_compat_mode()&&p1_host_portable(astc_host);
-    bool astc_requested=cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0);
+    const bool cv7_astc_only=nx_compat_mode()&&mc7_cv2_texture_profile(astc_host);
+    bool astc_requested=!mc7_db114()&&(cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0));
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
         names=calloc(info->enabledExtensionCount+4+P8_EXT_COUNT,sizeof(*names));
@@ -1108,8 +1108,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Keep the older FC host's default after R107 mixed-copy rejections.
      * The 0.1.11 FC trial still requires the native feature and GPU probes. */
     bool fc_etc=p40_fc_etc_host(host_build);
-    bool etc_host=fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
-        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"))||p63_etc_title_host(host_build);
+    bool etc_host=!mc7_db114()&&(fc_etc||(host_build&&!strcmp(host_build,"21d8242068b9"))||
+        (p1_new_host(host_build)&&p1_title("/0100F2C0115B6000"))||p63_etc_title_host(host_build));
     bool etc_requested=!cv7_astc_only&&etc_host&&(etc_mode?strcmp(etc_mode,"0")!=0:fc_etc||!fc_title);
     if(fc_title&&!fc_etc&&!etc_mode)LOGI("R118 FC mixed-copy guard: ETC experiment off, normal BC decoder retained");
     PFN_vkGetPhysicalDeviceFeatures2 query=atomic_load(&native_features2);
@@ -2645,7 +2645,7 @@ static bool r63_opt_enabled(void){
     /* Exact Witcher 0.2.1 has a sustained GPU bottleneck. Enable the
      * existing conservative validated graphics-only optimizer, not deep
      * mode, fast math, precision changes or shader skipping. */
-    return nx_compat_mode()&&(p1_reviewed_host(host)||(p1_host_022(host)&&!p1_title("/0100C49025D3E000"))||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
+    return nx_compat_mode()&&!mc7_db114()&&(p1_reviewed_host(host)||(p1_host_022(host)&&!p1_title("/0100C49025D3E000"))||(p1_host_portable(host)&&mc7_w5_witcher(host)))&&(!opt||strcmp(opt,"0"));
 }
 static atomic_uint_fast64_t r63_shader_attempts,r63_shader_used,r63_shader_fallback,r63_shader_saved;
 static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const VkShaderModuleCreateInfo *ci,
@@ -2705,10 +2705,8 @@ static atomic_int p66_state=-1;
 static atomic_uint p66_mods,p66_modes,p66_minmax,p66_relaxed_mods,p66_relaxed,p66_f16,p66_refused;
 static bool cv5_float_profile(void){
     const char *host=getenv("DM_BUILD_COMMIT");
-    /* 118.40.137: Sparking! ZERO too. In the 118.40.136 screenshots its fighters (rendered at 768x432 and upscaled by one full-screen draw) are covered in black
-     * specks that move from frame to frame: the same kind of NaN the FC 27 scan found (the Unreal shaders' own isnan / isfinite guards folded to false by the vendor
-     * compiler, a NaN then reaching the temporal anti-aliasing history). FC's NaN bit tests and P66 are what stopped that there. */
-    return (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&p1_is_0111(host);
+    /* 114 is the device-tested reference: no default DB NaN rewrite. */
+    return p1_title("/0100C49025D3E000")&&p1_is_0111(host);
 }
 static int p66_on(VkDevice dev){
     int s=atomic_load(&p66_state);
@@ -2718,7 +2716,7 @@ static int p66_on(VkDevice dev){
     if(!e&&!getenv("DM_TEMP"))return 0;
     /* 118.40.134: on the 0.2.2.x host with the P80 handheld set; 118.40.137: and for Sparking! ZERO; 118.40.139: FC 27 on the 0.2.2.x host only with the full 130 set
      * (MC7_LIGHT_SET=130) or MC7_NAN_KEEP=1: with it in every shader the Builder's scene colours were wrong at 1080p and the crowd and scenes of the 134-136 tests again */
-    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_full()||p1_title("/010035F022078000")));
+    const bool want=e?strcmp(e,"0")!=0:(cv5_float_profile()&&(!p1_host_022(getenv("DM_BUILD_COMMIT"))||p80_full()));
     int keeps=-1;
     if(want){
         VkPhysicalDevice pd=VK_NULL_HANDLE;(void)r32_etc_device(dev,&pd);
@@ -3702,7 +3700,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
     if(nx_compat_mode()&&p82_position_profile(getenv("DM_BUILD_COMMIT"))&&
        ci&&ci->pCode&&!ci->pNext&&!ci->flags&&!a&&!(ci->codeSize%4)){
         const char *off=getenv("MC7_POS_INVARIANT");
-        if(!off||strcmp(off,"0")){
+        if(off&&!strcmp(off,"1")){
             size_t n=0;uint32_t *w=p82_invariant(ci->pCode,ci->codeSize/4,&n);
             if(w){
                 char err[160]={0};
@@ -5414,6 +5412,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
+        if(mc7_db114())LOGI("P87 DB 114 profile: original BC decode; ETC/ASTC transcode, loop guard, shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
                 getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",

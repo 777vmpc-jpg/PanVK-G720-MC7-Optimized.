@@ -13,7 +13,9 @@ static void reset(const char *title){
 int main(void){
     const char *host="b208b0cc8ca4";
     reset("/t/0100C49025D3E000");
-    assert(mc7_p85_detail(host));assert(!strcmp(getenv("DM_VK_INSTANCE"),"0"));
+    assert(mc7_p85_detail(host));assert(!strcmp(getenv("DM_VK_INSTANCE"),"1"));
+    assert(!unsetenv("DM_VK_INSTANCE"));assert(mc7_p85_detail(host));assert(!strcmp(getenv("DM_VK_INSTANCE"),"0"));
+    assert(!setenv("DM_VK_INSTANCE","1",1));
     assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"0")&&!strcmp(getenv("DM_RES_SCALE"),"1"));
     assert(!setenv("MC7_FC_INSTANCE","1",1));assert(mc7_p85_detail(host));assert(!strcmp(getenv("DM_VK_INSTANCE"),"1"));
     reset("/t/010035F022078000");

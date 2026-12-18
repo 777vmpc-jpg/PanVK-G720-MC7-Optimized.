@@ -90,10 +90,10 @@ int main(void){
         assert(p1_is_0111_exact(h0111)&&!p1_is_0111_exact(h20)&&!p1_is_0111_exact(NULL));
         for(unsigned i=0;i<4;i++){
             assert(!setenv("DM_TEMP",titles[i],1));
-            assert(p63_etc_title_host(h0111)&&p63_etc_title_host(h20));   /* ETC2/EAC: the family */
+            assert(p63_etc_title_host(h0111)==(i!=3)&&p63_etc_title_host(h20)==(i!=3));   /* ETC2/EAC: the family */
             assert(!p63_etc_title_host(other)&&!p63_etc_title_host(NULL));
             bool fc=i==0;   /* loop guard: the family, FC 27 apart */
-            assert(p64_guard_title_host(h0111)==!fc&&p64_guard_title_host(h20)==!fc);
+            assert(p64_guard_title_host(h0111)==(!fc&&i!=3)&&p64_guard_title_host(h20)==(!fc&&i!=3));
             assert(!p64_guard_title_host(other)&&!p64_guard_title_host(NULL));
         }
         assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
@@ -110,7 +110,7 @@ int main(void){
         assert(!setenv("DM_TEMP","/data/game/0100F2C0115B6000",1));
         assert(p64_guard_title_host(NULL)&&p64_guard_title_host(other));
         p1_mc7_host=false;
-        puts("118.40.119 host 2.0 profile: family gates on, ETC2/EAC on the family, loop guard on the family but FC 27: PASS");
+        puts("P87 host 2.0: DB 114 decoder, ETC2/EAC for other reviewed titles, loop guard excluding FC and DB: PASS");
     }
     {
         const char *h21="8d8214e74b60";
@@ -119,8 +119,8 @@ int main(void){
         assert(p1_host_021(h21)&&!p1_host_021(NULL)&&!p1_host_021("8d8214e74b61"));
         for(unsigned i=0;i<4;i++){
             assert(!setenv("DM_TEMP",titles[i],1));
-            assert(p1_021_profile(h21)&&p1_host_recognized(h21)&&p63_etc_title_host(h21));
-            assert(p64_guard_title_host(h21)==(i!=0));
+            assert(p1_021_profile(h21)&&p1_host_recognized(h21)&&p63_etc_title_host(h21)==(i!=3));
+            assert(p64_guard_title_host(h21)==(i!=0&&i!=3));
             assert(!p1_new_host(h21)&&!p1_reviewed_host(h21)&&!p40_push_requested(h21,"1"));
             assert(!p1_021_profile("8d8214e74b61"));
         }
@@ -193,8 +193,8 @@ int main(void){
     assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
     assert(mc7_cv6_performance("8d8214e74b60"));
     assert(!strcmp(getenv("DM_VK_GIVEBACK_ASYNC"),"1"));
-    assert(!strcmp(getenv("MC7_NAN_KEEP"),"1"));
-    assert(!strcmp(getenv("MC7_NAN_BITS"),"1"));
+    assert(!strcmp(getenv("MC7_NAN_KEEP"),"0"));
+    assert(!strcmp(getenv("MC7_NAN_BITS"),"0"));
     assert(p82_position_profile("b208b0cc8ca4"));
     assert(!p82_position_profile("8d8214e74b60"));
     assert(!p82_position_profile("unknown"));

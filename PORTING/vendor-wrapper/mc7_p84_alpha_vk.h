@@ -14,7 +14,7 @@ static bool p84_on(void){
     const char *e=getenv("MC7_ALPHA_FREEZE"),*relay=getenv("DM_VK_POOL_RELAY");
     return nx_compat_mode()&&p1_host_022(getenv("DM_BUILD_COMMIT"))&&
       (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&
-      (!e||strcmp(e,"0"))&&(!relay||!strcmp(relay,"0"));
+      (e&&!strcmp(e,"1"))&&(!relay||!strcmp(relay,"0"));
 }
 static void p84_forget(VkDevice dev,VkShaderModule mod){
     pthread_mutex_lock(&p84_mu);
