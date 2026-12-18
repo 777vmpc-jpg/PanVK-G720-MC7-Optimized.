@@ -38,7 +38,11 @@ jobs:
           grep -q 'static bool p80_light_a(void)' mc7_vendor_hal.c
           grep -q 'p40_fbl_create_rp' mc7_fbl_emu.h
           grep -q 'static int mc7_nr_expand' mc7_narrow_rt.h
-          echo "P80 lighting set present"
+          cc -std=c11 -O2 -Wall -Wextra -Werror test_p90_live.c -o /tmp/test-p90-live
+          /tmp/test-p90-live
+          grep -q 'mc7_p90_src1_commit(c+i' mc7_vendor_hal.c
+          grep -q 'P90 FC exposure/crowd counters' mc7_vendor_hal.c
+          echo "P80 lighting set and P90 live exposure map present"
       - name: Old and new host gates
         run: |
           set -euo pipefail
