@@ -51,7 +51,8 @@ int main(void){
     assert(mc7_cv6_performance("b208b0cc8ca4"));
     assert(!strcmp(getenv("MC7_NAN_KEEP"),"0")&&!strcmp(getenv("MC7_NAN_BITS"),"0"));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
-    assert(mc7_db114()&&!mc7_cv2_texture_profile("b208b0cc8ca4"));
+    assert(mc7_db114()&&mc7_cv2_texture_profile("b208b0cc8ca4"));
+    assert(!setenv("MC7_DB_TEX114","1",1)&&!mc7_cv2_texture_profile("b208b0cc8ca4")&&!unsetenv("MC7_DB_TEX114"));
     assert(!p63_etc_title_host("b208b0cc8ca4")&&!p64_guard_title_host("b208b0cc8ca4"));
     assert(!setenv("MC7_NAN_KEEP","1",1)&&!setenv("MC7_NAN_BITS","1",1));
     assert(mc7_cv6_performance("b208b0cc8ca4"));

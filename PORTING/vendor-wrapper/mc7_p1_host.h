@@ -62,8 +62,12 @@ static inline bool mc7_mali_tbuf_writeback_default(bool hogwarts,bool ds2){
 /* P87: Sparking uses the original 114 BC decoder and shader behavior.
  * Keep the reviewed portable host ABI, independently of texture policy. */
 static inline bool mc7_db114(void){return p1_title("/010035F022078000");}
+/* P90 (118.40.144): Sparking! ZERO's textures back on the CV2 path (BC1/3/4/5 as ASTC 4x4, BC7 decoded to R8G8B8A8 with its sRGB twin, P89).
+ * The 114 decoder (141-143) expands every BC to 32-bit texels: 4-8x the bytes the GPU reads, and the 141 DB log is GPU-bound (30-48 ms a frame).
+ * The 134-140 texture damage was the refused BC7 twin list (P89 fixes it). MC7_DB_TEX114=1: the 114 decoder again. Shaders stay on the 114 profile. */
+static inline bool mc7_db114_tex(void){const char *e=getenv("MC7_DB_TEX114");return mc7_db114()&&e&&!strcmp(e,"1");}
 static inline bool mc7_cv2_texture_profile(const char *build){
-    return p1_host_portable(build)&&!mc7_db114();
+    return p1_host_portable(build)&&!mc7_db114_tex();
 }
 static inline bool p82_position_profile(const char *build){
     return p1_host_022(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
