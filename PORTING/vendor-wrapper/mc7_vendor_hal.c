@@ -5412,6 +5412,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
+        if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
+            LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
                 getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",
@@ -5424,8 +5426,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* Let update 655360 keep its native docked mode. */
     if(nx_compat_mode()){
         int cm=mc7_fc_console_prepare();
-        if(cm)LOGI("P65 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 1 handheld set, 2 launcher's kept, 3 docked asked, 4 profile default kept; MC7_FC_DOCKED=0 enables handheld default)",
-                   cm==1?"handheld, 1280x720 as on 0.1.11":cm==2?"the launcher's":cm==3?"docked (MC7_FC_DOCKED)":cm==4?"docked / 1080p default, as in the 114 reference":"environment failure",
+        if(cm)LOGI("P65/P86 FC 27 console mode at readiness: %s (DM_OPMODE=%s; 2 app choice kept, 4 docked default)",
+                   cm==2?"the launcher's":cm==4?"docked / up to 1080p default":"environment failure",
                    getenv("DM_OPMODE")?getenv("DM_OPMODE"):"unset");
     }
     /* P67 (118.40.121): the 114 camera on FC 27's other main builds

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * P65 (118.40.118): EA SPORTS FC 27 starts in handheld mode, as Peanuts
- * Native 0.1.11 started it.
+ * P65 historical (118.40.118): FC 27 started in handheld mode.
+ * P86 reverses that default per user request; the history below explains
+ * why the original handheld fallback existed.
  *
  * Every 0.1.11 log, and 2.0 with the pack 0.1.11 made, has the launcher line
  * "env DM_OPMODE=0": the game drew 1280x720. The pack Peanuts Native 2.0
@@ -13,8 +14,8 @@
  * Set at the readiness open of the HAL, before the host starts: the host
  * reads DM_OPMODE once, at the game's first query (hle_oe.c dm_opmode).
  * Only the FC 27 builds seen in the logs (PN_BUILD_ID, readiness
- * environment); a mode the launcher sets is kept; MC7_FC_DOCKED=1 leaves
- * the host's docked default.
+ * environment); P86 now keeps a mode the launcher sets and otherwise
+ * selects docked (1), never forces handheld.
  */
 #pragma once
 #include <stdlib.h>
@@ -30,18 +31,11 @@ static inline bool mc7_fc27_build(void){
         if(!strncasecmp(b,builds[i],32))return true;
     return false;
 }
-/* 0 not FC 27, 1 handheld set, 2 launcher's mode kept, 3 docked asked,
- * 4 native docked default kept on update 655360, -3 environment failure.
- * 118.40.128: the device's 114 capture on this update used 1080p and the
- * 16384x34 pool image was learned on upload 10 (1.192 s); 127 forced 720p
- * and learned it on upload 41 (2.684 s). Stop forcing handheld for this
- * exact build so we can compare 1080p with the same native 20:9 plan.
- * Explicit launcher/driver selections still win. */
+/* P86: no driver-forced handheld. Preserve the app's explicit selection,
+ * default to the 1080p console mode on either reviewed FC build. */
 static inline int mc7_fc_console_prepare(void){
     if(!mc7_fc27_build())return 0;
-    const char *d=getenv("MC7_FC_DOCKED");
-    if(d&&*d&&strcmp(d,"0"))return 3;
     const char *m=getenv("DM_OPMODE");
     if(m&&*m)return 2;
-    return setenv("DM_OPMODE","0",0)?-3:1;
+    return setenv("DM_OPMODE","1",0)?-3:4;
 }

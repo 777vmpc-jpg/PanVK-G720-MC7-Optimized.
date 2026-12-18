@@ -255,10 +255,7 @@ static inline void mc7_b23_fc022(const char *build){
     setenv("DM_VK_GMEM_BYPASS","0",0);
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
- * 0.2.2 family. Sparking's 768x432 scene targets can benefit from the
- * host's checked 1.25x render-target scale; this is a trial, not a forced
- * guest dynamic-resolution override. Keep any higher scale.
- * FC restores the host's stock separate-draw path to isolate the
+ * 0.2.2 family. FC restores the stock separate-draw path to isolate the
  * distorted crowd. No guest instance draw is removed. */
 static inline bool mc7_p85_detail(const char *build){
     if(!p1_host_022(build))return false;
@@ -271,19 +268,25 @@ static inline bool mc7_p85_detail(const char *build){
         if(!inst||strcmp(inst,"1"))setenv("DM_VK_INSTANCE","0",1);
         else setenv("DM_VK_INSTANCE","1",1);
     }
-    if(db&&(!detail||strcmp(detail,"0"))){
-        const char *scale=getenv("DM_RES_SCALE");
-        const char *opt=getenv("MC7_DB_SCALE");
-        /* 1.25 is deliberately modest, because 1.5/2 can greatly
-         * increase render-target pressure on an 8GB device. */
-        if(opt&&(!strcmp(opt,"1")||!strcmp(opt,"1.25")||!strcmp(opt,"1.5")||!strcmp(opt,"2")))
-            setenv("DM_RES_SCALE",opt,1);
-        else if(!scale||(strcmp(scale,"1.25")&&strcmp(scale,"1.5")&&strcmp(scale,"2")))
-            setenv("DM_RES_SCALE","1.25",1);
-    }
+    return true;
+}
+/* P86: user's universal 1x rule for the reviewed native releases, even
+ * titles without a special graphics profile. Docked is the default for
+ * the inspected profiles; never overwrite either console-mode value
+ * from the app. Other profiles may require handheld (touch/pointer);
+ * only the app knows whether 720p was selected or is its own default. */
+static inline bool mc7_p86_resolution(const char *build){
+    if(!p1_host_portable(build)&&!p1_is_0111_exact(build)&&!p1_host_20(build))return false;
+    if(setenv("DM_RES_SCALE","1",1))return false;
+    const bool docked_profile=p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||
+        p1_title("/01003D100E9C6000")||p1_title("/0100F7E00C70E000")||
+        p1_title("/0100F2C0115B6000")||p1_title("/01007EF00011E000")||
+        p1_title("/010075101EF84000")||p1_title("/0100AD80208A8000");
+    if(docked_profile&&!getenv("DM_OPMODE")&&setenv("DM_OPMODE","1",0))return false;
     return true;
 }
 static inline bool mc7_cv6_performance(const char *build){
+    (void)mc7_p86_resolution(build);
     if(!p1_host_portable(build))return false;
     const bool fc=p1_title("/0100C49025D3E000");
     const bool db=p1_title("/010035F022078000");
