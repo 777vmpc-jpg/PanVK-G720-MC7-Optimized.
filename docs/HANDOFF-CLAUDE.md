@@ -734,6 +734,7 @@ tela de carregamento, escolha de time (o personagem aparece) e "iniciar partida"
   virtual texture) são onde ele poderia agir.
 - **P57 ligado no FC** (as chamadas de imagem/memória/cópia; as escritas de descritor ficam sem tempo): os travamentos de 400-2200 ms da thread do replay não têm causa nomeada (o "new images ... with their first content" do
   host soma o dele e o do driver). Log: `P57 slow driver call: ...` (≥ 20 ms) e `P57 driver call time since start: ...` a cada 30 s.
+- **P59 a cada 600 quadros no FC (era 1800):** na 133 o quadro perfilado (1801) não deixou quadro longo; mais perfis (a cada ~10 s) dão os passes mais caros de cada cena (menu, escolha de time, carregamento, entrada em campo, replay).
 - **P81 (`mc7_p81_slow_cmds.h`, só FC, `MC7_SLOW_CMDS=0` desliga):** tempo de `vkQueueSubmit/2`, `vkEndCommandBuffer`, `vkCmdCopyBuffer`, `vkCmdCopyBufferToImage`, `vkCmdBeginRenderPass/Rendering` e
   `vkQueuePresentKHR` por fora de todos os outros ganchos (inclusive o espelho P47, que fica como na 114): `P81 slow call: <nome> <ms> ms on tid ... (...)` para chamadas ≥ 20 ms e `P81 command-path call time since start: ...` a cada
   30 s. É o que falta para dar nome aos 400-540 ms de CPU da thread do replay (o 421 ms do quadro 1218 da 133 coincide, no relógio, com a primeira atividade do espelho P47: `P47 mirror: host upload into image 16384x4 ... GPU write of

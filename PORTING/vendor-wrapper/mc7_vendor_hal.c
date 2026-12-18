@@ -4743,7 +4743,7 @@ static void p59_gpu_prof(const char *build){
     const char *o=getenv("MC7_GPU_PROF");
     /* 118.40.130: FC 27 on the known 0.2.2.x host: GPU time by pass, one frame in 1800 (in the 118.40.129 test the GPU p50 went from 11 to 15-21 ms in some scenes and
      * nothing said which pass); the profiled frame is the only one that changes (the host's encoder is off in it). MC7_GPU_PROF=0 off. */
-    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="1800";
+    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="600";   /* 118.40.134: one frame in 600 (every ~10 s; in the 118.40.133 log the profiled frame 1801 cost no visible hitch) */
     bool on=nx_compat_mode()&&o&&atoi(o)>0&&
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_title("/0100C49025D3E000")&&p1_host_recognized(build)));
