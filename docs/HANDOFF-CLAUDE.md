@@ -748,6 +748,7 @@ tela de carregamento, escolha de time (o personagem aparece) e "iniciar partida"
 Não testado em aparelho.
 
 ## 118.40.135 — (branch mali/mc7-b23-baa800a-crowd) a busca do espelho da torcida em fatias com orçamento pela taxa de envios
+**DESFEITO na 118.40.136:** a busca em fatias deixou 7 de 9 imagens da torcida sem mapa (ver a seção 136). O que vale daqui é o diagnóstico (P81) e o texto abaixo sobre a causa dos 140-183 ms.
 Teste do usuário na 118.40.134 (12:18 local, 249 s, host + driver): "Torcida demorando renderizar e outra procura as iluminações que estão incorretas".
 - **O que o P57/P81 mostraram (a causa dos 400-540 ms "sem causa" de todos os logs):** 20 chamadas lentas de `vkCmdCopyBufferToImage` de 26-183 ms em 5 s, todas em imagens de 16384 de largura da torcida
   (x3, x4, x14, x16), às t=46,4-55,8 s do log do driver, exatamente nos instantes das buscas do espelho P47 (`search 2..16`): cada busca lê memória sem cache (36 janelas, ~290 ns por leitura) na thread que grava os envios do host
@@ -766,3 +767,24 @@ Teste do usuário na 118.40.134 (12:18 local, 249 s, host + driver): "Torcida de
   14,7 ms/362 draws, sombra 1024x1024 3,3 ms/219 draws, pré-passe de profundidade 3,0 ms/221 draws, 195 dispatches de compute 3,6 ms; 51-54 fps no fim (replay/comemoração, quadro 11401: 39 passes, 18 ms).
 - **O congelamento de 2,5 s do carregamento** (quadro 2115, t=53,4 s, CPU do processo 80 ms) não é do driver: o processo inteiro parou (faltas de página maiores no swap, memória livre ~1 GB).
 Não testado em aparelho.
+
+## 118.40.136 — (branch mali/mc7-b23-baa800a-crowd) torcida da 114 de volta byte a byte; P59 / P57 / P81 também no Sparking! ZERO
+Teste do usuário (12:38 DB na 134; 12:45 FC na 135 + um print da torcida no minuto 02:03): "torcida tá buga ... corrigir o DB todas as texturas e FPS ... toda iluminação e shaders, sombras, branqueado".
+- **A torcida bugada é da 135.** O print (figuras de papelão com uma mancha escura redonda no peito, em quase todas) é de um jogo com `P47` em fatias: no log da 135, `images mapped ... of 9 followed now` = **2** (só a x14 e a x34, de 16 bytes);
+  as duas x16 de 8 bytes, as x4 e a x16 de 4 bytes ficam `not mapped` (a x4 de 4 bytes: 1505 envios do host, 52 buscas sem resposta). Na 134 (espelho da 114 inteiro) a x14, a x34 e as duas x16 de 8 bytes estavam `mapped`.
+  Causa: a busca só roda quando o host envia linhas da imagem, e as x16 de 8 bytes recebem 1-7 envios na sessão toda (os dados chegam por cópias da GPU); fatiada a 3-40 ms, a passada da memória do jogo e a das cópias
+  (`the copies' pass stopped, not again for uploads this batch`, `best address 0 votes`) nunca terminam, e o voto da 114 (dois acordos) nunca fecha. A 114 inteira (60-183 ms por busca) fecha com 1-2 buscas.
+  **Volta o `mc7_tbuf_mirror.h` / `test_tbuf_mirror.c` da 114 byte a byte** (blob 88fdcd6e…; `CROWD114.blobs` como na 133/134; o CI confere). Sem "exceção" nenhuma: a regra "torcida da 114, nunca troca" vale.
+- **O que custa a 114 (aceito):** 20 buscas de 26-183 ms por sessão, quase todas nos 5 s em que as imagens da torcida nascem (tela de carregamento / entrada no estádio); as duas threads que gravam envios (tid do replay e a do encoder) param juntas
+  porque `mc7_tm_up` pega o `mc7_tm_mu` antes de saber se a imagem é da torcida. Nada fora do espelho tira isso sem mudar o espelho.
+- **Sparking! ZERO (log da 134, 12:38, 2 min):** sem erro de textura no driver (`etc_rejected=0 etc_copy_fallback_images=0`, ASTC `mismatches=0` nos 6 modos, `R42 incompatible copy` nenhum).
+  Batalha 46-50 fps: gravação do replay **18-21 ms por quadro** (draws 4,8 + preparo de textura 1,2 + commit 3,8-4,4 + **outras gravações 8-11 ms**; 550-660 draws, 31-37 passes, 55-66 barreiras (21-27 totais), 18,8 dispatches, 7,1 submits por quadro) com GPU 14-15 ms p50:
+  limitado pela CPU do replay. Travas: primeiro quadro 13,5 s (2366 imagens novas, 6,7 s), 4,2 s (190 imagens), 2,9 s e 3,1/2,9 s com a GPU ociosa (espera de fence de 3,2 s com GPU 6-31 ms: pressão de memória / RVT 1122x1122).
+  Pipelines em segundo plano (`DM_VK_PSO_ASYNC=2`, o padrão do launcher): 104 na fila, 101 feitos, mediana 99 ms, p90 508 ms, máx 1753 ms, **696 draws pulados à espera** (o host pula o desenho até o pipeline ficar pronto: objeto/material faltando por alguns quadros, parece textura bugada; a lista de prewarm cresce a cada sessão).
+  FC e DB têm o mesmo "not mirrored into its storage: no push descriptors" (16 linhas, só texturas 1x1): não é do DB.
+- **Mudança (só diagnóstico, comportamento igual):** `P59` (GPU por passe) liga no DB na 0.2.2.x (um quadro em 900; `MC7_GPU_PROF=<n>`), `P57` (chamadas lentas de imagem/memória) e `P81` (submit, end, cópias, begin pass, present) ligam no DB (as escritas de descritor ficam sem tempo, como no FC).
+  Para a próxima: o log do DB passa a dizer quanto das "outras gravações" é do driver e qual passe pesa na GPU.
+- **Luz:** o conjunto P80 (handheld) é idêntico ao da 130 em tudo que muda o desenho (diff 130→136: P76 cache privado, P77 barreiras repetidas, P75 desligado, escalas de scratch; nenhuma mudança de shader/pipeline/robustez). O host passou a rodar o FC com `DM_VK_INSTANCE=1` (Game settings › Instanced draws; ausente na 130, presente
+  da 132 em diante): draws por quadro 935 → ~420 e gravação do replay 14,1 → 10,8-13,0 ms (ajuda a CPU). Sem NaN scan nem vídeo não há como localizar a "iluminação incorreta" pelo log: pedido de vídeo curto com a cena (ou uma sessão com `DM_VK_NANSCAN=1`).
+Não testado em aparelho.
+

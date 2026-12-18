@@ -1,4 +1,4 @@
-name: MC7 b23 114-B5 crowd + lighting + search Native 0.2.2.1 candidate build
+name: MC7 b23 114-B5 crowd + lighting Native 0.2.2.1 candidate build
 on:
   push:
     branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b23-baa800a-crowd]
@@ -741,7 +741,6 @@ jobs:
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100F7E00C70E000 /tmp/test-tbuf-mirror 0
           env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_POOL_UPLOAD=0 /tmp/test-tbuf-mirror 1
-          env -u DM_TEMP MC7_TBUF_MIRROR=1 MC7_TM_SEARCH_US=0 /tmp/test-tbuf-mirror 1
       - name: Verify host gates and unit tests
         run: |
           set -euo pipefail
@@ -847,14 +846,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 crowd 3 Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 crowd 4 Native 0.2.2.1 ID9",
                       description="B23: B22 (114/B5 graphics and FC policy) plus, for FC 27 on Native 0.2.2/0.2.2.1 only: no whole-index texel-buffer walk per draw (DM_VK_SB_GW=0; its marks have no reader with FC texel-buffer write-back off) and 0.2.1 behaviour for the new address, uniform-shadow and global-memory switches. P62/P69 fill on as B5; no forced dead-image sweep, zero-share switch or render-target trace. B5 Witcher 3 and B7/B8 W3/Hogwarts light retained. Hogwarts hotfix: disable synthetic P42 projection unless verified native plan; temporary 16:9 fit, original render scale, no global shader rewrite. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b23 114-B5 crowd 3 Native 0.2.2.1 ID9",
+                      author="MC7", packageVersion="MC7 b23 114-B5 crowd 4 Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b23-114-B5-CROWD3-ID9.zip
+          archive=MC7-b23-114-B5-CROWD4-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -863,8 +862,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b23-114-B5-CROWD3-ID9
-          path: dist/MC7-b23-114-B5-CROWD3-ID9.zip
+          name: MC7-b23-114-B5-CROWD4-ID9
+          path: dist/MC7-b23-114-B5-CROWD4-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

@@ -16,12 +16,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: The crowd is build 114's and b5's (the mirror with only its search sliced), with their lifetime settings
+      - name: The crowd is build 114's and b5's, byte for byte, with their lifetime settings
         run: |
           set -euo pipefail
-          # FC 27's crowd (the P47 buffer-texture mirror, its refresh / bits / atom helpers and their tests) is build 114's (2862aa70), as the user asked,
-          # except the mirror's guest-memory search (118.40.134: it stopped the replay for 60-183 ms at a time on the loading screen; the mirror and its test
-          # carry the 118.40.122 slicing and a budget by upload rate, MC7_TM_SEARCH_US=0 gives 114's whole searches back; the blobs here are those two files);
+          # FC 27's crowd (the P47 buffer-texture mirror, its refresh / bits / atom helpers and their tests) is build 114's (2862aa70), as the user asked;
           # the deferred destroy of small image resources (P41: the crowd's flicker fix, 16 submits) is b5's. A change fails the build.
           cd PORTING/vendor-wrapper
           bad=0

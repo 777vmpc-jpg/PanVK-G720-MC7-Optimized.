@@ -28,7 +28,8 @@ static bool p57_on(void){
         if(!e&&!getenv("DM_TEMP"))return false;
         /* 118.40.134: FC 27 times the new-image path again (its 400-2200 ms replay stalls in the 118.40.133 log have no named cause: the host's "new images ...
          * with their first content" covers its work and the driver's together); the descriptor writes, thousands a frame, stay untimed for it (p57_ups_timed) */
-        bool quiet=p1_title("/01003D100E9C6000")||p1_title("/010035F022078000");
+        /* 118.40.136: Sparking! ZERO too (its 13.5 s first frame, 4.2 s and 2.9 s stalls in the 118.40.134 log are new-image work: 2366, 190 and 461 images) */
+        bool quiet=p1_title("/01003D100E9C6000");
         o=nx_compat_mode()&&(e?strcmp(e,"0")!=0:!quiet);
         atomic_store(&on,o);
         LOGI("P57 slow driver call log: %s (calls of 20 ms or more; MC7_SLOW_LOG=0 off)",o?"on":"off");
@@ -135,7 +136,7 @@ static VKAPI_ATTR void VKAPI_CALL p57_copy_i2i(VkCommandBuffer cb,VkImage src,Vk
 static bool p57_ups_timed(void){
     static atomic_int st=-1;
     int v=atomic_load_explicit(&st,memory_order_relaxed);
-    if(v<0){v=!p1_title("/0100C49025D3E000");atomic_store_explicit(&st,v,memory_order_relaxed);}
+    if(v<0){v=!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));atomic_store_explicit(&st,v,memory_order_relaxed);}
     return v!=0;
 }
 static VKAPI_ATTR void VKAPI_CALL p57_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){

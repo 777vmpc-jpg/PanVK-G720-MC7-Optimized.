@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * P81 (118.40.134): slow calls on the command path, FC 27 only (MC7_SLOW_CMDS=0 off).
+ * P81 (118.40.134): slow calls on the command path, FC 27 and Sparking! ZERO (MC7_SLOW_CMDS=0 off).
  *
  * The 118.40.133 log has 583 long frames in 58 s; the host says "replay recording 427 ms (its CPU 421)" at the start of the match loading with
  * no pipeline, upload, image or page fault to blame, and 300-430 ms of "GPU fences" with the GPU busy 11-21 ms. P57 times the image / memory path;
@@ -30,7 +30,7 @@ static bool p81_on(void){
     if(o<0){
         if(!getenv("DM_TEMP"))return false;                      /* asked again once the title is known */
         const char *e=getenv("MC7_SLOW_CMDS");
-        o=nx_compat_mode()&&p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));
+        o=nx_compat_mode()&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&!(e&&!strcmp(e,"0"));   /* 118.40.136: Sparking! ZERO too */
         atomic_store_explicit(&on,o,memory_order_relaxed);
         LOGI("P81 slow command-path call log: %s (calls of 20 ms or more, a summary every 30 s; MC7_SLOW_CMDS=0 off)",o?"on":"off");
     }
