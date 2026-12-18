@@ -10,6 +10,12 @@ int main(void){
     assert(p83_pressure_level(768,2)==2&&p83_pressure_level(896,2)==1);
     assert(p83_pressure_level(1023,1)==1&&p83_pressure_level(1024,1)==0);
     assert(p83_pressure_level(768,0)==0);
+    assert(p85_pressure_level(1400,0,3.0,0.0)==1);
+    assert(p85_pressure_level(1400,0,8.0,0.0)==2);
+    assert(p85_pressure_level(1400,0,-1.0,205.0)==2);
+    assert(p85_pressure_level(1400,0,-1.0,55.0)==1);
+    assert(p85_pressure_level(2048,0,99.0,999.0)==0);
+    assert(p85_pressure_level(0,2,-1.0,-1.0)==2);
     uint32_t key[5][256]={{0}},value[5]={0x07230203,1,2,3,4};
     size_t n;uint32_t *out;
     for(unsigned i=0;i<5;i++)key[i][0]=i+1;

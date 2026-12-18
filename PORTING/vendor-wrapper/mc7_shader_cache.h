@@ -243,6 +243,16 @@ static inline unsigned p83_pressure_level(unsigned available,unsigned previous){
     if(available<1024u&&previous)return 1;
     return 0;
 }
+/* PSI/fault signals are advisory and only shrink private CPU copies.
+ * Avoid interpreting normal file-backed shader startup as memory pressure. */
+static inline unsigned p85_pressure_level(unsigned available,unsigned previous,double psi,double faults){
+    unsigned level=p83_pressure_level(available,previous);
+    if(available&&available<1536u){
+        unsigned signal=(psi>=8.0||faults>=200.0)?2u:(psi>=3.0||faults>=50.0)?1u:0u;
+        if(signal>level)level=signal;
+    }
+    return level;
+}
 static inline unsigned p83_trim_ram(unsigned level){
     const unsigned cap=level>=2?1u:level==1?2u:MC7_RAM_WAYS;
     unsigned removed=0;

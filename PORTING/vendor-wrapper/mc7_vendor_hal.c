@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.139-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.140-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -431,6 +431,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 #include "mc7_heap_budget.h"
 static unsigned r105_available_mib(void);
+static double r106_psi_avg10(const char *path,const char *kind);
 struct p76_cache;
 struct tracked_device {
     struct p76_cache *p76;
@@ -471,6 +472,7 @@ struct tracked_memory {
     struct tracked_memory *next;
 };
 static void bc_destroy_device(VkDevice dev);
+static void p84_forget_device(VkDevice dev);
 /* P71 (118.40.123): the device whose BC/ETC decoder is being made in the background */
 static _Atomic(VkDevice) p71_bg_dev;
 static void r60_desc_cleanup(VkDevice dev,VkDescriptorPool pool,bool all);
@@ -1423,6 +1425,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r35_etc_inplace_device)==dev){atomic_store(&r35_etc_inplace_device,VK_NULL_HANDLE);atomic_store(&r42_etc_runtime_modes,0);}
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
+    p84_forget_device(dev);
     bc_destroy_device(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
@@ -2484,14 +2487,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
  * background worker also samples this, even between shader creations. */
 static pthread_mutex_t p83_pressure_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned p83_level;
+static uint64_t p85_prev_us;
+static long p85_prev_faults;
 static atomic_uint_fast64_t p83_last_poll;
 static void p83_pressure_observe(unsigned available){
     if(!available)return;
     pthread_mutex_lock(&p83_pressure_mu);
-    const unsigned next=p83_pressure_level(available,p83_level);
+    const uint64_t now=r101_now_us();
+    if(p85_prev_us&&now>=p85_prev_us&&now-p85_prev_us<2000000u){pthread_mutex_unlock(&p83_pressure_mu);return;}
+    double psi=r106_psi_avg10("/proc/pressure/memory","some"),fault_rate=-1.0;
+    struct rusage ru;
+    if(getrusage(RUSAGE_SELF,&ru)==0){
+        if(p85_prev_us&&now>p85_prev_us&&ru.ru_majflt>=p85_prev_faults)
+            fault_rate=(double)(ru.ru_majflt-p85_prev_faults)*1000000.0/(double)(now-p85_prev_us);
+        p85_prev_faults=ru.ru_majflt;
+    }
+    p85_prev_us=now;
+    const unsigned next=p85_pressure_level(available,p83_level,psi,fault_rate);
     if(next!=p83_level){
         unsigned removed=p83_trim_ram(next);p83_level=next;
-        LOGI("P83 shader RAM cache pressure=%u available=%u MiB evicted=%u (live images unchanged)",next,available,removed);
+        LOGI("P83/P85 shader RAM cache pressure=%u available=%u MiB psi=%.2f major_faults/s=%.1f evicted=%u (live images unchanged)",next,available,psi,fault_rate,removed);
     }
     pthread_mutex_unlock(&p83_pressure_mu);
 }
@@ -2643,6 +2658,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_inner(VkDevice dev,const
  * (TOTKDroid's) for the P63 titles on 0.1.11. Decided once the title is
  * known. */
 extern int mc7_spv_validate(const uint32_t *words,size_t n,char *msg,size_t msg_size);
+#include "mc7_p84_alpha_vk.h"
 static atomic_uint p64_cap_state=UINT_MAX;
 static unsigned p64_loop_cap(void){
     unsigned c=atomic_load(&p64_cap_state);
@@ -3007,6 +3023,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
+    p84_forget(dev,m);
     mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
@@ -3494,7 +3511,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 memcpy(c,ci,n*sizeof(*c));}
             VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
             VkShaderModule nm=VK_NULL_HANDLE;
-            if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+            if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                 st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
                 if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
@@ -3503,7 +3520,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         }
     }
     VkResult r=p40_dual_create2(next,dev,cache,n,c?c:ci,a,out);
-    if(c&&r<0&&r!=VK_ERROR_DEVICE_LOST){
+    if(c&&r<0&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY){
         /* 118.40.123: a pipeline the driver refused with our copy is made again as the game asked */
         PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");
         for(uint32_t i=0;i<n;i++)if(out[i]){if(dp)dp(dev,out[i],a);out[i]=VK_NULL_HANDLE;}
@@ -3511,7 +3528,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         r=p40_dual_create2(next,dev,cache,n,ci,a,out);
         made=held=filled=0;
     }
-    if(c){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);free(c);free(st);free(tmp);}
+    if(c){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}free(c);free(st);free(tmp);}
     if(twin_cand&&r==VK_SUCCESS&&mk&&rm){
         for(uint32_t i=0;i<n;i++){
             if(!twin_cand[i]||!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
@@ -3525,7 +3542,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(!o)break;
                 VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
                 VkShaderModule nm=VK_NULL_HANDLE;
-                if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                     VkPipelineShaderStageCreateInfo tst[6];
                     memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));
                     tst[k].module=nm;
@@ -3537,7 +3554,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
                     }
-                    rm(dev,nm,NULL);
+                    p84_forget(dev,nm);rm(dev,nm,NULL);
                 }
                 free(o);break;
             }
@@ -3627,7 +3644,7 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     }
     const bool ds_on=uses_dual&&mc7_ds_on()>0;
     const bool approx_on=uses_dual&&p40_dual_approx_on();
-    if(!uses_dual||(!ds_on&&!approx_on))return next(dev,cache,n,ci,a,out);
+    if(!uses_dual||(!ds_on&&!approx_on))return p84_graphics(next,dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
     VkPipelineColorBlendStateCreateInfo *bs=approx_on?malloc(n*sizeof(*bs)):NULL;
     VkPipelineColorBlendAttachmentState *at=approx_on?malloc((size_t)n*8*sizeof(*at)):NULL;
@@ -3635,7 +3652,7 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     VkShaderModule *tmp=ds_on?calloc(n,sizeof(*tmp)):NULL;
     if(!c||(approx_on&&(!bs||!at))||(ds_on&&(!st||!tmp))){
         free(c);free(bs);free(at);free(st);free(tmp);
-        return next(dev,cache,n,ci,a,out);
+        return p84_graphics(next,dev,cache,n,ci,a,out);
     }
     PFN_vkCreateShaderModule mk=ds_on?(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule"):NULL;
     PFN_vkDestroyShaderModule rm=ds_on?(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule"):NULL;
@@ -3650,7 +3667,7 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
                 if(!dw)break;
                 VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,dn*4,dw};
                 VkShaderModule nm=VK_NULL_HANDLE;
-                if(mk(dev,&mi,NULL,&nm)==VK_SUCCESS){
+                if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                     memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                     st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
                     ds_patched=true;ds_made++;
@@ -3666,8 +3683,8 @@ static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev
             bs[i].pAttachments=&at[i*8];c[i].pColorBlendState=&bs[i];
         }
     }
-    VkResult r=next(dev,cache,n,c,a,out);
-    if(tmp&&rm){for(uint32_t i=0;i<n;i++)if(tmp[i])rm(dev,tmp[i],NULL);}
+    VkResult r=p84_graphics(next,dev,cache,n,c,a,out);
+    if(tmp&&rm){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}}
     if(ds_made){
         static atomic_uint ds_cnt;unsigned k=atomic_fetch_add(&ds_cnt,ds_made)+ds_made;
         if(k<=16||!(k&63u))LOGI("P45 dual-source pipelines patched with Location 0 Index 1: %u total",k);
@@ -3713,7 +3730,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const 
         uint32_t *gw=mc7_nan_guard(ci->pCode,ci->codeSize/4,&gn,&g);
         if(gw){
             VkShaderModuleCreateInfo m=*ci;m.pCode=gw;m.codeSize=gn*4;
-            VkResult r=fn(dev,&m,a,out);
+            VkResult r=p84_native_shader(fn,dev,&m,a,out);
             free(gw);
             static atomic_uint_fast64_t modules,stores;
             uint64_t k=atomic_fetch_add_explicit(&modules,1,memory_order_relaxed)+1;
@@ -3723,7 +3740,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const 
             if(r==VK_SUCCESS)return r;
         }
     }
-    if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return fn(dev,ci,a,out);
+    if(!r63_opt_enabled()||!ci||ci->pNext||ci->flags||a||ci->codeSize%4)return p84_native_shader(fn,dev,ci,a,out);
     uint32_t *words=NULL;size_t n=0;
     size_t input_n=ci->codeSize/4;
     int opt=0;
@@ -3740,7 +3757,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const 
     }
     /* Non-graphics modules must go straight to the vendor, without
      * running the optimizer or touching its cache. */
-    if(!candidate)return fn(dev,ci,a,out);
+    if(!candidate)return p84_native_shader(fn,dev,ci,a,out);
     /* P15: defer disk index setup until the first eligible graphics shader. */
     pthread_once(&r64_cache_once,r64_cache_init);
     p83_pressure_poll();
@@ -3769,10 +3786,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const 
         fresh=opt==1;
     }
     if(opt<0)atomic_fetch_add_explicit(&r63_shader_fallback,1,memory_order_relaxed);
-    if(opt!=1)return fn(dev,ci,a,out);
+    if(opt!=1)return p84_native_shader(fn,dev,ci,a,out);
     uint64_t k=atomic_fetch_add_explicit(&r63_shader_attempts,1,memory_order_relaxed)+1;
     VkShaderModuleCreateInfo tuned=*ci;tuned.pCode=words;tuned.codeSize=n*4;
-    VkResult r=fn(dev,&tuned,a,out);
+    VkResult r=p84_native_shader(fn,dev,&tuned,a,out);
     if(r==VK_SUCCESS){
         /* Publish optimized bytes only after successful native creation.
          * Existing validated cache entries retain their original namespace. */
@@ -3786,7 +3803,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader_base(VkDevice dev,const 
         /* Do not retry resource exhaustion or device loss as if the
          * shader transform were responsible for the failure. */
         if(r!=VK_ERROR_OUT_OF_HOST_MEMORY&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_DEVICE_LOST)
-            r=fn(dev,ci,a,out);
+            r=p84_native_shader(fn,dev,ci,a,out);
     }
     free(words);
     if(k<=8||!(k&511u))LOGI("R118 graphics shader opt attempts=%llu accepted=%llu fallback=%llu bytes_removed=%llu last_bytes=%zu->%zu cache_hits=%llu cache_writes=%llu cache_misses=%llu mesa_index_skipped=%llu",
@@ -5395,6 +5412,11 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
+        if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
+            LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
+                getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",
+                getenv("DM_RES_SCALE")?getenv("DM_RES_SCALE"):"host",
+                getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host",p84_on());
         (void)mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT"));
         (void)mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib());
         (void)mc7_display_prepare();
