@@ -62,25 +62,23 @@ int main(void){
     assert(p63_etc_title_host("b208b0cc8ca4")&&!p64_guard_title_host("b208b0cc8ca4"));
     reset("/t/0100F7E00C70E000");
     assert(mc7_cv2_texture_profile("b208b0cc8ca4")&&p64_guard_title_host("b208b0cc8ca4"));
-    puts("118.40.141 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
-    /* 118.40.142: Sparking! ZERO's pipelines on the frame path over the launcher's background default; MC7_DB_PSO_ASYNC keeps another choice */
     reset("/t/010035F022078000");
-    assert(!unsetenv("MC7_DB_PSO_ASYNC")&&!setenv("DM_VK_PSO_ASYNC","2",1));
+    assert(!setenv("DM_MEM_FILEBACK_KINDS","shader,texture",1));
     mc7_peanut_gpt_apply_defaults(false);
-    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
+    assert(!strcmp(getenv("DM_VK_CHUNK"),"512")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"8192"));
+    assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"4")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
     reset("/t/010035F022078000");
-    assert(!setenv("MC7_DB_PSO_ASYNC","2",1)&&!setenv("DM_VK_PSO_ASYNC","2",1));
+    assert(!setenv("MC7_TBUF_GW","0",1));
+    assert(!setenv("DM_MEM_FILEBACK_KINDS","shader,texture",1));
     mc7_peanut_gpt_apply_defaults(false);
-    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
-    assert(!unsetenv("MC7_DB_PSO_ASYNC"));
-    /* other titles keep the launcher's choice (FC 27 is synchronous already) */
-    reset("/t/0100F7E00C70E000");
-    assert(!setenv("DM_VK_PSO_ASYNC","2",1));
-    mc7_peanut_gpt_apply_defaults(false);
-    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",1000));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader,texture"));
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
-    mc7_peanut_gpt_apply_defaults(false);
-    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
-    puts("118.40.142 Sparking! ZERO synchronous pipelines (host README) PASS");
+    assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
+    puts("118.40.145 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }

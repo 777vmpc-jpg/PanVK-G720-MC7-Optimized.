@@ -69,6 +69,32 @@ static inline bool mc7_db114_tex(void){const char *e=getenv("MC7_DB_TEX114");ret
 static inline bool mc7_cv2_texture_profile(const char *build){
     return p1_host_portable(build)&&!mc7_db114_tex();
 }
+/* P92: 143 DB trace: 2.98-second replay stall, 5476 major faults,
+ * 697 MiB written into file backing; only 4-12 MiB live at steady state.
+ * Keep the host pressure protections, select shader-only backing when the
+ * compressed path is enabled and there is sufficient free RAM at startup.
+ * Use the host's native GPU-written texel/storage visibility, DB only.
+ * Explicit switches win. FC 114 crowd settings are untouched. */
+static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
+    const char *off=getenv("MC7_DB_P92");
+    if(!p1_host_0221(build)||!mc7_db114()||(off&&!strcmp(off,"0")))return false;
+    const char *tgw=getenv("MC7_TBUF_GW");
+    if(!tgw||!*tgw)setenv("DM_VK_TBUF_GW","1",1);
+    if(getenv("DM_VK_TBUF_GW")&&!strcmp(getenv("DM_VK_TBUF_GW"),"1"))
+        setenv("DM_VK_SB_GW","1",0);
+    const char *back=getenv("MC7_DB_FILEBACK_KINDS");
+    if(back&&*back)setenv("DM_MEM_FILEBACK_KINDS",back,1);
+    else if(avail>=2560u&&!mc7_db114_tex()){
+        const char *prev=getenv("DM_MEM_FILEBACK_KINDS");
+        if(!prev||!strcmp(prev,"shader,texture"))setenv("DM_MEM_FILEBACK_KINDS","shader",1);
+    }
+    setenv("DM_VK_CHUNK","512",0);
+    setenv("DM_VK_ENC_BATCH","8192",0);
+    setenv("DM_VK_ENC_TAIL","32768",0);
+    if(!getenv("MC7_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","4",1);
+    if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","131072",1);
+    return true;
+}
 static inline bool p82_position_profile(const char *build){
     return p1_host_022(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
 }

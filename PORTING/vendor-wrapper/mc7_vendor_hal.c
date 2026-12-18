@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.144-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.145-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4798,20 +4798,43 @@ static void p78_host_pool(const char *build){
     LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in %u slots, %u MiB at most",why[rc<6?rc:4],
         mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
 }
+#include "mc7_p91_shlib.h"
+static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
+    uint32_t *d=mc7_ds_patch(w,n,on);
+    if(d){char err[160]="";if(mc7_spv_validate(d,*on,err,sizeof err)!=1){
+        LOGI("P91 FC shader variant refused: %s",err);free(d);return NULL;}}
+    return d;
+}
+static void p91_fc_prepare(const char *build){
+    static atomic_int once;
+    const char *temp=getenv("DM_TEMP"),*off=getenv("MC7_FC_DUAL_LIB");
+    if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/0100C49025D3E000")||
+       !temp||temp[0]!='/'||getenv("DM_VK_SHLIB")||(off&&!strcmp(off,"0"))||
+       atomic_exchange(&once,1))return;
+    char src[4096],dst[4096];
+    int a=snprintf(src,sizeof src,"%s/../../packs/0100C49025D3E000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
+    int b=snprintf(dst,sizeof dst,"%s/mc7-fc-p91-dual.lib",temp);
+    if(a<0||b<0||(size_t)a>=sizeof src||(size_t)b>=sizeof dst)return;
+    int r=p91_rewrite(src,dst,p91_fc_transform);
+    if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0)LOGI("P91 FC exact missing SRC1 variant bb5a9abd45b6e603 supplied in private library");
+    else LOGI("P91 FC SRC1 original pack retained, status=%d",r);
+}
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
+    p91_fc_prepare(build);
+    if(mc7_p92_db_defaults(build,r105_available_mib()))
+        LOGI("P92 DB: texel GPU visibility=%s SSBO=%s fileback=%s chunk=%s encoder=%s/%s",
+            getenv("DM_VK_TBUF_GW"),getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host",
+            getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host",
+            getenv("DM_VK_CHUNK"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"));
+    /* Profiling disables encoder overlap and adds full barriers. Default off
+     * after the 143 capture; explicit MC7_GPU_PROF remains available. */
     const char *o=getenv("MC7_GPU_PROF");
-    /* 118.40.130: FC 27 on the known 0.2.2.x host: GPU time by pass, one frame in 1800 (in the 118.40.129 test the GPU p50 went from 11 to 15-21 ms in some scenes and
-     * nothing said which pass); the profiled frame is the only one that changes (the host's encoder is off in it). MC7_GPU_PROF=0 off. */
-    if(!o&&nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_recognized(build))o="3600";   /* 118.40.134: one frame in 600; 118.40.139: one in 3600 (once a minute; the profiled frame turns the host's encoder off) */
-    /* 118.40.136: Sparking! ZERO the same, one frame in 900: its battle frames take 18-21 ms of replay recording (other records 8-11 ms) with the GPU at 14-15 ms p50 and
-     * nothing in the 118.40.134 log says which pass or step. */
-    if(!o&&nx_compat_mode()&&p1_title("/010035F022078000")&&p1_host_recognized(build))o="900";
     bool on=nx_compat_mode()&&o&&atoi(o)>0&&
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
-         (p1_title("/0100C49025D3E000")&&p1_host_recognized(build)));
+         (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
     if(on)setenv("DM_VK_GPUPROF",o,0);
-    LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",on?"on":"off",
+    LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",getenv("DM_VK_GPUPROF")?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
 }
 static void mc7_performance_defaults(void)
@@ -5382,7 +5405,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
         if(mc7_db114())LOGI("P90 DB textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
-        if(mc7_db114())LOGI("P87 DB 114 profile: original BC decode; ETC/ASTC transcode, loop guard, shader rewrites off by default; native 1x; full mips");
+        if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
                 getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",
