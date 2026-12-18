@@ -97,7 +97,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.130-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.131-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -511,6 +511,26 @@ static void p39_native_audit(VkPhysicalDevice pd,
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
 #include "mc7_peanut_gpt.h"
+/* P79 (118.40.131): FC 27's crowd as build 114 made it. The crowd's shaders
+ * (vertex e38404aa6d2bcaa9, fragment 447b673fb63da36f, stand fragment
+ * 25847b9f4e6e7779) go through the module hook exactly as in 114: no NaN bit
+ * tests (P40 on 118) and no P66 float controls (120), both added after 114
+ * for the lighting passes. The device keeps 114's core robustness (buffer 1,
+ * image 1). MC7_CROWD114=0 gives the 118 behaviour back. */
+static bool p79_crowd114_on(void){
+    static atomic_int st=-1;
+    int v=atomic_load(&st);
+    if(v<0){
+        const char *e=getenv("MC7_CROWD114");
+        v=!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000");
+        atomic_store(&st,v);
+        if(v)LOGI("P79 FC 27 crowd as build 114: its shaders skip NaN bit tests and P66, core robustness buffer=1 image=1 (MC7_CROWD114=0 off)");
+    }
+    return v;
+}
+static bool p79_crowd_shader(uint64_t h){
+    return (h==0xe38404aa6d2bcaa9ull||h==0x447b673fb63da36full||h==0x25847b9f4e6e7779ull)&&p79_crowd114_on();
+}
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
 #include "mc7_p38_budget.h"
@@ -980,7 +1000,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
          * Keep image robustness host-driven (0) and re-enable buffer=1 for FC
          * (MC7_ROBUST_BUF=0 disables). */
         const char *rob_opt=getenv("MC7_ROBUST");
-        bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!(rob_opt&&!strcmp(rob_opt,"1"));
+        /* P79: FC 27 keeps build 114's core robustness (buffer 1, image 1) with the crowd restored */
+        const bool fc_114_robust=fc_title&&p79_crowd114_on()&&!(rob_opt&&!strcmp(rob_opt,"0"));
+        bool host_robust=(p40_hogwarts_host(host_build)||fc_title)&&!fc_114_robust&&!(rob_opt&&!strcmp(rob_opt,"1"));
         if(host_robust)LOGI("P40 %s core robustness as the host asks: buffer=%u image=%u (MC7_ROBUST=1 forces it)",
             fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
         const char *rob_buf=getenv("MC7_ROBUST_BUF");
@@ -2582,7 +2604,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         }
     }
     uint32_t *nb=NULL;
-    if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+    if(on>0&&!p79_crowd_shader(h)&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t on_words=0;unsigned rw=0;
         nb=mc7_nan_bits(ci->pCode,ci->codeSize/4,&on_words,&rw);
         if(nb){m=*ci;m.pCode=nb;m.codeSize=on_words*4;ci=&m;
@@ -2683,7 +2705,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* P64 (118.40.115): loops bounded, on top of every pass above */
     uint32_t *lg=NULL;const VkShaderModuleCreateInfo *pre_lg=ci;VkShaderModuleCreateInfo lgm;
     const unsigned lg_cap=p64_loop_cap();
-    if(lg_cap&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
+    if(lg_cap&&!p79_crowd_shader(h)&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t ln=0;lg=p64_guard_module(ci->pCode,ci->codeSize/4,lg_cap,h,&ln);
         if(lg){lgm=*ci;lgm.pCode=lg;lgm.codeSize=ln*4;ci=&lgm;}
     }
@@ -2694,7 +2716,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     }
     /* P66 (118.40.120): last, so it covers every pass above */
     uint32_t *nk=NULL;VkShaderModuleCreateInfo nkm;const VkShaderModuleCreateInfo *pre_nk=use;
-    if(use&&use->pCode&&use->codeSize>=20&&!(use->codeSize%4)&&p66_on(dev)){
+    if(use&&use->pCode&&use->codeSize>=20&&!(use->codeSize%4)&&!p79_crowd_shader(h)&&p66_on(dev)){
         struct mc7_nk_stats ks;size_t kn=0;
         nk=mc7_nk_apply(use->pCode,use->codeSize/4,&kn,&ks);
         if(nk){nkm=*use;nkm.pCode=nk;nkm.codeSize=kn*4;use=&nkm;

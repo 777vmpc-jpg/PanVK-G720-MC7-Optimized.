@@ -29,6 +29,11 @@ jobs:
           done < CROWD114.blobs
           test "$bad" = 0
           echo "crowd files identical to build 114: $(wc -l < CROWD114.blobs) files"
+          # P79 (118.40.131): the crowd's shaders skip the passes added after 114 (NaN bit tests, P66, loop guard) and FC keeps 114's core robustness
+          test "$(grep -c 'p79_crowd_shader(h)' mc7_vendor_hal.c)" -ge 3
+          grep -q 'fc_114_robust' mc7_vendor_hal.c
+          grep -q '"MC7_CROWD114"' mc7_vendor_hal.c
+          echo "P79 crowd exemptions present"
       - name: Old and new host gates
         run: |
           set -euo pipefail

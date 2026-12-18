@@ -715,3 +715,14 @@ e oliva conforme a câmera (sem quadro de flicker na medida de luma).
   (esperas de 2,6 ms por núcleo cada). Agora o encoder escolhe a partir da máscara do processo (cpu4,5; o replay fica em 6,7).
 - **P59 ligado** no FC 0.2.2.x (`DM_VK_GPUPROF=1800`; `MC7_GPU_PROF=0` desliga) para dizer qual passe sobe a GPU nas cenas pesadas.
 - Torcida: byte a byte a da 114 (CROWD114.blobs, CI). Luz: sem mudança (falta o instante do vídeo e um log em 1080p). Textura: ASTC (nativa na Mali, mesmo tamanho do BC7).
+
+## 118.40.131 — (branch mali/mc7-b23-114b5-pool) torcida como na 114 também nos shaders e na robustez (P79)
+Pedido do usuário: "só colocar tudo da torcida da build 114". Os arquivos da torcida (espelho P47, refresh/bits/atom, testes) já eram os da 114 (CROWD114.blobs). Faltava o que
+rodava AROUND eles e foi acrescentado depois da 114: os 3 shaders da torcida (VS `e38404aa6d2bcaa9`, FS `447b673fb63da36f`, FS da arquibancada `25847b9f4e6e7779`) recebiam testes
+de bits de NaN (P40/118), P66 (SignedZeroInfNanPreserve + min/max exatos) e o loop guard (P64); o device do FC saía com robustez buffer=1 image=0 (a 114 forçava 1/1).
+- **P79 (`p79_crowd114_on`, `p79_crowd_shader`):** esses 3 shaders passam pelo gancho de módulo como na 114 (sem NaN bits, sem P66, sem loop guard); o resto dos shaders
+  (exposição, luz) continua com P66/P68. FC liga o device com robustez core buffer=1 image=1 como a 114 (`MC7_ROBUST=0` volta ao buffer=1 image=0 da 130). `MC7_CROWD114=0` desliga tudo.
+- Log: `P79 FC 27 crowd as build 114: ...`. CI (policy): confere que as 3 exceções e a chave existem.
+- O usuário já testou `MC7_ROBUST=1`, `MC7_FBL_EMU=0`, `MC7_NAN_HOLD=0` sozinhos (sem efeito na luz/FPS); este é o primeiro conjunto da torcida junto. Se ainda aparecer o bug da torcida, o próximo
+  passo precisa de vídeo/print do minuto exato (e a hash do shader do draw com `MC7_HIDE_VS`) porque o código dela já é idêntico ao da 114.
+Não testado em aparelho (o HAL completo só compila no CI).
