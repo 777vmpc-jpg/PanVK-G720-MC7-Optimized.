@@ -103,7 +103,9 @@ static VkResult p84_graphics(PFN_vkCreateGraphicsPipelines fn,VkDevice dev,VkPip
         VkGraphicsPipelineCreateInfo c=*ci;c.pStages=st;VkPipeline p=VK_NULL_HANDLE;
         VkResult r=fn(dev,cache,1,&c,a,&p);rm(dev,m,NULL);
         if(r==VK_SUCCESS){*out=p;static atomic_uint num;unsigned k=atomic_fetch_add(&num,1)+1;
-            if(k<=8||!(k&127u))LOGI("P84 alpha specialization fixed: %u pipelines, last function %u",k,p84_func(s));return r;}
+            if(k<=8||!(k&127u))LOGI("P84 alpha specialization fixed: %u pipelines, last function %u",k,p84_func(s));
+            return r;
+        }
         if(p)dp(dev,p,a);
         if(r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_DEVICE_MEMORY||r==VK_ERROR_OUT_OF_HOST_MEMORY){*out=VK_NULL_HANDLE;return r;}
         static atomic_bool warned;if(!atomic_exchange(&warned,true))LOGI("P84 alpha specialization variant refused (%d), native fallback",r);
