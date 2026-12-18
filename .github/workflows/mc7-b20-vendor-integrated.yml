@@ -600,6 +600,17 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
           /tmp/test-cv12-copy
+      - name: Test P89 decoded BC7 texture with its sRGB twin
+        if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_p89_bc7_twin.c -o /tmp/test-p89-bc7-twin
+          /tmp/test-p89-bc7-twin
+      - name: Test P88 uploads into small textures skip the crowd mirror's lock
+        if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
+        run: |
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_p88_upload_route.c -o /tmp/test-p88-upload-route
+          /tmp/test-p88-upload-route 1
+          MC7_P88=0 /tmp/test-p88-upload-route 0
       - name: Test signed view reconstruction contract
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         run: |
@@ -866,14 +877,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 141 Native 0.2.2.1 ID9",
-                      description="P87: restore Sparking ZERO's 114 default graphics policy (commit 2862aa70): original BC decoder, no post-114 ETC/ASTC transcode, loop guard, float rewrites or shader optimizer for DB. 114 texel snapshots; full mip chains and native 1x retained. FC crowd: exact 114 P47 and B5 P41 resources; original host instance-draw preference, P82/P84 experimental shader passes opt-in. Preserve FC's current exposure policy, B5 Witcher and B7/B8 Hogwarts, ID9, private cache pressure control and Native 0.2.2.1 compatibility. Docked default for reviewed profiles, app handheld selection preserved. Physical validation pending.",
-                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 141 Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 142 Native 0.2.2.1 ID9",
+                      description="P87: restore Sparking ZERO's 114 default graphics policy (commit 2862aa70): original BC decoder, no post-114 ETC/ASTC transcode, loop guard, float rewrites or shader optimizer for DB. 114 texel snapshots; full mip chains and native 1x retained. FC crowd: exact 114 P47 and B5 P41 resources; original host instance-draw preference, P82/P84 experimental shader passes opt-in. Preserve FC's current exposure policy, B5 Witcher and B7/B8 Hogwarts, ID9, private cache pressure control and Native 0.2.2.1 compatibility. Docked default for reviewed profiles, app handheld selection preserved. 142: Sparking ZERO pipelines on the frame path (DM_VK_PSO_ASYNC=0 as the host README for the game asks: no skipped draws); FC uploads into textures not 16384 texels wide skip the 114 crowd mirror lock (P88, mirror unchanged); decoded BC7 sRGB twin accepted on the CV2 path (P89). Physical validation pending.",
+                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 142 Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b23-114-B5-CV2-141-ID9.zip
+          archive=MC7-b23-114-B5-CV2-142-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -882,8 +893,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b23-114-B5-CV2-141-ID9
-          path: dist/MC7-b23-114-B5-CV2-141-ID9.zip
+          name: MC7-b23-114-B5-CV2-142-ID9
+          path: dist/MC7-b23-114-B5-CV2-142-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

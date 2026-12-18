@@ -62,5 +62,24 @@ int main(void){
     reset("/t/0100F7E00C70E000");
     assert(mc7_cv2_texture_profile("b208b0cc8ca4")&&p64_guard_title_host("b208b0cc8ca4"));
     puts("118.40.141 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
+    /* 118.40.142: Sparking! ZERO's pipelines on the frame path over the launcher's background default; MC7_DB_PSO_ASYNC keeps another choice */
+    reset("/t/010035F022078000");
+    assert(!unsetenv("MC7_DB_PSO_ASYNC")&&!setenv("DM_VK_PSO_ASYNC","2",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_DB_PSO_ASYNC","2",1)&&!setenv("DM_VK_PSO_ASYNC","2",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
+    assert(!unsetenv("MC7_DB_PSO_ASYNC"));
+    /* other titles keep the launcher's choice (FC 27 is synchronous already) */
+    reset("/t/0100F7E00C70E000");
+    assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"2"));
+    reset("/t/0100C49025D3E000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+    puts("118.40.142 Sparking! ZERO synchronous pipelines (host README) PASS");
     return 0;
 }

@@ -35,8 +35,11 @@ static bool cv12_expanded_image(VkImage image){
     return cv7_astc_only()&&cv12_active_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
-    if(cv12_expanded_image(src)||cv12_expanded_image(dst))
-        return bc_find_image(src)==bc_find_image(dst);
+    if(cv12_expanded_image(src)||cv12_expanded_image(dst)){
+        /* P89: a decoded BC7 texture and its sRGB twin hold the same R8G8B8A8 bytes */
+        const VkFormat a=bc_find_image(src),b=bc_find_image(dst);
+        return a==b||(cv12_active_compat_format(a)&&cv12_active_compat_format(b)&&cv12_compat_mode(a)==cv12_compat_mode(b));
+    }
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
     unsigned am=9u,bm=9u;
     if(r44_is_astc(a)&&r44_is_astc(b)){

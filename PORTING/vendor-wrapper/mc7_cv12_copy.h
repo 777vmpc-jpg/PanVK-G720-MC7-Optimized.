@@ -142,7 +142,14 @@ static inline VkFormat cv12_compat_format(VkFormat f){
     default:return VK_FORMAT_UNDEFINED;
     }
 }
-static inline unsigned cv12_compat_mode(VkFormat f){return (unsigned)f;}
+/* 118.40.142 (P89): one decode, two views (the CV2 path; Sparking! ZERO is on the 114 decoder since 141, where the list was already mapped). The host stores an NVN sRGB texture as UNORM and lists its sRGB twin (MUTABLE_FORMAT, a two-entry
+ * format list), so a decoded BC7 texture is R8G8B8A8 read through a UNORM or an sRGB view of the same bytes (the decoder fills it by a buffer copy,
+ * no conversion). With the format value as the mode the twin was "another codec" and every such BC7 texture of Sparking! ZERO was refused:
+ * vkCreateImage -11 for VkFormat 145, 1268 times in the 134 host log and 1432 in the 136 one (textures read as unbound). BC6H's unsigned and
+ * signed encodings, and the signed BC4/BC5, stay apart. */
+static inline unsigned cv12_compat_mode(VkFormat f){
+    return f==VK_FORMAT_BC7_SRGB_BLOCK?(unsigned)VK_FORMAT_BC7_UNORM_BLOCK:(unsigned)f;
+}
 
 /* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
  * (over 11k dispatches in the startup trace). Preserve the existing

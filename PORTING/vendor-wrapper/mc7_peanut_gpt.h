@@ -70,6 +70,11 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     else setenv("DM_VK_TBUF_GW",mc7_mali_tbuf_writeback_default(hogwarts,ds2)?"1":"0",1);
     if(mc7_db114()&&tgw_ovr&&!strcmp(tgw_ovr,"1"))setenv("DM_VK_SB_GW","1",0);
     if(fc)setenv("DM_VK_PSO_ASYNC","0",1);
+    /* 118.40.142: Sparking! ZERO makes a missing pipeline on the frame path, the pipeline half of what the host's README for the game asks on
+     * Android (DM_VK_PSO_ASYNC=0: no skipped draws, no missing cel-shaded slashes and auras); a skipped draw's result the game keeps stays wrong for
+     * the session (host docs, rendering.md). The launcher's Background pipelines (2) skipped 696 draws in the 134 log and 151 in the 136 one (and
+     * ran in 114's log too). The 114 texel snapshots (DM_VK_TBUF_GW=0, P87 of 141) stay. MC7_DB_PSO_ASYNC=<n> keeps any other choice (2 = background). */
+    if(mc7_db114()){const char *pa=getenv("MC7_DB_PSO_ASYNC");setenv("DM_VK_PSO_ASYNC",pa&&*pa?pa:"0",1);}
     if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);
 

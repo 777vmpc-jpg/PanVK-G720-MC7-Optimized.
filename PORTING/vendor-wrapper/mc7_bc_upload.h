@@ -167,6 +167,15 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     return (VkFormat)fmt;
 }
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
+/* P89 (118.40.142): whether a BC texture was made MUTABLE_FORMAT (the host lists the sRGB twin): only then may a view take the twin. */
+static bool bc_image_mutable(VkImage img){
+    bool m=false;
+    pthread_mutex_lock(&r47_image_mu);
+    for(const struct bc_image *i=bc_images[bc_image_bucket(img)];i;i=i->next)
+        if(i->image==img&&i->format!=VK_FORMAT_UNDEFINED){m=(i->flags&VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)!=0;break;}
+    pthread_mutex_unlock(&r47_image_mu);
+    return m;
+}
 /* Same-size compressed alternatives, not an ASTC encoder. P63
  * (118.40.115): every BC format but BC6H (HDR) has its ETC2/EAC twin, BC7
  * (mode 8) included, so no BC texture is held as 4-byte RGBA8 texels when
@@ -1052,7 +1061,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base)
+    /* P89: a decoded texture's own format, or its sRGB twin on a MUTABLE_FORMAT image (BC7: R8G8B8A8 UNORM / sRGB views of one decode). */
+    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base&&
+       (!cv12_active_compat_format(ci->format)||cv12_compat_mode(ci->format)!=cv12_compat_mode(base)||!bc_image_mutable(ci->image)))
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if(etc&&(r44_is_astc(etc)?r45_astc_codec(base)!=r45_astc_codec(ci->format):
         r42_etc_mode(base)!=r42_etc_mode(ci->format)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
