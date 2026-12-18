@@ -170,12 +170,15 @@ static uint32_t mc7_nr_mask(const VkFormat *f,uint32_t n){
     }
     return mask;
 }
-/* P68 (118.40.122): 1 when a colour target is a 32-bit float (FC 27's data targets: mc7_nan_hold.h). */
+/* P68 (118.40.122): 1 when a colour target is a 32-bit float (4 when multi-channel),
+ * 2 when 16-bit float or B10G11R11_UFLOAT (256x1 twin candidates: mc7_nan_hold.h). */
 static int mc7_nr_f32(const VkFormat *f,uint32_t n){
     int kinds=0;
     for(uint32_t i=0;i<n&&i<8;i++){
-        if(f[i]==VK_FORMAT_R32_SFLOAT||f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=1;
-        if(f[i]==VK_FORMAT_R16_SFLOAT||f[i]==VK_FORMAT_R16G16_SFLOAT||f[i]==VK_FORMAT_R16G16B16_SFLOAT||f[i]==VK_FORMAT_R16G16B16A16_SFLOAT)kinds|=2;
+        if(f[i]==VK_FORMAT_R32_SFLOAT)kinds|=1;
+        if(f[i]==VK_FORMAT_R32G32_SFLOAT||f[i]==VK_FORMAT_R32G32B32_SFLOAT||f[i]==VK_FORMAT_R32G32B32A32_SFLOAT)kinds|=5;
+        if(f[i]==VK_FORMAT_R16_SFLOAT||f[i]==VK_FORMAT_R16G16_SFLOAT||f[i]==VK_FORMAT_R16G16B16_SFLOAT||
+           f[i]==VK_FORMAT_R16G16B16A16_SFLOAT||f[i]==VK_FORMAT_B10G11R11_UFLOAT_PACK32)kinds|=2;
     }
     return kinds;
 }
