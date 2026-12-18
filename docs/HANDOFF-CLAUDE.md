@@ -746,3 +746,23 @@ tela de carregamento, escolha de time (o personagem aparece) e "iniciar partida"
   Pontos de memória que o driver controla já estão no limite (P49 fixo em 1600 MiB só protege a torcida; o host mantém 84-90 imagens "superseded", 150 MiB, porque `DM_VK_IMG_DEAD` está em 0).
 - **Torcida:** inalterada em relação à 133 (arquivos da 114 byte a byte, hold 16, P49 1600).
 Não testado em aparelho.
+
+## 118.40.135 — (branch mali/mc7-b23-baa800a-crowd) a busca do espelho da torcida em fatias com orçamento pela taxa de envios
+Teste do usuário na 118.40.134 (12:18 local, 249 s, host + driver): "Torcida demorando renderizar e outra procura as iluminações que estão incorretas".
+- **O que o P57/P81 mostraram (a causa dos 400-540 ms "sem causa" de todos os logs):** 20 chamadas lentas de `vkCmdCopyBufferToImage` de 26-183 ms em 5 s, todas em imagens de 16384 de largura da torcida
+  (x3, x4, x14, x16), às t=46,4-55,8 s do log do driver, exatamente nos instantes das buscas do espelho P47 (`search 2..16`): cada busca lê memória sem cache (36 janelas, ~290 ns por leitura) na thread que grava os envios do host
+  **com o lock do espelho**, e a thread do replay espera o mesmo lock (duas threads paradas ~150 ms ao mesmo tempo às t=53,6-54,6 s: `vkCmdCopyBufferToImage` de 128x32, 64x16, 32x8, 256x256 de 130-165 ms). A 114 (que a b5 restaurou) já era assim:
+  a 119/120/122 tinham achado e consertado (`MC7_TM_SEARCH_PACE`, `MC7_TM_SEARCH_US`); o "exato 114" trouxe de volta. P81 por 241 s: `vkCmdCopyBufferToImage` 158 mil chamadas, 3865 ms (só as 20 lentas dão ~2,2 s); `vkQueueSubmit` 1,7 s,
+  `vkCmdBeginRenderPass` 1,9 s, `vkCmdBeginRendering` 0,5 s (1-2 % do tempo). P57: `vkCreateImage` 5994 chamadas / 1850 ms (0,31 ms cada), `vkAllocateMemory` 1026 / 926 ms (máx 51,8 ms), `vkMapMemory2` 135 ms.
+- **Mudança na torcida (a única):** `mc7_tbuf_mirror.h` = o da 114 + a busca em fatias da 122 (`MC7_TM_SEARCH_US`, 3000 µs; a passada pela memória do jogo continua do ponto onde parou no próximo envio daquela imagem; as decisões são as da 114) com o
+  espaçamento da 120 desligado (`MC7_TM_SEARCH_PACE=1` liga) e **orçamento por taxa de envios** (`mc7_tm_budget_us`): 5 % do intervalo desde o envio anterior da imagem (`MC7_TM_SEARCH_DUTY`), no mínimo a fatia e no máximo 40 ms
+  (`MC7_TM_SEARCH_MAX_US`). A x34 recebe 10-40 envios por segundo (fatias de 3 ms: aprende em ~1-2 s), a x16 de 8 bytes ~1 por segundo (fatias de até 40 ms: ~3-4 s por passada). `MC7_TM_SEARCH_US=0` devolve as buscas inteiras da 114.
+  Os outros 5 arquivos da torcida seguem iguais aos da 114 (CROWD114.blobs: espelho e teste com os blobs novos); o teste do espelho ganhou os casos 14i/14j da 122, o 14k (orçamento) e a 6ª variante do CI (`MC7_TM_SEARCH_US=0`).
+  Aprendizado na 134: x16 2395 ms / 3 envios depois da criação, x14 3829 ms / 6, x34 3735 ms / 24; depois estável (9 imagens seguidas, ~60 atualizações/s, 0 "let go" após t=68 s).
+- **Luz:** no log da 134 a emulação de feedback loop (ligada pelo P80 no handheld) **não achou nenhum desenho que amostra o próprio anexo em 249 s** (nenhuma linha `classic pass reopened ...`): ela não age nas cenas deste teste. O conjunto P80 deixou
+  de ser "muito embranquecido" (o usuário não repetiu a queixa); sobra "iluminações incorretas" sem vídeo/minuto. Para achar o passe/shader que escreve NaN/Inf: uma sessão com `DM_VK_NANSCAN=1` (e `DM_VK_NANSCAN_LINES=400`) no
+  Ambiente extra lista, no log do host, cada passe com NaN/Inf, o anexo (formato, tamanho) e os VS/FS dos desenhos; custo: um dispatch por anexo float por passe.
+- **Perfis de GPU (P59, 21 no log):** jogo 10-13 ms GPU (passe principal 1280x720 c0:122C d:126C, 154-260 draws, 4-7 ms); a cena de entrada em campo (quadro 3601): 34 ms, o jogo cai para 1136x640 (resolução dinâmica do próprio jogo) — passe principal
+  14,7 ms/362 draws, sombra 1024x1024 3,3 ms/219 draws, pré-passe de profundidade 3,0 ms/221 draws, 195 dispatches de compute 3,6 ms; 51-54 fps no fim (replay/comemoração, quadro 11401: 39 passes, 18 ms).
+- **O congelamento de 2,5 s do carregamento** (quadro 2115, t=53,4 s, CPU do processo 80 ms) não é do driver: o processo inteiro parou (faltas de página maiores no swap, memória livre ~1 GB).
+Não testado em aparelho.
