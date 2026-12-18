@@ -3083,7 +3083,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp(VkDevice dev,const VkRend
     PFN_vkCreateRenderPass fn=(PFN_vkCreateRenderPass)r56_cached_proc(dev,"vkCreateRenderPass");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     (void)p80_light_a();
-    VkResult r=p40_fbl_emu()?p40_fbl_create_rp(fn,dev,ci,a,out):fn(dev,ci,a,out);
+    VkResult r=(p40_fbl_emu()&&p1_title("/0100C49025D3E000"))?p40_fbl_create_rp(fn,dev,ci,a,out):fn(dev,ci,a,out);   /* classic passes: FC 27 only (Hogwarts keeps the dynamic-rendering split) */
     if(r==VK_SUCCESS&&out)mc7_nr_note_rp1(*out,ci);
     return r;
 }
