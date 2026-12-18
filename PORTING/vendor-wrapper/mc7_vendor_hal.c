@@ -4031,12 +4031,13 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     return real;
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
+#include "mc7_p81_slow_cmds.h"
 /* P42 (118.40.78): the ultrawide squeeze sits in front of whatever the
  * bridge returns for pipeline and swapchain creation; 118.40.79: also for
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name))));
+    return p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))));
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {

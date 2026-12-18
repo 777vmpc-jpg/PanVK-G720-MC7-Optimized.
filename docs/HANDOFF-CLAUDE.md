@@ -734,6 +734,10 @@ tela de carregamento, escolha de time (o personagem aparece) e "iniciar partida"
   virtual texture) são onde ele poderia agir.
 - **P57 ligado no FC** (as chamadas de imagem/memória/cópia; as escritas de descritor ficam sem tempo): os travamentos de 400-2200 ms da thread do replay não têm causa nomeada (o "new images ... with their first content" do
   host soma o dele e o do driver). Log: `P57 slow driver call: ...` (≥ 20 ms) e `P57 driver call time since start: ...` a cada 30 s.
+- **P81 (`mc7_p81_slow_cmds.h`, só FC, `MC7_SLOW_CMDS=0` desliga):** tempo de `vkQueueSubmit/2`, `vkEndCommandBuffer`, `vkCmdCopyBuffer`, `vkCmdCopyBufferToImage`, `vkCmdBeginRenderPass/Rendering` e
+  `vkQueuePresentKHR` por fora de todos os outros ganchos (inclusive o espelho P47, que fica como na 114): `P81 slow call: <nome> <ms> ms on tid ... (...)` para chamadas ≥ 20 ms e `P81 command-path call time since start: ...` a cada
+  30 s. É o que falta para dar nome aos 400-540 ms de CPU da thread do replay (o 421 ms do quadro 1218 da 133 coincide, no relógio, com a primeira atividade do espelho P47: `P47 mirror: host upload into image 16384x4 ... GPU write of
+  170496 bytes` às t=34,6 s do log do driver = t=31,25 s do host, mas as buscas seguintes do espelho às 36 s não pesaram na CPU — hipótese a confirmar com o P81).
 - **Diagnóstico da 133 (host + driver):** 125 mil faltas de página maiores em 85 s (mesma ordem das 129/130: 95-114 mil), memória disponível 2,6 GB → 0,9 GB, RSS 2,2 GB (imagens 640 MiB, pools 450 MiB, scratch 80 MiB); a thread do
   replay leva ~1,4 ms por falta (swap em flash — "Memory extension" — ou páginas de código/arquivo expulsas). Congelamento de 2,2 s no carregamento da partida (host t=41,7 s, quadro 1460): 190 imagens novas com 1007 faltas maiores
   na thread do replay, 30 MB de textura em 657 ms; 583 quadros longos em 58 s, 300-430 ms esperando fence de GPU com a GPU ocupada 11-21 ms (a GPU também sofre sob pressão de memória). Cenas pesadas depois do carregamento:
