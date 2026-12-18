@@ -30,6 +30,11 @@ jobs:
           mkdir -p results
           bash lab/smoke.sh . results/functional headers/include 2>&1 | tee results/functional.log
           python3 lab/analyze.py --selftest | tee results/log-parser.txt
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p84_alpha.c -o /tmp/test-p84
+          printf '%s\n' '#version 450' 'layout(constant_id=1) const uint af=0u;' 'layout(location=0) out vec4 c;' 'void main(){ uint f=af; if(f==1u) discard; c=vec4(1); }' >/tmp/p84.frag
+          glslangValidator -V /tmp/p84.frag -o /tmp/p84-original.spv
+          /tmp/test-p84 /tmp/p84-original.spv /tmp/p84-fixed.spv
+          spirv-val --target-env vulkan1.1 /tmp/p84-fixed.spv
       - name: Check host policy under address and undefined behavior sanitizers
         run: |
           set -euo pipefail

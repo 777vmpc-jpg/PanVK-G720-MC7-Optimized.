@@ -26,29 +26,26 @@ int main(int argc,char **argv){
     unsetenv("DM_TEMP");setenv("MC7_FC_NATIVE_CAMERA","0",1);
     assert(mc7_fc_camera_prepare()==0&&!getenv("DM_ASPECT_PLAN"));
     puts("FC27 native camera preparation, selection, explicit settings, late and disabled guards: PASS");
-    /* P65 (118.40.118): handheld at readiness for the FC 27 builds only, the launcher's mode kept */
+    /* P86: default docked for both verified FC packs; the launcher's
+     * explicit mode is authoritative, including former driver overrides. */
     unsetenv("PN_BUILD_ID");unsetenv("DM_OPMODE");unsetenv("MC7_FC_DOCKED");
     assert(mc7_fc_console_prepare()==0&&!getenv("DM_OPMODE"));
     setenv("PN_BUILD_ID","0123456789abcdef0123456789abcdef",1);
     assert(mc7_fc_console_prepare()==0&&!getenv("DM_OPMODE"));
-    setenv("PN_BUILD_ID","731ae9feaa0c8856",1);   /* too short to be a build */
+    setenv("PN_BUILD_ID","731ae9feaa0c8856",1);
     assert(mc7_fc_console_prepare()==0&&!getenv("DM_OPMODE"));
-    setenv("PN_BUILD_ID","731AE9FEAA0C8856657F5123951CF2D2",1);
-    assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
-    unsetenv("DM_OPMODE");setenv("MC7_FC_DOCKED","1",1);
-    assert(mc7_fc_console_prepare()==3&&!getenv("DM_OPMODE"));
-    setenv("MC7_FC_DOCKED","0",1);
-    assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
-    assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"0"));
-    setenv("DM_OPMODE","1",1);
-    assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"1"));
-    unsetenv("DM_OPMODE");unsetenv("MC7_FC_DOCKED");
-    setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);
-    assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
-    unsetenv("DM_OPMODE");setenv("PN_BUILD_ID","464512b32a94dd3b6517a5b5d711d0d0",1);setenv("MC7_FC_DOCKED","1",1);
-    assert(mc7_fc_console_prepare()==3&&!getenv("DM_OPMODE"));
-    setenv("MC7_FC_DOCKED","0",1);
-    assert(mc7_fc_console_prepare()==1&&!strcmp(getenv("DM_OPMODE"),"0"));
-    puts("P65 FC 27 console mode: handheld for its builds, launcher's mode kept, MC7_FC_DOCKED: PASS");
+    const char *builds[]={"731AE9FEAA0C8856657F5123951CF2D2","464512b32a94dd3b6517a5b5d711d0d0"};
+    for(unsigned i=0;i<sizeof(builds)/sizeof(builds[0]);i++){
+        setenv("PN_BUILD_ID",builds[i],1);
+        unsetenv("DM_OPMODE");unsetenv("MC7_FC_DOCKED");
+        assert(mc7_fc_console_prepare()==4&&!strcmp(getenv("DM_OPMODE"),"1"));
+        setenv("DM_OPMODE","0",1);setenv("MC7_FC_DOCKED","1",1);
+        assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"0"));
+        setenv("DM_OPMODE","1",1);setenv("MC7_FC_DOCKED","0",1);
+        assert(mc7_fc_console_prepare()==2&&!strcmp(getenv("DM_OPMODE"),"1"));
+        unsetenv("DM_OPMODE");
+        assert(mc7_fc_console_prepare()==4&&!strcmp(getenv("DM_OPMODE"),"1"));
+    }
+    puts("P86 FC27 console mode: docked default, explicit app handheld/docked retained: PASS");
     return 0;
 }
