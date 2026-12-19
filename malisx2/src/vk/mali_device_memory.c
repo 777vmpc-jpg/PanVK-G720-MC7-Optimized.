@@ -20,6 +20,8 @@
 #endif
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -139,6 +141,147 @@ import_dmabuf(struct mali_device *dev, struct mali_device_memory *mem, int fd)
    /* A successful import owns the fd (Vulkan spec); we keep it for CPU
     * mapping and close it when the memory is freed. */
    mem->dmabuf_fd = fd;
+   return VK_SUCCESS;
+}
+
+/*
+ * VK_EXT_map_memory_placed. Peanuts Native maps the game's memory pools as
+ * Vulkan memory placed over the pool's own range, so the GPU reads what the
+ * game writes; without it nothing is drawn.
+ *
+ * kbase answers MAP_FIXED (and any address hint) on /dev/mali0 with EINVAL,
+ * and a SAME_VA region's CPU mapping cannot move or be unmapped without
+ * freeing it. A dma-buf can be mapped anywhere: host-visible memory of a
+ * device that enabled memoryMapPlaced is allocated from a dma-buf heap
+ * (else as a BLOB AHardwareBuffer) and imported into kbase, the GPU side
+ * exactly as any import. MALISX2_PLACED=0 turns it off (kbase memory, no
+ * placed maps).
+ */
+#define DMA_HEAP_IOCTL_ALLOC_MC7 _IOWR('H', 0x0, struct dma_heap_alloc_mc7)
+struct dma_heap_alloc_mc7 {
+   uint64_t len;
+   uint32_t fd;
+   uint32_t fd_flags;
+   uint64_t heap_flags;
+};
+
+bool
+mali_placed_maps_enabled(void)
+{
+   static int on = -1;
+   if (on < 0) {
+      const char *e = getenv("MALISX2_PLACED");
+      on = !(e && !strcmp(e, "0"));
+   }
+   return on;
+}
+
+static int
+dma_heap_fd(bool uncached)
+{
+   /* Opened once; -2 not tried, -1 not there. */
+   static int fds[2] = {-2, -2};
+   int *slot = &fds[uncached];
+   int fd = p_atomic_read(slot);
+   if (fd != -2)
+      return fd;
+   fd = open(uncached ? "/dev/dma_heap/system-uncached" : "/dev/dma_heap/system",
+             O_RDONLY | O_CLOEXEC);
+   if (fd < 0) {
+      mesa_logi("malisx2: placed maps: /dev/dma_heap/%s: %s", uncached ? "system-uncached" : "system",
+                strerror(errno));
+      fd = -1;
+   }
+   if (p_atomic_cmpxchg(slot, -2, fd) != -2 && fd >= 0) {
+      close(fd);
+      fd = p_atomic_read(slot);
+   }
+   return fd;
+}
+
+static int
+dma_heap_alloc(bool uncached, uint64_t size)
+{
+   const int heap = dma_heap_fd(uncached);
+   if (heap < 0)
+      return -1;
+   struct dma_heap_alloc_mc7 a = {.len = size, .fd_flags = O_RDWR | O_CLOEXEC};
+   int ret;
+   do {
+      ret = ioctl(heap, DMA_HEAP_IOCTL_ALLOC_MC7, &a);
+   } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
+   if (ret == -1) {
+      mesa_logw("malisx2: placed maps: dma_heap %s allocation of %llu bytes: %s",
+                uncached ? "system-uncached" : "system", (unsigned long long)size,
+                strerror(errno));
+      return -1;
+   }
+   return (int)a.fd;
+}
+
+/* Host-visible memory as an imported dma-buf. The GPU sees it coherently
+ * where kbase lets an import snoop the CPU (full ACE: COHERENT_SYSTEM);
+ * otherwise the host-coherent uncached type takes the uncached heap, and
+ * the cached type keeps its flush/invalidate (DMA_BUF_IOCTL_SYNC). */
+static VkResult
+alloc_placeable(struct mali_device *dev, struct mali_device_memory *mem, uint32_t type)
+{
+   struct mali_physical_device *pdev = mali_device_physical(dev);
+   const bool ace = pdev->props.coherency_mode == 1;
+   const bool want_uncached = !ace && type == MALI_MEMORY_TYPE_UNCACHED;
+   const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+   const uint64_t size = align64(mem->vk.size, page);
+   const char *from = want_uncached ? "dma_heap system-uncached" : "dma_heap system";
+
+   int fd = dma_heap_alloc(want_uncached, size);
+   if (fd < 0 && want_uncached) {
+      fd = dma_heap_alloc(false, size);
+      from = "dma_heap system (CPU-cached: no uncached heap)";
+   }
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+   struct AHardwareBuffer *ahb = NULL;
+   if (fd < 0 && size <= UINT32_MAX) {
+      uint64_t ahb_size = 0;
+      if (mali_android_alloc_ahb(dev, NULL, size, &ahb) == VK_SUCCESS) {
+         if (mali_android_import_ahb(dev, ahb, NULL, &fd, &ahb_size) != VK_SUCCESS) {
+            mali_android_ahb_ref(ahb, false);
+            ahb = NULL;
+            fd = -1;
+         }
+      }
+      from = "BLOB AHardwareBuffer";
+   }
+#endif
+   if (fd < 0)
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+   const uint64_t flags = ace ? (MALI_KBASE_FLAGS_PROT_ALL | KB_MEM_COHERENT_SYSTEM)
+                              : MALI_KBASE_FLAGS_IMPORT;
+   enum mali_kbase_result r = mali_kbase_import_dmabuf(dev->kbase, fd, flags, 0, true, &mem->bo);
+   if (r == MALI_KBASE_SUCCESS && mem->bo.size < mem->vk.size) {
+      mali_kbase_free(dev->kbase, &mem->bo);
+      r = MALI_KBASE_ERROR_INVALID_ARGUMENT;
+   }
+   if (r != MALI_KBASE_SUCCESS) {
+      mesa_logw("malisx2: placed maps: kbase import of a %llu-byte %s: %s",
+                (unsigned long long)size, from, mali_kbase_result_str(r));
+      close(fd);
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+      if (ahb)
+         mali_android_ahb_ref(ahb, false);
+#endif
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+   mem->dmabuf_fd = fd;
+   mem->placeable = true;
+#ifdef VK_USE_PLATFORM_ANDROID_KHR
+   mem->ahb = ahb;
+#endif
+   static int logged;
+   if (!p_atomic_xchg(&logged, 1))
+      mesa_logi("malisx2: placed maps: host-visible memory from %s, imported into kbase "
+                "(coherency mode %u%s)", from, pdev->props.coherency_mode,
+                ace ? ", GPU snoops the CPU" : "");
    return VK_SUCCESS;
 }
 
@@ -310,6 +453,12 @@ mali_AllocateMemory(VkDevice _device, const VkMemoryAllocateInfo *pAllocateInfo,
                          "memory export is not supported on Android");
       goto out;
 #endif
+   } else if ((mem->props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+              dev->vk.enabled_features.memoryMapPlaced && mali_placed_maps_enabled() &&
+              !(dedicated_info && dedicated_info->image != VK_NULL_HANDLE) &&
+              alloc_placeable(dev, mem, type) == VK_SUCCESS) {
+      /* A dma-buf the application can map at its own address. */
+      result = VK_SUCCESS;
    } else {
       struct mali_kbase_alloc_info ai = {.size = mem->vk.size};
       mali_memory_type_kbase_flags(pdev, type, &ai.flags, &ai.mem_class);
@@ -367,6 +516,9 @@ mali_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
          dmabuf_sync(mem, DMA_BUF_SYNC_END);
       if (mem->dmabuf_map)
          munmap(mem->dmabuf_map, mem->vk.size);
+      /* Freeing mapped memory unmaps it: a placed map too. */
+      if (mem->placed)
+         munmap(mem->placed, mem->placed_size);
    } else if (mem->mapped_hi > mem->mapped_lo &&
               (mem->props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
               !(mem->props & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
@@ -409,7 +561,36 @@ mali_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
    const uint64_t size = vk_device_memory_range(&mem->vk, offset, pMemoryMapInfo->size);
    uint8_t *base;
 
-   if (mem->dmabuf_fd >= 0) {
+   if (pMemoryMapInfo->flags & VK_MEMORY_MAP_PLACED_BIT_EXT) {
+      const VkMemoryMapPlacedInfoEXT *pi =
+         vk_find_struct_const(pMemoryMapInfo->pNext, MEMORY_MAP_PLACED_INFO_EXT);
+      if (!pi || !pi->pPlacedAddress)
+         return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "placed map without an address");
+      if (mem->dmabuf_fd < 0)
+         return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED,
+                          "placed map of kbase memory (allocated before memoryMapPlaced, or "
+                          "MALISX2_PLACED=0): kbase cannot map at a fixed address");
+      const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+      const uint64_t len = align64(size, page);
+      if ((offset & (page - 1)) || ((uintptr_t)pi->pPlacedAddress & (page - 1)))
+         return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED,
+                          "placed map at %p, offset 0x%llx: not page aligned",
+                          pi->pPlacedAddress, (unsigned long long)offset);
+      void *p = mmap(pi->pPlacedAddress, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
+                     mem->dmabuf_fd, (off_t)offset);
+      if (p == MAP_FAILED || p != pi->pPlacedAddress) {
+         mesa_loge("malisx2: placed map of %llu bytes at %p (offset 0x%llx, fd %d): %s",
+                   (unsigned long long)len, pi->pPlacedAddress, (unsigned long long)offset,
+                   mem->dmabuf_fd, p == MAP_FAILED ? strerror(errno) : "moved");
+         if (p != MAP_FAILED)
+            munmap(p, len);
+         return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
+      }
+      dmabuf_sync(mem, DMA_BUF_SYNC_START);
+      mem->placed = p;
+      mem->placed_size = len;
+      base = (uint8_t *)p - offset;
+   } else if (mem->dmabuf_fd >= 0) {
       if (!mem->dmabuf_map) {
          void *p = mmap(NULL, mem->vk.size, PROT_READ | PROT_WRITE, MAP_SHARED,
                         mem->dmabuf_fd, 0);
@@ -443,15 +624,41 @@ mali_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
 VKAPI_ATTR VkResult VKAPI_CALL
 mali_UnmapMemory2KHR(VkDevice _device, const VkMemoryUnmapInfoKHR *pMemoryUnmapInfo)
 {
+   VK_FROM_HANDLE(mali_device, dev, _device);
    VK_FROM_HANDLE(mali_device_memory, mem, pMemoryUnmapInfo->memory);
 
    if (!mem || !mem->map)
       return VK_SUCCESS;
    /* No cache maintenance. The SAME_VA mapping stays: unmapping it
-    * would free the memory. The dma-buf mapping stays until vkFreeMemory. */
+    * would free the memory. The dma-buf mapping stays until vkFreeMemory,
+    * but for placeable memory, whose mappings are the application's. */
    if (mem->dmabuf_fd >= 0)
       dmabuf_sync(mem, DMA_BUF_SYNC_END);
+   const bool reserve = pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT;
+   void *range = mem->placed;
+   uint64_t len = mem->placed_size;
+   if (!range && mem->placeable && mem->dmabuf_map) {
+      range = mem->dmabuf_map;
+      len = mem->vk.size;
+      mem->dmabuf_map = NULL;
+   }
+   mem->placed = NULL;
+   mem->placed_size = 0;
    mem->map = NULL;
+   if (range) {
+      /* VK_MEMORY_UNMAP_RESERVE_BIT_EXT: the range stays reserved, no
+       * access, the application's to map over (Peanuts puts the pool's
+       * anonymous pages back there). */
+      if (reserve) {
+         if (mmap(range, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE,
+                  -1, 0) == MAP_FAILED)
+            return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED,
+                             "reserving %p+0x%llx after unmap: %s", range,
+                             (unsigned long long)len, strerror(errno));
+      } else {
+         munmap(range, len);
+      }
+   }
    return VK_SUCCESS;
 }
 

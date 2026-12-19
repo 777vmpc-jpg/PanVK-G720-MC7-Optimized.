@@ -72,6 +72,17 @@ struct mali_device_memory {
     * as, with a reference of ours (vkGetMemoryAndroidHardwareBufferANDROID
     * hands it out; released with the memory). NULL otherwise. */
    struct AHardwareBuffer *ahb;
+
+   /* VK_EXT_map_memory_placed (MC7, Peanuts Native). kbase refuses
+    * MAP_FIXED on its own fd (kbase_context_get_unmapped_area: "err on
+    * fixed address"), so host-visible memory of a device with
+    * memoryMapPlaced is a dma-buf (dma_heap, else a BLOB AHardwareBuffer)
+    * imported into kbase: its fd can be mapped at any address. */
+   bool placeable;
+   /* The placed mapping (MAP_FIXED at the application's address) and its
+    * length, NULL when none. */
+   void *placed;
+   uint64_t placed_size;
 };
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(mali_device_memory, vk.base, VkDeviceMemory,
@@ -91,6 +102,9 @@ mali_device_memory_gpu_va(const struct mali_device_memory *mem, uint64_t offset)
 void mali_memory_type_kbase_flags(const struct mali_physical_device *pdev,
                                   uint32_t type_index, uint64_t *flags,
                                   enum mali_kbase_mem_class *mem_class);
+
+/* VK_EXT_map_memory_placed on (MALISX2_PLACED unset or not "0"). */
+bool mali_placed_maps_enabled(void);
 
 /*
  * The size of a dma-buf as its fd says it (lseek to the end, which the

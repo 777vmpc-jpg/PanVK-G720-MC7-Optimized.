@@ -10,6 +10,7 @@
 
 #include "mali_descriptor_set_layout.h"
 #include "mali_image.h"
+#include "mali_memory.h"
 #include "mali_queue.h"
 #include "mali_vk.h"
 #include "mali_shader.h"
@@ -1299,6 +1300,10 @@ device_extensions_for_arch(uint32_t arch)
    /* ARMSX2 asks for the EXT name; both share the feature structure. */
    ext.EXT_robustness2 = null_descriptor_for_arch(arch);
    ext.KHR_robustness2 = null_descriptor_for_arch(arch);
+   /* Peanuts Native needs both (its guest memory pools, mali_device_memory.c);
+    * MALISX2_PLACED=0 hides the placed one. */
+   ext.KHR_map_memory2 = true;
+   ext.EXT_map_memory_placed = mali_placed_maps_enabled();
    return ext;
 }
 
@@ -1617,6 +1622,12 @@ get_features(struct vk_features *f, uint32_t arch)
 
       /* VK_EXT_pipeline_creation_cache_control (the extension table). */
       .pipelineCreationCacheControl = true,
+
+      /* VK_EXT_map_memory_placed: host-visible memory is a dma-buf mapped
+       * with MAP_FIXED (mali_device_memory.c). */
+      .memoryMapPlaced = mali_placed_maps_enabled(),
+      .memoryMapRangePlaced = mali_placed_maps_enabled(),
+      .memoryUnmapReserve = mali_placed_maps_enabled(),
 
       /* VK_EXT_astc_decode_mode. */
       .decodeModeSharedExponent = false,
@@ -1962,6 +1973,7 @@ get_properties(const struct mali_physical_device *pdev, const char *name,
       .viewportBoundsRange = { -32768.0f, 32767.0f },
       .viewportSubPixelBits = 0,
       .minMemoryMapAlignment = 64,
+      .minPlacedMemoryMapAlignment = (VkDeviceSize)sysconf(_SC_PAGESIZE),
       .minTexelBufferOffsetAlignment = 64,
       .minUniformBufferOffsetAlignment = 16,
       .minStorageBufferOffsetAlignment = 64,

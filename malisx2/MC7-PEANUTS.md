@@ -7,7 +7,7 @@ What Peanuts Native needs from a driver (host `android/README.md`) and what v0.7
 | Host need | v0.7.2 | Plan |
 |---|---|---|
 | Vulkan 1.3, timeline semaphores, dynamic rendering, push descriptors, vertex input dynamic state, nullDescriptor, update-after-bind | yes | — |
-| `VK_KHR_map_memory2` + `VK_EXT_map_memory_placed` (placed maps; the host's first need) | MapMemory2 yes, placed no | P1: placed maps over kbase SAME_VA memory (second CPU mapping at the host's address) |
+| `VK_KHR_map_memory2` + `VK_EXT_map_memory_placed` (placed maps; the host's first need) | done (P1) | kbase refuses MAP_FIXED on /dev/mali0, so with `memoryMapPlaced` enabled host-visible memory is a dma-buf (dma_heap `system` / `system-uncached`, else a BLOB AHardwareBuffer) imported into kbase; placed map = `mmap(MAP_FIXED)` of the dma-buf; `VK_MEMORY_UNMAP_RESERVE_BIT_EXT` leaves a PROT_NONE reservation. `MALISX2_PLACED=0` turns it off. |
 | `textureCompressionBC` (the host never decodes BC) | no on G720 | P2: BC1-7 emulated: decode on the GPU at upload (MC7 vendor HAL's BC layer: ASTC 4x4 / RGBA8) |
 | geometry / tessellation shaders | only with `-Dpoly=enabled` (needs Mesa's mesa_clc) | P3: CI builds mesa_clc and enables poly |
 | subgroups | fixed 16 | host handles it (one-lane plans) |
