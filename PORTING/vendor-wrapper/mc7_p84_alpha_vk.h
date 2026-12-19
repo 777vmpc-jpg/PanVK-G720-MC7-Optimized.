@@ -61,7 +61,7 @@ static VkResult p84_native_shader_p93(PFN_vkCreateShaderModule fn,VkDevice dev,c
     const char *nu=getenv("MC7_NONUNIFORM");
     if(nx_compat_mode()&&p1_host_0221(getenv("DM_BUILD_COMMIT"))&&
        (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&
-       (!nu||strcmp(nu,"0"))&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
+       mc7_p95_shader_opt(false,nu)&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
         size_t n=0;unsigned added=0;uint32_t *w=p93_nonuniform(ci->pCode,ci->codeSize/4,&n,&added);
         if(w){
             char err[128]="";
@@ -92,7 +92,7 @@ static VkResult p84_native_shader(PFN_vkCreateShaderModule fn,VkDevice dev,const
     const VkAllocationCallbacks *a,VkShaderModule *out){
     const char *opt=getenv("MC7_TRUNC_OPT");
     if(nx_compat_mode()&&p1_host_0221(getenv("DM_BUILD_COMMIT"))&&getenv("DM_TEMP")&&
-       (!opt||strcmp(opt,"0"))&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
+       mc7_p95_shader_opt(true,opt)&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
         size_t n=0;unsigned removed=0;
         uint32_t *w=p94_trunc_apply(ci->pCode,ci->codeSize/4,&n,&removed);
         if(w){

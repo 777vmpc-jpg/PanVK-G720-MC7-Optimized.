@@ -65,7 +65,21 @@ static inline bool mc7_db114(void){return p1_title("/010035F022078000");}
 /* P90 (118.40.144): Sparking! ZERO's textures back on the CV2 path (BC1/3/4/5 as ASTC 4x4, BC7 decoded to R8G8B8A8 with its sRGB twin, P89).
  * The 114 decoder (141-143) expands every BC to 32-bit texels: 4-8x the bytes the GPU reads, and the 141 DB log is GPU-bound (30-48 ms a frame).
  * The 134-140 texture damage was the refused BC7 twin list (P89 fixes it). MC7_DB_TEX114=1: the 114 decoder again. Shaders stay on the 114 profile. */
-static inline bool mc7_db114_tex(void){const char *e=getenv("MC7_DB_TEX114");return mc7_db114()&&e&&!strcmp(e,"1");}
+/* P95: the known-good 114 decoder is the DB default again. The ASTC
+ * path remains selectable for A/B, without affecting any other title. */
+static inline bool mc7_db114_tex(void){const char *e=getenv("MC7_DB_TEX114");return mc7_db114()&&(!e||strcmp(e,"0"));}
+/* The 148 capture regressed on DB and repeatedly refused trunc variants.
+ * Keep the recent shader rewrites opt-in on DB; FC retains P93, but the
+ * new trunc pass is opt-in on both games to avoid compiler churn. */
+static inline bool mc7_p95_shader_opt(bool trunc,const char *override){
+    if(override)return strcmp(override,"0")!=0;
+    return !mc7_db114()&&(!trunc||!p1_title("/0100C49025D3E000"));
+}
+static inline unsigned mc7_p95_prewarm_cap(const char *build,unsigned avail){
+    if(!p1_host_0221(build))return 2;
+    if(p1_title("/0100C49025D3E000")&&avail&&avail<3584u)return 1;
+    return 2;
+}
 static inline bool mc7_cv2_texture_profile(const char *build){
     return p1_host_portable(build)&&!mc7_db114_tex();
 }
@@ -156,8 +170,8 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
     setenv("DM_VK_CHUNK","512",0);
     setenv("DM_VK_ENC_BATCH","8192",0);
     setenv("DM_VK_ENC_TAIL","32768",0);
-    if(!getenv("MC7_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","4",1);
-    if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","131072",1);
+    if(!getenv("MC7_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT",mc7_db114_tex()?"3":"4",1);
+    if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN",mc7_db114_tex()?"262144":"131072",1);
     return true;
 }
 /* CV2P6: stock 0.2.1 only. Use actual host implementations of async
@@ -192,12 +206,13 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
      * graphics/compute policy or the validated cache entries.
      * Preserve explicit zero/one/two, including diagnostic off. */
     if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)||
-       p1_title("/0100F7E00C70E000")){
+       p1_title("/0100F7E00C70E000")||(p1_host_0221(build)&&mc7_db114())){
+        const unsigned cap=mc7_p95_prewarm_cap(build,avail);
         const char *pre=getenv("DM_VK_PREWARM");
         char *end=NULL;
         long workers=pre?strtol(pre,&end,10):0;
-        if(!pre||(end!=pre&&!*end&&workers>2))
-            if(setenv("DM_VK_PREWARM","2",1))ok=false;
+        if(!pre||(end!=pre&&!*end&&workers>(long)cap))
+            if(setenv("DM_VK_PREWARM",cap==1?"1":"2",1))ok=false;
     }
     /* B8: exact Hogwarts, startup pressure trial. The host's preparing
      * step runs before game code and supports PSO_PREP_THREADS. Cap only

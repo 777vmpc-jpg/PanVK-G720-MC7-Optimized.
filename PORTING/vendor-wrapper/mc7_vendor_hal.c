@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.148-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.149-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2424,7 +2424,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     unsigned available=r105_available_mib();
     p26_sample_pressure(available);
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
-      p1_title("/0100F2C0115B6000")?"TOTK":"FC",
+      p1_title("/0100F2C0115B6000")?"TOTK":mc7_db114()?"DB":p1_title("/0100C49025D3E000")?"FC":"other",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_cmd_us,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_cmd_errors,memory_order_relaxed),
@@ -3214,15 +3214,10 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     return o;
 }
 struct p68_twin_ent { VkPipeline orig, hold; };
-enum { P68_TWIN_CAP = 1024, P68_CB_CAP = 256 };   /* 118.40.134: 1024 again (the handheld set makes about 256 twins) */
+enum { P68_TWIN_CAP = 1024 };   /* 118.40.134: 1024 again (the handheld set makes about 256 twins) */
 static struct p68_twin_ent p68_twin_tab[P68_TWIN_CAP];
-static pthread_mutex_t p68_mu = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint p68_twin_cnt;
-static struct { VkCommandBuffer cb; uint8_t in256; } p68_cb_tab[P68_CB_CAP];
-
-static unsigned p68_ptr_hash(uintptr_t v, unsigned mask) {
-    v ^= v >> 17; v *= (uintptr_t)0x9e3779b97f4a7c15ull; return (unsigned)(v >> 16) & mask;
-}
+#include "mc7_p95_exposure.h"
 static void p68_twin_put(VkPipeline orig, VkPipeline hold) {
     if (!orig || !hold) return;
     pthread_mutex_lock(&p68_mu);
@@ -3258,38 +3253,17 @@ static VkPipeline p68_twin_take(VkPipeline orig) {
     }
     if (found < P68_TWIN_CAP) {
         unsigned hole = found;
-        for (unsigned j = (found + 1) & (P68_TWIN_CAP - 1); p68_twin_tab[j].orig; j = (j + 1) & (P68_TWIN_CAP - 1)) {
+        p68_twin_tab[hole]=(struct p68_twin_ent){0};
+        for (unsigned i=0,j = (found + 1) & (P68_TWIN_CAP - 1); i<P68_TWIN_CAP-1&&p68_twin_tab[j].orig; i++,j = (j + 1) & (P68_TWIN_CAP - 1)) {
             unsigned home = p68_ptr_hash((uintptr_t)p68_twin_tab[j].orig, P68_TWIN_CAP - 1);
-            int in = hole <= j ? (home > hole && home <= j) : (home > hole || home <= j);
-            if (!in) { p68_twin_tab[hole] = p68_twin_tab[j]; hole = j; }
+            if(((j-home)&(P68_TWIN_CAP-1))>((hole-home)&(P68_TWIN_CAP-1))){
+                p68_twin_tab[hole]=p68_twin_tab[j];p68_twin_tab[j]=(struct p68_twin_ent){0};hole=j;
+            }
         }
-        p68_twin_tab[hole].orig = VK_NULL_HANDLE; p68_twin_tab[hole].hold = VK_NULL_HANDLE;
+        atomic_fetch_sub_explicit(&p68_twin_cnt,1,memory_order_relaxed);
     }
     pthread_mutex_unlock(&p68_mu);
     return hold;
-}
-static void p68_cb_set(VkCommandBuffer cb, bool in256) {
-    if (!cb) return;
-    pthread_mutex_lock(&p68_mu);
-    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
-    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
-        if (!p68_cb_tab[s].cb || p68_cb_tab[s].cb == cb) {
-            p68_cb_tab[s].cb = cb; p68_cb_tab[s].in256 = in256 ? 1 : 0; break;
-        }
-    }
-    pthread_mutex_unlock(&p68_mu);
-}
-static bool p68_cb_get(VkCommandBuffer cb) {
-    if (!cb || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return false;
-    bool res = false;
-    pthread_mutex_lock(&p68_mu);
-    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
-    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
-        if (p68_cb_tab[s].cb == cb) { res = p68_cb_tab[s].in256 != 0; break; }
-        if (!p68_cb_tab[s].cb) break;
-    }
-    pthread_mutex_unlock(&p68_mu);
-    return res;
 }
 static bool p68_is_static_256x1(const VkGraphicsPipelineCreateInfo *c) {
     if (c->pDynamicState && c->pDynamicState->pDynamicStates) {
@@ -3326,14 +3300,16 @@ static bool p68_area_256x1(VkRect2D area) {
     return area.extent.width > 0 && area.extent.width <= 256 && area.extent.height == 1;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_begin_cb(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi) {
-    p68_cb_set(cb, false);
     PFN_vkBeginCommandBuffer f = atomic_load(&p68_n_begin);
-    return f ? f(cb, bi) : VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=f?f(cb,bi):VK_ERROR_INITIALIZATION_FAILED;
+    if(r==VK_SUCCESS)p68_cb_clear(cb);
+    return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommandBufferResetFlags fl) {
-    p68_cb_set(cb, false);
     PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
-    return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=f?f(cb,fl):VK_ERROR_INITIALIZATION_FAILED;
+    if(r==VK_SUCCESS)p68_cb_clear(cb);
+    return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
@@ -3385,19 +3361,69 @@ static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erendkhr);
     if (f) f(cb);
 }
-static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
-    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
-        VkPipeline twin = p68_twin_find(pipe);
-        if (twin) {
-            static atomic_uint act;
-            unsigned k = atomic_fetch_add_explicit(&act, 1, memory_order_relaxed) + 1;
-            if (k <= 8 || !(k & 1023u))
-                LOGI("P68 NaN hold: active on 256x1 exposure/lighting pass (bind #%u, pipe %p -> %p)", k, (void *)pipe, (void *)twin);
-            pipe = twin;
-        }
+static void p68_note_active(VkPipeline orig,VkPipeline twin){
+    static atomic_uint act;
+    unsigned k=atomic_fetch_add_explicit(&act,1,memory_order_relaxed)+1;
+    if(k<=8||!(k&1023u))LOGI("P68 NaN hold: active on 256x1 exposure/lighting pass (P95 bind #%u %p -> %p)",k,(void *)orig,(void *)twin);
+}
+static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline pipe){
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){
+        VkPipeline twin=p68_twin_find(pipe), selected=pipe;
+        pthread_mutex_lock(&p68_mu);
+        struct p68_cb_ent *x=p68_cb_slot(cb,true);
+        if(x){x->orig=pipe;x->twin=twin;selected=p68_cb_choose(x);x->bound=selected;}
+        pthread_mutex_unlock(&p68_mu);
+        if(selected!=pipe)p68_note_active(pipe,selected);
+        pipe=selected;
     }
-    PFN_vkCmdBindPipeline f = atomic_load(&p68_n_bind);
-    if (f) f(cb, point, pipe);
+    PFN_vkCmdBindPipeline f=atomic_load(&p68_n_bind);
+    if(f)f(cb,point,pipe);
+}
+/* A graphics pipeline can remain bound across render-pass boundaries.
+ * Refresh only at a real draw, only if its exposure variant changed.
+ * Identical layout and dynamic state; no injected draw or barrier. */
+static void p68_before_draw(VkCommandBuffer cb){
+    PFN_vkCmdBindPipeline f=atomic_load(&p68_n_bind);
+    if(!f||!atomic_load_explicit(&p68_twin_cnt,memory_order_relaxed))return;
+    /* Most draws have the same bound pipeline and scope. Avoid the mutex
+     * on repeated draws until any candidate scope actually changes. */
+    static _Thread_local VkCommandBuffer last_cb;
+    static _Thread_local uint64_t last_epoch;
+    uint64_t epoch=atomic_load_explicit(&p68_scope_epoch,memory_order_acquire);
+    if(cb==last_cb&&epoch==last_epoch)return;
+    VkPipeline next=VK_NULL_HANDLE,orig=VK_NULL_HANDLE;
+    pthread_mutex_lock(&p68_mu);
+    last_cb=cb;last_epoch=atomic_load_explicit(&p68_scope_epoch,memory_order_relaxed);
+    struct p68_cb_ent *x=p68_cb_slot(cb,false);
+    if(x&&x->twin){
+        VkPipeline selected=p68_cb_choose(x);
+        if(selected!=x->bound){next=selected;orig=x->orig;x->bound=selected;}
+    }
+    pthread_mutex_unlock(&p68_mu);
+    if(next){if(next!=orig)p68_note_active(orig,next);f(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,next);}
+}
+#define P95_DRAW(N,ARGS,CALL) static _Atomic(PFN_##N) p95_n_##N; \
+    static VKAPI_ATTR void VKAPI_CALL p95_##N ARGS {p68_before_draw(cb);PFN_##N f=atomic_load(&p95_n_##N);if(f)f CALL;}
+P95_DRAW(vkCmdDraw,(VkCommandBuffer cb,uint32_t a,uint32_t b,uint32_t c,uint32_t d),(cb,a,b,c,d))
+P95_DRAW(vkCmdDrawIndexed,(VkCommandBuffer cb,uint32_t a,uint32_t b,uint32_t c,int32_t d,uint32_t e),(cb,a,b,c,d,e))
+P95_DRAW(vkCmdDrawIndirect,(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t c,uint32_t s),(cb,b,o,c,s))
+P95_DRAW(vkCmdDrawIndexedIndirect,(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t c,uint32_t s),(cb,b,o,c,s))
+P95_DRAW(vkCmdDrawIndirectCount,(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer n,VkDeviceSize no,uint32_t c,uint32_t s),(cb,b,o,n,no,c,s))
+P95_DRAW(vkCmdDrawIndexedIndirectCount,(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer n,VkDeviceSize no,uint32_t c,uint32_t s),(cb,b,o,n,no,c,s))
+#undef P95_DRAW
+static _Atomic(PFN_vkFreeCommandBuffers) p95_n_free;
+static VKAPI_ATTR void VKAPI_CALL p95_free(VkDevice d,VkCommandPool p,uint32_t n,const VkCommandBuffer *c){
+    if(c)for(uint32_t i=0;i<n;i++)p68_cb_forget(c[i]);
+    PFN_vkFreeCommandBuffers f=atomic_load(&p95_n_free);if(f)f(d,p,n,c);
+}
+static _Atomic(PFN_vkCmdExecuteCommands) p95_n_exec;
+static VKAPI_ATTR void VKAPI_CALL p95_exec(VkCommandBuffer cb,uint32_t n,const VkCommandBuffer *c){
+    PFN_vkCmdExecuteCommands f=atomic_load(&p95_n_exec);if(f)f(cb,n,c);
+    /* Secondary execution invalidates primary pipeline binding; keep area. */
+    pthread_mutex_lock(&p68_mu);
+    struct p68_cb_ent *x=p68_cb_slot(cb,false);
+    if(x)x->orig=x->twin=x->bound=VK_NULL_HANDLE;
+    pthread_mutex_unlock(&p68_mu);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_destroy_pipe(VkDevice dev, VkPipeline pipe, const VkAllocationCallbacks *a) {
     VkPipeline twin = p68_twin_take(pipe);
@@ -3422,6 +3448,18 @@ static PFN_vkVoidFunction mc7_p68_wrap(const char *name, PFN_vkVoidFunction real
     if (!strcmp(name, "vkCmdEndRenderingKHR")) { atomic_store(&p68_n_erendkhr, (PFN_vkCmdEndRendering)real); return (PFN_vkVoidFunction)p68_end_rendkhr; }
     P68_W(vkCmdBindPipeline, p68_n_bind, p68_bind_pipe)
     P68_W(vkDestroyPipeline, p68_n_dp, p68_destroy_pipe)
+    P68_W(vkFreeCommandBuffers,p95_n_free,p95_free)
+    P68_W(vkCmdExecuteCommands,p95_n_exec,p95_exec)
+    if(p1_host_0221(getenv("DM_BUILD_COMMIT"))){
+        P68_W(vkCmdDraw,p95_n_vkCmdDraw,p95_vkCmdDraw)
+        P68_W(vkCmdDrawIndexed,p95_n_vkCmdDrawIndexed,p95_vkCmdDrawIndexed)
+        P68_W(vkCmdDrawIndirect,p95_n_vkCmdDrawIndirect,p95_vkCmdDrawIndirect)
+        P68_W(vkCmdDrawIndexedIndirect,p95_n_vkCmdDrawIndexedIndirect,p95_vkCmdDrawIndexedIndirect)
+        P68_W(vkCmdDrawIndirectCount,p95_n_vkCmdDrawIndirectCount,p95_vkCmdDrawIndirectCount)
+        P68_W(vkCmdDrawIndexedIndirectCount,p95_n_vkCmdDrawIndexedIndirectCount,p95_vkCmdDrawIndexedIndirectCount)
+        if(!strcmp(name,"vkCmdDrawIndirectCountKHR")){atomic_store(&p95_n_vkCmdDrawIndirectCount,(PFN_vkCmdDrawIndirectCount)real);return (PFN_vkVoidFunction)p95_vkCmdDrawIndirectCount;}
+        if(!strcmp(name,"vkCmdDrawIndexedIndirectCountKHR")){atomic_store(&p95_n_vkCmdDrawIndexedIndirectCount,(PFN_vkCmdDrawIndexedIndirectCount)real);return (PFN_vkVoidFunction)p95_vkCmdDrawIndexedIndirectCount;}
+    }
 #undef P68_W
     return real;
 }
@@ -4727,7 +4765,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_UPLOAD_BATCH_MB",b.batch,0);
         setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
         setenv("DM_VK_PREWARM_MAX",b.prewarm,0);
-        setenv("DM_VK_PREWARM","2",0);
+        setenv("DM_VK_PREWARM",mc7_p95_prewarm_cap(build,avail)==1?"1":"2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(p1_host_portable(build)){
@@ -5449,8 +5487,8 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
-        if(mc7_db114())LOGI("P90 DB textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
-        if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
+        if(mc7_db114())LOGI("P95 DB textures: %s",mc7_db114_tex()?"114 decoder (default; MC7_DB_TEX114=0 selects CV2)":"CV2 ASTC + decoded BC7 with sRGB twin");
+        if(mc7_db114())LOGI("P95 DB 114 shaders: loop guard and P93/P94 rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
                 getenv("DM_VK_TEX_SOFT")?getenv("DM_VK_TEX_SOFT"):"host",
