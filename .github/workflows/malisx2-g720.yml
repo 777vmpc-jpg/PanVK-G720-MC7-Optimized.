@@ -46,8 +46,9 @@ jobs:
         run: |
           set -euo pipefail
           cd malisx2
-          printf "[constants]\nndk = '%s'\n" "$ANDROID_HOME/ndk/$NDK_VERSION" > ndk-local.ini
-          meson setup build-android --cross-file ndk-local.ini --cross-file cross/android-aarch64.ini -Dbuildtype=release -Dpoly=auto
+          sed "s#^ndk = .*#ndk = '$ANDROID_HOME/ndk/$NDK_VERSION'#" cross/android-aarch64.ini > android-ci.ini
+          grep '^ndk' android-ci.ini
+          meson setup build-android --cross-file android-ci.ini -Dbuildtype=release -Dpoly=auto
           ninja -C build-android
           "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o ../libvulkan_malisx2.so build-android/src/libvulkan_malisx2.so
           "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d ../libvulkan_malisx2.so | grep NEEDED
