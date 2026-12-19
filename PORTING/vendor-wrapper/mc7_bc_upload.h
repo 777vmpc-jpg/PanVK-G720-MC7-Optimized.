@@ -8,6 +8,7 @@
 #include "bc/mc7_etc_runtime_spv.h"
 #include "bc/mc7_astc_spv.h"
 #include "mc7_copy_coalesce.h"
+#include "mc7_db150_pack.h"
 #include "mc7_bc_batch.h"
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
@@ -1404,7 +1405,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
      * descriptor set. Reduce dispatches instead of caching guest data. */
     VkBufferImageCopy joined[256];
     uint32_t merged=0,reused=0;
-    if(etc&&n>1&&p75_on()){
+    const bool expanded=n>1&&!etc&&!astc&&atomic_load_explicit(&db150_expanded,memory_order_relaxed);
+    const bool batch=expanded||(etc&&n>1&&p75_on());
+    if(batch){
         uint32_t count=mc7_bc_batch_layers(joined,regions,n,block);
         merged=n-count;
         regions=joined;n=count;
@@ -1431,7 +1434,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         }
         /* Identical compressed source and geometry: both image writes
          * consume the same immutable decoded bytes in this batch. */
-        if(etc&&i&&p75_on()&&mc7_bc_same_source(&regions[i-1],r)){
+        if(batch&&i&&mc7_bc_same_source(&regions[i-1],r)){
             decoded[i]=*r;
             decoded[i].bufferOffset=decoded[i-1].bufferOffset;
             decoded[i].bufferRowLength=decoded[i-1].bufferRowLength;
@@ -1460,6 +1463,11 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             memcpy(etcpc[i],p,sizeof(p));
         }
     }
+    /* All inputs go before the decoded images. Save the per-dispatch
+     * offsets before compacting copies[] and keep every destination. */
+    bool packed=expanded&&db150_pack(copies,decoded,repeat,n,total);
+    if(expanded)for(uint32_t i=0;i<n;i++)
+        if(!repeat[i])pc[i].src[0]=(uint32_t)copies[i].dstOffset;
     struct bc_temp *t=NULL;VkResult r=bc_temp_alloc(c,d,total,&t);
     if(r){bc_record_error(c,r,fmt);return;}
     /* Guest placed-memory buffers can alias another producer's buffer.
@@ -1491,7 +1499,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     t->used=true;
     /* pc/decoded already hold offsets for compressed mode. Merge only
      * adjacent source AND scratch ranges, never copy across padding.
-     * Expanded decoders still consume the original copies[] below. */
+     * DB150 retains the input map in pc[] before merging. */
     uint32_t nc=n;
     if(compact.count){
         const VkBufferImageCopy *region=regions;
@@ -1503,7 +1511,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         }
         nc=compact.count;
     }
-    if(etc){
+    if(etc||expanded){
         if(reused){
             nc=0;
             for(uint32_t i=0;i<n;i++)if(!repeat[i])copies[nc++]=copies[i];
@@ -1511,6 +1519,17 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         nc=mc7_coalesce_copies(copies,nc);
     }
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
+    if(expanded){
+        static atomic_uint_fast64_t batches,layers,hits,saved;
+        uint64_t serial=atomic_fetch_add_explicit(&batches,1,memory_order_relaxed)+1;
+        atomic_fetch_add_explicit(&layers,merged,memory_order_relaxed);
+        atomic_fetch_add_explicit(&hits,reused,memory_order_relaxed);
+        atomic_fetch_add_explicit(&saved,n-nc,memory_order_relaxed);
+        if(serial<=3||serial%1024==0)
+            LOGI("DB150 BC batches=%llu packed=%u layers=%llu decode_reuse=%llu copies_saved=%llu",
+                (unsigned long long)serial,(unsigned)packed,(unsigned long long)atomic_load(&layers),
+                (unsigned long long)atomic_load(&hits),(unsigned long long)atomic_load(&saved));
+    }
     copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
     reuse.size=total;
@@ -1526,7 +1545,9 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
             etc_blocks+=(uint64_t)etcpc[i][10]*etcpc[i][11]*(uint32_t)pc[i].depth;
             continue;
         }
-        pc[i].src[0]=(uint32_t)copies[i].dstOffset;pc[i].src[1]=1;
+        if(repeat[i])continue;
+        if(!expanded)pc[i].src[0]=(uint32_t)copies[i].dstOffset;
+        pc[i].src[1]=1;
         pc[i].dst[0]=(uint32_t)decoded[i].bufferOffset;pc[i].dst[1]=1;
         push(cb,d->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc[i]),&pc[i]);
         uint32_t x=(uint32_t)pc[i].width;

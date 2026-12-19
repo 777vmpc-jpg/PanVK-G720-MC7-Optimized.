@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.149-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.150-DB114-N0221 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2392,6 +2392,15 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_lgrid_dump.h"
 #include "mc7_diag75.h"
 #include "mc7_serial.h"
+static atomic_bool db150_expanded;
+static void db150_apply(const char *build){
+    if(mc7_db114()&&mc7_db150_start(build,r105_available_mib())){
+        if(atomic_exchange_explicit(&db150_expanded,true,memory_order_relaxed))return;
+        LOGI("DB150 native: packed BC inputs, full mips, reserve=%s prune=%s ms",
+             getenv("DM_VK_IMG_RESERVE_MB")?getenv("DM_VK_IMG_RESERVE_MB"):"app",
+             getenv("DM_VK_PRUNE_MS")?getenv("DM_VK_PRUNE_MS"):"host");
+    }
+}
 #include "mc7_bc_upload.h"
 #include "mc7_tbuf_twin.h"
 #include "mc7_bindless_fill.h"
@@ -4470,6 +4479,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         if(t&&t[0]=='/'&&b&&*b){
             static atomic_bool gipa_title_done;
             if(!atomic_exchange_explicit(&gipa_title_done,true,memory_order_acq_rel)){
+                db150_apply(b);
                 mc7_peanut_gpt_apply_defaults(false);
                 (void)mc7_cv6_performance(b);
                 (void)mc7_alt021_start(b,r105_available_mib());
@@ -4927,6 +4937,7 @@ static void mc7_performance_defaults(void)
     if(perf_applied)goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
     if(!build||!*build){LOGI("P25 defaults deferred: host revision unavailable");goto done;}
+    db150_apply(build);
     mc7_peanut_gpt_apply_defaults(false);
     const char *boost_opt=getenv("MC7_BOOST");
     bool boost=!boost_opt||strcmp(boost_opt,"0");
@@ -5484,6 +5495,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     if(p30_mali_process)p30_mali_defaults();
     /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
+        db150_apply(getenv("DM_BUILD_COMMIT"));
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");

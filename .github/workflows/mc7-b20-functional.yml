@@ -1,7 +1,7 @@
 name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b23-baa800a-crowd, mali/mc7-149-fc-db-regression]
+    branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b23-baa800a-crowd, mali/mc7-149-fc-db-regression, mali/mc7-150-db-native-id9]
     paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:

@@ -148,6 +148,28 @@ static inline unsigned mc7_b2_tm_budget(const char *build){
 /* POSIX-only configuration: shader tests compile in strict ISO C11 and
  * need only the pure title/revision predicate above. */
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
+/* Native b208b0cc8ca4 only. Use the pressure-aware cache, never a
+ * pinned limit. Bound bursts of eviction on the replay thread and keep
+ * the original 114 texture data. Avoid file-backed texture churn when
+ * startup headroom permits it. Explicit app cache limits take priority. */
+static inline bool mc7_db150_start(const char *build,unsigned avail){
+    const char *opt=getenv("MC7_DB150");
+    if(!p1_host_0221(build)||!mc7_db114_tex()||(opt&&!strcmp(opt,"0")))return false;
+    if(!getenv("DM_VK_IMG_LIMIT_MB")){
+        setenv("DM_VK_IMG_RESERVE_MB",avail>=3072u?"1024":"896",0);
+        setenv("DM_VK_IMG_PSI","1",0);
+    }
+    setenv("DM_VK_PRUNE_MS","2",0);
+    setenv("DM_VK_ENC_SPIN","40",0);
+    setenv("DM_VK_CS_ASYNC","0",0);
+    setenv("DM_VK_CHUNK_PASS","0",0);
+    setenv("DM_VK_GIVEBACK_ASYNC","1",0);
+    const char *back=getenv("MC7_DB_FILEBACK_KINDS");
+    const char *saver=getenv("MC7_RAM_SAVER");
+    if(avail>=3072u&&(!back||!*back)&&(!saver||strcmp(saver,"0")))
+        setenv("DM_MEM_FILEBACK_KINDS","shader",0);
+    return true;
+}
 /* P92: 143 DB trace: 2.98-second replay stall, 5476 major faults,
  * 697 MiB written into file backing; only 4-12 MiB live at steady state.
  * Keep the host pressure protections, select shader-only backing when the

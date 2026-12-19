@@ -90,6 +90,20 @@ int main(void){
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
     assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
-    puts("118.40.149 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
+    assert(!mc7_db150_start("b208b0cc8ca4",4096));
+    reset("/t/010035F022078000");
+    assert(!mc7_db150_start("8d8214e74b60",4096));
+    assert(!unsetenv("DM_MEM_FILEBACK_KINDS")&&!unsetenv("DM_VK_IMG_RESERVE_MB"));
+    assert(mc7_db150_start("b208b0cc8ca4",3500));
+    assert(!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"1024"));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
+    assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"2")&&!strcmp(getenv("DM_VK_CS_ASYNC"),"0"));
+    assert(!unsetenv("DM_MEM_FILEBACK_KINDS")&&!unsetenv("DM_VK_IMG_RESERVE_MB"));
+    assert(!setenv("DM_VK_PRUNE_MS","4",1));
+    assert(mc7_db150_start("b208b0cc8ca4",1200));
+    assert(!getenv("DM_MEM_FILEBACK_KINDS")&&!strcmp(getenv("DM_VK_IMG_RESERVE_MB"),"896"));
+    assert(!strcmp(getenv("DM_VK_PRUNE_MS"),"4"));
+    assert(!setenv("MC7_DB150","0",1)&&!mc7_db150_start("b208b0cc8ca4",4096));
+    puts("118.40.150 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }
