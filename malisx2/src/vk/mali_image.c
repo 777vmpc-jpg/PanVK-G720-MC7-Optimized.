@@ -323,6 +323,13 @@ image_layout(struct mali_device *dev, struct mali_image *image,
    if (!image->plane_count)
       return layout_error(report, dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                           "images of format %d are not supported", image->vk.format);
+   /* MC7: an emulated BC image keeps its texels decoded in an
+    * uncompressed plane (mali_formats.c). */
+   image->bc_emu = 0;
+   if (mali_bc_emulated(pdev, image->vk.format)) {
+      formats[0] = mali_bc_emu_format(image->vk.format);
+      image->bc_emu = mali_bc_emu_code(image->vk.format);
+   }
    const unsigned arch = pdev->arch;
    image->vk.drm_format_mod = choose_modifier(image, formats, arch, pdev->afbc, pCreateInfo);
    /* CRC on the command-stream archs (v10, v11 and v12). Not on v7 and v9

@@ -28,6 +28,26 @@ jobs:
           git init -q malisx2/mesa
           git -C malisx2/mesa fetch -q --depth 1 https://github.com/bmdhacks/armsx2-turnip.git "$mc"
           git -C malisx2/mesa checkout -q FETCH_HEAD
+      - name: BC1-7 decoder test (lavapipe vs Pillow and Mesa)
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq glslang-tools mesa-vulkan-drivers libvulkan-dev
+          pip3 install --user --break-system-packages -q pillow numpy
+          cd malisx2
+          T=mc7-tests/bc_decode
+          glslangValidator -V --target-env vulkan1.1 -o "$RUNNER_TEMP/bc.spv" src/vk/shaders/mali_bc_decode.comp
+          python3 src/vk/gen_spirv_h.py --name mali_bc_decode_spv "$RUNNER_TEMP/bc.spv" "$RUNNER_TEMP/bc_spv.h"
+          if ! diff -q src/vk/mali_bc_decode_spv.h "$RUNNER_TEMP/bc_spv.h"; then
+            echo "::warning::mali_bc_decode_spv.h differs from this glslang's output (other glslang version?)"
+          fi
+          python3 $T/gen_tables.py mesa/src/util/format/texcompress_bptc_tmp.h > "$RUNNER_TEMP/tables.glsl"
+          grep -qF "$(head -1 "$RUNNER_TEMP/tables.glsl")" src/vk/shaders/mali_bc_decode.comp
+          gcc -O1 -o $T/runner $T/runner.c -lvulkan
+          gcc -O1 -w -I$T/stub -Imesa/src/util/format -o $T/ref $T/ref.c -lm
+          BC_SPV="$RUNNER_TEMP/bc.spv" VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+            python3 $T/test.py 2>&1 | grep -v '^WARNING: lavapipe' | tee "$RUNNER_TEMP/bc.txt"
+          grep -q '^FAILS 0$' "$RUNNER_TEMP/bc.txt"
       - name: Install toolchain (NDK r28c, Rust android target, bindgen 0.71.1, meson)
         run: |
           set -euo pipefail

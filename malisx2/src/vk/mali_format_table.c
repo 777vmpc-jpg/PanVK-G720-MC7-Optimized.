@@ -111,8 +111,20 @@ MALI_PER_ARCH(format_image_features)(const struct mali_physical_device *pdev, Vk
     * formats already sampled there. Not on v11: no BCn texture has been
     * sampled on one through this driver yet.
     */
-   if (is_bc_format(format) && PAN_ARCH != 7 && PAN_ARCH != 9 && PAN_ARCH != 10)
-      return 0;
+   if (is_bc_format(format) && PAN_ARCH != 7 && PAN_ARCH != 9 && PAN_ARCH != 10) {
+      /* MC7: emulated (mali_formats.c): sampled through the plane format,
+       * written by the decoding copy, copied to other images of its format.
+       * No storage, no attachment; not read back into a buffer (the copy
+       * would have to encode). */
+      if (!mali_bc_emulated(pdev, format))
+         return 0;
+      const enum pipe_format ef = mali_bc_emu_format(format);
+      if (!pipe_format_supported(pdev, ef) || !(pan_fmt(ef)->bind & PAN_BIND_SAMPLER_VIEW))
+         return 0;
+      return VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+             VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+             VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+   }
 
    enum pipe_format planes[MALI_IMAGE_MAX_PLANES];
    const unsigned nplanes = mali_format_planes(format, planes);

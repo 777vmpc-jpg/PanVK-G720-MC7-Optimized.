@@ -1,0 +1,427 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// MC7: BC1-BC7 decode for malisx2 on GPUs without BCn texture formats
+// (Mali-G720, v12). One invocation decodes one 4x4 block of the buffer
+// side of vkCmdCopyBufferToImage and writes its 16 texels into the
+// image's emulation plane (RGBA8 / RGBA8 SNORM / RGBA16F), linear or
+// 16x16 u-interleaved. BC6H/BC7 tables: Mesa texcompress_bptc_tmp.h
+// (Copyright 2014 Intel Corporation, MIT).
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint w[]; };
+layout(push_constant, std430) uniform Push {
+   uint64_t src;
+   uint64_t dst;
+   uint64_t src_layer_stride;
+   uint64_t dst_layer_stride;
+   uint src_row_stride;
+   uint dst_row_stride;
+   uint dst_x;
+   uint dst_y;
+   uint width;
+   uint height;
+   uint fmt;
+   uint dst_tile_shift;
+} pc;
+const uint BC6_PARAMS[18] = uint[18](0x294ad56u, 0x318ccf6u, 0x210ad76u, 0x5295140u, 0x2148d76u, 0x4a53162u, 0x2908d76u, 0x4211182u, 0x294ad36u, 0x2109202u, 0x294cd16u, 0x1u, 0x298ad16u, 0x1u, 0x314ad16u, 0x1u, 0x318ccd4u, 0x1u);
+const uint BC6_FIELDS[432] = uint[432](0x146u, 0x14au, 0x14bu, 0xa00u, 0xa04u, 0xa08u, 0x501u, 0x147u, 0x406u, 0x505u, 0x10bu, 0x407u, 0x509u, 0x11bu, 0x40au, 0x502u, 0x12bu, 0x503u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x156u, 0x147u, 0x157u, 0x700u, 0x10bu, 0x11bu, 0x14au, 0x704u, 0x15au, 0x12bu, 0x146u, 0x708u, 0x13bu, 0x15bu, 0x14bu, 0x601u, 0x406u, 0x605u, 0x407u, 0x609u, 0x40au, 0x602u, 0x603u, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x501u, 0x1a0u, 0x406u, 0x405u, 0x1a4u, 0x10bu, 0x407u, 0x409u, 0x1a8u, 0x11bu, 0x40au, 0x502u, 0x12bu, 0x503u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0xa01u, 0xa05u, 0xa09u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x401u, 0x1a0u, 0x147u, 0x406u, 0x505u, 0x1a4u, 0x407u, 0x409u, 0x1a8u, 0x11bu, 0x40au, 0x402u, 0x10bu, 0x12bu, 0x403u, 0x146u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x901u, 0x1a0u, 0x905u, 0x1a4u, 0x909u, 0x1a8u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x401u, 0x1a0u, 0x14au, 0x406u, 0x405u, 0x1a4u, 0x10bu, 0x407u, 0x509u, 0x1a8u, 0x40au, 0x402u, 0x11bu, 0x12bu, 0x403u, 0x14bu, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x801u, 0x22a0u, 0x805u, 0x22a4u, 0x809u, 0x22a8u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x900u, 0x14au, 0x904u, 0x146u, 0x908u, 0x14bu, 0x501u, 0x147u, 0x406u, 0x505u, 0x10bu, 0x407u, 0x509u, 0x11bu, 0x40au, 0x502u, 0x12bu, 0x503u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xa00u, 0xa04u, 0xa08u, 0x401u, 0x26a0u, 0x405u, 0x26a4u, 0x409u, 0x26a8u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x800u, 0x147u, 0x14au, 0x804u, 0x12bu, 0x146u, 0x808u, 0x13bu, 0x14bu, 0x601u, 0x406u, 0x505u, 0x10bu, 0x407u, 0x509u, 0x11bu, 0x40au, 0x602u, 0x603u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x800u, 0x10bu, 0x14au, 0x804u, 0x156u, 0x146u, 0x808u, 0x157u, 0x14bu, 0x501u, 0x147u, 0x406u, 0x605u, 0x407u, 0x509u, 0x11bu, 0x40au, 0x502u, 0x12bu, 0x503u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x800u, 0x11bu, 0x14au, 0x804u, 0x15au, 0x146u, 0x808u, 0x15bu, 0x14bu, 0x501u, 0x147u, 0x406u, 0x505u, 0x10bu, 0x407u, 0x609u, 0x40au, 0x502u, 0x12bu, 0x503u, 0x13bu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0x600u, 0x147u, 0x10bu, 0x11bu, 0x14au, 0x604u, 0x156u, 0x15au, 0x12bu, 0x146u, 0x608u, 0x157u, 0x13bu, 0x15bu, 0x14bu, 0x601u, 0x406u, 0x605u, 0x407u, 0x609u, 0x40au, 0x602u, 0x603u, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu, 0xffffu);
+const uint PART2[64] = uint[64](0x50505050u, 0x40404040u, 0x54545454u, 0x54505040u, 0x50404000u, 0x55545450u, 0x55545040u, 0x54504000u, 0x50400000u, 0x55555450u, 0x55544000u, 0x54400000u, 0x55555440u, 0x55550000u, 0x55555500u, 0x55000000u, 0x55150100u, 0x00004054u, 0x15010000u, 0x00405054u, 0x00004050u, 0x15050100u, 0x05010000u, 0x40505054u, 0x00404050u, 0x05010100u, 0x14141414u, 0x05141450u, 0x01155440u, 0x00555500u, 0x15014054u, 0x05414150u, 0x44444444u, 0x55005500u, 0x11441144u, 0x05055050u, 0x05500550u, 0x11114444u, 0x41144114u, 0x44111144u, 0x15055054u, 0x01055040u, 0x05041050u, 0x05455150u, 0x14414114u, 0x50050550u, 0x41411414u, 0x00141400u, 0x00041504u, 0x00105410u, 0x10541000u, 0x04150400u, 0x50410514u, 0x41051450u, 0x05415014u, 0x14054150u, 0x41050514u, 0x41505014u, 0x40011554u, 0x54150140u, 0x50505500u, 0x00555050u, 0x15151010u, 0x54540404u);
+const uint PART3[64] = uint[64](0xaa685050u, 0x6a5a5040u, 0x5a5a4200u, 0x5450a0a8u, 0xa5a50000u, 0xa0a05050u, 0x5555a0a0u, 0x5a5a5050u, 0xaa550000u, 0xaa555500u, 0xaaaa5500u, 0x90909090u, 0x94949494u, 0xa4a4a4a4u, 0xa9a59450u, 0x2a0a4250u, 0xa5945040u, 0x0a425054u, 0xa5a5a500u, 0x55a0a0a0u, 0xa8a85454u, 0x6a6a4040u, 0xa4a45000u, 0x1a1a0500u, 0x0050a4a4u, 0xaaa59090u, 0x14696914u, 0x69691400u, 0xa08585a0u, 0xaa821414u, 0x50a4a450u, 0x6a5a0200u, 0xa9a58000u, 0x5090a0a8u, 0xa8a09050u, 0x24242424u, 0x00aa5500u, 0x24924924u, 0x24499224u, 0x50a50a50u, 0x500aa550u, 0xaaaa4444u, 0x66660000u, 0xa5a0a5a0u, 0x50a050a0u, 0x69286928u, 0x44aaaa44u, 0x66666600u, 0xaa444444u, 0x54a854a8u, 0x95809580u, 0x96969600u, 0xa85454a8u, 0x80959580u, 0xaa141414u, 0x96960000u, 0xaaaa1414u, 0xa05050a0u, 0xa0a5a5a0u, 0x96000000u, 0x40804080u, 0xa9a8a9a8u, 0xaaaaaa44u, 0x2a4a5254u);
+const uint ANCHOR2[64] = uint[64](15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 2u, 8u, 2u, 2u, 8u, 8u, 15u, 2u, 8u, 2u, 2u, 8u, 8u, 2u, 2u, 15u, 15u, 6u, 8u, 2u, 8u, 15u, 15u, 2u, 8u, 2u, 2u, 2u, 15u, 15u, 6u, 6u, 2u, 6u, 8u, 15u, 15u, 2u, 2u, 15u, 15u, 15u, 15u, 15u, 2u, 2u, 15u);
+const uint ANCHOR3A[64] = uint[64](3u, 3u, 15u, 15u, 8u, 3u, 15u, 15u, 8u, 8u, 6u, 6u, 6u, 5u, 3u, 3u, 3u, 3u, 8u, 15u, 3u, 3u, 6u, 10u, 5u, 8u, 8u, 6u, 8u, 5u, 15u, 15u, 8u, 15u, 3u, 5u, 6u, 10u, 8u, 15u, 15u, 3u, 15u, 5u, 15u, 15u, 15u, 15u, 3u, 15u, 5u, 5u, 5u, 8u, 5u, 10u, 5u, 10u, 8u, 13u, 15u, 12u, 3u, 3u);
+const uint ANCHOR3B[64] = uint[64](15u, 8u, 8u, 3u, 15u, 15u, 3u, 8u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 8u, 15u, 8u, 15u, 3u, 15u, 8u, 15u, 8u, 3u, 15u, 6u, 10u, 15u, 15u, 10u, 8u, 15u, 3u, 15u, 10u, 10u, 8u, 9u, 10u, 6u, 15u, 8u, 15u, 3u, 6u, 6u, 8u, 15u, 3u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 3u, 15u, 15u, 8u);
+#define F_BC1_RGB 0u
+#define F_BC1_RGBA 1u
+#define F_BC2 2u
+#define F_BC3 3u
+#define F_BC4_U 4u
+#define F_BC4_S 5u
+#define F_BC5_U 6u
+#define F_BC5_S 7u
+#define F_BC6_U 8u
+#define F_BC6_S 9u
+#define F_BC7 10u
+
+uint texo[16];   // texel word 0 (RGBA8, or RG of RGBA16F)
+uint texo1[16];  // texel word 1 (BA of RGBA16F)
+
+uint bits(uvec4 w, uint off, uint n)
+{
+   if (n == 0u)
+      return 0u;
+   uint i = off >> 5u, s = off & 31u;
+   uint v = w[i] >> s;
+   if (s + n > 32u && i < 3u)
+      v |= w[i + 1u] << (32u - s);
+   return n >= 32u ? v : (v & ((1u << n) - 1u));
+}
+
+uint pack4(uvec4 c) { return c.r | (c.g << 8u) | (c.b << 16u) | (c.a << 24u); }
+
+uvec3 rgb565(uint c)
+{
+   uint r = (c >> 11u) & 31u, g = (c >> 5u) & 63u, b = c & 31u;
+   return uvec3((r << 3u) | (r >> 2u), (g << 2u) | (g >> 4u), (b << 3u) | (b >> 2u));
+}
+
+/* BC1 colour block (w0: the two RGB565 colours, w1: 2-bit indices). In
+ * BC2 and BC3 the block is always four-colour. */
+void bc1_colors(uint w0, uint w1, bool four, bool punch, out uvec4 c[16])
+{
+   uint c0 = w0 & 0xffffu, c1 = w0 >> 16u;
+   uvec3 a = rgb565(c0), b = rgb565(c1);
+   uvec4 pal[4];
+   pal[0] = uvec4(a, 255u);
+   pal[1] = uvec4(b, 255u);
+   if (four || c0 > c1) {
+      pal[2] = uvec4((2u * a + b) / 3u, 255u);
+      pal[3] = uvec4((a + 2u * b) / 3u, 255u);
+   } else {
+      pal[2] = uvec4((a + b) / 2u, 255u);
+      pal[3] = uvec4(0u, 0u, 0u, punch ? 0u : 255u);
+   }
+   for (uint t = 0u; t < 16u; t++)
+      c[t] = pal[(w1 >> (2u * t)) & 3u];
+}
+
+/* BC3 alpha / BC4 channel block: two 8-bit endpoints, 3-bit indices.
+ * Signed: the endpoints are two's complement, -128 reads as -127; the
+ * result is the signed byte in the low 8 bits. */
+void bc4_channel(uint w0, uint w1, bool sgn, out uint v[16])
+{
+   int a0, a1;
+   if (sgn) {
+      a0 = max(int(w0 << 24u) >> 24, -127);
+      a1 = max(int(w0 << 16u) >> 24, -127);
+   } else {
+      a0 = int(w0 & 255u);
+      a1 = int((w0 >> 8u) & 255u);
+   }
+   int pal[8];
+   pal[0] = a0;
+   pal[1] = a1;
+   if (a0 > a1) {
+      for (int i = 1; i < 7; i++)
+         pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+   } else {
+      for (int i = 1; i < 5; i++)
+         pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
+      pal[6] = sgn ? -127 : 0;
+      pal[7] = sgn ? 127 : 255;
+   }
+   uint64_t idx = (uint64_t(w1) << 16u) | uint64_t(w0 >> 16u);
+   for (uint t = 0u; t < 16u; t++)
+      v[t] = uint(pal[uint(idx >> (3u * t)) & 7u]) & 255u;
+}
+
+uint bc7_weight(uint bits_, uint i)
+{
+   const uint w2[4] = uint[4](0u, 21u, 43u, 64u);
+   const uint w3[8] = uint[8](0u, 9u, 18u, 27u, 37u, 46u, 55u, 64u);
+   const uint w4[16] = uint[16](0u, 4u, 9u, 13u, 17u, 21u, 26u, 30u, 34u, 38u, 43u, 47u, 51u, 55u, 60u, 64u);
+   return bits_ == 2u ? w2[i] : bits_ == 3u ? w3[i] : w4[i];
+}
+
+int interp(int a, int b, uint i, uint bits_)
+{
+   int w = int(bc7_weight(bits_, i));
+   return ((64 - w) * a + w * b + 32) >> 6;
+}
+
+uint anchors_before(uint subsets, uint part, uint t)
+{
+   if (t == 0u)
+      return 0u;
+   uint n = 1u;
+   if (subsets == 2u && t > ANCHOR2[part])
+      n++;
+   if (subsets == 3u) {
+      if (t > ANCHOR3A[part])
+         n++;
+      if (t > ANCHOR3B[part])
+         n++;
+   }
+   return n;
+}
+
+bool is_anchor(uint subsets, uint part, uint t)
+{
+   if (t == 0u)
+      return true;
+   if (subsets == 2u)
+      return ANCHOR2[part] == t;
+   if (subsets == 3u)
+      return ANCHOR3A[part] == t || ANCHOR3B[part] == t;
+   return false;
+}
+
+uint expand_bits(uint v, uint n) { return ((v << (8u - n)) | (v >> (2u * n - 8u))) & 255u; }
+
+void bc7(uvec4 blk)
+{
+   uint b0 = blk.x & 255u;
+   if (b0 == 0u) {
+      for (uint t = 0u; t < 16u; t++)
+         texo[t] = 0u;
+      return;
+   }
+   uint mode = findLSB(b0);   /* 0..7 */
+   const uint NS[8] = uint[8](3u, 2u, 3u, 2u, 1u, 1u, 1u, 2u);
+   const uint PB[8] = uint[8](4u, 6u, 6u, 6u, 0u, 0u, 0u, 6u);
+   const uint ROT[8] = uint[8](0u, 0u, 0u, 0u, 1u, 1u, 0u, 0u);
+   const uint ISEL[8] = uint[8](0u, 0u, 0u, 0u, 1u, 0u, 0u, 0u);
+   const uint CB[8] = uint[8](4u, 6u, 5u, 7u, 5u, 7u, 7u, 5u);
+   const uint AB[8] = uint[8](0u, 0u, 0u, 0u, 6u, 8u, 7u, 5u);
+   const uint EPB[8] = uint[8](1u, 0u, 0u, 1u, 0u, 0u, 1u, 1u);
+   const uint SPB[8] = uint[8](0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u);
+   const uint IB[8] = uint[8](3u, 3u, 2u, 2u, 2u, 2u, 4u, 2u);
+   const uint IB2[8] = uint[8](0u, 0u, 0u, 0u, 3u, 2u, 0u, 0u);
+   uint ns = NS[mode], cb = CB[mode], ab = AB[mode], ib = IB[mode], ib2 = IB2[mode];
+   uint off = mode + 1u;
+   uint part = bits(blk, off, PB[mode]);
+   off += PB[mode];
+   uint subsets = ns == 2u ? PART2[part] : ns == 3u ? PART3[part] : 0u;
+   uint rot = 0u, isel = 0u;
+   if (ROT[mode] != 0u) {
+      rot = bits(blk, off, 2u);
+      off += 2u;
+   }
+   if (ISEL[mode] != 0u) {
+      isel = bits(blk, off, 1u);
+      off += 1u;
+   }
+   uvec4 ep[6];
+   for (uint c = 0u; c < 3u; c++)
+      for (uint e = 0u; e < 2u * ns; e++) {
+         ep[e][c] = bits(blk, off, cb);
+         off += cb;
+      }
+   for (uint e = 0u; e < 2u * ns; e++) {
+      if (ab > 0u) {
+         ep[e].a = bits(blk, off, ab);
+         off += ab;
+      } else {
+         ep[e].a = 255u;
+      }
+   }
+   uint ncomp = ab > 0u ? 4u : 3u;
+   if (EPB[mode] != 0u) {
+      for (uint e = 0u; e < 2u * ns; e++) {
+         uint p = bits(blk, off, 1u);
+         off += 1u;
+         for (uint c = 0u; c < ncomp; c++)
+            ep[e][c] = (ep[e][c] << 1u) | p;
+      }
+   } else if (SPB[mode] != 0u) {
+      for (uint s = 0u; s < ns; s++) {
+         uint p = bits(blk, off, 1u);
+         off += 1u;
+         for (uint e = 2u * s; e < 2u * s + 2u; e++)
+            for (uint c = 0u; c < ncomp; c++)
+               ep[e][c] = (ep[e][c] << 1u) | p;
+      }
+   }
+   uint pbit = EPB[mode] + SPB[mode];
+   for (uint e = 0u; e < 2u * ns; e++) {
+      for (uint c = 0u; c < 3u; c++)
+         ep[e][c] = expand_bits(ep[e][c], cb + pbit);
+      if (ab > 0u)
+         ep[e].a = expand_bits(ep[e].a, ab + pbit);
+   }
+
+   for (uint t = 0u; t < 16u; t++) {
+      uint before = anchors_before(ns, part, t);
+      bool anchor = is_anchor(ns, part, t);
+      uint o1 = off + ib * t - before;
+      uint i0 = bits(blk, o1, anchor ? ib - 1u : ib);
+      uint i1 = 0u;
+      if (ib2 != 0u) {
+         uint o2 = off + 16u * ib - ns + ib2 * t - before;
+         i1 = bits(blk, o2, anchor ? ib2 - 1u : ib2);
+      }
+      uint s = (subsets >> (2u * t)) & 3u;
+      uint ci = isel != 0u ? i1 : i0, cbits = isel != 0u ? ib2 : ib;
+      uint ai = (ib2 != 0u && isel == 0u) ? i1 : i0, abits = (ib2 != 0u && isel == 0u) ? ib2 : ib;
+      ivec4 e0 = ivec4(ep[2u * s]), e1 = ivec4(ep[2u * s + 1u]);
+      uvec4 r = uvec4(interp(e0.r, e1.r, ci, cbits), interp(e0.g, e1.g, ci, cbits),
+                      interp(e0.b, e1.b, ci, cbits), interp(e0.a, e1.a, ai, abits));
+      if (rot == 1u) r = r.agbr;
+      else if (rot == 2u) r = r.rabg;
+      else if (rot == 3u) r = r.rgab;
+      texo[t] = pack4(r);
+   }
+}
+
+int sext(uint v, uint n) { return int(v << (32u - n)) >> int(32u - n); }
+
+int bc6_unq(int v, uint n, bool sgn)
+{
+   if (sgn) {
+      if (n >= 16u || v == 0)
+         return v;
+      bool neg = v < 0;
+      int a = abs(v);
+      if (a >= (1 << (n - 1u)) - 1)
+         a = 0x7fff;
+      else
+         a = ((a << 15) + 0x4000) >> (n - 1u);
+      return neg ? -a : a;
+   }
+   if (n >= 15u || v == 0)
+      return v;
+   if (v == (1 << n) - 1)
+      return 0xffff;
+   return ((v << 15) + 0x4000) >> (n - 1u);
+}
+
+void bc6(uvec4 blk, bool sgn)
+{
+   uint b0 = blk.x & 255u;
+   uint mode, off;
+   if ((b0 & 2u) != 0u) {
+      mode = (((b0 >> 1u) & 0xeu) | (b0 & 1u)) + 2u;
+      off = 5u;
+   } else {
+      mode = b0 & 3u;
+      off = 2u;
+   }
+   uint prm = BC6_PARAMS[mode];
+   if ((prm & 1u) != 0u) {
+      for (uint t = 0u; t < 16u; t++) {
+         texo[t] = 0u;
+         texo1[t] = 0x3c000000u;
+      }
+      return;
+   }
+   bool transformed = (prm & 2u) != 0u;
+   uint pb = (prm >> 2u) & 7u, eb = (prm >> 5u) & 31u, ib = (prm >> 10u) & 7u;
+   uint db[3] = uint[3]((prm >> 13u) & 31u, (prm >> 18u) & 31u, (prm >> 23u) & 31u);
+   uint ne = pb != 0u ? 4u : 2u;
+   int ep[4][3];
+   for (uint e = 0u; e < 4u; e++)
+      for (uint c = 0u; c < 3u; c++)
+         ep[e][c] = 0;
+   for (uint k = 0u; k < 24u; k++) {
+      uint f = BC6_FIELDS[mode * 24u + k];
+      if (f == 0xffffu)
+         break;
+      uint e = f & 3u, c = (f >> 2u) & 3u, o = (f >> 4u) & 15u, n = (f >> 8u) & 31u;
+      uint v = bits(blk, off, n);
+      off += n;
+      if ((f & 0x2000u) != 0u) {
+         uint r = 0u;
+         for (uint i = 0u; i < n; i++)
+            if ((v & (1u << i)) != 0u)
+               r |= 1u << (n - 1u - i);
+         v = r;
+      }
+      ep[e][c] |= int(v << o);
+   }
+   if (transformed) {
+      for (uint e = 1u; e < ne; e++)
+         for (uint c = 0u; c < 3u; c++)
+            ep[e][c] = (ep[0][c] + sext(uint(ep[e][c]), db[c])) & ((1 << eb) - 1);
+   }
+   for (uint e = 0u; e < ne; e++)
+      for (uint c = 0u; c < 3u; c++)
+         ep[e][c] = sgn ? bc6_unq(sext(uint(ep[e][c]), eb), eb, true) : bc6_unq(ep[e][c], eb, false);
+
+   uint part = 0u, subsets = 0u, ns = 1u;
+   if (pb != 0u) {
+      part = bits(blk, off, pb);
+      off += pb;
+      subsets = PART2[part];
+      ns = 2u;
+   }
+   for (uint t = 0u; t < 16u; t++) {
+      uint before = anchors_before(ns, part, t);
+      uint n = is_anchor(ns, part, t) ? ib - 1u : ib;
+      uint idx = bits(blk, off + ib * t - before, n);
+      uint s = (subsets >> (2u * t)) & 3u;
+      uint h[3];
+      for (uint c = 0u; c < 3u; c++) {
+         int v = interp(ep[2u * s][c], ep[2u * s + 1u][c], idx, ib);
+         if (sgn)
+            v = v < 0 ? ((-v * 31) / 32) | 0x8000 : (v * 31) / 32;
+         else
+            v = (v * 31) / 64;
+         h[c] = uint(v) & 0xffffu;
+      }
+      texo[t] = h[0] | (h[1] << 16u);
+      texo1[t] = h[2] | 0x3c000000u;
+   }
+}
+
+uint spread4(uint v) { return (v & 1u) | ((v & 2u) << 1u) | ((v & 4u) << 2u) | ((v & 8u) << 3u); }
+
+uint64_t texel_addr(uint x, uint y, uint z, uint bpp)
+{
+   uint64_t off;
+   if (pc.dst_tile_shift == 0u) {
+      off = uint64_t(y) * pc.dst_row_stride + uint64_t(x) * bpp;
+   } else {
+      uint idx = (spread4(y & 15u) * 3u) ^ spread4(x & 15u);
+      off = uint64_t(y >> 4u) * pc.dst_row_stride + (uint64_t((x >> 4u) << 8u) + idx) * bpp;
+   }
+   return pc.dst + uint64_t(z) * pc.dst_layer_stride + off;
+}
+
+void main()
+{
+   uvec3 id = gl_GlobalInvocationID;
+   uint bw = (pc.width + 3u) >> 2u, bh = (pc.height + 3u) >> 2u;
+   if (id.x >= bw || id.y >= bh)
+      return;
+   uint fmt = pc.fmt;
+   bool small = fmt == F_BC1_RGB || fmt == F_BC1_RGBA || fmt == F_BC4_U || fmt == F_BC4_S;
+   uint bb = small ? 8u : 16u;
+   Words s = Words(pc.src + uint64_t(id.z) * pc.src_layer_stride +
+                   uint64_t(id.y) * pc.src_row_stride + uint64_t(id.x * bb));
+   uvec4 blk = uvec4(s.w[0], s.w[1], small ? 0u : s.w[2], small ? 0u : s.w[3]);
+
+   if (fmt <= F_BC3) {
+      uvec4 c[16];
+      bool bc1 = fmt <= F_BC1_RGBA;
+      if (bc1)
+         bc1_colors(blk.x, blk.y, false, fmt == F_BC1_RGBA, c);
+      else
+         bc1_colors(blk.z, blk.w, true, false, c);
+      if (fmt == F_BC2) {
+         for (uint t = 0u; t < 16u; t++)
+            c[t].a = (((t < 8u ? blk.x : blk.y) >> (4u * (t & 7u))) & 15u) * 17u;
+      } else if (fmt == F_BC3) {
+         uint a[16];
+         bc4_channel(blk.x, blk.y, false, a);
+         for (uint t = 0u; t < 16u; t++)
+            c[t].a = a[t];
+      }
+      for (uint t = 0u; t < 16u; t++)
+         texo[t] = pack4(c[t]);
+   } else if (fmt <= F_BC5_S) {
+      bool sgn = fmt == F_BC4_S || fmt == F_BC5_S;
+      uint one = sgn ? 127u : 255u;
+      uint r[16], g[16];
+      bc4_channel(blk.x, blk.y, sgn, r);
+      if (fmt >= F_BC5_U)
+         bc4_channel(blk.z, blk.w, sgn, g);
+      for (uint t = 0u; t < 16u; t++)
+         texo[t] = r[t] | ((fmt >= F_BC5_U ? g[t] : 0u) << 8u) | (one << 24u);
+   } else if (fmt <= F_BC6_S) {
+      bc6(blk, fmt == F_BC6_S);
+   } else {
+      bc7(blk);
+   }
+
+   bool wide = fmt == F_BC6_U || fmt == F_BC6_S;
+   uint bpp = wide ? 8u : 4u;
+   for (uint t = 0u; t < 16u; t++) {
+      uint tx = id.x * 4u + (t & 3u), ty = id.y * 4u + (t >> 2u);
+      if (tx >= pc.width || ty >= pc.height)
+         continue;
+      Words d = Words(texel_addr(pc.dst_x + tx, pc.dst_y + ty, id.z, bpp));
+      d.w[0] = texo[t];
+      if (wide)
+         d.w[1] = texo1[t];
+   }
+}

@@ -80,6 +80,9 @@ struct mali_meta_gfx {
     * TEX_X4 by copy format instead, as it reads an AFBC plane in its own
     * format. */
    struct mali_shader *copy[2][MALI_META_COPY_KIND_COUNT][5];
+   /* MC7: the BC1-7 decoder; bc_failed once it would not compile. */
+   struct mali_shader *bc_decode;
+   bool bc_failed;
    unsigned count, cap;
    struct mali_meta_fs_entry *e;
 };
@@ -703,6 +706,7 @@ MALI_PER_ARCH(meta_gfx_finish)(struct mali_device *dev)
    }
    for (unsigned i = 0; i < mg->count; i++)
       MALI_PER_ARCH(shader_unref)(dev, mg->e[i].shader);
+   MALI_PER_ARCH(shader_unref)(dev, mg->bc_decode);
    free(mg->e);
    free(mg);
    dev->meta_gfx = NULL;
@@ -1436,6 +1440,73 @@ MALI_PER_ARCH(meta_copy_shader)(struct mali_cmd_buffer *cmd, const struct mali_m
 
    if (!s)
       vk_command_buffer_set_error(&cmd->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   return s;
+}
+
+/*
+ * MC7: the BC1-7 decoder, a GLSL compute shader built into the driver as
+ * SPIR-V (shaders/mali_bc_decode.comp, mali_bc_decode_spv.h), through the
+ * same SPIR-V front end as an application's compute shader: push
+ * constants and buffer device addresses only, no descriptors.
+ */
+#include "mali_bc_decode_spv.h"
+
+const struct mali_shader *
+MALI_PER_ARCH(meta_bc_decode_shader)(struct mali_cmd_buffer *cmd)
+{
+   struct mali_device *dev = cmd->dev;
+   struct mali_shader *s = NULL;
+
+   simple_mtx_lock(&dev->meta_lock);
+   if (!dev->meta_gfx)
+      dev->meta_gfx = calloc(1, sizeof(struct mali_meta_gfx));
+   struct mali_meta_gfx *mg = dev->meta_gfx;
+   if (mg && !mg->bc_decode && !mg->bc_failed) {
+      const VkShaderModuleCreateInfo module = {
+         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+         .codeSize = sizeof(mali_bc_decode_spv),
+         .pCode = mali_bc_decode_spv,
+      };
+      const VkPipelineShaderStageCreateInfo stage = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+         .pNext = &module,
+         .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+         .pName = "main",
+      };
+      const struct vk_pipeline_robustness_state rs = {
+         .storage_buffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+         .uniform_buffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+         .vertex_inputs = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT,
+         .images = VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DISABLED_EXT,
+      };
+      const struct spirv_to_nir_options so = MALI_PER_ARCH(shader_spirv_options)(&rs);
+      nir_shader *nir = NULL;
+      VkResult r = vk_pipeline_shader_stage_to_nir(
+         &dev->vk, 0, &stage, &so, MALI_PER_ARCH(shader_nir_options)(dev, MESA_SHADER_COMPUTE),
+         NULL, &nir);
+      if (r == VK_SUCCESS) {
+         MALI_PER_ARCH(shader_preprocess)(dev, nir);
+         const struct mali_shader_compile_info info = {.nir = nir, .rs = &rs};
+         blake3_hash hash;
+         struct mesa_blake3 h;
+         _mesa_blake3_init(&h);
+         _mesa_blake3_update(&h, "mc7-bc-decode", 13);
+         _mesa_blake3_update(&h, mali_bc_decode_spv, sizeof(mali_bc_decode_spv));
+         _mesa_blake3_final(&h, hash);
+         r = MALI_PER_ARCH(shader_compile)(dev, &info, hash, &s);
+      }
+      if (r != VK_SUCCESS || !s) {
+         s = NULL;
+         mg->bc_failed = true;
+         mesa_loge("malisx2: the BC1-7 decoder did not compile (%d): BC textures stay empty", r);
+      } else {
+         mg->bc_decode = s;
+         mesa_logi("malisx2: BC1-7 decoder ready (BC textures decoded on the GPU at upload)");
+      }
+   }
+   if (mg)
+      s = mg->bc_decode;
+   simple_mtx_unlock(&dev->meta_lock);
    return s;
 }
 

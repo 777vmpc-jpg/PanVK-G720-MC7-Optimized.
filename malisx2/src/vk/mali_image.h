@@ -205,6 +205,10 @@ struct mali_image {
     * in the structure so that the offsets of the other fields do not move
     * on v9 and v11, which never read it. */
    bool fresh;
+
+   /* MC7: an emulated BC image (mali_bc_emulated): the decoder's format
+    * code (mali_bc_emu_code), 0 otherwise. */
+   uint8_t bc_emu;
 };
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(mali_image, vk.base, VkImage, VK_OBJECT_TYPE_IMAGE)
@@ -312,6 +316,15 @@ MALI_PER_ARCH_DECL(VkFormatFeatureFlags, format_buffer_features,
 /* The formats of each plane of an image of this format; returns the plane
  * count, 0 for a format images cannot have. */
 unsigned mali_format_planes(VkFormat format, enum pipe_format planes[MALI_IMAGE_MAX_PLANES]);
+
+/* MC7 BC1-7 emulation (mali_formats.c): the decoder's format code (1-11,
+ * 0 for a format that is not BC), the plane format, whether the device
+ * emulates the format, and a view's texture format. */
+unsigned mali_bc_emu_code(VkFormat format);
+enum pipe_format mali_bc_emu_format(VkFormat format);
+bool mali_bc_emulated(const struct mali_physical_device *pdev, VkFormat format);
+enum pipe_format mali_view_pipe_format(const struct mali_physical_device *pdev,
+                                       VkFormat format);
 
 /* Sample counts for framebuffer formats of this many bytes per pixel
  * (defined in mali_physical_device.c). */

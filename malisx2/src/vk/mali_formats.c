@@ -22,6 +22,9 @@
  */
 
 #include "mali_vk.h"
+#include <stdlib.h>
+#include <string.h>
+
 #include "mali_image.h"
 #include "mali_wsi.h"
 
@@ -56,6 +59,93 @@ mali_format_planes(VkFormat format, enum pipe_format planes[MALI_IMAGE_MAX_PLANE
    return planes[0] == PIPE_FORMAT_NONE ? 0 : 1;
 }
 
+/*
+ * MC7: BC1-BC7 on GPUs whose texture unit has no BCn format (v11 and v12:
+ * the Mali-G720 of the Dimensity 8400 among them). The image's plane is an
+ * uncompressed format that holds what sampling the BC format returns, and
+ * vkCmdCopyBufferToImage decodes the blocks into it on the GPU
+ * (shaders/mali_bc_decode.comp): BC1-3 and BC7 as RGBA8 (sRGB kept),
+ * BC4/BC5 as RGBA8 with (r, 0|g, 0, 1) as Vulkan reads them, the signed
+ * ones as RGBA8 SNORM, BC6H as RGBA16F. MALISX2_BC_EMU=0 turns it off.
+ */
+static bool
+bc_emu_on(void)
+{
+   static int on = -1;
+   if (on < 0) {
+      const char *e = getenv("MALISX2_BC_EMU");
+      on = !(e && !strcmp(e, "0"));
+   }
+   return on;
+}
+
+unsigned
+mali_bc_emu_code(VkFormat format)
+{
+   switch (format) {
+   case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+   case VK_FORMAT_BC1_RGB_SRGB_BLOCK: return 1;
+   case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+   case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return 2;
+   case VK_FORMAT_BC2_UNORM_BLOCK:
+   case VK_FORMAT_BC2_SRGB_BLOCK: return 3;
+   case VK_FORMAT_BC3_UNORM_BLOCK:
+   case VK_FORMAT_BC3_SRGB_BLOCK: return 4;
+   case VK_FORMAT_BC4_UNORM_BLOCK: return 5;
+   case VK_FORMAT_BC4_SNORM_BLOCK: return 6;
+   case VK_FORMAT_BC5_UNORM_BLOCK: return 7;
+   case VK_FORMAT_BC5_SNORM_BLOCK: return 8;
+   case VK_FORMAT_BC6H_UFLOAT_BLOCK: return 9;
+   case VK_FORMAT_BC6H_SFLOAT_BLOCK: return 10;
+   case VK_FORMAT_BC7_UNORM_BLOCK:
+   case VK_FORMAT_BC7_SRGB_BLOCK: return 11;
+   default: return 0;
+   }
+}
+
+enum pipe_format
+mali_bc_emu_format(VkFormat format)
+{
+   switch (format) {
+   case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+   case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+   case VK_FORMAT_BC2_UNORM_BLOCK:
+   case VK_FORMAT_BC3_UNORM_BLOCK:
+   case VK_FORMAT_BC4_UNORM_BLOCK:
+   case VK_FORMAT_BC5_UNORM_BLOCK:
+   case VK_FORMAT_BC7_UNORM_BLOCK:
+      return PIPE_FORMAT_R8G8B8A8_UNORM;
+   case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+   case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+   case VK_FORMAT_BC2_SRGB_BLOCK:
+   case VK_FORMAT_BC3_SRGB_BLOCK:
+   case VK_FORMAT_BC7_SRGB_BLOCK:
+      return PIPE_FORMAT_R8G8B8A8_SRGB;
+   case VK_FORMAT_BC4_SNORM_BLOCK:
+   case VK_FORMAT_BC5_SNORM_BLOCK:
+      return PIPE_FORMAT_R8G8B8A8_SNORM;
+   case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+   case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+      return PIPE_FORMAT_R16G16B16A16_FLOAT;
+   default:
+      return PIPE_FORMAT_NONE;
+   }
+}
+
+bool
+mali_bc_emulated(const struct mali_physical_device *pdev, VkFormat format)
+{
+   return pdev->arch >= 11 && mali_bc_emu_code(format) && bc_emu_on();
+}
+
+/* The texture format of a view: an emulated BC format's plane format. */
+enum pipe_format
+mali_view_pipe_format(const struct mali_physical_device *pdev, VkFormat format)
+{
+   return mali_bc_emulated(pdev, format) ? mali_bc_emu_format(format)
+                                         : vk_format_to_pipe_format(format);
+}
+
 VkFormatFeatureFlags
 mali_format_image_features(const struct mali_physical_device *pdev, VkFormat format)
 {
@@ -75,6 +165,9 @@ linear_features(const struct mali_physical_device *pdev, VkFormat format)
 {
    enum pipe_format planes[MALI_IMAGE_MAX_PLANES];
    if (mali_format_planes(format, planes) > 1)
+      return 0;
+   /* An emulated BC image is written only by the decoding copy. */
+   if (mali_bc_emulated(pdev, format))
       return 0;
    return mali_format_image_features(pdev, format);
 }

@@ -8,7 +8,7 @@ What Peanuts Native needs from a driver (host `android/README.md`) and what v0.7
 |---|---|---|
 | Vulkan 1.3, timeline semaphores, dynamic rendering, push descriptors, vertex input dynamic state, nullDescriptor, update-after-bind | yes | — |
 | `VK_KHR_map_memory2` + `VK_EXT_map_memory_placed` (placed maps; the host's first need) | done (P1) | kbase refuses MAP_FIXED on /dev/mali0, so with `memoryMapPlaced` enabled host-visible memory is a dma-buf (dma_heap `system` / `system-uncached`, else a BLOB AHardwareBuffer) imported into kbase; placed map = `mmap(MAP_FIXED)` of the dma-buf; `VK_MEMORY_UNMAP_RESERVE_BIT_EXT` leaves a PROT_NONE reservation. `MALISX2_PLACED=0` turns it off. |
-| `textureCompressionBC` (the host never decodes BC) | no on G720 | P2: BC1-7 emulated: decode on the GPU at upload (MC7 vendor HAL's BC layer: ASTC 4x4 / RGBA8) |
+| `textureCompressionBC` (the host never decodes BC) | done (P2) | BC1-7 emulated on v11/v12: the plane is RGBA8 (sRGB kept; BC4/5 as (r,0\|g,0,1), SNORM for the signed ones) or RGBA16F (BC6H); `vkCmdCopyBufferToImage` decodes on the GPU (`src/vk/shaders/mali_bc_decode.comp`, bit-exact with Mesa/Pillow in `mc7-tests/bc_decode`, run in CI on lavapipe). Not supported: image -> buffer copies of BC, copies between BC and other formats. `MALISX2_BC_EMU=0` turns it off. |
 | geometry / tessellation shaders | only with `-Dpoly=enabled` (needs Mesa's mesa_clc) | P3: CI builds mesa_clc and enables poly |
 | subgroups | fixed 16 | host handles it (one-lane plans) |
 

@@ -79,6 +79,8 @@
 #endif
 #include "mali_vk.h"
 
+static void bc_emu_unsupported(struct mali_cmd_buffer *cmd, const char *what);
+
 /* ---------------------------------------------------------------------- */
 /* Surfaces                                                                */
 
@@ -834,6 +836,15 @@ MALI_PER_ARCH(CmdCopyImage2)(VkCommandBuffer commandBuffer, const VkCopyImageInf
       }
    }
 
+   /* MC7: emulated BC images copy as their decoded planes, between two
+    * of them with the same plane format only; a copy from or into
+    * another format would need the blocks themselves. */
+   if ((src->bc_emu || dst->bc_emu) &&
+       (!src->bc_emu || !dst->bc_emu || src->planes[0].format != dst->planes[0].format)) {
+      bc_emu_unsupported(cmd, "an image copy to or from another format");
+      return;
+   }
+
    for (uint32_t i = 0; i < info->regionCount; i++) {
       const VkImageCopy2 *r = &info->pRegions[i];
       u_foreach_bit(a, r->srcSubresource.aspectMask) {
@@ -923,6 +934,63 @@ MALI_PER_ARCH(CmdCopyImage2)(VkCommandBuffer commandBuffer, const VkCopyImageInf
    }
 }
 
+/*
+ * MC7: a buffer -> image copy into an emulated BC image: one invocation
+ * per 4x4 block decodes the buffer's block and writes its texels into the
+ * image's uncompressed plane (mali_cmd_meta_gfx.c meta_bc_decode_shader).
+ */
+static void
+copy_bc_decode(struct mali_cmd_buffer *cmd, const struct vk_buffer *buf,
+               const struct mali_image *img, const VkBufferImageCopy2 *r)
+{
+   const struct mali_shader *sh = MALI_PER_ARCH(meta_bc_decode_shader)(cmd);
+   if (!sh)
+      return;
+   const bool is3d = img->vk.image_type == VK_IMAGE_TYPE_3D;
+   struct copy_surface d;
+   image_surface(img, VK_IMAGE_ASPECT_COLOR_BIT, r->imageSubresource.mipLevel,
+                 is3d ? r->imageOffset.z : r->imageSubresource.baseArrayLayer, &d);
+   const unsigned code = img->bc_emu;
+   const bool small = code == 1 || code == 2 || code == 5 || code == 6;
+   const uint32_t block_bytes = small ? 8 : 16;
+   const uint32_t row_len = r->bufferRowLength ? r->bufferRowLength : r->imageExtent.width;
+   const uint32_t img_h = r->bufferImageHeight ? r->bufferImageHeight : r->imageExtent.height;
+   const uint32_t src_row = DIV_ROUND_UP(row_len, 4) * block_bytes;
+   const uint32_t layers = subresource_layers(&img->vk, &r->imageSubresource, &r->imageExtent);
+   const uint32_t w = r->imageExtent.width, h = r->imageExtent.height;
+   if (!w || !h || !layers)
+      return;
+   struct mali_meta_bc_push push = {
+      .src = vk_buffer_address(buf, r->bufferOffset),
+      .dst = d.base,
+      .src_layer_stride = (uint64_t)DIV_ROUND_UP(img_h, 4) * src_row,
+      .dst_layer_stride = d.layer_stride,
+      .src_row_stride = src_row,
+      .dst_row_stride = d.row_stride,
+      .dst_x = r->imageOffset.x,
+      .dst_y = r->imageOffset.y,
+      .width = w,
+      .height = h,
+      .fmt = code - 1,
+      .dst_tile_shift = d.tile_shift,
+   };
+   const uint32_t base[3] = {0, 0, 0};
+   const uint32_t groups[3] = {DIV_ROUND_UP(DIV_ROUND_UP(w, 4), 8),
+                               DIV_ROUND_UP(DIV_ROUND_UP(h, 4), 8), layers};
+   MALI_PER_ARCH(cmd_dispatch_shader)(cmd, sh, NULL, &push, sizeof(push), base, groups);
+}
+
+static void
+bc_emu_unsupported(struct mali_cmd_buffer *cmd, const char *what)
+{
+   static bool logged;
+   (void)cmd;
+   if (!logged) {
+      logged = true;
+      mesa_logw("malisx2: %s of an emulated BC image is not supported (skipped)", what);
+   }
+}
+
 VKAPI_ATTR void VKAPI_CALL
 MALI_PER_ARCH(CmdCopyBufferToImage2)(VkCommandBuffer commandBuffer, const VkCopyBufferToImageInfo2 *info)
 {
@@ -949,6 +1017,10 @@ MALI_PER_ARCH(CmdCopyBufferToImage2)(VkCommandBuffer commandBuffer, const VkCopy
 
    for (uint32_t i = 0; i < info->regionCount; i++) {
       const VkBufferImageCopy2 *r = &info->pRegions[i];
+      if (img->bc_emu) {
+         copy_bc_decode(cmd, buf, img, r);
+         continue;
+      }
       const bool is3d = img->vk.image_type == VK_IMAGE_TYPE_3D;
       struct copy_surface d, s;
       image_surface(img, r->imageSubresource.aspectMask, r->imageSubresource.mipLevel,
@@ -984,6 +1056,10 @@ MALI_PER_ARCH(CmdCopyImageToBuffer2)(VkCommandBuffer commandBuffer, const VkCopy
    VK_FROM_HANDLE(mali_image, img, info->srcImage);
    VK_FROM_HANDLE(vk_buffer, buf, info->dstBuffer);
 
+   if (img->bc_emu) {
+      bc_emu_unsupported(cmd, "an image -> buffer copy");
+      return;
+   }
    for (uint32_t i = 0; i < info->regionCount; i++) {
       const VkBufferImageCopy2 *r = &info->pRegions[i];
       const bool is3d = img->vk.image_type == VK_IMAGE_TYPE_3D;

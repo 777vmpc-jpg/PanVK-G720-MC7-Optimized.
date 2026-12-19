@@ -655,7 +655,8 @@ MALI_PER_ARCH(image_view_init_descs)(struct mali_device *dev, struct mali_image_
       memcpy(swizzle, composed, sizeof(swizzle));
    } else {
       src.plane = 0;
-      src.format = vk_format_to_pipe_format(view->vk.view_format);
+      /* MC7: an emulated BC view reads the decoded plane. */
+      src.format = mali_view_pipe_format(mali_device_physical(dev), view->vk.view_format);
    }
 
    if (!GENX(pan_format_from_pipe_format)(src.format)->hw)

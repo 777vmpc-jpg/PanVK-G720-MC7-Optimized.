@@ -953,6 +953,23 @@ MALI_PER_ARCH_DECL(const struct mali_shader *, meta_copy_shader,
 MALI_PER_ARCH_DECL(struct nir_shader *, meta_copy_nir,
                    (struct mali_device *dev, const struct mali_meta_copy_key *key));
 
+/* MC7: the BC1-7 decoder (shaders/mali_bc_decode.comp) and its push
+ * constants, in the shader's std430 order. */
+struct mali_meta_bc_push {
+   uint64_t src;              /* first block of layer 0 */
+   uint64_t dst;              /* the level's texel (0, 0) of layer 0 */
+   uint64_t src_layer_stride;
+   uint64_t dst_layer_stride;
+   uint32_t src_row_stride;   /* bytes per row of blocks */
+   uint32_t dst_row_stride;   /* bytes per row (linear) or row of tiles */
+   uint32_t dst_x, dst_y;     /* texels */
+   uint32_t width, height;    /* texels */
+   uint32_t fmt;              /* mali_bc_emu_code - 1 */
+   uint32_t dst_tile_shift;   /* 0 linear, 4 u-interleaved */
+};
+MALI_PER_ARCH_DECL(const struct mali_shader *, meta_bc_decode_shader,
+                   (struct mali_cmd_buffer *cmd));
+
 /* Frame shader Draw descriptors of a framebuffer descriptor: colour preload,
  * depth/stencil preload, post-frame (panvk's slots 0, 1, 2). On v7 every
  * layer has its own three, layer after layer (mali_fb.c fb_build). */
