@@ -841,3 +841,7 @@ Não testado em aparelho.
 ## 118.40.144 — P90: Sparking! ZERO texturas de volta ao caminho CV2 (ASTC + BC7 decodificada com a gêmea sRGB do P89)
 Log do DB na 141 (19:11): sem erro de textura, mas GPU no limite (30-48 ms por quadro, ~40 FPS) e o usuário achou as texturas "horríveis". O decodificador da 114 expande toda BC para 32 bits por texel (4-8x os bytes lidos pela GPU). A falha da 134-140 era a lista gêmea da BC7 recusada, corrigida pelo P89 (142). Agora: BC1/3/4/5 → ASTC 4x4, BC7 → R8G8B8A8 com vista sRGB; shaders continuam no perfil 114 do Builder. `MC7_DB_TEX114=1` volta ao decodificador da 114. FC: o log da 142 confirma o P88 (nenhum upload pequeno lento; só os da própria torcida).
 Não testado em aparelho.
+
+## 118.40.146 — FC de volta à 142; DB da 144/145 mantido
+Usuário na 144: "não resolveu o FC, só piorou". A 144 não mexeu no FC; as mudanças de FC entre 142 e 144 são da 143 do Builder (P90: mapa de exposição P68 e SRC1 transacional) e a 145 acrescentou o P91 (pacote de shaders privado com variante SRC1). 146 reverte a 143 inteira (código e testes) e deixa o P91 só com `MC7_FC_DUAL_LIB=1`. DB: P90 texturas CV2 (144) e P92 (145) mantidos. Torcida 114 intocada.
+Não testado em aparelho.

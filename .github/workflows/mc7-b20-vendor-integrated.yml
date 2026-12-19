@@ -716,10 +716,6 @@ jobs:
           glslangValidator -V /tmp/p82.vert -o /tmp/p82-original.spv
           /tmp/test-p82-position /tmp/p82-original.spv /tmp/p82-invariant.spv
           spirv-val --target-env vulkan1.1 /tmp/p82-invariant.spv
-          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p90_live.c -o /tmp/test-p90-live
-          /tmp/test-p90-live
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_p90_src1.c -o /tmp/test-p90-src1
-          /tmp/test-p90-src1
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p91_shlib.c -lzstd -o /tmp/test-p91
           /tmp/test-p91
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_nr_kinds.c -o /tmp/test-nr-kinds
@@ -896,14 +892,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 145 Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 146 Native 0.2.2.1 ID9",
                       description="P91: exact FC missing SRC1 shader variant, validated private pack, original retained; P92: DB GPU texel visibility, shader-only fileback when startup RAM permits, larger encoder batches and pass-boundary chunks; no forced GPU profiling. Retains 144 CV2 ASTC/BC7 sRGB twin path and 114 DB shaders, exact 114/B5 FC crowd, native 1x docked default with app handheld choice, full mips, ID9; physical validation pending.",
-                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 145 Native 0.2.2.1 ID9",
+                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 146 Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b23-114-B5-CV2-145-ID9.zip
+          archive=MC7-b23-114-B5-CV2-146-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -912,8 +908,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b23-114-B5-CV2-145-ID9
-          path: dist/MC7-b23-114-B5-CV2-145-ID9.zip
+          name: MC7-b23-114-B5-CV2-146-ID9
+          path: dist/MC7-b23-114-B5-CV2-146-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

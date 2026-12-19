@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.145-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.146-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3201,47 +3201,81 @@ static uint32_t *p68_hold_words(VkDevice dev,const uint32_t *w,size_t nw,size_t 
     }
     return o;
 }
-#include "mc7_p90_live.h"
-enum { P68_TWIN_CAP = 1024, P68_CB_CAP = 256 };
+struct p68_twin_ent { VkPipeline orig, hold; };
+enum { P68_TWIN_CAP = 1024, P68_CB_CAP = 256 };   /* 118.40.134: 1024 again (the handheld set makes about 256 twins) */
+static struct p68_twin_ent p68_twin_tab[P68_TWIN_CAP];
 static pthread_mutex_t p68_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct mc7_p90_slot p68_twin_slots[P68_TWIN_CAP],p68_cb_slots[P68_CB_CAP];
-static struct mc7_p90_map p68_twins={p68_twin_slots,P68_TWIN_CAP,0},p68_active={p68_cb_slots,P68_CB_CAP,0};
-static atomic_uint p68_twin_cnt,p68_active_cnt;
-static bool p68_twin_put(VkPipeline orig, VkPipeline hold) {
+static atomic_uint p68_twin_cnt;
+static struct { VkCommandBuffer cb; uint8_t in256; } p68_cb_tab[P68_CB_CAP];
+
+static unsigned p68_ptr_hash(uintptr_t v, unsigned mask) {
+    v ^= v >> 17; v *= (uintptr_t)0x9e3779b97f4a7c15ull; return (unsigned)(v >> 16) & mask;
+}
+static void p68_twin_put(VkPipeline orig, VkPipeline hold) {
+    if (!orig || !hold) return;
     pthread_mutex_lock(&p68_mu);
-    bool ok=mc7_p90_put(&p68_twins,(uint64_t)(uintptr_t)orig,(uint64_t)(uintptr_t)hold);
-    atomic_store_explicit(&p68_twin_cnt,p68_twins.count,memory_order_release);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1);
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (!p68_twin_tab[s].orig || p68_twin_tab[s].orig == orig) {
+            if (!p68_twin_tab[s].orig) atomic_fetch_add_explicit(&p68_twin_cnt, 1, memory_order_relaxed);
+            p68_twin_tab[s].orig = orig; p68_twin_tab[s].hold = hold; break;
+        }
+    }
     pthread_mutex_unlock(&p68_mu);
-    return ok;
 }
 static VkPipeline p68_twin_find(VkPipeline orig) {
-    if(!orig||!atomic_load_explicit(&p68_twin_cnt,memory_order_acquire))return VK_NULL_HANDLE;
+    if (!orig || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return VK_NULL_HANDLE;
+    VkPipeline out = VK_NULL_HANDLE;
     pthread_mutex_lock(&p68_mu);
-    VkPipeline hold=(VkPipeline)(uintptr_t)mc7_p90_get(&p68_twins,(uint64_t)(uintptr_t)orig);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1);
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (p68_twin_tab[s].orig == orig) { out = p68_twin_tab[s].hold; break; }
+        if (!p68_twin_tab[s].orig) break;
+    }
     pthread_mutex_unlock(&p68_mu);
-    return hold;
+    return out;
 }
 static VkPipeline p68_twin_take(VkPipeline orig) {
-    if(!orig||!atomic_load_explicit(&p68_twin_cnt,memory_order_acquire))return VK_NULL_HANDLE;
+    if (!orig || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return VK_NULL_HANDLE;
+    VkPipeline hold = VK_NULL_HANDLE;
     pthread_mutex_lock(&p68_mu);
-    VkPipeline hold=(VkPipeline)(uintptr_t)mc7_p90_take(&p68_twins,(uint64_t)(uintptr_t)orig);
-    atomic_store_explicit(&p68_twin_cnt,p68_twins.count,memory_order_release);
+    unsigned s = p68_ptr_hash((uintptr_t)orig, P68_TWIN_CAP - 1), found = P68_TWIN_CAP;
+    for (unsigned i = 0; i < P68_TWIN_CAP; i++, s = (s + 1) & (P68_TWIN_CAP - 1)) {
+        if (p68_twin_tab[s].orig == orig) { found = s; hold = p68_twin_tab[s].hold; break; }
+        if (!p68_twin_tab[s].orig) break;
+    }
+    if (found < P68_TWIN_CAP) {
+        unsigned hole = found;
+        for (unsigned j = (found + 1) & (P68_TWIN_CAP - 1); p68_twin_tab[j].orig; j = (j + 1) & (P68_TWIN_CAP - 1)) {
+            unsigned home = p68_ptr_hash((uintptr_t)p68_twin_tab[j].orig, P68_TWIN_CAP - 1);
+            int in = hole <= j ? (home > hole && home <= j) : (home > hole || home <= j);
+            if (!in) { p68_twin_tab[hole] = p68_twin_tab[j]; hole = j; }
+        }
+        p68_twin_tab[hole].orig = VK_NULL_HANDLE; p68_twin_tab[hole].hold = VK_NULL_HANDLE;
+    }
     pthread_mutex_unlock(&p68_mu);
     return hold;
 }
 static void p68_cb_set(VkCommandBuffer cb, bool in256) {
-    if(!cb||(!in256&&!atomic_load_explicit(&p68_active_cnt,memory_order_acquire)))return;
+    if (!cb) return;
     pthread_mutex_lock(&p68_mu);
-    bool ok=mc7_p90_active_set(&p68_active,(uint64_t)(uintptr_t)cb,in256);
-    atomic_store_explicit(&p68_active_cnt,p68_active.count,memory_order_release);
+    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
+    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
+        if (!p68_cb_tab[s].cb || p68_cb_tab[s].cb == cb) {
+            p68_cb_tab[s].cb = cb; p68_cb_tab[s].in256 = in256 ? 1 : 0; break;
+        }
+    }
     pthread_mutex_unlock(&p68_mu);
-    if(!ok){static atomic_uint warned;if(atomic_fetch_add(&warned,1)<4)LOGI("P90 exposure active-map full: native pipeline retained");}
 }
 static bool p68_cb_get(VkCommandBuffer cb) {
-    if(!cb||!atomic_load_explicit(&p68_twin_cnt,memory_order_acquire)||
-       !atomic_load_explicit(&p68_active_cnt,memory_order_acquire))return false;
+    if (!cb || !atomic_load_explicit(&p68_twin_cnt, memory_order_relaxed)) return false;
+    bool res = false;
     pthread_mutex_lock(&p68_mu);
-    bool res=mc7_p90_get(&p68_active,(uint64_t)(uintptr_t)cb)!=0;
+    unsigned s = p68_ptr_hash((uintptr_t)cb, P68_CB_CAP - 1);
+    for (unsigned i = 0; i < P68_CB_CAP; i++, s = (s + 1) & (P68_CB_CAP - 1)) {
+        if (p68_cb_tab[s].cb == cb) { res = p68_cb_tab[s].in256 != 0; break; }
+        if (!p68_cb_tab[s].cb) break;
+    }
     pthread_mutex_unlock(&p68_mu);
     return res;
 }
@@ -3267,7 +3301,6 @@ static bool p68_is_256x1_candidate(const VkGraphicsPipelineCreateInfo *c) {
 
 static _Atomic(PFN_vkBeginCommandBuffer) p68_n_begin;
 static _Atomic(PFN_vkResetCommandBuffer) p68_n_reset;
-static _Atomic(PFN_vkFreeCommandBuffers) p68_n_free_cb;
 static _Atomic(PFN_vkCmdBeginRenderPass) p68_n_rp;
 static _Atomic(PFN_vkCmdBeginRenderPass2) p68_n_rp2, p68_n_rp2khr;
 static _Atomic(PFN_vkCmdBeginRendering) p68_n_rend, p68_n_rendkhr;
@@ -3289,11 +3322,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommand
     p68_cb_set(cb, false);
     PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
     return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
-}
-static VKAPI_ATTR void VKAPI_CALL p68_free_cb(VkDevice dev,VkCommandPool pool,uint32_t count,const VkCommandBuffer *cbs) {
-    for(uint32_t i=0;cbs&&i<count;i++)p68_cb_set(cbs[i],false);
-    PFN_vkFreeCommandBuffers f=atomic_load(&p68_n_free_cb);
-    if(f)f(dev,pool,count,cbs);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
@@ -3351,13 +3379,8 @@ static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBi
         if (twin) {
             static atomic_uint act;
             unsigned k = atomic_fetch_add_explicit(&act, 1, memory_order_relaxed) + 1;
-            if (k <= 8 || !(k & 1023u)) {
+            if (k <= 8 || !(k & 1023u))
                 LOGI("P68 NaN hold: active on 256x1 exposure/lighting pass (bind #%u, pipe %p -> %p)", k, (void *)pipe, (void *)twin);
-                LOGI("P90 FC exposure/crowd counters: exposure_binds=%u live_twins=%u active_cb=%u P47_replays=%llu P47_uploads=%llu P47_learned=%llu P47_failed=%llu",
-                    k,atomic_load(&p68_twin_cnt),atomic_load(&p68_active_cnt),
-                    (unsigned long long)atomic_load(&mc7_tm_st_replays),(unsigned long long)atomic_load(&mc7_tm_st_uploads),
-                    (unsigned long long)atomic_load(&mc7_tm_st_learned),(unsigned long long)atomic_load(&mc7_tm_st_fail));
-            }
             pipe = twin;
         }
     }
@@ -3375,7 +3398,6 @@ static PFN_vkVoidFunction mc7_p68_wrap(const char *name, PFN_vkVoidFunction real
 #define P68_W(N, P, F) if (!strcmp(name, #N)) { atomic_store(&P, (PFN_##N)real); return (PFN_vkVoidFunction)F; }
     P68_W(vkBeginCommandBuffer, p68_n_begin, p68_begin_cb)
     P68_W(vkResetCommandBuffer, p68_n_reset, p68_reset_cb)
-    P68_W(vkFreeCommandBuffers, p68_n_free_cb, p68_free_cb)
     P68_W(vkCmdBeginRenderPass, p68_n_rp, p68_begin_rp)
     P68_W(vkCmdBeginRenderPass2, p68_n_rp2, p68_begin_rp2)
     if (!strcmp(name, "vkCmdBeginRenderPass2KHR")) { atomic_store(&p68_n_rp2khr, (PFN_vkCmdBeginRenderPass2)real); return (PFN_vkVoidFunction)p68_begin_rp2khr; }
@@ -3524,15 +3546,11 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     tst[k].module=nm;
                     VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
                     VkPipeline hp=VK_NULL_HANDLE;
-                    VkResult tr=p40_dual_create2(next,dev,cache,1,&tci,a,&hp);
-                    if(tr==VK_SUCCESS&&hp&&p68_twin_put(out[i],hp)){
-                        held++;
+                    if(p40_dual_create2(next,dev,cache,1,&tci,a,&hp)==VK_SUCCESS&&hp){
+                        p68_twin_put(out[i],hp);held++;
                         static atomic_uint tlog;
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
-                    }else if(hp){
-                        PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");
-                        if(dp)dp(dev,hp,a);
                     }
                     p84_forget(dev,nm);rm(dev,nm,NULL);
                 }
@@ -3562,8 +3580,48 @@ static bool p54_src1_on(void){
         LOGI("P54 FC SRC1 blends zeroed by the host put back (dual-source): %s (MC7_FC_SRC1_RESTORE=0 off)",v?"on":"off");}
     return v;
 }
-#include "mc7_p90_src1.h"
+static bool p54_src1_match(const VkGraphicsPipelineCreateInfo *c,uint64_t *fs){
+    const VkPipelineColorBlendStateCreateInfo *b=c->pColorBlendState;
+    if(!b||!b->pAttachments||b->attachmentCount!=1||b->logicOpEnable)return false;
+    const VkPipelineColorBlendAttachmentState *x=b->pAttachments;
+    if(!x->blendEnable||x->srcColorBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstColorBlendFactor!=VK_BLEND_FACTOR_ZERO||x->colorBlendOp!=VK_BLEND_OP_ADD||
+       x->srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||x->dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||x->alphaBlendOp!=VK_BLEND_OP_ADD)return false;
+    if(!c->pStages||c->stageCount>6)return false;
+    for(uint32_t k=0;k<c->stageCount;k++){
+        if(c->pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
+        size_t dn=0;uint32_t *dw=mc7_ds_words(c->pStages[k].module,&dn);
+        if(!dw)return false;
+        free(dw);*fs=mc7_mod_hash(c->pStages[k].module);return true;
+    }
+    return false;
+}
+static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
+    const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
+    if(!ci||!n||!p54_src1_on())return p40_dual_create3(next,dev,cache,n,ci,a,out);
+    VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineColorBlendStateCreateInfo *bs=NULL;VkPipelineColorBlendAttachmentState *at=NULL;
+    unsigned got=0;
+    for(uint32_t i=0;i<n;i++){
+        uint64_t fs=0;
+        if(!p54_src1_match(&ci[i],&fs))continue;
+        if(!c){c=malloc(n*sizeof(*c));bs=malloc(n*sizeof(*bs));at=malloc(n*sizeof(*at));
+            if(!c||!bs||!at){free(c);free(bs);free(at);return p40_dual_create3(next,dev,cache,n,ci,a,out);}
+            memcpy(c,ci,n*sizeof(*c));}
+        bs[i]=*ci[i].pColorBlendState;at[i]=ci[i].pColorBlendState->pAttachments[0];
+        at[i].dstColorBlendFactor=VK_BLEND_FACTOR_SRC1_COLOR;
+        bs[i].pAttachments=&at[i];c[i].pColorBlendState=&bs[i];got++;
+        static atomic_uint nlog;
+        if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<32)LOGI("P54 FC SRC1 put back: fs=%016llx colour ONE,SRC1_COLOR alpha ONE,ONE_MINUS_SRC_ALPHA",(unsigned long long)fs);
+    }
+    if(!c)return p40_dual_create3(next,dev,cache,n,ci,a,out);
+    static atomic_uint tot;unsigned k=atomic_fetch_add(&tot,got)+got;
+    if(k<=8||!(k&63u))LOGI("P54 FC SRC1 blends put back: %u pipelines so far",k);
+    VkResult r=p40_dual_create3(next,dev,cache,n,c,a,out);
+    free(c);free(bs);free(at);
+    return r;
+}
+static VkResult p40_dual_create3(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
     const bool uses_dual=ci&&p40_dual_any(n,ci);
     if(uses_dual&&p1_title("/0100C49025D3E000")){
@@ -3582,62 +3640,40 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
             }
         }
     }
-    bool recover=false;
-    if(ci&&n&&p54_src1_on())for(uint32_t i=0;i<n;i++)if(mc7_p90_src1_candidate(ci+i)){recover=true;break;}
-    const bool ds_on=(uses_dual||recover)&&mc7_ds_on()>0;
+    const bool ds_on=uses_dual&&mc7_ds_on()>0;
     const bool approx_on=uses_dual&&p40_dual_approx_on();
-    if(!n||!ci||(!ds_on&&!approx_on))return p84_graphics(next,dev,cache,n,ci,a,out);
-    const bool blend_copy=approx_on||recover;
+    if(!uses_dual||(!ds_on&&!approx_on))return p84_graphics(next,dev,cache,n,ci,a,out);
     VkGraphicsPipelineCreateInfo *c=malloc(n*sizeof(*c));
-    VkPipelineColorBlendStateCreateInfo *bs=blend_copy?malloc(n*sizeof(*bs)):NULL;
-    VkPipelineColorBlendAttachmentState *at=blend_copy?malloc((size_t)n*8*sizeof(*at)):NULL;
+    VkPipelineColorBlendStateCreateInfo *bs=approx_on?malloc(n*sizeof(*bs)):NULL;
+    VkPipelineColorBlendAttachmentState *at=approx_on?malloc((size_t)n*8*sizeof(*at)):NULL;
     VkPipelineShaderStageCreateInfo *st=ds_on?malloc((size_t)n*6*sizeof(*st)):NULL;
     VkShaderModule *tmp=ds_on?calloc(n,sizeof(*tmp)):NULL;
-    if(!c||(blend_copy&&(!bs||!at))||(ds_on&&(!st||!tmp))){
+    if(!c||(approx_on&&(!bs||!at))||(ds_on&&(!st||!tmp))){
         free(c);free(bs);free(at);free(st);free(tmp);
         return p84_graphics(next,dev,cache,n,ci,a,out);
     }
     PFN_vkCreateShaderModule mk=ds_on?(PFN_vkCreateShaderModule)r56_cached_proc(dev,"vkCreateShaderModule"):NULL;
     PFN_vkDestroyShaderModule rm=ds_on?(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule"):NULL;
-    uint32_t ds_made=0,restored=0;
+    uint32_t ds_made=0;
     for(uint32_t i=0;i<n;i++){
         c[i]=ci[i];
         bool ds_patched=false;
-        const bool explicit_dual=p40_dual_any(1,ci+i);
-        const bool candidate=recover&&!explicit_dual&&mc7_p90_src1_candidate(ci+i);
-        if(ds_on&&mk&&rm&&(explicit_dual||candidate)&&ci[i].pStages&&ci[i].stageCount<=6){
+        if(ds_on&&mk&&rm&&p40_dual_any(1,ci+i)&&ci[i].pStages&&ci[i].stageCount<=6){
             for(uint32_t k=0;k<ci[i].stageCount;k++){
                 if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
                 size_t dn=0;uint32_t *dw=mc7_ds_words(ci[i].pStages[k].module,&dn);
                 if(!dw)break;
-                if(candidate){
-                    char err[160]="";
-                    if(mc7_spv_validate(dw,dn,err,sizeof(err))!=1){
-                        static atomic_uint rejected;
-                        if(atomic_fetch_add(&rejected,1)<8)LOGI("P90 FC SRC1 module validation failed, keeping original blend: %s",err);
-                        free(dw);break;
-                    }
-                }
                 VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,dn*4,dw};
                 VkShaderModule nm=VK_NULL_HANDLE;
                 if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                     memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                     st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
                     ds_patched=true;ds_made++;
-                    if(candidate&&mc7_p90_src1_commit(c+i,bs+i,at+(size_t)i*8,true)){
-                        restored++;
-                        static atomic_uint nlog;
-                        if(atomic_fetch_add(&nlog,1)<32)LOGI("P54/P90 FC SRC1 put back with valid second source: fs=%016llx",
-                            (unsigned long long)mc7_mod_hash(ci[i].pStages[k].module));
-                    }
-                }else if(candidate){
-                    static atomic_uint fail;
-                    if(atomic_fetch_add(&fail,1)<8)LOGI("P90 FC SRC1 native shader creation failed; original blend retained");
                 }
                 free(dw);break;
             }
         }
-        if(!ds_patched&&approx_on&&explicit_dual){
+        if(!ds_patched&&approx_on){
             const VkPipelineColorBlendStateCreateInfo *b=ci[i].pColorBlendState;
             if(!b||!b->pAttachments||b->attachmentCount>8)continue;
             bs[i]=*b;
@@ -3647,10 +3683,6 @@ static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev
     }
     VkResult r=p84_graphics(next,dev,cache,n,c,a,out);
     if(tmp&&rm){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}}
-    if(restored&&r==VK_SUCCESS){
-        static atomic_uint tot;unsigned k=atomic_fetch_add(&tot,restored)+restored;
-        if(k<=8||!(k&63u))LOGI("P90 FC SRC1 committed: %u pipelines",k);
-    }
     if(ds_made){
         static atomic_uint ds_cnt;unsigned k=atomic_fetch_add(&ds_cnt,ds_made)+ds_made;
         if(k<=16||!(k&63u))LOGI("P45 dual-source pipelines patched with Location 0 Index 1: %u total",k);
@@ -4809,7 +4841,8 @@ static void p91_fc_prepare(const char *build){
     static atomic_int once;
     const char *temp=getenv("DM_TEMP"),*off=getenv("MC7_FC_DUAL_LIB");
     if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/0100C49025D3E000")||
-       !temp||temp[0]!='/'||getenv("DM_VK_SHLIB")||(off&&!strcmp(off,"0"))||
+       !temp||temp[0]!='/'||getenv("DM_VK_SHLIB")||!(off&&!strcmp(off,"1"))||   /* 146: FC back to 142 (user: 143-145 FC worse); MC7_FC_DUAL_LIB=1 opt-in */
+       
        atomic_exchange(&once,1))return;
     char src[4096],dst[4096];
     int a=snprintf(src,sizeof src,"%s/../../packs/0100C49025D3E000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
