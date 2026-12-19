@@ -54,7 +54,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16.4 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.5 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -106,7 +106,10 @@ bool mc7_b16_policy_apply(void)
          /* 22,510 major faults on one long frame. Leave room for the
           * guest while moving only already eligible evictions off spikes. */
          def("DM_VK_IMG_RESERVE_MB", "1280");
-         if (!eq(getenv("MC7_FC_VISIBILITY"), "0"))
+         /* The B16.2 flush/ring-marker trial did not change the FC outcome
+          * (CSF 0x88 is SHAREABILITY_FAULT, addressed by the local dma-buf
+          * imports) and costs time: opt in with MC7_FC_VISIBILITY=1. */
+         if (eq(getenv("MC7_FC_VISIBILITY"), "1"))
             __atomic_store_n(&fc_visibility, true, __ATOMIC_RELAXED);
          def("DM_VK_PRUNE_MS", "2");
          def("DM_VK_ENC_SPIN", "40");
@@ -138,7 +141,7 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16.4 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.5 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
 }

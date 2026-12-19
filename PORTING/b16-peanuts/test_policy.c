@@ -32,9 +32,7 @@ static void fc(void)
    check("DM_VK_IMG_RESERVE_MB", "1280");
    check("DM_VK_PRUNE_MS", "2");
    check("DM_VK_GIVEBACK_ASYNC", "0");
-   assert(mc7_b162_fc_visibility(0xc8700010, 0x7f));
-   assert(!mc7_b162_fc_visibility(0xc8700010, 0x3f));
-   assert(!mc7_b162_fc_visibility(0xc8700011, 0x7f));
+   assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f)); /* opt-in since B16.5 */
    assert(mc7_b161_fc_guard());
    env("MC7_FC_BUFFER_GUARD", "0");
    assert(!mc7_b161_fc_guard());
