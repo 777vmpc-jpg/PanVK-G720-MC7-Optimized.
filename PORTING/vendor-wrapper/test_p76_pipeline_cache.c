@@ -74,12 +74,12 @@ int main(void){
     atomic_store(&p->pressure,false);
     VkPipelineCache c=p76_acquire(p,VK_NULL_HANDLE);assert(c==p->cache);
     p76_release(p,c,VK_NULL_HANDLE,VK_PIPELINE_COMPILE_REQUIRED,99);assert(!atomic_load(&p->built));
-    c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,40);
-    assert(atomic_load(&p->built)==40);
+    c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,4);
+    assert(atomic_load(&p->built)==4);
     incomplete=true;assert(!p76_snapshot(p,false));assert(!p->saved);
-    incomplete=false;assert(p76_snapshot(p,false));assert(p->saved==40);
+    incomplete=false;assert(p76_snapshot(p,false));assert(p->saved==4);
     assert(!p76_snapshot(p,false));
-    c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,40);
+    c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,16);
     oversize=true;assert(!p76_snapshot(p,false));assert(atomic_load(&p->saturated));
     assert(p76_acquire(p,VK_NULL_HANDLE)==VK_NULL_HANDLE);
     oversize=false;p76_delete(p);assert(destroys==1);
@@ -88,5 +88,6 @@ int main(void){
     assert(p&&creates==3&&!initial_bytes&&!p->loaded);
     p76_delete(p);assert(destroys==2&&queries>=5);
     unlinkat(dir,"native.bin",0);close(dir);assert(!rmdir(dirpath));
-    puts("PASS P76: private binary cache, driver identity, corrupt/symlink/mode guards, cache rejection, caller cache and lock fallback, oversize and teardown");
+    puts("PASS P93/P76: private binary cache, driver identity, corrupt/symlink/mode guards, cache rejection, caller cache and lock fallback, oversize and teardown");
 }
+

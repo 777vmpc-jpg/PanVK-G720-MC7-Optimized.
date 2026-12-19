@@ -1,0 +1,53 @@
+; P93 synthetic descriptor array, direct image extraction from a non-uniform
+; sampled image. No game shader or vendor binary in the fixture.
+OpCapability Shader
+OpCapability ShaderNonUniform
+OpCapability SampledImageArrayNonUniformIndexing
+OpExtension "SPV_EXT_descriptor_indexing"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %idx %colour
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %idx Flat
+OpDecorate %idx Location 0
+OpDecorate %colour Location 0
+OpDecorate %textures DescriptorSet 0
+OpDecorate %textures Binding 0
+OpDecorate %sampler DescriptorSet 0
+OpDecorate %sampler Binding 1
+OpDecorate %element NonUniform
+OpDecorate %loaded NonUniform
+%void = OpTypeVoid
+%func = OpTypeFunction %void
+%f32 = OpTypeFloat 32
+%i32 = OpTypeInt 32 1
+%u32 = OpTypeInt 32 0
+%v2i = OpTypeVector %i32 2
+%v4f = OpTypeVector %f32 4
+%zero = OpConstant %i32 0
+%four = OpConstant %u32 4
+%coord = OpConstantComposite %v2i %zero %zero
+%image = OpTypeImage %f32 2D 0 0 0 1 Unknown
+%samp = OpTypeSampler
+%sampled = OpTypeSampledImage %image
+%arr = OpTypeArray %image %four
+%p_arr = OpTypePointer UniformConstant %arr
+%p_image = OpTypePointer UniformConstant %image
+%p_samp = OpTypePointer UniformConstant %samp
+%p_input = OpTypePointer Input %i32
+%p_output = OpTypePointer Output %v4f
+%textures = OpVariable %p_arr UniformConstant
+%sampler = OpVariable %p_samp UniformConstant
+%idx = OpVariable %p_input Input
+%colour = OpVariable %p_output Output
+%main = OpFunction %void None %func
+%entry = OpLabel
+%i = OpLoad %i32 %idx
+%element = OpAccessChain %p_image %textures %i
+%loaded = OpLoad %image %element
+%s = OpLoad %samp %sampler
+%combined = OpSampledImage %sampled %loaded %s
+%extracted = OpImage %image %combined
+%rgba = OpImageFetch %v4f %extracted %coord Lod %zero
+OpStore %colour %rgba
+OpReturn
+OpFunctionEnd

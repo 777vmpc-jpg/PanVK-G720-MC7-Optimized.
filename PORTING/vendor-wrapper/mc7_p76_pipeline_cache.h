@@ -83,6 +83,9 @@ struct p76_cache {
     atomic_uint_fast64_t built,contention,slow_calls;
     bool (*memory_ok)(void);
     uint64_t saved; /* worker-owned until joined */
+    uint64_t persisted_hash;
+    size_t persisted_bytes;
+    bool persisted;
     size_t loaded;
     int dir;
 };
@@ -113,7 +116,11 @@ static void p76_release(struct p76_cache *p,VkPipelineCache selected,VkPipelineC
 static bool p76_snapshot(struct p76_cache *p,bool final){
     if(!p||p->dir<0||!p->cache||(p->memory_ok&&!p->memory_ok()))return false;
     uint64_t built=atomic_load_explicit(&p->built,memory_order_relaxed);
-    if(built<=p->saved||(!final&&built-p->saved<32))return false;
+    /* The previous 32-pipeline minimum could leave short game sessions
+     * without a saved cache. One early snapshot after four creations,
+     * then batch at least sixteen; final teardown still saves any delta. */
+    const uint64_t minimum=p->saved?16u:4u;
+    if(built<=p->saved||(!final&&built-p->saved<minimum))return false;
     if(final?pthread_rwlock_wrlock(&p->access):pthread_rwlock_trywrlock(&p->access))return false;
     void *data=NULL;size_t n=0;
     built=atomic_load_explicit(&p->built,memory_order_relaxed);
@@ -127,7 +134,18 @@ static bool p76_snapshot(struct p76_cache *p,bool final){
     pthread_rwlock_unlock(&p->access);
     /* Never hold the cache lock while hashing/writing. Reject truncated
      * VK_INCOMPLETE data, preserve last known complete file. */
-    bool ok=data&&p76_save(p->dir,&p->props,data,n);free(data);
+    bool ok=false;
+    if(data){
+        uint64_t hash=p76_hash(data,n);
+        if(p->persisted&&p->persisted_bytes==n&&p->persisted_hash==hash)ok=true;
+        else if(p76_save(p->dir,&p->props,data,n)){
+            ok=true;p->persisted=true;p->persisted_hash=hash;p->persisted_bytes=n;
+#ifdef LOGI
+            LOGI("P93 private pipeline cache checkpoint bytes=%zu, pipelines=%llu",n,(unsigned long long)built);
+#endif
+        }
+        free(data);
+    }
     if(ok)p->saved=built;
     return ok;
 }
@@ -137,7 +155,8 @@ static void *p76_worker(void *arg){
     (void)setpriority(PRIO_PROCESS,0,10);
     pthread_mutex_lock(&p->mu);
     while(!p->stop){
-        struct timespec until;clock_gettime(CLOCK_REALTIME,&until);until.tv_sec+=20;
+        struct timespec until;clock_gettime(CLOCK_REALTIME,&until);
+        until.tv_sec+=p->saved?20:5;
         int r=0;
         while(!p->stop&&r==0)r=pthread_cond_timedwait(&p->wake,&p->mu,&until);
         if(p->stop||r!=ETIMEDOUT)break;
@@ -164,8 +183,12 @@ static struct p76_cache *p76_new(int dir,VkDevice dev,const VkPhysicalDeviceProp
     if(pthread_cond_init(&p->wake,NULL))goto fail_mu;
     size_t n=0;void *data=p76_load(dir,props,&n);
     VkPipelineCacheCreateInfo ci={.sType=VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,.initialDataSize=n,.pInitialData=data};
-    VkResult r=create(dev,&ci,NULL,&p->cache);free(data);
-    if(r==VK_SUCCESS)p->loaded=n;
+    VkResult r=create(dev,&ci,NULL,&p->cache);
+    if(r==VK_SUCCESS){
+        p->loaded=n;
+        if(data&&n){p->persisted=true;p->persisted_hash=p76_hash(data,n);p->persisted_bytes=n;}
+    }
+    free(data);
     if(r!=VK_SUCCESS&&n&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
         ci.initialDataSize=0;ci.pInitialData=NULL;p->cache=VK_NULL_HANDLE;
         r=create(dev,&ci,NULL,&p->cache);
@@ -188,3 +211,4 @@ static void p76_delete(struct p76_cache *p){
     p->destroy(p->dev,p->cache,NULL);close(p->dir);
     pthread_cond_destroy(&p->wake);pthread_mutex_destroy(&p->mu);pthread_rwlock_destroy(&p->access);free(p);
 }
+

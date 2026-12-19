@@ -4,6 +4,7 @@
  * A device-local handle key prevents collisions across Vulkan devices. */
 #pragma once
 #include "mc7_p84_alpha.h"
+#include "mc7_p93_nonuniform.h"
 enum { P84_BUCKETS=256, P84_MAX=4096, P84_BYTES=16<<20 };
 struct p84_entry { VkDevice dev; VkShaderModule mod; size_t n; uint32_t *w; struct p84_entry *next; };
 static struct p84_entry *p84_tab[P84_BUCKETS];
@@ -53,6 +54,32 @@ static void p84_note(VkDevice dev,VkShaderModule mod,const VkShaderModuleCreateI
 }
 static VkResult p84_native_shader(PFN_vkCreateShaderModule fn,VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
+    /* Only exact FC/DB host; preserve module and all caller state if
+     * the narrow data-flow repair cannot be proved valid. This boundary
+     * also covers the existing pipeline-local dual-source shader variants. */
+    const char *nu=getenv("MC7_NONUNIFORM");
+    if(nx_compat_mode()&&p1_host_0221(getenv("DM_BUILD_COMMIT"))&&
+       (p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&
+       (!nu||strcmp(nu,"0"))&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
+        size_t n=0;unsigned added=0;uint32_t *w=p93_nonuniform(ci->pCode,ci->codeSize/4,&n,&added);
+        if(w){
+            char err[128]="";
+            if(mc7_spv_validate(w,n,err,sizeof err)==1){
+                VkShaderModuleCreateInfo fixed=*ci;fixed.pCode=w;fixed.codeSize=n*4;
+                VkResult r=fn(dev,&fixed,a,out);
+                if(r==VK_SUCCESS){
+                    if(out)p84_note(dev,*out,&fixed);
+                    static atomic_uint count;unsigned k=atomic_fetch_add(&count,1)+1;
+                    if(k<=8||!(k&127u))LOGI("P93 NonUniform: %u modules, last %u OpImage results",k,added);
+                    free(w);return r;
+                }
+                if(r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_DEVICE_MEMORY||r==VK_ERROR_OUT_OF_HOST_MEMORY){free(w);return r;}
+            }
+            static atomic_uint refused;unsigned k=atomic_fetch_add(&refused,1)+1;
+            if(k<=4)LOGI("P93 NonUniform variant rejected, original module preserved: %s",err);
+            free(w);
+        }
+    }
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out&&!a)p84_note(dev,*out,ci);
     return r;

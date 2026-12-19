@@ -167,15 +167,6 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     return (VkFormat)fmt;
 }
 static VkFormat bc_find_image(VkImage img){return bc_find_image_pair(img,NULL);}
-/* P89 (118.40.142): whether a BC texture was made MUTABLE_FORMAT (the host lists the sRGB twin): only then may a view take the twin. */
-static bool bc_image_mutable(VkImage img){
-    bool m=false;
-    pthread_mutex_lock(&r47_image_mu);
-    for(const struct bc_image *i=bc_images[bc_image_bucket(img)];i;i=i->next)
-        if(i->image==img&&i->format!=VK_FORMAT_UNDEFINED){m=(i->flags&VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)!=0;break;}
-    pthread_mutex_unlock(&r47_image_mu);
-    return m;
-}
 /* Same-size compressed alternatives, not an ASTC encoder. P63
  * (118.40.115): every BC format but BC6H (HDR) has its ETC2/EAC twin, BC7
  * (mode 8) included, so no BC texture is held as 4-byte RGBA8 texels when
@@ -1061,9 +1052,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    /* P89: a decoded texture's own format, or its sRGB twin on a MUTABLE_FORMAT image (BC7: R8G8B8A8 UNORM / sRGB views of one decode). */
-    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base&&
-       (!cv12_active_compat_format(ci->format)||cv12_compat_mode(ci->format)!=cv12_compat_mode(base)||!bc_image_mutable(ci->image)))
+    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base)
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if(etc&&(r44_is_astc(etc)?r45_astc_codec(base)!=r45_astc_codec(ci->format):
         r42_etc_mode(base)!=r42_etc_mode(ci->format)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -1076,10 +1065,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
             r45_bc_component(ci->components.r,0,bc5),r45_bc_component(ci->components.g,1,bc5),
             r45_bc_component(ci->components.b,2,bc5),r45_bc_component(ci->components.a,3,bc5)};
     }
-    /* UNORM8 only for known LDR blocks produced by our shader, never HDR
-     * or arbitrary native ASTC images. Preserve caller extension chains. */
+    /* P93 (malisx2 0.7.2): default LDR UNORM ASTC decodes wide.
+     * No implicit precision demotion of converted guest BC textures;
+     * explicit application decode-mode pNext remains untouched. */
     VkImageViewASTCDecodeModeEXT mode={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT,.decodeMode=VK_FORMAT_R8G8B8A8_UNORM};
-    if(mod.format==VK_FORMAT_ASTC_4x4_UNORM_BLOCK&&!mod.pNext&&r44_decode_mode(dev))mod.pNext=&mode;
+    const char *narrow=getenv("MC7_ASTC_NARROW");
+    if(narrow&&!strcmp(narrow,"1")&&p93_astc_narrow(narrow,
+        mod.format==VK_FORMAT_ASTC_4x4_UNORM_BLOCK&&r44_decode_mode(dev),
+        mod.format==VK_FORMAT_ASTC_4x4_UNORM_BLOCK&&!mc7_db114_tex(),mod.pNext!=NULL))mod.pNext=&mode;
     VkResult r=fn(dev,&mod,a,out);
     if(r&&mod.pNext==&mode){mod.pNext=ci->pNext;r=fn(dev,&mod,a,out);}
     return r;

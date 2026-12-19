@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.146-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.147-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -583,6 +583,7 @@ static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *litera
     }
     return fn;
 }
+#include "mc7_p93_malisx2.h"
 #include "mc7_p76_pipeline_cache.h"
 /* Only known NXNative application directories, private owner-checked.
  * Never use arbitrary game paths or storage permissions. */
@@ -595,7 +596,7 @@ static int p76_open_dir(void){
         if(parent<0)continue;
         struct stat st;
         if(fstat(parent,&st)||st.st_uid!=uid){close(parent);continue;}
-        const char *sub="mc7-p76-vk-pcache-v1";
+        char sub[64];(void)p93_cache_dirname(getenv("DM_TEMP"),sub);
         if(mkdirat(parent,sub,0700)&&errno!=EEXIST){close(parent);continue;}
         int dir=openat(parent,sub,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         close(parent);
@@ -623,7 +624,7 @@ static void p76_start_device(struct tracked_device *d){
         (PFN_vkCreatePipelineCache)r56_cached_proc(d->device,"vkCreatePipelineCache"),
         (PFN_vkGetPipelineCacheData)r56_cached_proc(d->device,"vkGetPipelineCacheData"),
         (PFN_vkDestroyPipelineCache)r56_cached_proc(d->device,"vkDestroyPipelineCache"),p76_memory_ok);
-    LOGI("P76 private Vulkan cache %s loaded=%zu background=%d",
+    LOGI("P93 private Vulkan cache per-title %s loaded=%zu background=%d",
         d->p76?"ready":"unavailable",d->p76?d->p76->loaded:0,d->p76&&d->p76->started);
 }
 static struct p76_cache *p76_find(VkDevice dev){
@@ -1038,7 +1039,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool p8=p1_reviewed_host(getenv("DM_BUILD_COMMIT"))&&(!p8_opt||strcmp(p8_opt,"0"));
     bool p8_available[P8_EXT_COUNT]={0};
     uint32_t count=0;
-    if ((map2||p8) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
+    /* malisx2 exposes ASTC decode mode independently of memory import.
+     * Query the installed vendor's capability even without MapMemory2. */
+    const bool astc_inventory=nx_compat_mode()&&mc7_cv2_texture_profile(getenv("DM_BUILD_COMMIT"))&&!astc_ext;
+    if ((map2||p8||astc_inventory) && en && en(pd,NULL,&count,NULL)==VK_SUCCESS && count && count<4096) {
         VkExtensionProperties *ex=calloc(count,sizeof(*ex));
         if (ex && en(pd,NULL,&count,ex)==VK_SUCCESS)
             for (uint32_t i=0;i<count;i++) {
