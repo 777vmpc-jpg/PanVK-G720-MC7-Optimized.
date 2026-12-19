@@ -54,7 +54,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16.3 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.4 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -106,7 +106,11 @@ bool mc7_b16_policy_apply(void)
          /* 22,510 major faults on one long frame. Leave room for the
           * guest while moving only already eligible evictions off spikes. */
          def("DM_VK_IMG_RESERVE_MB", "1280");
-         if (!eq(getenv("MC7_FC_VISIBILITY"), "0"))
+         /* B16.2 flush/ring-marker trial: both FC hangs it was tried on
+          * were SHAREABILITY_FAULT (0x88), fixed by the MC7 local dma-buf
+          * imports in B16.4, so the trial costs time for nothing. Opt in
+          * with MC7_FC_VISIBILITY=1. */
+         if (eq(getenv("MC7_FC_VISIBILITY"), "1"))
             __atomic_store_n(&fc_visibility, true, __ATOMIC_RELAXED);
          def("DM_VK_PRUNE_MS", "2");
          def("DM_VK_ENC_SPIN", "40");
@@ -138,15 +142,17 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16.3 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.4 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
 }
 
 bool mc7_b161_fc_guard(void)
 {
+   /* Robust buffer access costs shader time and 0x88 is not an out of
+    * bounds access: opt in with MC7_FC_BUFFER_GUARD=1. */
    return !eq(getenv("MC7_B16_PEANUTS"), "0") &&
-          !eq(getenv("MC7_FC_BUFFER_GUARD"), "0") &&
+          eq(getenv("MC7_FC_BUFFER_GUARD"), "1") &&
           eq(getenv("DM_BUILD_COMMIT"), "b208b0cc8ca4") &&
           title(getenv("DM_TEMP"), "0100C49025D3E000");
 }

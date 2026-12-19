@@ -1,0 +1,237 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 27b964a..b98730e 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -1993,66 +1993,23 @@ kbase_kmod_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr,
+    return &kbase_bo->base;
+ }
+ 
+-static struct pan_kmod_bo *
+-kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+-                         struct pan_kmod_vm *exclusive_vm, int fd,
+-                         uint64_t size, uint32_t kmod_flags,
+-                         bool external_import)
++/* One MEM_IMPORT of a dma-buf with the given flag word, trying the Arm
++ * 24-byte layout and the MediaTek SLC 40-byte layout. Latched per process:
++ * 0 unknown, 1 Arm layout, 2 MTK layout. Returns 0 or -1 with errno. */
++static int
++kbase_mem_import_try(struct pan_kmod_dev *dev, uint64_t flags, int *fd,
++                     union kbase_ioctl_mem_import *req)
+ {
+-   struct kbase_kmod_dev *kbase_dev =
+-      container_of(dev, struct kbase_kmod_dev, base);
+-   const uint64_t page_size = kbase_kmod_page_size();
+-   struct kbase_kmod_bo *kbase_bo =
+-      pan_kmod_dev_alloc(dev, sizeof(*kbase_bo));
+-   if (!kbase_bo)
+-      return NULL;
+-
+-   kbase_bo->dmabuf_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+-   if (kbase_bo->dmabuf_fd < 0) {
+-      mesa_loge("kbase: failed to duplicate dma-buf: %s", strerror(errno));
+-      goto err_free_bo;
+-   }
+-
+-   uint64_t import_flags =
+-      BASE_MEM_PROT_CPU_RD | BASE_MEM_PROT_CPU_WR |
+-      BASE_MEM_PROT_GPU_RD | BASE_MEM_PROT_GPU_WR |
+-      BASE_MEM_IMPORT_SHARED | BASE_MEM_COHERENT_SYSTEM;
+-
+-   if (kmod_flags & PAN_KMOD_BO_FLAG_GPU_UNCACHED)
+-      import_flags |= BASE_MEM_UNCACHED_GPU;
+-   if (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP)
+-      import_flags |= BASE_MEM_CACHED_CPU;
+-
+-   /* Bring-up escape hatch: PANVK_KBASE_IMPORT_CLEAR/SET adjust the
+-    * MEM_IMPORT flag word (hex masks) to probe DDK-specific import
+-    * behavior without rebuilding. */
+-   const char *clear_env = getenv("PANVK_KBASE_IMPORT_CLEAR");
+-   const char *set_env = getenv("PANVK_KBASE_IMPORT_SET");
+-   if (clear_env && clear_env[0])
+-      import_flags &= ~strtoull(clear_env, NULL, 0);
+-   if (set_env && set_env[0])
+-      import_flags |= strtoull(set_env, NULL, 0);
+-
+-   int import_fd = kbase_bo->dmabuf_fd;
+-   union kbase_ioctl_mem_import req = {
+-      .in = {
+-         .flags = import_flags,
+-         .phandle = (uintptr_t)&import_fd,
+-         .type = BASE_MEM_IMPORT_TYPE_UMM,
+-      },
+-   };
+-
+-   /* MediaTek kbase built with CONFIG_MALI_MTK_SLC_DYNAMIC_POLICY_V2 (MT6993
+-    * Mali-G1-Ultra, CSF uAPI 1.38) appends PBHA hint fields to both halves of
+-    * union kbase_ioctl_mem_import, so it is 40 bytes there and the Arm
+-    * 24-byte _IOWR encoding is unknown to the kernel (ENOTTY).  Retry with
+-    * the 40-byte layout; zeroed extras select the "no PBHA hint" path.
+-    * Latched per process: 0 unknown, 1 Arm layout, 2 MTK layout. */
+    static uint32_t import_layout;
+    int ret = -1;
+ 
++   memset(req, 0, sizeof(*req));
++   req->in.flags = flags;
++   req->in.phandle = (uintptr_t)fd;
++   req->in.type = BASE_MEM_IMPORT_TYPE_UMM;
++
+    if (p_atomic_read(&import_layout) != 2) {
+-      ret = ioctl(dev->fd, KBASE_IOCTL_MEM_IMPORT, &req);
++      ret = ioctl(dev->fd, KBASE_IOCTL_MEM_IMPORT, req);
+       if (!ret && p_atomic_cmpxchg(&import_layout, 0, 1) == 0)
+          mesa_logi("kbase: mem_import via MEM_IMPORT (24 bytes)");
+    }
+@@ -2078,9 +2035,9 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+          } out;
+       } mreq = {
+          .in = {
+-            .flags = req.in.flags,
+-            .phandle = req.in.phandle,
+-            .type = req.in.type,
++            .flags = req->in.flags,
++            .phandle = req->in.phandle,
++            .type = req->in.type,
+          },
+       };
+       static_assert(sizeof(mreq) == 40, "MTK SLC mem_import layout");
+@@ -2091,13 +2048,112 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       ret = ioctl(dev->fd, _IOWR(KBASE_IOCTL_TYPE, 22, __typeof__(mreq)),
+                   &mreq);
+       if (!ret) {
+-         req.out.flags = mreq.out.flags;
+-         req.out.gpu_va = mreq.out.gpu_va;
+-         req.out.va_pages = mreq.out.va_pages;
++         req->out.flags = mreq.out.flags;
++         req->out.gpu_va = mreq.out.gpu_va;
++         req->out.va_pages = mreq.out.va_pages;
+          if (p_atomic_cmpxchg(&import_layout, 0, 2) == 0)
+             mesa_logi("kbase: mem_import via MTK SLC layout (40 bytes)");
+       }
+    }
++   return ret;
++}
++
++/* MC7 (Mali-G720 MC7 behind MediaTek): the GPU is not IO-coherent, so a
++ * dma-buf import that asks for COHERENT_SYSTEM gets the outer-shareable
++ * attribute the interconnect cannot serve, and the queue group dies with
++ * exception 0x88 (SHAREABILITY_FAULT, seen in the B16 to B16.2 captures of
++ * FC). Ask for inner shareability (COHERENT_LOCAL) first, as the MIT-licensed
++ * JimVulkan/mali-panvk f434375 does, then without IMPORT_SHARED, then with
++ * the original flags. Only an unsupported flag combination (EINVAL) moves to
++ * the next one. MC7_IMPORT_LOCAL=0 restores the original flags. */
++static bool
++kbase_mc7_local_imports(const struct pan_kmod_dev *dev)
++{
++   static int enabled = -1;
++   if (enabled < 0) {
++      const char *e = getenv("MC7_IMPORT_LOCAL");
++      enabled = !(e && e[0] == '0');
++   }
++   return enabled && dev->props.gpu_id == 0xc8700010;
++}
++
++static int
++kbase_mem_import_umm(struct pan_kmod_dev *dev, uint64_t flags, int *fd,
++                     union kbase_ioctl_mem_import *req, uint64_t *used)
++{
++   if (!kbase_mc7_local_imports(dev)) {
++      *used = flags;
++      return kbase_mem_import_try(dev, flags, fd, req);
++   }
++   const uint64_t local =
++      (flags & ~(BASE_MEM_COHERENT_SYSTEM | BASE_MEM_IMPORT_SHARED)) |
++      BASE_MEM_COHERENT_LOCAL | BASE_MEM_SAME_VA;
++   const uint64_t choices[] = { local | BASE_MEM_IMPORT_SHARED, local, flags };
++   int ret = -1;
++   for (unsigned i = 0; i < ARRAY_SIZE(choices); i++) {
++      *used = choices[i];
++      ret = kbase_mem_import_try(dev, choices[i], fd, req);
++      if (!ret) {
++         if (i == 2) {
++            static uint32_t warned;
++            if (!p_atomic_xchg(&warned, 1))
++               mesa_logw("MC7: kbase refused local dma-buf imports, "
++                         "using the original flags");
++         }
++         return 0;
++      }
++      if (errno != EINVAL)
++         return ret;
++   }
++   return ret;
++}
++
++static struct pan_kmod_bo *
++kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
++                         struct pan_kmod_vm *exclusive_vm, int fd,
++                         uint64_t size, uint32_t kmod_flags,
++                         bool external_import)
++{
++   struct kbase_kmod_dev *kbase_dev =
++      container_of(dev, struct kbase_kmod_dev, base);
++   const uint64_t page_size = kbase_kmod_page_size();
++   struct kbase_kmod_bo *kbase_bo =
++      pan_kmod_dev_alloc(dev, sizeof(*kbase_bo));
++   if (!kbase_bo)
++      return NULL;
++
++   kbase_bo->dmabuf_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++   if (kbase_bo->dmabuf_fd < 0) {
++      mesa_loge("kbase: failed to duplicate dma-buf: %s", strerror(errno));
++      goto err_free_bo;
++   }
++
++   uint64_t import_flags =
++      BASE_MEM_PROT_CPU_RD | BASE_MEM_PROT_CPU_WR |
++      BASE_MEM_PROT_GPU_RD | BASE_MEM_PROT_GPU_WR |
++      BASE_MEM_IMPORT_SHARED | BASE_MEM_COHERENT_SYSTEM;
++
++   if (kmod_flags & PAN_KMOD_BO_FLAG_GPU_UNCACHED)
++      import_flags |= BASE_MEM_UNCACHED_GPU;
++   if (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP)
++      import_flags |= BASE_MEM_CACHED_CPU;
++
++   /* Bring-up escape hatch: PANVK_KBASE_IMPORT_CLEAR/SET adjust the
++    * MEM_IMPORT flag word (hex masks) to probe DDK-specific import
++    * behavior without rebuilding. */
++   const char *clear_env = getenv("PANVK_KBASE_IMPORT_CLEAR");
++   const char *set_env = getenv("PANVK_KBASE_IMPORT_SET");
++   if (clear_env && clear_env[0])
++      import_flags &= ~strtoull(clear_env, NULL, 0);
++   if (set_env && set_env[0])
++      import_flags |= strtoull(set_env, NULL, 0);
++
++   int import_fd = kbase_bo->dmabuf_fd;
++   union kbase_ioctl_mem_import req;
++   uint64_t used_flags = import_flags;
++   int ret = kbase_mem_import_umm(dev, import_flags, &import_fd, &req,
++                                  &used_flags);
++   import_flags = used_flags;
+ 
+    if (ret) {
+       mesa_loge("kbase: KBASE_IOCTL_MEM_IMPORT failed: %s", strerror(errno));
+@@ -2621,6 +2677,24 @@ kbase_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
+       if (kbase_bo->cpu_gpu_coherent)
+          continue;
+ 
++      /* A dma-buf import (every driver BO from the dma-heap, and the MC7
++       * local-shareability imports) is synced through its exporter: the
++       * MEM_SYNC ioctl does not take imported regions. */
++      if (kbase_bo->dmabuf_fd >= 0) {
++         struct dma_buf_sync ds = {
++            .flags = flush ? (DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE)
++                           : (DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ),
++         };
++         int r;
++         do {
++            r = ioctl(kbase_bo->dmabuf_fd, DMA_BUF_IOCTL_SYNC, &ds);
++         } while (r && (errno == EINTR || errno == EAGAIN));
++         if (r)
++            mesa_logw_once("kbase: DMA_BUF_IOCTL_SYNC failed: %s",
++                           strerror(errno));
++         continue;
++      }
++
+       struct kbase_ioctl_mem_sync req = {
+          .handle = kbase_bo->gpu_va,
+          .user_addr = (uintptr_t)kbase_bo->cpu_ptr + sync->start,

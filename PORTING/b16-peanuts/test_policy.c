@@ -32,9 +32,10 @@ static void fc(void)
    check("DM_VK_IMG_RESERVE_MB", "1280");
    check("DM_VK_PRUNE_MS", "2");
    check("DM_VK_GIVEBACK_ASYNC", "0");
-   assert(mc7_b162_fc_visibility(0xc8700010, 0x7f));
-   assert(!mc7_b162_fc_visibility(0xc8700010, 0x3f));
-   assert(!mc7_b162_fc_visibility(0xc8700011, 0x7f));
+   /* B16.4: the buffer guard and the flush/marker trial are opt-in. */
+   assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+   assert(!mc7_b161_fc_guard());
+   env("MC7_FC_BUFFER_GUARD", "1");
    assert(mc7_b161_fc_guard());
    env("MC7_FC_BUFFER_GUARD", "0");
    assert(!mc7_b161_fc_guard());
@@ -179,5 +180,5 @@ int main(void)
       int status; assert(waitpid(p,&status,0)==p);
       assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
    }
-   puts("11 B16.3 Peanuts policy cases PASS");
+   puts("11 B16.4 Peanuts policy cases PASS");
 }
