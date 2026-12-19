@@ -1,5 +1,5 @@
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 27b964a..b98730e 100644
+index 27b964a..5401e1d 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1993,66 +1993,23 @@ kbase_kmod_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr,
@@ -94,7 +94,7 @@ index 27b964a..b98730e 100644
           },
        };
        static_assert(sizeof(mreq) == 40, "MTK SLC mem_import layout");
-@@ -2091,13 +2048,112 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+@@ -2091,13 +2048,114 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
        ret = ioctl(dev->fd, _IOWR(KBASE_IOCTL_TYPE, 22, __typeof__(mreq)),
                    &mreq);
        if (!ret) {
@@ -118,14 +118,16 @@ index 27b964a..b98730e 100644
 + * FC). Ask for inner shareability (COHERENT_LOCAL) first, as the MIT-licensed
 + * JimVulkan/mali-panvk f434375 does, then without IMPORT_SHARED, then with
 + * the original flags. Only an unsupported flag combination (EINVAL) moves to
-+ * the next one. MC7_IMPORT_LOCAL=0 restores the original flags. */
++ * the next one. Off by default since B16.6 (B16.5 showed wrong and missing
++ * textures: the GPU then reads memory without snooping the CPU caches);
++ * MC7_IMPORT_LOCAL=1 turns it on. */
 +static bool
 +kbase_mc7_local_imports(const struct pan_kmod_dev *dev)
 +{
 +   static int enabled = -1;
 +   if (enabled < 0) {
 +      const char *e = getenv("MC7_IMPORT_LOCAL");
-+      enabled = !(e && e[0] == '0');
++      enabled = (e && e[0] == '1');
 +   }
 +   return enabled && dev->props.gpu_id == 0xc8700010;
 +}
@@ -210,7 +212,7 @@ index 27b964a..b98730e 100644
  
     if (ret) {
        mesa_loge("kbase: KBASE_IOCTL_MEM_IMPORT failed: %s", strerror(errno));
-@@ -2621,6 +2677,24 @@ kbase_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
+@@ -2621,6 +2679,24 @@ kbase_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
        if (kbase_bo->cpu_gpu_coherent)
           continue;
  

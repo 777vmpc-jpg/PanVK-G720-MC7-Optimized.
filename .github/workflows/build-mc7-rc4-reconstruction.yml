@@ -1,9 +1,9 @@
-name: MC7 PanVK B16.5 Peanuts FC DB ID20
+name: MC7 PanVK B16.6 Peanuts FC DB ID20
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-b16-5-id20-merged]
+    branches: [panvk/mc7-b16-6-id20-textures]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -118,17 +118,17 @@ jobs:
             git -C "$mesa" apply "$patch"
           done
           python3 PORTING/b16-peanuts/perf.py
-          # B16.5: MC7 dma-buf imports with local shareability (exception 0x88)
+          # B16.6: opt-in MC7 dma-buf imports with local shareability (MC7_IMPORT_LOCAL=1)
           git -C "$mesa" apply --check "$PWD/PORTING/b16-peanuts/mc7-import-local-sharing.patch"
           git -C "$mesa" apply "$PWD/PORTING/b16-peanuts/mc7-import-local-sharing.patch"
           git -C "$mesa" diff --check
           git -C "$mesa" add src
-          git -C "$mesa" -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 B16.5 Peanuts FC DB queue and memory improvements'
+          git -C "$mesa" -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 B16.6 Peanuts FC DB queue and memory improvements'
           echo "PANVK_MESA_TREE=$(git -C "$mesa" rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-B16.5-Peanuts-FC-DB-ID20
+          PANVK_KBASE_RELEASE: MC7-1.1.9-B16.6-Peanuts-FC-DB-ID20
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
@@ -153,8 +153,8 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK B16.5 Peanuts FC DB ID20",
-            "description": "B16.5 ID20 for FC and Sparking ZERO: the B16.4 DB heap and queue work plus dma-buf imports with inner shareability on the Mali-G720 MC7 (the 0x88 SHAREABILITY_FAULT of B16 to B16.2). FC flush trial opt-in. App scale and textures preserved. Device test pending.",
+            "name": "MC7 PanVK B16.6 Peanuts FC DB ID20",
+            "description": "B16.6 ID20 for FC and Sparking ZERO: the B16.4 DB heap and queue work with the dma-buf local-shareability imports kept opt-in (MC7_IMPORT_LOCAL=1) because B16.5 showed wrong textures. FC flush trial opt-in. App scale and textures preserved. Device test pending.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
             "packageVersion": "1.1.9-mc7-b16-5-peanuts-fc-db-id20",
             "vendor": "Mesa",
@@ -163,7 +163,7 @@ jobs:
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-B16.5-Peanuts-FC-DB-ID20.zip
+          archive=MC7-PanVK-B16.6-Peanuts-FC-DB-ID20.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
@@ -175,13 +175,13 @@ jobs:
           grep -aFq 'MC7_IMPORT_LOCAL' dist/package/libvulkan_panfrost.so
           grep -aFq 'MC7: kbase refused local dma-buf imports' dist/package/libvulkan_panfrost.so
           grep -aFq 'DM_VK_CS_ASYNC' dist/package/libvulkan_panfrost.so
-          sha256sum dist/MC7-PanVK-B16.5-Peanuts-FC-DB-ID20.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          sha256sum dist/MC7-PanVK-B16.6-Peanuts-FC-DB-ID20.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK B16.5 Peanuts FC DB ID20
-          path: dist/MC7-PanVK-B16.5-Peanuts-FC-DB-ID20.zip
+          name: MC7 PanVK B16.6 Peanuts FC DB ID20
+          path: dist/MC7-PanVK-B16.6-Peanuts-FC-DB-ID20.zip
           if-no-files-found: error
           retention-days: 14

@@ -54,7 +54,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16.5 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.6 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -141,7 +141,7 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16.5 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.6 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
 }
