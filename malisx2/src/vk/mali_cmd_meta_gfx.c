@@ -53,7 +53,9 @@
 
 #include "compiler/nir/nir_builder.h"
 #include "util/format/u_format.h"
+#include "util/log.h"
 #include "util/mesa-blake3.h"
+#include "compiler/spirv/nir_spirv.h"
 #include "vk_pipeline.h"
 
 #include "panfrost/compiler/pan_compiler.h"

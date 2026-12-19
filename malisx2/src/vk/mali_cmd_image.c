@@ -71,6 +71,7 @@
 #include "vk_format.h"
 #include "vk_image.h"
 #include "vk_log.h"
+#include "util/log.h"
 
 #include "mali_arch.h"
 #include "mali_image.h"
