@@ -1,0 +1,75 @@
+name: malisx2 0.7.2 G720 MC7 package for Peanuts Native
+on:
+  push:
+    branches: [mali/malisx2-g720]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  MALISX2_COMMIT: 1a8e3cbe73abcca49870cfa892a3669cb294f291   # bmdhacks/malisx2 tag v0.7.2 (MIT)
+  NDK_VERSION: 28.2.13676358
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch malisx2 v0.7.2 and its pinned Mesa
+        run: |
+          set -euo pipefail
+          git init -q malisx2
+          git -C malisx2 fetch -q --depth 1 https://github.com/bmdhacks/malisx2.git "$MALISX2_COMMIT"
+          git -C malisx2 checkout -q FETCH_HEAD
+          mc=$(sed -n "s/^mesa_commit = '\([0-9a-f]*\)'.*/\1/p" malisx2/meson.build)
+          echo "mesa $mc"
+          git init -q malisx2/mesa
+          git -C malisx2/mesa fetch -q --depth 1 https://github.com/bmdhacks/armsx2-turnip.git "$mc"
+          git -C malisx2/mesa checkout -q FETCH_HEAD
+      - name: Install toolchain (NDK r28c, Rust android target, bindgen 0.71.1, meson)
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq ninja-build python3-mako python3-yaml libclang-dev clang
+          pip3 install --user --break-system-packages 'meson>=1.7,<2'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android
+          cargo install --locked bindgen-cli --version 0.71.1
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+      - name: Build for Android arm64 (API 29)
+        run: |
+          set -euo pipefail
+          cd malisx2
+          printf "[constants]\nndk = '%s'\n" "$ANDROID_HOME/ndk/$NDK_VERSION" > ndk-local.ini
+          meson setup build-android --cross-file ndk-local.ini --cross-file cross/android-aarch64.ini -Dbuildtype=release -Dpoly=auto
+          ninja -C build-android
+          "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o ../libvulkan_malisx2.so build-android/src/libvulkan_malisx2.so
+          "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d ../libvulkan_malisx2.so | grep NEEDED
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package
+          cp libvulkan_malisx2.so dist/package/
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          meta = dict(schemaVersion=1, name="MC7 malisx2 0.7.2 G720",
+                      description="bmdhacks/malisx2 v0.7.2 (MIT), unmodified: Mesa-based Mali kbase Vulkan driver, G720 (v12). Replaces the Arm driver. Experimental for Peanuts Native.",
+                      author="bmdhacks / MC7 package", packageVersion="malisx2 0.7.2 G720",
+                      vendor="malisx2", driverVersion="0.7.2", minApi=29, libraryName="libvulkan_malisx2.so")
+          Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
+          PY
+          cp malisx2/LICENSE dist/package/LICENSE-malisx2.txt
+          (cd dist/package && zip -9 ../MC7-malisx2-0.7.2-G720.zip libvulkan_malisx2.so meta.json LICENSE-malisx2.txt)
+          unzip -l dist/MC7-malisx2-0.7.2-G720.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MC7-malisx2-0.7.2-G720
+          path: dist/MC7-malisx2-0.7.2-G720.zip
+          compression-level: 0
+          retention-days: 14
