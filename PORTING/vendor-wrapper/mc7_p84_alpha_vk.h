@@ -5,6 +5,7 @@
 #pragma once
 #include "mc7_p84_alpha.h"
 #include "mc7_p93_nonuniform.h"
+#include "mc7_p94_malisx2.h"
 enum { P84_BUCKETS=256, P84_MAX=4096, P84_BYTES=16<<20 };
 struct p84_entry { VkDevice dev; VkShaderModule mod; size_t n; uint32_t *w; struct p84_entry *next; };
 static struct p84_entry *p84_tab[P84_BUCKETS];
@@ -52,7 +53,7 @@ static void p84_note(VkDevice dev,VkShaderModule mod,const VkShaderModuleCreateI
     p84_count++;p84_bytes+=ci->codeSize;
     pthread_mutex_unlock(&p84_mu);
 }
-static VkResult p84_native_shader(PFN_vkCreateShaderModule fn,VkDevice dev,const VkShaderModuleCreateInfo *ci,
+static VkResult p84_native_shader_p93(PFN_vkCreateShaderModule fn,VkDevice dev,const VkShaderModuleCreateInfo *ci,
     const VkAllocationCallbacks *a,VkShaderModule *out){
     /* Only exact FC/DB host; preserve module and all caller state if
      * the narrow data-flow repair cannot be proved valid. This boundary
@@ -83,6 +84,36 @@ static VkResult p84_native_shader(PFN_vkCreateShaderModule fn,VkDevice dev,const
     VkResult r=fn(dev,ci,a,out);
     if(r==VK_SUCCESS&&out&&!a)p84_note(dev,*out,ci);
     return r;
+}
+/* P94: exact Native 0.2.2.1, strict single-use fragment/compute
+ * truncation. Combine with P93 only after SPIR-V validation. Keep the
+ * original module (and the existing P93 path) if native rejects it. */
+static VkResult p84_native_shader(PFN_vkCreateShaderModule fn,VkDevice dev,const VkShaderModuleCreateInfo *ci,
+    const VkAllocationCallbacks *a,VkShaderModule *out){
+    const char *opt=getenv("MC7_TRUNC_OPT");
+    if(nx_compat_mode()&&p1_host_0221(getenv("DM_BUILD_COMMIT"))&&getenv("DM_TEMP")&&
+       (!opt||strcmp(opt,"0"))&&ci&&ci->pCode&&!a&&!ci->pNext&&!ci->flags&&!(ci->codeSize%4)){
+        size_t n=0;unsigned removed=0;
+        uint32_t *w=p94_trunc_apply(ci->pCode,ci->codeSize/4,&n,&removed);
+        if(w){
+            char err[128]="";
+            if(mc7_spv_validate(w,n,err,sizeof err)==1){
+                VkShaderModuleCreateInfo fixed=*ci;fixed.pCode=w;fixed.codeSize=n*4;
+                VkResult r=p84_native_shader_p93(fn,dev,&fixed,a,out);
+                if(r==VK_SUCCESS){
+                    static atomic_uint modules,ops;
+                    unsigned k=atomic_fetch_add(&modules,1)+1,t=atomic_fetch_add(&ops,removed)+removed;
+                    if(k<=8||!(k&127u))LOGI("P94 trunc: %u modules, %u redundant FP32 truncations removed",k,t);
+                    free(w);return r;
+                }
+                if(r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_DEVICE_MEMORY||r==VK_ERROR_OUT_OF_HOST_MEMORY){free(w);return r;}
+            }
+            static atomic_uint refused;unsigned k=atomic_fetch_add(&refused,1)+1;
+            if(k<=4)LOGI("P94 trunc variant rejected: %s; original preserved",err);
+            free(w);
+        }
+    }
+    return p84_native_shader_p93(fn,dev,ci,a,out);
 }
 static uint32_t p84_func(const VkPipelineShaderStageCreateInfo *s){
     const VkSpecializationInfo *z=s->pSpecializationInfo;

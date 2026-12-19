@@ -1,0 +1,31 @@
+; P94 standalone fragment fixture. No game shaders. Keep high IDs so
+; matching literals cannot masquerade as additional uses of the trunc result.
+OpCapability Shader
+%100 = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %101 "main" %102 %103
+OpExecutionMode %101 OriginUpperLeft
+OpDecorate %102 Location 0
+OpDecorate %103 Location 0
+%104 = OpTypeVoid
+%105 = OpTypeFunction %104
+%106 = OpTypeFloat 32
+%107 = OpTypeInt 32 1
+%108 = OpTypeInt 32 0
+%109 = OpTypeVector %107 2
+%110 = OpTypePointer Input %106
+%111 = OpTypePointer Output %109
+%102 = OpVariable %110 Input
+%103 = OpVariable %111 Output
+%101 = OpFunction %104 None %105
+%112 = OpLabel
+%113 = OpLoad %106 %102
+%190 = OpExtInst %106 %100 Trunc %113
+%114 = OpConvertFToS %107 %190
+%191 = OpExtInst %106 %100 Trunc %113
+%115 = OpConvertFToU %108 %191
+%116 = OpBitcast %107 %115
+%117 = OpCompositeConstruct %109 %114 %116
+OpStore %103 %117
+OpReturn
+OpFunctionEnd

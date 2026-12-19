@@ -723,6 +723,11 @@ jobs:
           spirv-val --target-env vulkan1.1 /tmp/p93-in.spv
           /tmp/test-p93 /tmp/p93-in.spv /tmp/p93-out.spv
           spirv-val --target-env vulkan1.1 /tmp/p93-out.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p94_malisx2.c -o /tmp/test-p94
+          spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_p94_trunc.spvasm -o /tmp/p94-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/p94-in.spv
+          /tmp/test-p94 /tmp/p94-in.spv /tmp/p94-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/p94-out.spv
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_p76_pipeline_cache.c -o /tmp/test-p76
           /tmp/test-p76
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_nr_kinds.c -o /tmp/test-nr-kinds
@@ -900,14 +905,14 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 147 Native 0.2.2.1 ID9",
-                      description="P93: malisx2 v0.7.2 ASTC precision policy, validated NonUniform repair for exact Native FC/DB host, per-title native pipeline cache, 16 KiB ELF alignment. Preserves 146 FC reversion and opt-in P91; DB P92/144, 114 DB shaders and 114/B5 FC crowd. Native 1x docked default, app handheld choice; ID9, physical validation pending.",
-                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 147 Native 0.2.2.1 ID9",
+          meta = dict(schemaVersion=1, name="MC7 b23 114-B5 CV2 update 148 Native 0.2.2.1 ID9",
+                      description="P94: exact FC 0.2.2.1 docked single-FP32-target Inf hold, synchronized lighting mode; validated direct FP32 trunc-to-int removal inspired by malisx2 v0.7.2. P93 ASTC precision, per-title cache, NonUniform and 16 KiB ELF kept. 146 FC rollback, opt-in P91, DB P92/144 and 114/B5 crowd preserved. Native 1x docked default; physical validation pending.",
+                      author="MC7", packageVersion="MC7 b23 114-B5 CV2 update 148 Native 0.2.2.1 ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
-          archive=MC7-b23-114-B5-CV2-147-ID9.zip
+          archive=MC7-b23-114-B5-CV2-148-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -916,8 +921,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-b20-vendor-integrated' || github.ref_name == 'mali/mc7-b23-baa800a-crowd'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-b23-114-B5-CV2-147-ID9
-          path: dist/MC7-b23-114-B5-CV2-147-ID9.zip
+          name: MC7-b23-114-B5-CV2-148-ID9
+          path: dist/MC7-b23-114-B5-CV2-148-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

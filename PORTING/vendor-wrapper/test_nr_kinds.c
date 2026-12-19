@@ -33,6 +33,14 @@ int main(void){
     VkFormat two[2]={VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT};
     mc7_nr_expand=2;assert(mc7_nr_f32(two,2)==7);
     mc7_nr_expand=0;assert(mc7_nr_f32(two,2)==3);
-    puts("118.40.139 P68 float-target kinds (baa800a / 130 / handheld hybrid) PASS");
+    /* P94 docked: one FP32 colour only, no B10G11R11 and no new MRT hold. */
+    assert(kinds(3,VK_FORMAT_R32_SFLOAT)==1&&kinds(3,VK_FORMAT_R32G32_SFLOAT)==5);
+    assert(kinds(3,VK_FORMAT_R32G32B32A32_SFLOAT)==5&&kinds(3,VK_FORMAT_B10G11R11_UFLOAT_PACK32)==0);
+    mc7_nr_expand=3;assert(mc7_nr_f32(two,2)==3);
+    VkFormat sparse[2]={VK_FORMAT_UNDEFINED,VK_FORMAT_R32G32B32A32_SFLOAT};
+    assert(mc7_nr_f32(sparse,2)==5);
+    VkFormat mixed[2]={VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R8G8B8A8_SRGB};
+    assert(mc7_nr_f32(mixed,2)==1);
+    puts("P94 P68 float-target kinds (original / 130 / handheld / docked single target) PASS");
     return 0;
 }

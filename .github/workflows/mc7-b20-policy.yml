@@ -37,8 +37,9 @@ jobs:
           # P80 (118.40.134): the lighting set follows the console mode; the feedback-loop emulation file is bd52a21's (classic render passes)
           grep -q 'static bool p80_light_a(void)' mc7_vendor_hal.c
           grep -q 'p40_fbl_create_rp' mc7_fbl_emu.h
-          grep -q 'static int mc7_nr_expand' mc7_narrow_rt.h
-          echo "P80 lighting set present"
+          grep -q 'static atomic_int mc7_nr_expand' mc7_narrow_rt.h
+          grep -q 'p94_light_mode(fc,p1_host_0221' mc7_vendor_hal.c
+          echo "P94 synchronized P80 lighting set present"
       - name: Old and new host gates
         run: |
           set -euo pipefail
@@ -54,7 +55,7 @@ jobs:
           /tmp/test-p82-position
           cc -std=c11 -O2 -Wall -Wextra -Werror -pthread "$src/test_p83_trim.c" -o /tmp/test-p83-trim
           /tmp/test-p83-trim
-          for t in p84_alpha p85_detail; do
+          for t in p84_alpha p85_detail p93_malisx2 p94_malisx2; do
             cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_$t.c" -o "/tmp/test-$t"
             env -i PATH="$PATH" "/tmp/test-$t"
           done

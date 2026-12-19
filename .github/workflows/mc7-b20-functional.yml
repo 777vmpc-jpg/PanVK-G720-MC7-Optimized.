@@ -35,6 +35,11 @@ jobs:
           glslangValidator -V /tmp/p84.frag -o /tmp/p84-original.spv
           /tmp/test-p84 /tmp/p84-original.spv /tmp/p84-fixed.spv
           spirv-val --target-env vulkan1.1 /tmp/p84-fixed.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p94_malisx2.c -o /tmp/test-p94
+          spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_p94_trunc.spvasm -o /tmp/p94-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/p94-in.spv
+          /tmp/test-p94 /tmp/p94-in.spv /tmp/p94-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/p94-out.spv
       - name: Check host policy under address and undefined behavior sanitizers
         run: |
           set -euo pipefail
@@ -42,7 +47,7 @@ jobs:
           src=PORTING/vendor-wrapper
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
           export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-          for t in p1_host b11_native022 p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light cv12_copy cv12_signed_view p82_position p83_trim p84_alpha p85_detail; do
+          for t in p1_host b11_native022 p38_budget p33_budget copy_coalesce pool_bind w15 w16 cv2_light cv12_copy cv12_signed_view p82_position p83_trim p84_alpha p85_detail p93_malisx2 p94_malisx2; do
             clang -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -pthread -Iheaders/include "$src/test_$t.c" -o "results/sanitizers/test-$t"
             "results/sanitizers/test-$t" 2>&1 | tee "results/sanitizers/$t.log"
           done

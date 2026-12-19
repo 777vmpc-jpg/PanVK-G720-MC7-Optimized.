@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.147-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.148-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -914,30 +914,38 @@ static bool p40_fbl_name(const char *e);
  *      those builds ever had a pass reopened for a draw sampling its own attachment, and the 256x1 exposure pipelines are the same 63-65 with twins in both sets:
  *      what differs for the lighting is the Inf hold of multi-channel 32-bit float targets, so that stays.
  *   2  the full 118.40.130 set (MC7_LIGHT_SET=130): feedback-loop emulation, P66 in every shader, B10G11R11 twins.
- * Docked (DM_OPMODE=1) keeps 0. MC7_LIGHT_SET=0 / 1 / 130 force a set. Decided once the title is known. */
+ * P94 (148): on the exact Native 0.2.2.1 FC docked path, add only the
+ * Inf hold for a single multi-channel FP32 attachment. The latest user
+ * reports wrong lighting at 1080p; do not change mixed MRTs, shadows,
+ * the crowd mirror, render dimensions or the full 130 profile.
+ * Original explicit MC7_LIGHT_SET choices remain authoritative. */
+#include "mc7_p94_malisx2.h"
 static atomic_int p80_state=-1;
+static pthread_mutex_t p80_mu=PTHREAD_MUTEX_INITIALIZER;
 static int p80_mode(void){
-    int v=atomic_load_explicit(&p80_state,memory_order_relaxed);
+    int v=atomic_load_explicit(&p80_state,memory_order_acquire);
     if(v>=0)return v;
-    if(!nx_compat_mode()||!getenv("DM_TEMP"))return 0;           /* asked again once the title is known */
-    const char *e=getenv("MC7_LIGHT_SET"),*om=getenv("DM_OPMODE");
-    const bool handheld=!om||!*om||!strcmp(om,"0");
-    v=0;
-    if(p1_title("/0100C49025D3E000")){
-        if(e&&*e)v=!strcmp(e,"0")?0:(!strcmp(e,"130")||!strcmp(e,"2"))?2:1;
-        else v=handheld?1:0;
+    if(!nx_compat_mode()||!getenv("DM_TEMP"))return 0;
+    /* Publish the attachment classification before announcing readiness;
+     * concurrent render-pass and pipeline creation must not disagree. */
+    pthread_mutex_lock(&p80_mu);
+    v=atomic_load_explicit(&p80_state,memory_order_relaxed);
+    if(v<0){
+        const char *e=getenv("MC7_LIGHT_SET"),*om=getenv("DM_OPMODE");
+        const bool fc=p1_title("/0100C49025D3E000");
+        v=p94_light_mode(fc,p1_host_0221(getenv("DM_BUILD_COMMIT")),om,e);
+        atomic_store_explicit(&mc7_nr_expand,p94_target_mode(v),memory_order_release);
+        atomic_store_explicit(&p80_state,v,memory_order_release);
+        if(fc)LOGI("P94 FC lighting set %d: %s (DM_OPMODE=%s, override=%s)",
+            v,v==3?"docked single FP32 target Inf hold; MRT and 130 unchanged":
+            v==2?"full 130 opt-in":v==1?"handheld hybrid":"baa800a original",
+            om?om:"unset",e?e:"default");
     }
-    int expect=-1;
-    if(!atomic_compare_exchange_strong(&p80_state,&expect,v))return atomic_load_explicit(&p80_state,memory_order_relaxed);
-    mc7_nr_expand=v==2?1:v==1?2:0;
-    if(p1_title("/0100C49025D3E000"))
-        LOGI("P80 FC 27 lighting set: %s (%s; DM_OPMODE=%s; MC7_LIGHT_SET=0/1/130)",
-             v==2?"118.40.130's: feedback-loop emulation, P66 in every shader, P68 twins for 16-bit / B10G11R11 / multi-channel float targets":
-             v==1?"handheld: baa800a's plus the Inf hold on multi-channel 32-bit float targets (no feedback-loop emulation, no P66, no B10G11R11 twins)":
-             "baa800a's: no feedback-loop emulation, no P66 on 0.2.2.x, P68 only on 256x1",e&&*e?"MC7_LIGHT_SET":handheld?"handheld":"docked",om?om:"unset");
+    pthread_mutex_unlock(&p80_mu);
     return v;
 }
-static bool p80_light_a(void){return p80_mode()!=0;}
+/* Mode 3 deliberately leaves previous twin-selection logic unchanged. */
+static bool p80_light_a(void){int v=p80_mode();return v==1||v==2;}
 static bool p80_full(void){return p80_mode()==2;}
 static bool p40_fbl_emu(void){
     /* 118.40.74: on by default for Hogwarts and FC 27 (MC7_FBL_EMU=0 turns it
@@ -3468,7 +3476,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             }
         }
         const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
-        const bool hold_inf=expand?((f32&4)!=0||hold16||p68_is_static_256x1(ci+i)):(hold16||p68_is_static_256x1(ci+i));
+        const bool hold_inf=(f32&4)!=0||hold16||p68_is_static_256x1(ci+i);
         if(expand&&hold&&!hold_inf&&p1_title("/0100C49025D3E000")&&p68_is_256x1_candidate(ci+i))want_twin=true;
         if(hold_on&&f32){
             static atomic_uint seen;
