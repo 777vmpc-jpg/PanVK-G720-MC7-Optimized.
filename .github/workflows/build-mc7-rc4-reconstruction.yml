@@ -1,9 +1,9 @@
-name: MC7 PanVK B16 Peanuts FC DB ID20
+name: MC7 PanVK B16.1 Peanuts FC DB ID20
 
 on:
   workflow_dispatch:
   push:
-    branches: [panvk/mc7-b16-peanuts-fc-db-id20]
+    branches: [panvk/mc7-b16-1-peanuts-fc-db-id20]
     paths:
       - .github/workflows/build-mc7-rc4-reconstruction.yml
       - SOURCES.lock.json
@@ -108,21 +108,28 @@ jobs:
             fi
           done
           python3 PORTING/b16-peanuts/apply.py "$mesa"
+          git init android-build-tools
+          git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          git -C android-build-tools checkout --detach FETCH_HEAD
+          test "$(git -C android-build-tools rev-parse HEAD)" = cf70e02b918e1864cbcd746a7fefa57b96c673ce
+          for name in 192-destroy-retired-kbase-tiler-heaps-on-the-heap-thread.patch 220-release-command-pool-bos-on-reset-and-trim.patch 221-flush-the-transient-pool-bo-only-to-transient-offset.patch; do
+            patch="$PWD/android-build-tools/patches/csf-v11/$name"
+            git -C "$mesa" apply --check "$patch"
+            git -C "$mesa" apply "$patch"
+          done
+          python3 PORTING/b16-peanuts/perf.py
           git -C "$mesa" diff --check
           git -C "$mesa" add src
-          git -C "$mesa" -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 B16 Peanuts FC DB compatibility'
+          git -C "$mesa" -c user.name='PanVK CI' -c user.email='panvk-ci@users.noreply.github.com' commit -m 'MC7 B16.1 Peanuts FC DB queue and memory improvements'
           echo "PANVK_MESA_TREE=$(git -C "$mesa" rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
 
       - name: Build Android ARM64 Vulkan ICD
         env:
-          PANVK_KBASE_RELEASE: MC7-1.1.9-B16-Peanuts-FC-DB-ID20
+          PANVK_KBASE_RELEASE: MC7-1.1.9-B16.1-Peanuts-FC-DB-ID20
           PANVK_JOBS: 2
           ANDROID_API: 29
         run: |
           set -euo pipefail
-          git init android-build-tools
-          git -C android-build-tools fetch --depth 1 https://github.com/zenithblue-oss/panvk-kbase-android.git cf70e02b918e1864cbcd746a7fefa57b96c673ce
-          git -C android-build-tools checkout --detach FETCH_HEAD
           MESA="$PWD/source/work/mesa" DDIR="$PWD/source/dist/android-g720-v12-csf" \
             bash android-build-tools/scripts/build-android.sh --profile g720-v12-csf --api 29 --ndk "$ANDROID_NDK_ROOT"
 
@@ -143,28 +150,30 @@ jobs:
           cat > dist/package/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "MC7 PanVK B16 Peanuts FC DB ID20",
-            "description": "Native Mesa PanVK ID20 from our Build 16; CSF bounds and address fixes; Peanuts Native 0.2.2/0.2.2.1 FC and DB compatibility defaults. No resolution or texture format overrides.",
+            "name": "MC7 PanVK B16.1 Peanuts FC DB ID20",
+            "description": "B16.1 ID20 for FC and Sparking ZERO. Async retired heaps, pool trim, bounded flush, private cache, FC buffer guard, fewer in-pass splits. App scale and textures preserved. Device test pending.",
             "author": "Mesa/Panfrost contributors and public patch authors; see source provenance",
-            "packageVersion": "1.1.9-mc7-b16-peanuts-fc-db-id20",
+            "packageVersion": "1.1.9-mc7-b16-1-peanuts-fc-db-id20",
             "vendor": "Mesa",
             "driverVersion": "26.3.0-devel-port",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          archive=MC7-PanVK-B16-Peanuts-FC-DB-ID20.zip
+          archive=MC7-PanVK-B16.1-Peanuts-FC-DB-ID20.zip
           (cd dist/package && zip -q -9 "../$archive" libvulkan_panfrost.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | LC_ALL=C sort)" = "$(printf '%s\n' libvulkan_panfrost.so meta.json)"
           unzip -p "dist/$archive" meta.json | python3 -c 'import json,sys; assert json.load(sys.stdin)["libraryName"] == "libvulkan_panfrost.so"'
-          sha256sum dist/MC7-PanVK-B16-Peanuts-FC-DB-ID20.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
+          grep -aFq 'MC7 B16.1 FC: robust buffer access enabled' dist/package/libvulkan_panfrost.so
+          grep -aFq 'DM_VK_CS_ASYNC' dist/package/libvulkan_panfrost.so
+          sha256sum dist/MC7-PanVK-B16.1-Peanuts-FC-DB-ID20.zip dist/package/libvulkan_panfrost.so | tee dist/SHA256SUMS
           git -C source/work/mesa rev-parse HEAD > dist/mesa-head.txt
 
       - name: Upload installable driver files only
         uses: actions/upload-artifact@v4
         with:
-          name: MC7 PanVK B16 Peanuts FC DB ID20
-          path: dist/MC7-PanVK-B16-Peanuts-FC-DB-ID20.zip
+          name: MC7 PanVK B16.1 Peanuts FC DB ID20
+          path: dist/MC7-PanVK-B16.1-Peanuts-FC-DB-ID20.zip
           if-no-files-found: error
           retention-days: 14

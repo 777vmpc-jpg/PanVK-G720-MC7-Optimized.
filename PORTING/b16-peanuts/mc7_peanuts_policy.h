@@ -5,5 +5,6 @@
 /* Returns true only for an exact reviewed title/revision. A readiness probe
  * can return false and the later Vulkan hooks will retry. */
 bool mc7_b16_policy_apply(void);
+bool mc7_b161_fc_guard(void);
 void mc7_b16_policy_late(void);
 #endif

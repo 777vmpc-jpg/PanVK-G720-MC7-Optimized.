@@ -1,32 +1,38 @@
-# MC7 PanVK B16 — Peanuts FC/DB ID20
+# MC7 PanVK B16.1 Peanuts ID20
 
-Exact base: port commit cdc72b256929d8c0c53ad23065687441ff5f4dc8,
-Mesa 5a07217f034b3e50d8c7c7794f97a2df1742613b plus the pinned RC4 reconstruction.
-The CI checks the exact B16 Mesa tree before applying anything new.
+Based on c397f31578548166a8e81014c91b562a3d4a02db (B16 Peanuts, Mesa 26.3
+RC4 reconstruction). This is an experimental native Android ICD, independent
+of the vendor wrapper. Keep the existing app scale, frame cap, graphics PSO
+preference, resolution mode, texel visibility and texture formats.
 
-Changes:
-- Build 17 CSF fragment bounds clamp (only rasterization outside the actual
-  framebuffer is prevented, not a resolution change).
-- Build 21 public 64-bit provoking-vertex helper address correction;
-  accept the equivalent already-present expression, not a failed patch.
-- Conservative native host defaults for recognized Peanuts revisions
-  8d8214e74b60, 7ee9f0c957e9, b208b0cc8ca4 and exact FC27,
-  Dragon Ball Sparking! ZERO and Kakarot title IDs. The latest user FC/DB
-  logs identify b208b0cc8ca4 on Android API 37. Keep host GPU texel-buffer
-  write tracking, retain live GPU images, bound startup work and use an
-  isolated pipeline cache. Apply after readiness if paths are not set at
-  first library load. Explicit application values always win.
-- No vendor HAL, binary import, driver ID change, texture-format override,
-  shader precision change, aspect override, forced 1080p or downscaling.
-  Use the launcher at 1x; only it and the game own render resolution.
-- No proprietary ID9 texel mirror or NaN pass is copied into this RC4 tree:
-  those require a separate verified native port. FC replay lighting and
-  crowd, DB's internal 768x432 render target and visual texture defects are
-  not established fixed here.
+## Changes
 
-Validation: 5 isolated host-policy unit cases; exact upstream Mesa entrypoint
-anchor integration; CI checks patch application and ARM64 ICD/ZIP. On-device
-readiness and actual FC/DB gameplay remain mandatory. Test both in the
-same Peanuts 0.2.2.1, title at 1080p/1x in launcher, and capture game log,
-driver display log, and video of match/replay or arena/battle. Identify ID20
-from runtime Vulkan properties, not package name. Compare with unmodified B16.
+- Reuse Build 23's private Android Mesa cache fallback, depth-bounds internal
+  shader setup and bounded heap retirement. Import patches 192, 220 and 221
+  from zenithblue-oss/panvk-kbase-android at cf70e02b918e1864cbcd746a7fefa57b96c673ce.
+  Preserve completion checks before moving destruction to the worker, cap
+  its pending list to four, honour trim/reset and clean the used part of
+  transient pools. Sample successful import logs, retain warnings and failures.
+- On Peanuts b208b0cc8ca4, FC and Sparking ZERO default to no in-pass
+  splitting. Keep mandatory guest synchronization and GPU-written texel reads.
+  Restore first-use compute dispatches by waiting for a missing compute PSO.
+  Limit shader prep to two threads, enable asynchronous pool give-back.
+  These defaults allow explicit overrides. Background graphics compilation
+  can still skip graphics draws while the cache is cold.
+- DB goes from 150 to 512 draws at an eligible pass boundary, 8/32 KiB
+  encoder batching. FC uses a 1280 MiB cache reserve, 2 ms prune budget
+  and 40 us encoder spin. Preserve the host cache namespace for learned keys.
+- FC on G720 MC7 only: request robust buffer access on the observed Features2
+  path using a local copy, preserving the remainder of the feature chain.
+  MC7_FC_BUFFER_GUARD=0 disables that trial. This may cost shader time.
+  It is not a proven fix for the CSF 0x88 fault. No faults are suppressed.
+- Run test_policy.c with mc7_peanuts_policy.c and -pthread. CI checks the
+  pinned source tree and patches, AArch64 ELF, guard markers and ZIP entries.
+
+## On-device comparison
+
+FC reached frame 2643 before device loss. Check the opening scene, a match
+and a goal replay. Compare frame pacing, major faults, memory pressure
+and GPU errors. In DB compare the same battle twice. Watch queue submissions,
+encoder drain, GPU time and skipped draws. First-use waits and memory
+reclamation may cost time. No FPS gain or stability claim before device tests.

@@ -38,7 +38,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.1 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -76,13 +76,34 @@ bool mc7_b16_policy_apply(void)
    def("DM_VK_UPLOAD_MT", "3");
    def("DM_VK_UPLOAD_MT_MIN", "262144");
    def("DM_VK_PACE_LOG", "5000");
+   /* Only the two titles captured on the exact 0.2.2.1 host. */
+   if (eq(host, "b208b0cc8ca4") && (fc || title(path, "010035F022078000"))) {
+      /* Keep first-use compute writes (including indirect arguments).
+       * Let the user choose asynchronous graphics independently. */
+      def("DM_VK_CS_ASYNC", "0");
+      def("DM_VK_PSO_PREP_THREADS", "2");
+      def("DM_VK_GIVEBACK_ASYNC", "1");
+      def("DM_VK_CHUNK_PASS", "0");
+      if (fc) {
+         /* 22,510 major faults on one long frame. Leave room for the
+          * guest while moving only already eligible evictions off spikes. */
+         def("DM_VK_IMG_RESERVE_MB", "1280");
+         def("DM_VK_PRUNE_MS", "2");
+         def("DM_VK_ENC_SPIN", "40");
+      } else {
+         /* ~10 submits/frame at the end of the capture. Do not split
+          * inside a render pass, retain all guest sync boundaries. */
+         def("DM_VK_CHUNK", "512");
+         def("DM_VK_ENC_BATCH", "8192");
+         def("DM_VK_ENC_TAIL", "32768");
+      }
+   }
    if (fc) {
       /* Only set a default; the app's Background pipelines setting wins. */
       def("DM_VK_PSO_ASYNC", "0");
       def("DM_VK_PREWARM_OVERLAP", "0");
       if (eq(host, "b208b0cc8ca4")) {
          def("DM_VK_CHUNK", "512");
-         def("DM_VK_CHUNK_PASS", "640");
          def("DM_VK_ENC_BATCH", "4096");
          def("DM_VK_ENC_TAIL", "16384");
       }
@@ -95,9 +116,17 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.1 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
+}
+
+bool mc7_b161_fc_guard(void)
+{
+   return !eq(getenv("MC7_B16_PEANUTS"), "0") &&
+          !eq(getenv("MC7_FC_BUFFER_GUARD"), "0") &&
+          eq(getenv("DM_BUILD_COMMIT"), "b208b0cc8ca4") &&
+          title(getenv("DM_TEMP"), "0100C49025D3E000");
 }
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
