@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: MIT */
+#define _POSIX_C_SOURCE 200809L
+#include "mc7_peanuts_policy.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static void env(const char *k, const char *v)
+{
+   assert(setenv(k, v, 1) == 0);
+}
+static void check(const char *k, const char *v)
+{
+   assert(getenv(k) && !strcmp(getenv(k), v));
+}
+static void fc(void)
+{
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   env("DM_TEMP", "/data/app/temp/0100C49025D3E000");
+   env("DM_RES_SCALE", "1");
+   env("DM_VK_PSO_ASYNC", "2");
+   assert(mc7_b16_policy_apply());
+   check("DM_RES_SCALE", "1");
+   check("DM_VK_PSO_ASYNC", "2");
+   check("DM_VK_TBUF_GW", "1");
+   check("DM_VK_IMG_DEAD", "0");
+   check("DM_VK_CHUNK", "512");
+   check("DM_VK_PCACHE", "/data/app/temp/0100C49025D3E000/vk_pipelines-MC7-B16-peanuts-ID20.bin");
+   assert(!getenv("DM_VK_FSR"));
+   assert(!getenv("DM_VK_STRETCH"));
+}
+static void db(void)
+{
+   env("DM_BUILD_COMMIT", "7ee9f0c957e9");
+   env("DM_TEMP", "/data/app/temp/010035F022078000");
+   env("DM_RES_SCALE", "0.75");
+   env("DM_VK_PCACHE", "/explicit.bin");
+   assert(mc7_b16_policy_apply());
+   check("DM_RES_SCALE", "0.75");
+   check("DM_VK_PCACHE", "/explicit.bin");
+   check("DM_VK_TBUF_GW", "1");
+   assert(!getenv("DM_VK_CHUNK"));
+}
+static void kakarot(void)
+{
+   env("DM_BUILD_COMMIT", "8d8214e74b60");
+   env("DM_TEMP", "/data/app/temp/010051C0134F8000");
+   assert(mc7_b16_policy_apply());
+   check("DM_VK_TBUF_GW", "1");
+}
+static void reject(void)
+{
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   env("DM_TEMP", "/data/app/temp/0100C49025D3E000bad");
+   assert(!mc7_b16_policy_apply());
+   env("DM_TEMP", "/data/app/temp/0100F2C0115B6000");
+   assert(!mc7_b16_policy_apply());
+   env("DM_TEMP", "/data/app/temp/0100C49025D3E000");
+   env("DM_BUILD_COMMIT", "unknown");
+   assert(!mc7_b16_policy_apply());
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   env("MC7_B16_PEANUTS", "0");
+   assert(!mc7_b16_policy_apply());
+   assert(!getenv("DM_VK_TBUF_GW"));
+}
+static void late(void)
+{
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   mc7_b16_policy_late();
+   assert(!getenv("DM_VK_TBUF_GW"));
+   env("DM_TEMP", "/data/app/temp/010035F022078000");
+   mc7_b16_policy_late();
+   check("DM_VK_TBUF_GW", "1");
+   env("DM_VK_TBUF_GW", "0");
+   mc7_b16_policy_late();
+   check("DM_VK_TBUF_GW", "0");
+}
+int main(void)
+{
+   void (*tests[])(void) = {fc, db, kakarot, reject, late};
+   /* Isolate process-global env and once state. */
+   for (unsigned i=0; i<sizeof(tests)/sizeof(tests[0]); ++i) {
+      pid_t p=fork();
+      assert(p>=0);
+      if (!p) { tests[i](); _exit(0); }
+      int status; assert(waitpid(p,&status,0)==p);
+      assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+   }
+   puts("5 B16 Peanuts policy cases PASS");
+}
