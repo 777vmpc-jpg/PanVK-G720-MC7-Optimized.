@@ -1,6 +1,6 @@
-# MC7 PanVK B16.3 Peanuts ID20
+# MC7 PanVK B16.4 Peanuts ID20
 
-Based on ee3a4d499a61a1654ac5e5f39d4995c2c69bdf3d (B16.2 Peanuts, Mesa 26.3
+Based on fc134480a6318b21e4983f5ec75c402c8698d870 (B16.3 Peanuts, Mesa 26.3
 RC4 reconstruction). This is an experimental native Android ICD, independent
 of the vendor wrapper. Keep the existing app scale, frame cap, graphics PSO
 preference, resolution mode, texel visibility and texture formats.
@@ -50,24 +50,33 @@ and compare subqueue marks with the last completed sequence if it fails.
 MC7_FC_VISIBILITY=0 disables the latter trial. Explicit app defaults win.
 Both cache maintenance and synchronous returns may cost time.
 
-## B16.3 Sparking ZERO
+## B16.4 Sparking ZERO
 
-The b208b0cc8ca4 B16.1 capture had 7.1 submissions and 7.1 parts per frame
-near frame 2700. Its sample ending at 2669 spent 52.3 ms/frame inside
-driver submits with GPU p50 of 121.9 ms. These intervals may overlap.
-The capture does not attribute that time to heap maintenance.
+The B16.3 capture on Peanuts b208b0cc8ca4 ended in device loss at
+frame 4656. All three groups reported 0xc1. No specific resource has been
+identified. The last pace window, ending at frame 4648, recorded 11.1 fps,
+GPU busy p50/p90 94.7/113.6 ms, recording 64.3 ms including 35.7 ms in
+driver submits. Timings overlap. Prewarm completed 311 of 311 keys.
+There were 250 skipped draws waiting for asynchronous graphics through
+frame 4500, with no failed pipeline creations. This may affect first use.
 
-On the exact DB title and MC7 device, start the worker's spare heaps with
-six 1 MiB chunks instead of ten. The first heap, synchronous fallback,
-growth cap, retirement checks and descriptor ring size stay unchanged.
-If the worker is busy when renewal is due, retry on the next draw submit
-while below twice both budgets. The existing 4x backpressure path stays
-intact. Smaller spares can cause more firmware growth requests.
-MC7_DB_QUEUE=0 opts out. FC keeps B16.2 behavior.
+In the last 20 reported batches of 256 submissions the heap path took
+21.480478 s, with 1,178 renewals and 513 pressure events. Sync and emission
+took 5.071 and 51.953 ms respectively across those batches. The heap time
+includes GPU waits. Pressure counts alone cannot isolate their cost.
 
-Compare identical battles with warm caches. In panvk_display look for
-"MC7 B16.3 DB queue". Times are totals in microseconds per 256 successful
-submissions on a queue, for semaphore waits, cache flush / ring emission
-including forced sync, and heap management. Pressure counts trips to the
-backpressure path, which may already have completed. Check queue cost,
-skipped draws and GPU frame times independently. No FPS claim yet.
+- Use eight descriptor slots on this exact title, host and GPU. Keep four
+  on other queues. Freeze capacity before the first renewal. Both subqueues
+  must still progress strictly past retirement before descriptor reuse.
+- Batch work until 131072 estimated units for the default 65536 budget.
+  Retain the existing job trigger and hard pressure threshold of 262144.
+  Restore the original worker chunk count and remove B16.3 spare deferral.
+  This may increase peak memory. Worker retirement remains bounded at four
+  pending contexts and overflow uses the normal synchronous path.
+- Request robust buffer access on the same Features2 path as FC. This can
+  cost shader time and cannot prevent all invalid GPU addresses. Device
+  loss is still propagated. MC7_DB_QUEUE=0 disables the DB trial.
+- Compare the same arena menu and battle with warm caches. In the
+  B16.4 DB queue log, wait/spare values are subsets of heap microseconds
+  per 256 submissions. Track GPU p50/p90, skipped draws, available RAM
+  and stability past the previous failure. No device result yet.

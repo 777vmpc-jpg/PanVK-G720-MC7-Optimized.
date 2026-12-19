@@ -68,16 +68,31 @@ static void db_override(void)
 }
 static void queue_bounds(void)
 {
-   assert(mc7_db_spare_chunks(true, 10) == 6);
-   assert(mc7_db_spare_chunks(false, 10) == 10);
-   assert(mc7_db_spare_chunks(true, 4) == 4);
-   assert(mc7_db_can_defer(128, 65536, 128, 65536));
-   assert(mc7_db_can_defer(255, 131071, 128, 65536));
-   assert(!mc7_db_can_defer(256, 65536, 128, 65536));
-   assert(!mc7_db_can_defer(128, 131072, 128, 65536));
-   assert(!mc7_db_can_defer(1, UINT64_MAX, 128, 65536));
-   assert(!mc7_db_can_defer(1, 0, 128, 0));
-   assert(!mc7_db_can_defer(1, 0, 0, 65536));
+   assert(mc7_renew_threshold(false, 65536) == 65536);
+   assert(mc7_renew_threshold(true, 65536) == 131072);
+   assert(mc7_renew_threshold(true, 0) == 0);
+   assert(mc7_renew_threshold(true, UINT64_MAX) == UINT64_MAX);
+   assert(mc7_renew_threshold(true, 32768) == 32768);
+   for (unsigned db = 0; db < 2; ++db) {
+      const unsigned slots = mc7_queue_slots(db != 0);
+      assert(slots == (db ? 8u : 4u));
+      assert(slots * 64 <= 4096);
+      unsigned slot = 0, retired = 0, oldest = 0;
+      for (unsigned i = 0; i < 4096; i++) {
+         if (retired == slots - 1) {
+            assert(mc7_next_slot(slot, slots) == oldest);
+            oldest = mc7_next_slot(oldest, slots);
+            --retired;
+         }
+         const unsigned next = mc7_next_slot(slot, slots);
+         assert(next < slots && next != slot);
+         for (unsigned j = 0; j < retired; j++)
+            assert(next != (oldest + j) % slots);
+         slot = next;
+         ++retired;
+      }
+      assert(slot == 0);
+   }
 }
 static void fc_override(void)
 {
@@ -179,5 +194,5 @@ int main(void)
       int status; assert(waitpid(p,&status,0)==p);
       assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
    }
-   puts("11 B16.3 Peanuts policy cases PASS");
+   puts("11 B16.4 Peanuts policy cases PASS");
 }

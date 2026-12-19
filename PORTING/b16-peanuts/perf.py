@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MC7 B16.3: RC4 adaptations from our Build 23. Expect the pinned RC4 tree."""
+"""MC7 B16.4: RC4 adaptations from our Build 23. Expect the pinned RC4 tree."""
 from pathlib import Path
 p = Path("source/work/mesa/src/util/disk_cache_os.c")
 s = p.read_text()
@@ -150,7 +150,7 @@ s = s[:start] + """   static unsigned mc7_imports;
 p.write_text(s)
 
 # Peanuts 0.2.2.1 passes Features2 first and disables robustBufferAccess.
-# Use a local copy for FC only. Other chains, other platforms and other
+# Use a local copy for FC and the exact DB profile. Other chains, other platforms and other
 # titles pass through without changes. No modification of caller memory.
 p = root / "panvk_physical_device.c"
 s = p.read_text()
@@ -161,9 +161,12 @@ guard = """#ifdef __ANDROID__
    VkDeviceCreateInfo mc7_ci;
    VkPhysicalDeviceFeatures2 mc7_features;
    const VkPhysicalDeviceFeatures2 *mc7_head = pCreateInfo->pNext;
+   const bool mc7_guard_db = mc7_b163_db_queue(
+      physical_device->kmod.dev->props.gpu_id,
+      physical_device->kmod.dev->props.shader_present);
    if (arch == 12 && physical_device->kmod.dev->props.gpu_id == 0xc8700010 &&
        __builtin_popcountll(physical_device->kmod.dev->props.shader_present) == 7 &&
-       mc7_b161_fc_guard() && !pCreateInfo->pEnabledFeatures && mc7_head &&
+       (mc7_guard_db || mc7_b161_fc_guard()) && !pCreateInfo->pEnabledFeatures && mc7_head &&
        mc7_head->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
        !mc7_head->features.robustBufferAccess) {
       mc7_ci = *pCreateInfo;
@@ -171,7 +174,10 @@ guard = """#ifdef __ANDROID__
       mc7_features.features.robustBufferAccess = VK_TRUE;
       mc7_ci.pNext = &mc7_features;
       pCreateInfo = &mc7_ci;
-      mesa_logi("MC7 B16.3 FC: robust buffer access enabled");
+      if (mc7_guard_db)
+         mesa_logi("MC7 B16.4 DB: robust buffer access enabled");
+      else
+         mesa_logi("MC7 B16.4 FC: robust buffer access enabled");
    }
 #endif
 
@@ -206,7 +212,7 @@ guard = """
       static unsigned reported;
       if (!__atomic_load_n(&reported, __ATOMIC_RELAXED) &&
           !__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED))
-         mesa_logi("MC7 B16.3 FC: conservative Kbase flush and ring markers");
+         mesa_logi("MC7 B16.4 FC: conservative Kbase flush and ring markers");
    }
 #endif
 """
@@ -214,17 +220,21 @@ job = job.replace(anchor, anchor + guard, 1)
 job = job.replace(diag, "if (mc7_visible || PANVK_DEBUG(KBASE_DIAG)) {", 2)
 p.write_text(s[:start] + job + s[end:])
 
-# B16.3: measure submit stages per externally serialized GPU queue. No
+# B16.4: measure submit stages per externally serialized GPU queue. No
 # draw instrumentation, CPU waits or logging per frame.
 p = root / "csf/panvk_queue.h"
 s = p.read_text()
 anchor = "   uint64_t kbase_tiler_work_count;"
 if s.count(anchor) != 1:
     raise SystemExit("Unexpected Kbase tiler counters")
+if s.count("#define PANVK_KBASE_HEAP_SLOTS 4") != 1:
+    raise SystemExit("Unexpected descriptor capacity")
+s = s.replace("#define PANVK_KBASE_HEAP_SLOTS 4", "#define PANVK_KBASE_HEAP_SLOTS 8")
 p.write_text(s.replace(anchor, anchor + """
+   uint32_t mc7_slots;
    struct {
-      uint64_t sync_ns, emit_ns, heap_ns;
-      uint32_t submits, renewals, deferred, pressure;
+      uint64_t sync_ns, emit_ns, heap_ns, pressure_ns, spare_ns;
+      uint32_t submits, renewals, pressure;
    } mc7_db;
 """, 1))
 
@@ -233,48 +243,50 @@ s = p.read_text()
 def db_replace(old, new):
     global s
     if s.count(old) != 1:
-        raise SystemExit(f"B16.3 Kbase anchor drift: {old}")
+        raise SystemExit(f"B16.4 Kbase anchor drift: {old}")
     s = s.replace(old, new, 1)
 
-db_replace("""          phys_dev->csf.tiler.initial_chunks,
-          MAX2(phys_dev->csf.tiler.max_chunks, 200), 65535, 0,""",
-"""          mc7_db_spare_chunks(
-             mc7_b163_db_queue(phys_dev->kmod.dev->props.gpu_id,
-                               phys_dev->kmod.dev->props.shader_present),
-             phys_dev->csf.tiler.initial_chunks),
-          MAX2(phys_dev->csf.tiler.max_chunks, 200), 65535, 0,""")
-
+# Keep the original worker allocation size and the strict retirement
+# checks. Reserve capacity in the struct, then fix the logical ring size
+# once per queue before creating the first spare.
+db_replace("      kbase_spare_heap_init(queue);", """      static_assert(MC7_DB_MAX_SLOTS == PANVK_KBASE_HEAP_SLOTS,
+                    "MC7 heap capacity mismatch");
+      queue->mc7_slots = mc7_queue_slots(mc7_b163_db_queue(
+         dev->kmod.dev->props.gpu_id, dev->kmod.dev->props.shader_present));
+      kbase_spare_heap_init(queue);""")
+db_replace("""   return queue->kbase_retired_heap_count <
+          ARRAY_SIZE(queue->kbase_retired_heaps);""",
+           "   return queue->kbase_retired_heap_count < queue->mc7_slots - 1u;")
+db_replace("(queue->kbase_heap_slot + 1) % PANVK_KBASE_HEAP_SLOTS;",
+           "mc7_next_slot(queue->kbase_heap_slot, queue->mc7_slots);")
+db_replace("   new_ctx = kbase_spare_heap_take(queue, &first_chunk);",
+"""   const bool measure_spare = queue->mc7_slots == MC7_DB_MAX_SLOTS;
+   const int64_t spare_start = measure_spare ? os_time_get_nano() : 0;
+   new_ctx = kbase_spare_heap_take(queue, &first_chunk);
+   if (measure_spare)
+      queue->mc7_db.spare_ns += os_time_get_nano() - spare_start;""")
 start = s.index("panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,")
 end = s.index("panvk_queue_submit_process_signals_kbase(", start)
 head, s, tail = s[:start], s[start:end], s[end:]
 db_replace("   VkResult result;", """   VkResult result;
-   const bool mc7_db = mc7_b163_db_queue(dev->kmod.dev->props.gpu_id,
-                                         dev->kmod.dev->props.shader_present);
+   const bool mc7_db = queue->mc7_slots == MC7_DB_MAX_SLOTS;
    const int64_t mc7_begin = mc7_db ? os_time_get_nano() : 0;""")
 db_replace("   reset_trace_bufs(queue);", """   const int64_t mc7_after_sync = mc7_db ? os_time_get_nano() : 0;
    reset_trace_bufs(queue);""")
 db_replace("   const uint32_t graphics_mask =", """   const int64_t mc7_after_emit = mc7_db ? os_time_get_nano() : 0;
    const uint32_t graphics_mask =""")
-db_replace("""      result = kbase_renew_tiler_heap(queue);
-
-      /* Backpressure:""", """      if (mc7_db && queue->kbase_spare_heap.pending &&
-          mc7_db_can_defer(queue->kbase_tiler_submit_count,
-                           queue->kbase_tiler_work_count,
-                           kbase_tiler_heap_renew_interval(), renew_work) &&
-          !util_queue_fence_is_signalled(&queue->kbase_spare_heap.fence)) {
-         /* Keep using the active heap. No slot is switched or recycled.
-          * VK_INCOMPLETE preserves both work counters for the next job. */
-         queue->mc7_db.deferred++;
-         result = VK_INCOMPLETE;
-      } else {
-         result = kbase_renew_tiler_heap(queue);
-      }
-
-      /* Backpressure:""")
+db_replace("   uint64_t renew_work = kbase_tiler_heap_renew_work();",
+"""   uint64_t renew_work = kbase_tiler_heap_renew_work();
+   const uint64_t mc7_soft_work = mc7_renew_threshold(mc7_db, renew_work);""")
+db_replace("(renew_work && queue->kbase_tiler_work_count >= renew_work)",
+           "(mc7_soft_work && queue->kbase_tiler_work_count >= mc7_soft_work)")
 db_replace("         result = kbase_wait_sync_targets(queue, targets, UINT64_MAX);",
-"""         if (mc7_db)
+"""         const int64_t wait_start = mc7_db ? os_time_get_nano() : 0;
+         result = kbase_wait_sync_targets(queue, targets, UINT64_MAX);
+         if (mc7_db) {
             queue->mc7_db.pressure++;
-         result = kbase_wait_sync_targets(queue, targets, UINT64_MAX);""")
+            queue->mc7_db.pressure_ns += os_time_get_nano() - wait_start;
+         }""")
 db_replace("         queue->kbase_tiler_submit_count = 0;", """         if (mc7_db)
             queue->mc7_db.renewals++;
          queue->kbase_tiler_submit_count = 0;""")
@@ -283,13 +295,14 @@ db_replace("   return VK_SUCCESS;", """   if (mc7_db) {
       queue->mc7_db.emit_ns += mc7_after_emit - mc7_after_sync;
       queue->mc7_db.heap_ns += os_time_get_nano() - mc7_after_emit;
       if (++queue->mc7_db.submits == 256) {
-         mesa_logi("MC7 B16.3 DB queue: 256 submits, sync/emit/heap us "
+         mesa_logi("MC7 B16.4 DB queue: 256 submits, sync/emit/heap us "
                    "%" PRIu64 "/%" PRIu64 "/%" PRIu64
-                   ", renewed %u deferred %u pressure %u",
+                   ", renewed %u pressure %u wait/spare us %" PRIu64 "/%" PRIu64,
                    queue->mc7_db.sync_ns / 1000,
                    queue->mc7_db.emit_ns / 1000, queue->mc7_db.heap_ns / 1000,
-                   queue->mc7_db.renewals, queue->mc7_db.deferred,
-                   queue->mc7_db.pressure);
+                   queue->mc7_db.renewals, queue->mc7_db.pressure,
+                   queue->mc7_db.pressure_ns / 1000,
+                   queue->mc7_db.spare_ns / 1000);
          memset(&queue->mc7_db, 0, sizeof(queue->mc7_db));
       }
    }

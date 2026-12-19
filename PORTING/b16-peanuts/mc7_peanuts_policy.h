@@ -5,20 +5,23 @@
 #include <stdint.h>
 bool mc7_b163_db_queue(uint64_t gpu, uint64_t cores);
 
-/* Only the pre-created spare changes. Keep initial creation, synchronous
- * fallback and the firmware's growth limit intact. */
-static inline uint32_t mc7_db_spare_chunks(bool db, uint32_t initial)
+/* The capacity is fixed before the first HEAP_SET. One slot is active. */
+#define MC7_DB_MAX_SLOTS 8u
+static inline uint32_t mc7_queue_slots(bool db)
 {
-   return db && initial == 10 ? 6 : initial;
+   return db ? MC7_DB_MAX_SLOTS : 4u;
 }
 
-/* Retry an unfinished spare at the next draw submission. Stop deferring
- * at twice either budget, well before the original 4x pressure path.
- * Divide to avoid overflow if counters saturate. */
-static inline bool mc7_db_can_defer(uint64_t jobs, uint64_t work,
-                                    uint32_t interval, uint64_t budget)
+static inline uint32_t mc7_next_slot(uint32_t slot, uint32_t slots)
 {
-   return interval && budget && jobs / 2 < interval && work / 2 < budget;
+   return (slot + 1u) % slots;
+}
+
+/* Batch small draws up to twice the default estimate. The existing
+ * 4x pressure test uses the original budget. Leave overrides intact. */
+static inline uint64_t mc7_renew_threshold(bool db, uint64_t work)
+{
+   return db && work == 65536u ? 131072u : work;
 }
 bool mc7_b162_fc_visibility(uint64_t gpu, uint64_t cores);
 /* Returns true only for an exact reviewed title/revision. A readiness probe
