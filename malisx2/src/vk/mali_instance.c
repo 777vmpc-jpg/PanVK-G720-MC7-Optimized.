@@ -10,6 +10,7 @@
  */
 
 #include "mali_vk.h"
+#include "mali_peanuts_policy.h"
 
 #ifndef __ANDROID__
 #include "wsi_common.h"
@@ -88,6 +89,10 @@ mali_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
                     VkInstance *pInstance)
 {
    assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
+
+   /* MC7: Peanuts Native environment defaults (DM_TEMP may be set after
+    * the library was loaded). */
+   mali_peanuts_policy_late();
 
    if (!pAllocator)
       pAllocator = vk_default_allocator();

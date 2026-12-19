@@ -48,6 +48,12 @@ jobs:
           BC_SPV="$RUNNER_TEMP/bc.spv" VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
             python3 $T/test.py 2>&1 | grep -v '^WARNING: lavapipe' | tee "$RUNNER_TEMP/bc.txt"
           grep -q '^FAILS 0$' "$RUNNER_TEMP/bc.txt"
+      - name: Peanuts policy test
+        run: |
+          set -euo pipefail
+          cd malisx2
+          gcc -Wall -Werror -pthread -DMALI_POLICY_TEST -I. -o "$RUNNER_TEMP/policy_test" mc7-tests/policy_test.c src/vk/mali_peanuts_policy.c
+          "$RUNNER_TEMP/policy_test"
       - name: Install toolchain (NDK r28c, Rust android target, bindgen 0.71.1, meson)
         run: |
           set -euo pipefail

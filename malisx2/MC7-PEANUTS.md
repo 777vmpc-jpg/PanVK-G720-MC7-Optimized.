@@ -12,4 +12,6 @@ What Peanuts Native needs from a driver (host `android/README.md`) and what v0.7
 | geometry / tessellation shaders | only with `-Dpoly=enabled` (needs Mesa's mesa_clc) | P3: CI builds mesa_clc and enables poly |
 | subgroups | fixed 16 | host handles it (one-lane plans) |
 
+| Game defaults for FC and Sparking ZERO on host `b208b0cc8ca4` | done | `src/vk/mali_peanuts_policy.c`: the `DM_VK_*` defaults (pass chunking, encoder batching, image-cache reserve, give-back, prewarm, pipeline-cache namespace) that gave FC ~56 fps and DB ~59 fps in the B16.2 captures of the same host; set at load and in `vkCreateInstance`, never over an explicit value, nothing about resolution or scale. `MC7_PEANUTS_POLICY=0` turns it off. Test: `mc7-tests/policy_test.c` (CI). |
+
 Order: P1, P2, P3, then the MC7 game policies (FC crowd, DB) that apply to any driver.
