@@ -58,6 +58,27 @@ static void sparking(void)
    check("DM_VK_PSO_ASYNC", "2");
    assert(!getenv("DM_VK_IMG_RESERVE_MB") && !getenv("DM_RES_SCALE"));
 }
+static void db_override(void)
+{
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   env("DM_TEMP", "/data/app/temp/010035F022078000");
+   env("MC7_DB_QUEUE", "0");
+   assert(mc7_b16_policy_apply());
+   assert(!mc7_b163_db_queue(0xc8700010, 0x7f));
+}
+static void queue_bounds(void)
+{
+   assert(mc7_db_spare_chunks(true, 10) == 6);
+   assert(mc7_db_spare_chunks(false, 10) == 10);
+   assert(mc7_db_spare_chunks(true, 4) == 4);
+   assert(mc7_db_can_defer(128, 65536, 128, 65536));
+   assert(mc7_db_can_defer(255, 131071, 128, 65536));
+   assert(!mc7_db_can_defer(256, 65536, 128, 65536));
+   assert(!mc7_db_can_defer(128, 131072, 128, 65536));
+   assert(!mc7_db_can_defer(1, UINT64_MAX, 128, 65536));
+   assert(!mc7_db_can_defer(1, 0, 128, 0));
+   assert(!mc7_db_can_defer(1, 0, 0, 65536));
+}
 static void fc_override(void)
 {
    env("DM_TEMP", "/data/app/temp/0100C49025D3E000");
@@ -138,14 +159,19 @@ static void late(void)
 }
 int main(void)
 {
-   void (*tests[])(void) = {fc, db, kakarot, reject, late, sparking, manual, fc_override, fc_legacy};
+   void (*tests[])(void) = {fc, db, kakarot, reject, late, sparking, manual, fc_override, fc_legacy, db_override, queue_bounds};
    /* Isolate process-global env and once state. */
    for (unsigned i=0; i<sizeof(tests)/sizeof(tests[0]); ++i) {
       pid_t p=fork();
       assert(p>=0);
       if (!p) {
          assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+         assert(!mc7_b163_db_queue(0xc8700010, 0x7f));
          tests[i]();
+         assert(mc7_b163_db_queue(0xc8700010, 0x7f) ==
+                (tests[i] == sparking || tests[i] == manual || tests[i] == late));
+         assert(!mc7_b163_db_queue(0xc8700010, 0x3f));
+         assert(!mc7_b163_db_queue(0xc8700011, 0x7f));
          if (tests[i] != fc)
             assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
          _exit(0);
@@ -153,5 +179,5 @@ int main(void)
       int status; assert(waitpid(p,&status,0)==p);
       assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
    }
-   puts("9 B16.2 Peanuts policy cases PASS");
+   puts("11 B16.3 Peanuts policy cases PASS");
 }

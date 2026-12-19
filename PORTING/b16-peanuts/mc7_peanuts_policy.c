@@ -18,6 +18,13 @@
 
 /* Peanuts runs one title per game process. Read once at policy selection,
  * without getenv, logging or a mutex for each command stream. */
+static bool db_queue;
+bool mc7_b163_db_queue(uint64_t gpu, uint64_t cores)
+{
+   return gpu == 0xc8700010 && __builtin_popcountll(cores) == 7 &&
+          __atomic_load_n(&db_queue, __ATOMIC_RELAXED);
+}
+
 static bool fc_visibility;
 bool mc7_b162_fc_visibility(uint64_t gpu, uint64_t cores)
 {
@@ -47,7 +54,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16.2 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.3 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -104,6 +111,8 @@ bool mc7_b16_policy_apply(void)
          def("DM_VK_PRUNE_MS", "2");
          def("DM_VK_ENC_SPIN", "40");
       } else {
+         if (!eq(getenv("MC7_DB_QUEUE"), "0"))
+            __atomic_store_n(&db_queue, true, __ATOMIC_RELAXED);
          /* ~10 submits/frame at the end of the capture. Do not split
           * inside a render pass, retain all guest sync boundaries. */
          def("DM_VK_CHUNK", "512");
@@ -129,7 +138,7 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16.2 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.3 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
 }

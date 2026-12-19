@@ -1,6 +1,6 @@
-# MC7 PanVK B16.2 Peanuts ID20
+# MC7 PanVK B16.3 Peanuts ID20
 
-Based on 3db80f136ba2c387d28b0246a3822eb14c861cd8 (B16.1 Peanuts, Mesa 26.3
+Based on ee3a4d499a61a1654ac5e5f39d4995c2c69bdf3d (B16.2 Peanuts, Mesa 26.3
 RC4 reconstruction). This is an experimental native Android ICD, independent
 of the vendor wrapper. Keep the existing app scale, frame cap, graphics PSO
 preference, resolution mode, texel visibility and texture formats.
@@ -49,3 +49,25 @@ changing fence completion. Look for the conservative Kbase flush message
 and compare subqueue marks with the last completed sequence if it fails.
 MC7_FC_VISIBILITY=0 disables the latter trial. Explicit app defaults win.
 Both cache maintenance and synchronous returns may cost time.
+
+## B16.3 Sparking ZERO
+
+The b208b0cc8ca4 B16.1 capture had 7.1 submissions and 7.1 parts per frame
+near frame 2700. Its sample ending at 2669 spent 52.3 ms/frame inside
+driver submits with GPU p50 of 121.9 ms. These intervals may overlap.
+The capture does not attribute that time to heap maintenance.
+
+On the exact DB title and MC7 device, start the worker's spare heaps with
+six 1 MiB chunks instead of ten. The first heap, synchronous fallback,
+growth cap, retirement checks and descriptor ring size stay unchanged.
+If the worker is busy when renewal is due, retry on the next draw submit
+while below twice both budgets. The existing 4x backpressure path stays
+intact. Smaller spares can cause more firmware growth requests.
+MC7_DB_QUEUE=0 opts out. FC keeps B16.2 behavior.
+
+Compare identical battles with warm caches. In panvk_display look for
+"MC7 B16.3 DB queue". Times are totals in microseconds per 256 successful
+submissions on a queue, for semaphore waits, cache flush / ring emission
+including forced sync, and heap management. Pressure counts trips to the
+backpressure path, which may already have completed. Check queue cost,
+skipped draws and GPU frame times independently. No FPS claim yet.
