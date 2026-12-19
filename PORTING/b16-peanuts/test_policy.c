@@ -31,6 +31,10 @@ static void fc(void)
    check("DM_VK_CS_ASYNC", "0");
    check("DM_VK_IMG_RESERVE_MB", "1280");
    check("DM_VK_PRUNE_MS", "2");
+   check("DM_VK_GIVEBACK_ASYNC", "0");
+   assert(mc7_b162_fc_visibility(0xc8700010, 0x7f));
+   assert(!mc7_b162_fc_visibility(0xc8700010, 0x3f));
+   assert(!mc7_b162_fc_visibility(0xc8700011, 0x7f));
    assert(mc7_b161_fc_guard());
    env("MC7_FC_BUFFER_GUARD", "0");
    assert(!mc7_b161_fc_guard());
@@ -53,6 +57,24 @@ static void sparking(void)
    check("DM_VK_CS_ASYNC", "0");
    check("DM_VK_PSO_ASYNC", "2");
    assert(!getenv("DM_VK_IMG_RESERVE_MB") && !getenv("DM_RES_SCALE"));
+}
+static void fc_override(void)
+{
+   env("DM_TEMP", "/data/app/temp/0100C49025D3E000");
+   env("DM_BUILD_COMMIT", "b208b0cc8ca4");
+   env("MC7_FC_VISIBILITY", "0");
+   env("DM_VK_GIVEBACK_ASYNC", "1");
+   assert(mc7_b16_policy_apply());
+   check("DM_VK_GIVEBACK_ASYNC", "1");
+   assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+}
+static void fc_legacy(void)
+{
+   env("DM_TEMP", "/data/app/temp/0100C49025D3E000");
+   env("DM_BUILD_COMMIT", "7ee9f0c957e9");
+   assert(mc7_b16_policy_apply());
+   assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+   assert(!getenv("DM_VK_GIVEBACK_ASYNC"));
 }
 static void manual(void)
 {
@@ -116,14 +138,20 @@ static void late(void)
 }
 int main(void)
 {
-   void (*tests[])(void) = {fc, db, kakarot, reject, late, sparking, manual};
+   void (*tests[])(void) = {fc, db, kakarot, reject, late, sparking, manual, fc_override, fc_legacy};
    /* Isolate process-global env and once state. */
    for (unsigned i=0; i<sizeof(tests)/sizeof(tests[0]); ++i) {
       pid_t p=fork();
       assert(p>=0);
-      if (!p) { tests[i](); _exit(0); }
+      if (!p) {
+         assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+         tests[i]();
+         if (tests[i] != fc)
+            assert(!mc7_b162_fc_visibility(0xc8700010, 0x7f));
+         _exit(0);
+      }
       int status; assert(waitpid(p,&status,0)==p);
       assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
    }
-   puts("7 B16.1 Peanuts policy cases PASS");
+   puts("9 B16.2 Peanuts policy cases PASS");
 }

@@ -16,6 +16,15 @@
 #define MC7_LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
 
+/* Peanuts runs one title per game process. Read once at policy selection,
+ * without getenv, logging or a mutex for each command stream. */
+static bool fc_visibility;
+bool mc7_b162_fc_visibility(uint64_t gpu, uint64_t cores)
+{
+   return gpu == 0xc8700010 && __builtin_popcountll(cores) == 7 &&
+          __atomic_load_n(&fc_visibility, __ATOMIC_RELAXED);
+}
+
 static bool eq(const char *s, const char *t) { return s && !strcmp(s, t); }
 
 static bool title(const char *path, const char *id)
@@ -38,7 +47,7 @@ static void def(const char *key, const char *value)
 {
    /* Never override explicit launcher or user values. */
    if (!getenv(key) && setenv(key, value, 0) == 0)
-      MC7_LOG("MC7 B16.1 Peanuts: %s=%s (default)", key, value);
+      MC7_LOG("MC7 B16.2 Peanuts: %s=%s (default)", key, value);
 }
 
 bool mc7_b16_policy_apply(void)
@@ -82,12 +91,16 @@ bool mc7_b16_policy_apply(void)
        * Let the user choose asynchronous graphics independently. */
       def("DM_VK_CS_ASYNC", "0");
       def("DM_VK_PSO_PREP_THREADS", "2");
-      def("DM_VK_GIVEBACK_ASYNC", "1");
+      /* FC B16.1 lost the GPU during a burst of remaps. Keep retirement on
+       * the original thread for this profile until validated on hardware. */
+      def("DM_VK_GIVEBACK_ASYNC", fc ? "0" : "1");
       def("DM_VK_CHUNK_PASS", "0");
       if (fc) {
          /* 22,510 major faults on one long frame. Leave room for the
           * guest while moving only already eligible evictions off spikes. */
          def("DM_VK_IMG_RESERVE_MB", "1280");
+         if (!eq(getenv("MC7_FC_VISIBILITY"), "0"))
+            __atomic_store_n(&fc_visibility, true, __ATOMIC_RELAXED);
          def("DM_VK_PRUNE_MS", "2");
          def("DM_VK_ENC_SPIN", "40");
       } else {
@@ -116,7 +129,7 @@ bool mc7_b16_policy_apply(void)
       if (n > 0 && (size_t)n < sizeof(cache))
          (void)setenv("DM_VK_PCACHE", cache, 0);
    }
-   MC7_LOG("MC7 B16.1 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
+   MC7_LOG("MC7 B16.2 Peanuts ID20: title=%s host=%s; native resolution and shader semantics retained",
            fc ? "FC" : "DB", host);
    return true;
 }

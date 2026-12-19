@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MC7 B16.1: RC4 adaptations from our Build 23. Expect the pinned RC4 tree."""
+"""MC7 B16.2: RC4 adaptations from our Build 23. Expect the pinned RC4 tree."""
 from pathlib import Path
 p = Path("source/work/mesa/src/util/disk_cache_os.c")
 s = p.read_text()
@@ -171,7 +171,7 @@ guard = """#ifdef __ANDROID__
       mc7_features.features.robustBufferAccess = VK_TRUE;
       mc7_ci.pNext = &mc7_features;
       pCreateInfo = &mc7_ci;
-      mesa_logi("MC7 B16.1 FC: robust buffer access enabled");
+      mesa_logi("MC7 B16.2 FC: robust buffer access enabled");
    }
 #endif
 
@@ -179,3 +179,37 @@ guard = """#ifdef __ANDROID__
 s = s.replace(anchor, guard + anchor, 1)
 s = s.replace('#include "mc7_peanuts_policy.h"', '#include "mc7_peanuts_policy.h"\n#include "util/log.h"', 1)
 p.write_text(s)
+
+# Use the Kbase conservative flush path for FC application command streams.
+# The init stream uses NULL wait_seqnos. Emit only the existing pre/post
+# CALL markers. Leave per-draw instrumentation and completion rules alone.
+p = root / "csf/panvk_vX_gpu_queue.c"
+s = p.read_text()
+inc = '#include "panvk_physical_device.h"'
+if s.count(inc) != 1:
+    raise SystemExit("Missing queue includes")
+s = s.replace(inc, inc + '\n#include "../mc7_peanuts_policy.h"', 1)
+start = s.index("kbase_subqueue_emit_job(struct panvk_gpu_queue *queue,")
+end = s.index("   cs_end(&b);", start)
+job = s[start:end]
+anchor = "   uint64_t target_seqno = subq->kbase.emitted_jobs + 1;"
+diag = "if (PANVK_DEBUG(KBASE_DIAG)) {"
+if job.count(anchor) != 1 or job.count(diag) != 3 or "cs_move32_to(&b, val32, flush_id);" not in job:
+    raise SystemExit("Unexpected Kbase job layout")
+guard = """
+   bool mc7_visible = false;
+#ifdef __ANDROID__
+   if (wait_seqnos && stream_size &&
+       mc7_b162_fc_visibility(gpu_id, dev->kmod.dev->props.shader_present)) {
+      mc7_visible = true;
+      flush_id = 0;
+      static unsigned reported;
+      if (!__atomic_load_n(&reported, __ATOMIC_RELAXED) &&
+          !__atomic_exchange_n(&reported, 1u, __ATOMIC_RELAXED))
+         mesa_logi("MC7 B16.2 FC: conservative Kbase flush and ring markers");
+   }
+#endif
+"""
+job = job.replace(anchor, anchor + guard, 1)
+job = job.replace(diag, "if (mc7_visible || PANVK_DEBUG(KBASE_DIAG)) {", 2)
+p.write_text(s[:start] + job + s[end:])
