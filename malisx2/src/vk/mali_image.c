@@ -211,7 +211,9 @@ choose_modifier(const struct mali_image *image, const enum pipe_format *formats,
     * modifier the display's plane lists) qualifies. */
    if (image->wsi_scanout || image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
       return DRM_FORMAT_MOD_LINEAR;
-   if (afbc &&
+   /* MC7: an emulated BC image's plane is written by the decoder's
+    * linear or u-interleaved stores, never AFBC. */
+   if (afbc && !image->bc_emu &&
        (arch == 7 ? v7_can_use_afbc(image, formats, info) : can_use_afbc(image, formats, arch)))
       return mali_afbc_can_ytr(formats[0]) ? MALI_MOD_AFBC_YTR : MALI_MOD_AFBC;
    if (image->vk.tiling == VK_IMAGE_TILING_LINEAR ||

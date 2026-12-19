@@ -1,4 +1,4 @@
-/* Runs bc.spv on lavapipe: argv: spv fmt width height in.bin out.bin tile_shift */
+/* Runs bc.spv on lavapipe: argv: spv fmt width height in.bin out.bin tile_shift [src_tile_shift] */
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,10 +6,10 @@
 #include <stdint.h>
 #define CK(x) do { VkResult r_ = (x); if (r_) { fprintf(stderr, "%s = %d\n", #x, r_); exit(1); } } while (0)
 static void *slurp(const char *p, size_t *n) { FILE *f = fopen(p, "rb"); fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f); void *b = malloc(*n); fread(b, 1, *n, f); fclose(f); return b; }
-struct push { uint64_t src, dst, sls, dls; uint32_t srs, drs, dx, dy, w, h, fmt, ts; };
+struct push { uint64_t src, dst, sls, dls; uint32_t srs, drs, dx, dy, w, h, fmt, ts, sx, sy, sts, pad; };
 int main(int argc, char **argv) {
    size_t spvn, inn; uint32_t *spv = slurp(argv[1], &spvn); void *in = slurp(argv[5], &inn);
-   uint32_t fmt = atoi(argv[2]), w = atoi(argv[3]), h = atoi(argv[4]), ts = atoi(argv[7]);
+   uint32_t fmt = atoi(argv[2]), w = atoi(argv[3]), h = atoi(argv[4]), ts = atoi(argv[7]), sts = argc > 8 ? atoi(argv[8]) : 0;
    VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_2};
    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &ai};
    VkInstance inst; CK(vkCreateInstance(&ici, NULL, &inst));
@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
    memcpy(maps[0], in, inn); memset(maps[1], 0xcd, outn);
    VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = bufs[0]};
    struct push p = {0}; p.src = vkGetBufferDeviceAddress(dev, &bai); bai.buffer = bufs[1]; p.dst = vkGetBufferDeviceAddress(dev, &bai);
-   p.srs = bw * bb; p.drs = drs; p.w = w; p.h = h; p.fmt = fmt; p.ts = ts;
+   p.srs = sts ? (bw + 15) / 16 * 256 * bb : bw * bb; p.sts = sts; p.drs = drs; p.w = w; p.h = h; p.fmt = fmt; p.ts = ts;
    VkShaderModuleCreateInfo smci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = spvn, .pCode = spv};
    VkShaderModule sm; CK(vkCreateShaderModule(dev, &smci, NULL, &sm));
    VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p};

@@ -81,6 +81,8 @@
 #include "mali_vk.h"
 
 static void bc_emu_unsupported(struct mali_cmd_buffer *cmd, const char *what);
+static void copy_bc_decode_image(struct mali_cmd_buffer *cmd, const struct mali_image *src,
+                                 const struct mali_image *dst, const VkImageCopy2 *r);
 
 /* ---------------------------------------------------------------------- */
 /* Surfaces                                                                */
@@ -837,8 +839,18 @@ MALI_PER_ARCH(CmdCopyImage2)(VkCommandBuffer commandBuffer, const VkCopyImageInf
       }
    }
 
+   /* MC7: a copy from an uncompressed image of the block's size into an
+    * emulated BC image (a block-compressed alias the GPU wrote, e.g. a
+    * 128-bit UINT image into BC3/BC7): each source texel is one block,
+    * decoded into the destination's plane. */
+   if (dst->bc_emu && !src->bc_emu) {
+      for (uint32_t i = 0; i < info->regionCount; i++)
+         copy_bc_decode_image(cmd, src, dst, &info->pRegions[i]);
+      return;
+   }
+
    /* MC7: emulated BC images copy as their decoded planes, between two
-    * of them with the same plane format only; a copy from or into
+    * of them with the same plane format only; a copy out of one into
     * another format would need the blocks themselves. */
    if ((src->bc_emu || dst->bc_emu) &&
        (!src->bc_emu || !dst->bc_emu || src->planes[0].format != dst->planes[0].format)) {
@@ -974,6 +986,71 @@ copy_bc_decode(struct mali_cmd_buffer *cmd, const struct vk_buffer *buf,
       .height = h,
       .fmt = code - 1,
       .dst_tile_shift = d.tile_shift,
+   };
+   const uint32_t base[3] = {0, 0, 0};
+   const uint32_t groups[3] = {DIV_ROUND_UP(DIV_ROUND_UP(w, 4), 8),
+                               DIV_ROUND_UP(DIV_ROUND_UP(h, 4), 8), layers};
+   MALI_PER_ARCH(cmd_dispatch_shader)(cmd, sh, NULL, &push, sizeof(push), base, groups);
+}
+
+/*
+ * MC7: an image -> image copy from an uncompressed image whose texel is
+ * one block (8 or 16 bytes) into an emulated BC image: the same decoder,
+ * its blocks read from the source image's texels (linear or u-interleaved).
+ * The extent counts source texels (blocks); the destination offset counts
+ * texels.
+ */
+static void
+copy_bc_decode_image(struct mali_cmd_buffer *cmd, const struct mali_image *src,
+                     const struct mali_image *dst, const VkImageCopy2 *r)
+{
+   const unsigned code = dst->bc_emu;
+   const bool small = code == 1 || code == 2 || code == 5 || code == 6;
+   const uint32_t block_bytes = small ? 8 : 16;
+   if (src->vk.samples > 1 || src->vk.image_type == VK_IMAGE_TYPE_3D ||
+       dst->vk.image_type == VK_IMAGE_TYPE_3D || mali_image_is_afbc(src)) {
+      bc_emu_unsupported(cmd, "a 3D, multisampled or AFBC block-compressed alias copy");
+      return;
+   }
+   struct copy_surface s, d;
+   image_surface(src, r->srcSubresource.aspectMask, r->srcSubresource.mipLevel,
+                 r->srcSubresource.baseArrayLayer, &s);
+   image_surface(dst, VK_IMAGE_ASPECT_COLOR_BIT, r->dstSubresource.mipLevel,
+                 r->dstSubresource.baseArrayLayer, &d);
+   if (s.block_w != 1 || s.block_h != 1 || s.block_bytes != block_bytes) {
+      bc_emu_unsupported(cmd, "a copy from an image of another texel size");
+      return;
+   }
+   const struct mali_shader *sh = MALI_PER_ARCH(meta_bc_decode_shader)(cmd);
+   if (!sh)
+      return;
+   const unsigned dl = r->dstSubresource.mipLevel;
+   const uint32_t lw = u_minify(dst->vk.extent.width, dl);
+   const uint32_t lh = u_minify(dst->vk.extent.height, dl);
+   const uint32_t dx = r->dstOffset.x, dy = r->dstOffset.y;
+   if (dx >= lw || dy >= lh)
+      return;
+   const uint32_t w = MIN2(r->extent.width * 4, lw - dx);
+   const uint32_t h = MIN2(r->extent.height * 4, lh - dy);
+   const uint32_t layers = subresource_layers(&src->vk, &r->srcSubresource, &r->extent);
+   if (!w || !h || !layers)
+      return;
+   struct mali_meta_bc_push push = {
+      .src = s.base,
+      .dst = d.base,
+      .src_layer_stride = s.layer_stride,
+      .dst_layer_stride = d.layer_stride,
+      .src_row_stride = s.row_stride,
+      .dst_row_stride = d.row_stride,
+      .dst_x = dx,
+      .dst_y = dy,
+      .width = w,
+      .height = h,
+      .fmt = code - 1,
+      .dst_tile_shift = d.tile_shift,
+      .src_x = r->srcOffset.x,
+      .src_y = r->srcOffset.y,
+      .src_tile_shift = s.tile_shift,
    };
    const uint32_t base[3] = {0, 0, 0};
    const uint32_t groups[3] = {DIV_ROUND_UP(DIV_ROUND_UP(w, 4), 8),

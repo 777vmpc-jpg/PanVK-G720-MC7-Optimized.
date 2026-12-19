@@ -3,9 +3,9 @@ import numpy as np
 from PIL import Image
 D = os.path.dirname(os.path.abspath(sys.argv[0]))
 rnd = random.Random(1234)
-def run(fmt, w, h, data, ts=0):
+def run(fmt, w, h, data, ts=0, sts=0):
     open(D+'/in.bin','wb').write(data)
-    subprocess.check_call([D+'/runner', os.environ.get('BC_SPV', D+'/bc.spv'), str(fmt), str(w), str(h), D+'/in.bin', D+'/out.bin', str(ts)])
+    subprocess.check_call([D+'/runner', os.environ.get('BC_SPV', D+'/bc.spv'), str(fmt), str(w), str(h), D+'/in.bin', D+'/out.bin', str(ts), str(sts)])
     return open(D+'/out.bin','rb').read()
 def dds(dxgi, w, h, data):
     hdr = bytearray(128)
@@ -60,6 +60,15 @@ for y in range(H):
     for x in range(W):
         un[y, x] = til[(y>>4)*tw*256 + (x>>4)*256 + ((spread(y&15)*3) ^ spread(x&15))]
 print('tiled     equal:', bool((un == lin).all())); fails += not (un == lin).all()
+# a block-compressed alias: the blocks are the texels of a u-interleaved 128-bit image
+bw, bh = W//4, H//4; tbw = (bw+15)//16; tbh = (bh+15)//16
+src = bytearray(tbw*tbh*256*16)
+for by in range(bh):
+    for bx in range(bw):
+        o = ((by>>4)*tbw*256 + (bx>>4)*256 + ((spread(by&15)*3) ^ spread(bx&15)))*16
+        src[o:o+16] = data[(by*bw+bx)*16:(by*bw+bx)*16+16]
+ali = np.frombuffer(run(10, W, H, bytes(src), 0, 4), np.uint32).reshape(H, W)
+print('alias     equal:', bool((ali == lin).all())); fails += not (ali == lin).all()
 data = blocks(4*2, 16)
 o = run(10, 13, 7, data)
 subprocess.check_call([D+'/ref', '10', '13', '7', D+'/in.bin', D+'/ref.bin'])

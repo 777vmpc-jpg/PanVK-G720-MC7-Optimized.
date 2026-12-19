@@ -966,6 +966,9 @@ struct mali_meta_bc_push {
    uint32_t width, height;    /* texels */
    uint32_t fmt;              /* mali_bc_emu_code - 1 */
    uint32_t dst_tile_shift;   /* 0 linear, 4 u-interleaved */
+   uint32_t src_x, src_y;     /* blocks */
+   uint32_t src_tile_shift;   /* 0 rows of blocks, 4 u-interleaved image */
+   uint32_t pad;
 };
 MALI_PER_ARCH_DECL(const struct mali_shader *, meta_bc_decode_shader,
                    (struct mali_cmd_buffer *cmd));
