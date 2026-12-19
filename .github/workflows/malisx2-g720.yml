@@ -40,7 +40,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-linux-android
           cargo install --locked bindgen-cli --version 0.71.1
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          test -x "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
       - name: Build for Android arm64 (API 29)
         run: |
           set -euo pipefail
