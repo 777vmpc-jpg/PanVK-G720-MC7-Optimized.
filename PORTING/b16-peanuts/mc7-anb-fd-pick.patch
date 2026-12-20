@@ -1,0 +1,56 @@
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 19ca5a2..bff5052 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -254,6 +254,36 @@ vk_gralloc_to_drm_explicit_layout(
+    return VK_SUCCESS;
+ }
+ 
++/* A MediaTek native handle can put an auxiliary gralloc fd first. Pick the
++ * handle's dma-buf that is big enough for the image (the PR #57 idea of
++ * davdxpx/peanuts-native, there for the guest-memory alias) instead of
++ * importing fd 0 and waiting for it to fail. Returns the index, 0 when fd 0
++ * qualifies or nothing does. */
++static int
++mc7_anb_fd_pick(const native_handle_t *h, VkDeviceSize min_len)
++{
++   for (int i = 0; i < h->numFds; i++) {
++      const int fd = h->data[i];
++      char path[64], target[160];
++      if (fd < 0)
++         continue;
++      int len = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
++      if (len <= 0 || (size_t)len >= sizeof(path))
++         continue;
++      ssize_t n = readlink(path, target, sizeof(target) - 1);
++      if (n < 0)
++         continue;
++      target[n] = '\0';
++      if (!strstr(target, "dmabuf") && !strstr(target, "dma_buf"))
++         continue;
++      off_t size = lseek(fd, 0, SEEK_END);
++      lseek(fd, 0, SEEK_SET);
++      if (size >= 0 && (VkDeviceSize)size >= min_len)
++         return i;
++   }
++   return 0;
++}
++
+ VkResult
+ vk_android_import_anb_memory(struct vk_device *device,
+                              struct vk_image *image,
+@@ -269,6 +299,14 @@ vk_android_import_anb_memory(struct vk_device *device,
+    device->dispatch_table.GetImageMemoryRequirements(
+       (VkDevice)device, (VkImage)image, &mem_reqs);
+ 
++   if (anb->format == HAL_PIXEL_FORMAT_RGBA_8888 && anb->handle->numFds > 1) {
++      const int pick = mc7_anb_fd_pick(anb->handle, mem_reqs.size);
++      if (pick > 0) {
++         dma_buf_fd = anb->handle->data[pick];
++         mesa_logi("panvk-anb: dma-buf FD[%d] picked by size", pick);
++      }
++   }
++
+    VkMemoryFdPropertiesKHR fd_props = {
+       .sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,
+    };
