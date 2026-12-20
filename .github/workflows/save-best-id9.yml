@@ -1,0 +1,89 @@
+name: Save best ID9 builds as releases
+
+# Copies two driver artifacts that expire soon (14-day retention) into
+# permanent releases. Nothing is rebuilt: the bytes are the ones the
+# original runs produced.
+on:
+  push:
+    branches: [ 'release/save-best-id9' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: '48586248740'
+            artifact: MC7-Mali-Vendor-Bridge-R118-P40-HyperOS4-ID9-118.40.114-NC3-L1
+            sha: 2862aa70672f96f0167292617c72f42861bc5831
+            tag: mc7-118.40.114-NC3-L1-run48586248740
+            title: MC7 Mali Vendor Bridge 118.40.114-NC3-L1 (melhor ID9, Peanuts 0.1.11)
+            notes: >-
+              Copia do artefato da https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./actions/runs/48586248740
+              (branch mali/mc7-114-nc3-l1-restored), salva antes de expirar.
+              Referencia do usuario: sombra dos jogadores certa com a camera 20:9 nativa do FC e torcida estavel.
+              Feita para o Peanuts Native 0.1.11; a camera 20:9 vale para o FC main 464512b3 (no update 655360 fica 16:9).
+              Restam: luz do FC mais escura e piscando nas cenas antes da partida; travadas de 1-2,5 s no DB ao trocar de cena.
+          - run: '49516737722'
+            artifact: MC7-b5-FC114-candidate-ID9
+            sha: 751b3c79c2d2336877958a8c3b501c46b34b9afd
+            tag: mc7-b5-FC114-run49516737722
+            title: MC7 b5 FC114 ID9 (melhor ID9, Peanuts Native 0.2.x)
+            notes: >-
+              Copia do artefato da https://github.com/777vmpc-jpg/PanVK-G720-MC7-Optimized./actions/runs/49516737722
+              (branch mali/mc7-b5-fc114), salva antes de expirar.
+              Torcida da 114 (estavel), FC com mediana de 46,5 fps nos testes. Para o Peanuts Native 0.2.x.
+              Resta: luz do gol esquerdo errada.
+    steps:
+      - name: Download the original artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: art
+
+      - name: List and check contents
+        run: |
+          set -euo pipefail
+          find art -type f -exec ls -l {} \;
+          if find art -type f \( -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' -o -iname '*.pem' -o -iname '*.key' \) | grep -q .; then
+            echo "a signing key is in the artifact; not publishing" >&2
+            exit 1
+          fi
+          for z in $(find art -type f -name '*.zip'); do
+            echo "== $z"; unzip -l "$z"
+            if unzip -Z1 "$z" | grep -iE '\.(jks|keystore|p12|pem|key)$'; then
+              echo "a signing key is in $z; not publishing" >&2
+              exit 1
+            fi
+          done
+
+      - name: Package as the artifact zip
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd art && zip -qr -X "../dist/${{ matrix.artifact }}.zip" .)
+          unzip -l "dist/${{ matrix.artifact }}.zip"
+          (cd dist && sha256sum *.zip > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${{ matrix.tag }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "${{ matrix.tag }}" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "${{ matrix.tag }}" dist/* --repo "$GITHUB_REPOSITORY" \
+              --target "${{ matrix.sha }}" --prerelease \
+              --title "${{ matrix.title }}" --notes "${{ matrix.notes }}"
+          fi
+          gh release view "${{ matrix.tag }}" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[].name)'
