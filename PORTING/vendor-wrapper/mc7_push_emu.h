@@ -45,7 +45,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescr
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!ci||!(ci->flags&VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR)){
         VkResult r0=fn(dev,ci,a,out);
-        if(r0==VK_SUCCESS&&ci&&out){grid_layout(dev,*out,ci);p40_bl_note(ci,*out);}
+        if(r0==VK_SUCCESS&&ci&&out)p40_bl_note(ci,*out);
         return r0;
     }
     VkDescriptorSetLayoutCreateInfo m=*ci;
@@ -77,7 +77,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_dsl(VkDevice dev,const VkDescr
  * (118.40.30-31: every allocation from a destroyed layout failed). Push
  * layouts are kept alive for the device's lifetime: a few per process. */
 static VKAPI_ATTR void VKAPI_CALL p40e_destroy_dsl(VkDevice dev,VkDescriptorSetLayout l,const VkAllocationCallbacks *a){
-    grid_layout(dev,l,NULL);
     if(p40_dsl_is_push(l)){
         static atomic_uint kept;
         if(atomic_fetch_add(&kept,1)<4)LOGI("P40 push emulation: push set layout kept alive for its sets");
@@ -99,7 +98,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_pl(VkDevice dev,const VkPipeli
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,ci,a,out);
     if(r!=VK_SUCCESS||!ci||!ci->setLayoutCount||ci->setLayoutCount>32)return r;
-    grid_layout_pair(dev,*out,ci);
     bool any=false;
     for(uint32_t i=0;i<ci->setLayoutCount&&!any;i++)any=ci->pSetLayouts[i]&&p40_dsl_is_push(ci->pSetLayouts[i]);
     if(!any)return r;
@@ -114,7 +112,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40e_create_pl(VkDevice dev,const VkPipeli
 }
 static VKAPI_ATTR void VKAPI_CALL p40e_destroy_pl(VkDevice dev,VkPipelineLayout pl,const VkAllocationCallbacks *a){
     pthread_mutex_lock(&p40_push_mu);
-    grid_layout_pair(dev,pl,NULL);
     struct p40_pl_entry **p=&p40_pl_map[p40_hash((uint64_t)(uintptr_t)pl)];
     while(*p&&(*p)->pl!=pl)p=&(*p)->next;
     if(*p){struct p40_pl_entry *e=*p;*p=e->next;free(e);}

@@ -50,7 +50,7 @@ static void mc7_sd_note(void){
 static VKAPI_ATTR void VKAPI_CALL mc7_sd_dispatch(VkCommandBuffer cb,uint32_t x,uint32_t y,uint32_t z){
     PFN_vkCmdDispatch fn=atomic_load(&mc7_sd_native_dispatch);if(!fn)return;
     bool on=mc7_sd_full(cb);
-    if(!grid_dispatch(fn,cb,x,y,z))fn(cb,x,y,z);
+    fn(cb,x,y,z);
     if(on){mc7_sd_full(cb);mc7_sd_note();}
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_sd_indirect(VkCommandBuffer cb,VkBuffer buf,VkDeviceSize off){

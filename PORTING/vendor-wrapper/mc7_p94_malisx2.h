@@ -8,9 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Keep historical choices. New mode 3 is only the docked FC 0.2.2.1
- * single-colour-attachment FP32 Inf-hold candidate. No B10G11R11,
- * feedback-loop emulation or global NaN rewrite. */
+/* 153: don't expand FC lighting to additional attachments by default
+ * on b208. Other host builds retain their previous console policy. */
 static inline int p94_light_mode(bool fc,bool exact,const char *opmode,const char *opt){
     if(!fc)return 0;
     if(opt&&*opt){
@@ -18,8 +17,8 @@ static inline int p94_light_mode(bool fc,bool exact,const char *opmode,const cha
         if(!strcmp(opt,"130")||!strcmp(opt,"2"))return 2;
         return 1; /* preserve previous explicit choice semantics */
     }
-    if(!opmode||!*opmode||!strcmp(opmode,"0"))return 1;
-    return exact&&!strcmp(opmode,"1")?3:0;
+    if(exact)return 0;
+    return !opmode||!*opmode||!strcmp(opmode,"0")?1:0;
 }
 static inline int p94_target_mode(int mode){
     return mode==2?1:mode==1?2:mode==3?3:0;

@@ -53,7 +53,6 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
-    VkDescriptorPool grid_pool; uint32_t grid_used;
     VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
     bool fbl_in,fbl_classic,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
@@ -275,15 +274,6 @@ static VkFormat r32_image_etc(VkImage img){
 }
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
-    if(c->grid_pool){
-        VkDevice dev=c->dev;
-        PFN_vkResetDescriptorPool reset=GRID_FN(vkResetDescriptorPool);
-        if(!retain||!reset||reset(dev,c->grid_pool,0)!=VK_SUCCESS){
-            GRID_FN(vkDestroyDescriptorPool)(dev,c->grid_pool,NULL);
-            c->grid_pool=VK_NULL_HANDLE;
-        }
-        c->grid_used=0;
-    }
     p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
@@ -795,10 +785,7 @@ static void mc7_tw_created(VkDevice dev,const VkBufferViewCreateInfo *ci,VkBuffe
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferViewCreateInfo *ci,const VkAllocationCallbacks *a,VkBufferView *out){
     BC_FN(PFN_vkCreateBufferView,fn,"vkCreateBufferView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r=fn(dev,ci,a,out);
-    if(r==VK_SUCCESS&&out){
-        grid_view_note(dev,*out,ci);
-        mc7_tw_created(dev,ci,*out);
-    }
+    if(r==VK_SUCCESS&&out)mc7_tw_created(dev,ci,*out);
     if(r==VK_SUCCESS){mc7_lg_view(ci);mc7_ld_view(ci);}
     if(ci&&nx_compat_mode()){
         /* 118.40.73: each format once (the first 48 (format, range) pairs
@@ -1390,8 +1377,7 @@ static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
  * source buffer is P42's private stage, written only by its readback (a
  * transfer), so the source dependency needs no drain of all commands. */
 static _Thread_local bool p56_own_src;
-#include "mc7_rvt.h"
-static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc,struct mc7_rvt_read *raw){
+static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
     if(!c||c->overflow||!n||n>256){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     struct bc_device *d=c->decoder;
@@ -1418,7 +1404,7 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
      * descriptor set. Reduce dispatches instead of caching guest data. */
     VkBufferImageCopy joined[256];
     uint32_t merged=0,reused=0;
-    if(!raw&&etc&&n>1&&p75_on()){
+    if(etc&&n>1&&p75_on()){
         uint32_t count=mc7_bc_batch_layers(joined,regions,n,block);
         merged=n-count;
         regions=joined;n=count;
@@ -1439,13 +1425,13 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
            !cv12_upload_pitch((uint32_t)w,(uint32_t)h,r->bufferRowLength,r->bufferImageHeight,block,&row,&slice)||
            r->bufferOffset%4||r->imageSubresource.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
         uint64_t in=(z-1)*slice+((h-1)/4)*row+((w+3)/4)*block;
-        if(!raw&&etc&&n==1&&cv12_pack_upload((uint32_t)w,(uint32_t)h,z,block,row,slice,&compact)){
+        if(etc&&n==1&&cv12_pack_upload((uint32_t)w,(uint32_t)h,z,block,row,slice,&compact)){
             source_row=row;source_slice=slice;
             row=compact.row;slice=compact.slice;in=compact.bytes;
         }
         /* Identical compressed source and geometry: both image writes
          * consume the same immutable decoded bytes in this batch. */
-        if(!raw&&etc&&i&&p75_on()&&mc7_bc_same_source(&regions[i-1],r)){
+        if(etc&&i&&p75_on()&&mc7_bc_same_source(&regions[i-1],r)){
             decoded[i]=*r;
             decoded[i].bufferOffset=decoded[i-1].bufferOffset;
             decoded[i].bufferRowLength=decoded[i-1].bufferRowLength;
@@ -1461,11 +1447,10 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
         uint64_t need=inplace?in:in+out;
         if(in>BC_MAX_BYTES||out>BC_MAX_BYTES||total+need+128>BC_MAX_BYTES){bc_record_error(c,VK_ERROR_OUT_OF_DEVICE_MEMORY,fmt);return;}
         copies[i]=(VkBufferCopy){.srcOffset=r->bufferOffset,.dstOffset=total,.size=in};
-        const uint64_t pad=raw?255u:63u;
-        total=(total+in+pad)&~pad;
+        total=(total+in+63)&~63ull;
         decoded[i]=*r;decoded[i].bufferOffset=inplace?copies[i].dstOffset:total;decoded[i].bufferRowLength=etc?0:(uint32_t)(dst_row/texel);decoded[i].bufferImageHeight=0;
         if(inplace){inplace_regions++;inplace_bytes+=out;}
-        else total=(total+out+pad)&~pad;
+        else total=(total+out+63)&~63ull;
         pc[i]=(struct panvk_bc_decode_push){.src_row_B=(uint32_t)row,.src_slice_B=(uint32_t)slice,
            .dst_row_B=(uint32_t)dst_row,.dst_slice_B=(uint32_t)(dst_row*h),.width=(int32_t)w,.height=(int32_t)h,.depth=(int32_t)z,.format=fmt};
         if(etc){
@@ -1518,7 +1503,7 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
         }
         nc=compact.count;
     }
-    if(!raw&&etc){
+    if(etc){
         if(reused){
             nc=0;
             for(uint32_t i=0;i<n;i++)if(!repeat[i])copies[nc++]=copies[i];
@@ -1526,10 +1511,7 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
         nc=mc7_coalesce_copies(copies,nc);
     }
     if(nc<n)atomic_fetch_add_explicit(&r47_copy_regions_saved,n-nc,memory_order_relaxed);
-    if(raw){
-        for(uint32_t i=0;i<n;i++)raw->in[i].bufferOffset=copies[i].dstOffset;
-        raw->read(cb,raw->src,raw->layout,t->buf,n,raw->in);
-    }else copy(cb,src,t->buf,nc,copies);
+    copy(cb,src,t->buf,nc,copies);
     reuse.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|(inplace_regions?VK_ACCESS_SHADER_WRITE_BIT:0);
     reuse.size=total;
     bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,NULL,1,&reuse,0,NULL);
@@ -1591,9 +1573,6 @@ static void bc_copy_batch_impl(VkCommandBuffer cb,VkBuffer src,VkImage img,VkIma
     }
     uint64_t done=atomic_fetch_add_explicit(&bc_uploads,1,memory_order_relaxed)+1;
     if(done<=8||done%1024==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
-}
-static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc){
-    bc_copy_batch_impl(cb,src,img,layout,n,regions,fmt,c,etc,astc,NULL);
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source

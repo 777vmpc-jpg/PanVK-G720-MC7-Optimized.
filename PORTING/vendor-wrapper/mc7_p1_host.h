@@ -154,7 +154,11 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
         if(!prev||!strcmp(prev,"shader,texture"))setenv("DM_MEM_FILEBACK_KINDS","shader",1);
     }
     setenv("DM_VK_CHUNK","512",0);
-    setenv("DM_VK_ENC_BATCH","4096",0);
+    /* 153: restore 148 encoder cadence. Avoid generating P94 FP32
+     * variants for this title, some fail validation on stock b208.
+     * Explicit settings and the original shader validation still apply. */
+    setenv("MC7_TRUNC_OPT","0",0);
+    setenv("DM_VK_ENC_BATCH","8192",0);
     setenv("DM_VK_ENC_TAIL","32768",0);
     if(!getenv("MC7_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","4",1);
     if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","131072",1);

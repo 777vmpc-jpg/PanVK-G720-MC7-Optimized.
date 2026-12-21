@@ -211,23 +211,6 @@ static bool mc7_bc_copy_from_image(VkCommandBuffer cb,VkImage src,VkImageLayout 
             }
             if(need>stage)stage=need;
         }
-        if(fast&&mc7_db114()&&p1_host_0221(getenv("DM_BUILD_COMMIT"))&&
-           si.type==VK_IMAGE_TYPE_2D&&si.native_format==VK_FORMAT_R32G32B32A32_UINT&&
-           (fmt==VK_FORMAT_BC3_UNORM_BLOCK||fmt==VK_FORMAT_BC3_SRGB_BLOCK)&&
-           r44_is_astc(etc)&&r45_astc_pipe(fmt)&&d->pipe[r45_astc_pipe(fmt)]&&
-           atomic_load(&bc_native_copy)&&!p56_own_src){
-            struct mc7_rvt_read raw={.read=rb,.src=src,.layout=sl};
-            VkBufferImageCopy out[32];
-            if(mc7_rvt_tiles(regions,n,di.extent,BC_MAX_BYTES,raw.in,out)){
-                /* Same decoder and transfer-to-compute dependency. Read the
-                 * block image directly into the command-local decoder buffer. */
-                bc_copy_batch_impl(cb,VK_NULL_HANDLE,dst,dl,n,out,fmt,c,true,true,&raw);
-                static atomic_uint reports;
-                if(!c->error&&atomic_fetch_add(&reports,1)<4)
-                    LOGI("MC7 151 direct RVT BC3 to ASTC regions=%u",n);
-                return true;
-            }
-        }
     }
     struct bc_temp *t=NULL;
     VkResult r=bc_temp_alloc(c,d,stage,&t);

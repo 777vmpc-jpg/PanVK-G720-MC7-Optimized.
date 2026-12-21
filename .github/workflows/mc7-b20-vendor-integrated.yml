@@ -1,4 +1,4 @@
-name: MC7 152 MaliPeanutGPT CP3.1 ID9 - software Vulkan and ARM64 package
+name: MC7 153 Native ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -34,7 +34,7 @@ jobs:
           ref: 'b208b0cc8ca47ddb38acfe956aa6e7a6a07847d2'
           persist-credentials: false
           path: native022
-      - name: Test private grid descriptor set and direct RVT eligibility
+      - name: Lab only - test grid and direct RVT outside the packaged driver
         run: |
           set -euo pipefail
           src=harness/PORTING/vendor-wrapper
@@ -945,7 +945,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 152 ID9 with MaliPeanutGPT CP3.1 shader port
+      - name: Package MC7 153 Native ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -953,26 +953,31 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-152-MaliPeanutGPT-ID9",
-                      description="MaliPeanutGPT CP3.1 (5fda9d8) atomic SSBO and size query port for Hogwarts on stock b208. ID9 private set, application aspect ratio, FC 114/B5 crowd. Experimental.",
-                      author="MC7", packageVersion="MC7-152-MaliPeanutGPT-ID9",
+          meta = dict(schemaVersion=1, name="MC7-153-Native-ID9",
+                      description="148-based ID9 bridge, CP3.1 host detection. Staged BC transfers, original compute dispatch, native FC attachment selection on b208, 114/B5 crowd and app aspect ratio. Device validation pending.",
+                      author="MC7", packageVersion="MC7-153-Native-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           grep -aFq 'Copyright (c) 2026 Swap2-Native contributors' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MaliPeanutGPT CP3.1, dm/gfx/vk_android/vka_spvpatch.c' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-152-MaliPeanutGPT-ID9.zip
+          grep -aFq '118.40.153-Native-ID9' dist/package/libvulkan_mc7_vendor.so
+          if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
+            echo "Lab-only paths in package" >&2
+            exit 1
+          fi
+          archive=MC7-153-Native-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 152 ID9 driver ZIP
+      - name: Upload MC7 153 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-152-MaliPeanutGPT-ID9
-          path: dist/MC7-152-MaliPeanutGPT-ID9.zip
+          name: MC7-153-Native-ID9
+          path: dist/MC7-153-Native-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

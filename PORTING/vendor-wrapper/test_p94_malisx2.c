@@ -3,10 +3,14 @@
 #include "mc7_p94_malisx2.h"
 #define OP(n,op) (((n)<<16)|(op))
 int main(int argc,char **argv){
-    assert(p94_light_mode(true,true,"1",NULL)==3);
-    assert(p94_light_mode(true,true,"0",NULL)==1);
-    assert(p94_light_mode(true,true,NULL,NULL)==1);
+    assert(p94_light_mode(true,true,"1",NULL)==0);
+    assert(p94_light_mode(true,true,"0",NULL)==0);
+    assert(p94_light_mode(true,true,NULL,NULL)==0);
     assert(p94_light_mode(true,false,"1",NULL)==0);
+    assert(p94_light_mode(true,false,"0",NULL)==1);
+    assert(p94_light_mode(true,false,NULL,NULL)==1);
+    assert(p94_light_mode(true,true,"1","")==0);
+    assert(p94_target_mode(p94_light_mode(true,true,"1",NULL))==0);
     assert(p94_light_mode(false,true,"1",NULL)==0);
     assert(p94_light_mode(true,true,"1","0")==0);
     assert(p94_light_mode(true,true,"1","1")==1);

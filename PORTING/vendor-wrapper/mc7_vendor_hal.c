@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.148-NC3-L1-N021-CV2P11 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.153-Native-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -518,6 +518,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
 #include "mc7_peanut_gpt.h"
+#include "mc7_mpg_notice.h"
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
 #include "mc7_p38_budget.h"
@@ -583,7 +584,6 @@ static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *litera
     }
     return fn;
 }
-#include "mc7_grid.h"
 #include "mc7_p93_malisx2.h"
 #include "mc7_p76_pipeline_cache.h"
 /* Only known NXNative application directories, private owner-checked.
@@ -915,10 +915,8 @@ static bool p40_fbl_name(const char *e);
  *      those builds ever had a pass reopened for a draw sampling its own attachment, and the 256x1 exposure pipelines are the same 63-65 with twins in both sets:
  *      what differs for the lighting is the Inf hold of multi-channel 32-bit float targets, so that stays.
  *   2  the full 118.40.130 set (MC7_LIGHT_SET=130): feedback-loop emulation, P66 in every shader, B10G11R11 twins.
- * P94 (148): on the exact Native 0.2.2.1 FC docked path, add only the
- * Inf hold for a single multi-channel FP32 attachment. The latest user
- * reports wrong lighting at 1080p; do not change mixed MRTs, shadows,
- * the crowd mirror, render dimensions or the full 130 profile.
+ * 153: b208 FC uses the original attachment selection in both modes.
+ * The ordinary B5 NaN guard remains independent of P94 Inf handling.
  * Original explicit MC7_LIGHT_SET choices remain authoritative. */
 #include "mc7_p94_malisx2.h"
 static atomic_int p80_state=-1;
@@ -1108,7 +1106,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
-            LOGI("MC7 151 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("MC7 153 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
@@ -1371,8 +1369,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     PFN_vkGetPhysicalDeviceProperties hdr_prop=atomic_load(&p35_native_props);
     if(query&&hdr_prop){
         VkPhysicalDeviceProperties hp={0};hdr_prop(pd,&hp);
-        if(p1_host_0221(host_build)&&p40_hogwarts_host(host_build)&&p40_push_emu())
-            grid_start(*out,&hp);
         if(hp.apiVersion>=VK_API_VERSION_1_3){
             VkPhysicalDeviceTextureCompressionASTCHDRFeatures hdr={
                 .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES};
@@ -1442,7 +1438,6 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
     bc_destroy_device(dev);
-    grid_stop(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
@@ -1577,7 +1572,7 @@ static const VkBufferUsageFlags guest_usage =
     VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT|
     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
-static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer_inner(VkDevice dev,
+static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
     const VkBufferCreateInfo *info,const VkAllocationCallbacks *alloc,VkBuffer *out)
 {
     PFN_vkCreateBuffer fn=(PFN_vkCreateBuffer)r56_cached_proc(dev,"vkCreateBuffer");
@@ -1625,12 +1620,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer_inner(VkDevice dev,
         r=fn(dev,info,alloc,out);
     return r;
 }
-static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
-    const VkBufferCreateInfo *info,const VkAllocationCallbacks *alloc,VkBuffer *out){
-    VkResult r=bridge_create_buffer_inner(dev,info,alloc,out);
-    if(r==VK_SUCCESS&&out)grid_buffer_note(dev,*out,info);
-    return r;
-}
 static VKAPI_ATTR void VKAPI_CALL bridge_buffer_req(VkDevice dev,VkBuffer buffer,VkMemoryRequirements *out)
 {
     PFN_vkGetBufferMemoryRequirements fn=(PFN_vkGetBufferMemoryRequirements)r56_cached_proc(dev,"vkGetBufferMemoryRequirements");
@@ -1642,7 +1631,6 @@ static VKAPI_ATTR void VKAPI_CALL bridge_buffer_req(VkDevice dev,VkBuffer buffer
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer buffer,const VkAllocationCallbacks *alloc)
 {
-    grid_buffer_note(dev,buffer,NULL);
     if(pending_guest.dev==dev&&pending_guest.buffer==buffer)memset(&pending_guest,0,sizeof(pending_guest));
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
@@ -2402,10 +2390,8 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result);
 #include "mc7_texel_probe.h"
 #include "mc7_lgrid_dump.h"
 #include "mc7_diag75.h"
-static bool grid_dispatch(PFN_vkCmdDispatch,VkCommandBuffer,uint32_t,uint32_t,uint32_t);
 #include "mc7_serial.h"
 #include "mc7_bc_upload.h"
-#include "mc7_grid_dispatch.h"
 #include "mc7_tbuf_twin.h"
 #include "mc7_bindless_fill.h"
 #include "mc7_push_emu.h"
@@ -2413,11 +2399,6 @@ static bool grid_dispatch(PFN_vkCmdDispatch,VkCommandBuffer,uint32_t,uint32_t,ui
 #include "mc7_menu_fill.h"
 static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescriptorSetAllocateInfo *ai,VkDescriptorSet *out){
     VkResult r=r60_alloc_desc(dev,ai,out);
-    if(r==VK_SUCCESS&&ai&&out&&grid_enabled(dev)){
-        pthread_mutex_lock(&grid_mu);
-        for(uint32_t i=0;i<ai->descriptorSetCount;i++)grid_invalidate(out[i]);
-        pthread_mutex_unlock(&grid_mu);
-    }
     uintptr_t bl=atomic_load(&p40_bl_layout);
     if(r==VK_SUCCESS&&bl&&ai&&out&&ai->pSetLayouts)
         for(uint32_t i=0;i<ai->descriptorSetCount;i++)
@@ -3044,8 +3025,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         size_t pn=0;uint32_t *pw=p69_chain(dev,h,pre_uw->pCode,pre_uw->codeSize/4,&pn);
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
-    if(r==VK_SUCCESS&&out&&!ta_skip&&grid_enabled(dev)&&mc7_ta_on()>0)
-        grid_module(dev,*out,pre_ta);
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
     free(p);free(w18_previous);
@@ -3053,7 +3032,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    grid_module(dev,m,NULL);
     p84_forget(dev,m);
     mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
@@ -4164,19 +4142,6 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const 
 {
     return p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))));
 }
-static VKAPI_ATTR VkResult VKAPI_CALL grid_compute(VkDevice dev,VkPipelineCache cache,uint32_t n,
-    const VkComputePipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out){
-    PFN_vkCreateComputePipelines create=GRID_FN(vkCreateComputePipelines);
-    if(!create)return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult r=create(dev,cache,n,ci,a,out);
-    if(r==VK_SUCCESS&&ci&&out&&!a&&grid_enabled(dev))
-        for(uint32_t i=0;i<n;i++)grid_variant(dev,cache,ci+i,out[i]);
-    return r;
-}
-static VKAPI_ATTR void VKAPI_CALL grid_destroy_pipeline(VkDevice dev,VkPipeline pipe,const VkAllocationCallbacks *a){
-    grid_forget_pipe(dev,pipe);
-    GRID_FN(vkDestroyPipeline)(dev,pipe,a);
-}
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
     if (!name) return NULL;
@@ -4192,10 +4157,6 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
             return (PFN_vkVoidFunction)p40_io_pipelines;
         }
         if(real&&!strcmp(name,"vkDestroyShaderModule"))return (PFN_vkVoidFunction)p40_io_destroy_module;
-        if(real&&grid_enabled(dev)){
-            if(!strcmp(name,"vkCreateComputePipelines"))return (PFN_vkVoidFunction)grid_compute;
-            if(!strcmp(name,"vkDestroyPipeline"))return (PFN_vkVoidFunction)grid_destroy_pipeline;
-        }
     }else if(p40_fbl_emu()&&real&&!strcmp(name,"vkCreateGraphicsPipelines")){
         PFN_vkVoidFunction next=intercept_device(name,real);
         atomic_store(&p40_fbl_pipes_next,(PFN_vkCreateGraphicsPipelines)next);
@@ -5496,7 +5457,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
-        if(mc7_db114())LOGI("P90 DB textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
+        if(mc7_db114())LOGI("MC7 153 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
         if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
