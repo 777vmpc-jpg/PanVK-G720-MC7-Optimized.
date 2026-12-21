@@ -110,6 +110,9 @@ static void automatic(void){
     puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
 }
 int main(int argc,char **argv){
+    /* Explicitly enable the legacy camera only in its own test cases.
+     * The unmodified Witcher launch must inherit the app's settings. */
+    if(argc!=2||strcmp(argv[1],"witcher"))assert(!setenv("MC7_AUTO_20_9","1",1));
     if(argc==6&&!strcmp(argv[1],"wide")){
         setenv("DM_TEMP","/t/01003D100E9C6000",1);
         setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
@@ -132,9 +135,9 @@ int main(int argc,char **argv){
         setenv("MC7_UW","1",1);
         assert(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")));
         assert(!mc7_uw_on()&&!mc7_uw_ui_on());
-        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9"));
-        assert(!strcmp(getenv("DM_VK_STRETCH"),"0"));
-        puts("Witcher Fit without shader squeeze PASS");return 0;
+        assert(!getenv("DM_VK_PICTURE_ASPECT"));
+        assert(!strcmp(getenv("DM_VK_STRETCH"),"1"));
+        puts("Witcher application aspect and stretch retained without shader squeeze PASS");return 0;
     }
     if(argc==2&&!strcmp(argv[1],"auto")){automatic();return 0;}
     if(argc<10)return 2;
