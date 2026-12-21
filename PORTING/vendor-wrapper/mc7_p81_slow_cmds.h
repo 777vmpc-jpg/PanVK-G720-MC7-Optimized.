@@ -29,8 +29,12 @@ static bool p81_on(void){
     int o=atomic_load_explicit(&on,memory_order_relaxed);
     if(o<0){
         if(!getenv("DM_TEMP"))return false;                      /* asked again once the title is known */
-        const char *e=getenv("MC7_SLOW_CMDS");
-        o=nx_compat_mode()&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))&&!(e&&!strcmp(e,"0"));   /* 118.40.136: Sparking! ZERO too */
+        const char *e=getenv("MC7_SLOW_CMDS"),*build=getenv("DM_BUILD_COMMIT");
+        const bool db=mc7_db114();
+        if(db&&!e&&(!build||!*build))return false; /* readiness is not gameplay */
+        const bool quiet=db&&p1_host_0221(build);
+        o=nx_compat_mode()&&(p1_title("/0100C49025D3E000")||db)&&
+            (e?strcmp(e,"0")!=0:!quiet);
         atomic_store_explicit(&on,o,memory_order_relaxed);
         LOGI("P81 slow command-path call log: %s (calls of 20 ms or more, a summary every 30 s; MC7_SLOW_CMDS=0 off)",o?"on":"off");
     }

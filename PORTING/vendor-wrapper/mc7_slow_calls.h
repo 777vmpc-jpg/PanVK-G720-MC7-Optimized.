@@ -29,7 +29,10 @@ static bool p57_on(void){
         /* 118.40.134: FC 27 times the new-image path again (its 400-2200 ms replay stalls in the 118.40.133 log have no named cause: the host's "new images ...
          * with their first content" covers its work and the driver's together); the descriptor writes, thousands a frame, stay untimed for it (p57_ups_timed) */
         /* 118.40.136: Sparking! ZERO too (its 13.5 s first frame, 4.2 s and 2.9 s stalls in the 118.40.134 log are new-image work: 2366, 190 and 461 images) */
-        bool quiet=p1_title("/01003D100E9C6000");
+        const char *build=getenv("DM_BUILD_COMMIT");
+        const bool db=mc7_db114();
+        if(db&&!e&&(!build||!*build))return false; /* do not cache before host identification */
+        bool quiet=p1_title("/01003D100E9C6000")||(db&&p1_host_0221(build));
         o=nx_compat_mode()&&(e?strcmp(e,"0")!=0:!quiet);
         atomic_store(&on,o);
         LOGI("P57 slow driver call log: %s (calls of 20 ms or more; MC7_SLOW_LOG=0 off)",o?"on":"off");
