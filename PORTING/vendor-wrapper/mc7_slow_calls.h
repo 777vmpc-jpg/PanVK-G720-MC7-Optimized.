@@ -142,6 +142,7 @@ static bool p57_ups_timed(void){
 static VKAPI_ATTR void VKAPI_CALL p57_update_sets(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
     uint64_t t0=p57_ups_timed()?p57_start():0;
     p48_update_sets(dev,n,w,m,c);
+    grid_writes(dev,n,w,m,c);
     if(t0)p57_end(P57_UPDATE_SETS,t0,"%u writes, %u copies",n,m);
 }
 /* 118.40.109: image binds (the vendor's own entry points until now), the

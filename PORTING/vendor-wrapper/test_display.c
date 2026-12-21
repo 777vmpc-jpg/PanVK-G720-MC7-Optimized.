@@ -15,6 +15,9 @@ int main(void){
     setenv("DM_TEMP","/t/01003D100E9C6000",1);
     setenv("PN_BUILD_ID","00000000000000000000000000000000",1);
     setenv("DM_VK_STRETCH","1",1);
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!getenv("DM_VK_PICTURE_ASPECT"));
+    assert(!strcmp(getenv("DM_VK_STRETCH"),"1"));
+    setenv("MC7_AUTO_20_9","1",1);
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
     assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"16:9")&&!strcmp(getenv("MC7_UW"),"0"));
     setenv("PN_BUILD_ID",tw,1);
@@ -57,7 +60,7 @@ int main(void){
     setenv("MC7_AUTO_20_9","0",1);
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!getenv("DM_VK_PICTURE_ASPECT"));
     unsetenv("MC7_AUTO_20_9");
-    assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
     assert(mc7_display_20_9("2400:1080")&&!mc7_display_20_9("20:9x"));
     puts("0.2.0 / 0.2.1 display, native FC27, shader fallback PASS");
 }

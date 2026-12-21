@@ -101,6 +101,7 @@ static void mc7_tw_created(VkDevice dev,const VkBufferViewCreateInfo *ci,VkBuffe
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_tw_destroy_view(VkDevice dev,VkBufferView view,const VkAllocationCallbacks *a){
     MC7_TW_FN(PFN_vkDestroyBufferView,fn,"vkDestroyBufferView",dev);if(!fn)return;
+    grid_view_note(dev,view,NULL);
     VkBufferView tv=view&&atomic_load(&mc7_tw_live)?mc7_tw_take(view):VK_NULL_HANDLE;
     if(tv)fn(dev,tv,NULL);
     fn(dev,view,a);

@@ -68,7 +68,7 @@ int main(void){
     assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
     assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
-    assert(!strcmp(getenv("DM_VK_CHUNK"),"512")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"8192"));
+    assert(!strcmp(getenv("DM_VK_CHUNK"),"512")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"4096"));
     assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"4")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
     reset("/t/010035F022078000");
     assert(!setenv("MC7_TBUF_GW","0",1));
@@ -93,6 +93,12 @@ int main(void){
     mc7_peanut_gpt_apply_defaults(false);
     assert(!strcmp(getenv("DM_VK_DISPATCH_ORDER"),"0"));
     for(size_t j=0;j<sizeof(mali_only)/sizeof(*mali_only);j++)assert(!getenv(mali_only[j]));
+    unsetenv("DM_VK_PREWARM");unsetenv("DM_VK_PSO_PREP_THREADS");
+    assert(mc7_alt021_start("b208b0cc8ca4",2900));
+    assert(!strcmp(getenv("DM_VK_PREWARM"),"1")&&!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"1"));
+    assert(!setenv("DM_VK_PREWARM","0",1)&&!setenv("DM_VK_PSO_PREP_THREADS","0",1));
+    assert(mc7_alt021_start("b208b0cc8ca4",2900));
+    assert(!strcmp(getenv("DM_VK_PREWARM"),"0")&&!strcmp(getenv("DM_VK_PSO_PREP_THREADS"),"0"));
     assert(!setenv("DM_VK_DISPATCH_ORDER","1",1));
     mc7_peanut_gpt_apply_defaults(false);
     assert(!strcmp(getenv("DM_VK_DISPATCH_ORDER"),"1"));

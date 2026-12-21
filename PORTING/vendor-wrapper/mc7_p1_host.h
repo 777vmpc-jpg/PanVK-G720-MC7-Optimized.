@@ -154,7 +154,7 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
         if(!prev||!strcmp(prev,"shader,texture"))setenv("DM_MEM_FILEBACK_KINDS","shader",1);
     }
     setenv("DM_VK_CHUNK","512",0);
-    setenv("DM_VK_ENC_BATCH","8192",0);
+    setenv("DM_VK_ENC_BATCH","4096",0);
     setenv("DM_VK_ENC_TAIL","32768",0);
     if(!getenv("MC7_UPLOAD_MT"))setenv("DM_VK_UPLOAD_MT","4",1);
     if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","131072",1);
@@ -191,13 +191,14 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
      * startup prewarm worker creation, not the guest's asynchronous
      * graphics/compute policy or the validated cache entries.
      * Preserve explicit zero/one/two, including diagnostic off. */
+    const bool grid_limited=p1_host_0221(build)&&p1_title("/0100F7E00C70E000")&&avail&&avail<4096u;
     if(p1_title("/0100C49025D3E000")||mc7_w5_witcher(build)||
        p1_title("/0100F7E00C70E000")){
         const char *pre=getenv("DM_VK_PREWARM");
         char *end=NULL;
         long workers=pre?strtol(pre,&end,10):0;
-        if(!pre||(end!=pre&&!*end&&workers>2))
-            if(setenv("DM_VK_PREWARM","2",1))ok=false;
+        if(!pre||(end!=pre&&!*end&&workers>(grid_limited?1:2)))
+            if(setenv("DM_VK_PREWARM",grid_limited?"1":"2",1))ok=false;
     }
     /* B8: exact Hogwarts, startup pressure trial. The host's preparing
      * step runs before game code and supports PSO_PREP_THREADS. Cap only
@@ -207,8 +208,8 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     if(p1_title("/0100F7E00C70E000")){
         const char *s=getenv("DM_VK_PSO_PREP_THREADS");char *end=NULL;
         long n=s?strtol(s,&end,10):0;
-        if(!s||(end!=s&&!*end&&n>2))
-            if(setenv("DM_VK_PSO_PREP_THREADS","2",1))ok=false;
+        if(!s||(end!=s&&!*end&&n>(grid_limited?1:2)))
+            if(setenv("DM_VK_PSO_PREP_THREADS",grid_limited?"1":"2",1))ok=false;
     }
     if(!getenv("DM_VK_PCACHE")&&!getenv("DM_VK_PREWARM_FILE")){
         const char *temp=getenv("DM_TEMP");
@@ -386,11 +387,7 @@ static inline bool mc7_cv6_performance(const char *build){
 }
 static inline bool mc7_w5_witcher_defaults(const char *build){
     if(!mc7_w5_witcher(build))return false;
-    /* mc7_display_prepare selects the camera after checking the pack. */
-    setenv("MC7_AUTO_20_9","1",1);
-    setenv("MC7_UW","0",1);
-    setenv("DM_VK_STRETCH","0",1);
-    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
+    /* Leave the app's projection and presentation policy intact. */
     /* The old split is not atomic under concurrent writes. Native may
      * still show the vendor erratum; do not claim the erratum is solved. */
     setenv("MC7_TBUF_ATOMIC","0",1);

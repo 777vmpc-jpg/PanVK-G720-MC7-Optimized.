@@ -98,6 +98,8 @@ int main(int argc,char **argv){
     assert(!unsetenv("DM_VK_ZSHARE"));
     assert(!unsetenv("DM_VK_IMG_DEAD"));
     assert(mc7_fc27_docked_655360(host,MC7_FC_BUILD_655360,NULL));
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
+    assert(!setenv("MC7_AUTO_20_9","1",1));
     assert(mc7_display_prepare()==MC7_DISPLAY_FC);
     assert(!setenv("DM_TEMP",titles[1],1));
     assert(!setenv("PN_BUILD_ID","4BC4A8A814FD46A4831B3AA8E689886B0104C339000000000000000000000000",1));

@@ -23,7 +23,7 @@ static inline bool mc7_display_plan(void){
 }
 static inline bool mc7_display_enabled(void){
     const char *opt=getenv("MC7_AUTO_20_9");
-    return !opt||strcmp(opt,"0");
+    return opt&&!strcmp(opt,"1");
 }
 static inline bool mc7_display_20_9(const char *s){
     unsigned w,h;char end;
@@ -36,7 +36,7 @@ static inline enum mc7_display_mode mc7_display_prepare(void){
     bool ready=!tmp||!*tmp;
     const bool fcplan=mc7_fc_camera_plan_active()||mc7_fc_camera_selected();
     bool plan=fcplan||mc7_display_plan();
-    if(!mc7_display_enabled()&&!fcplan)return MC7_DISPLAY_HOST;
+    if(!mc7_display_enabled())return MC7_DISPLAY_HOST;
     if(ready&&!plan)return MC7_DISPLAY_HOST;
     const char *host=getenv("DM_BUILD_COMMIT");
     if(!ready&&!p1_host_portable(host)&&!p1_host_recognized(host)&&!fcplan)return MC7_DISPLAY_HOST;

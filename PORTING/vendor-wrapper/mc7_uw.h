@@ -49,7 +49,7 @@ static int mc7_uw_on(void){
     static atomic_int on=-1;
     int v=atomic_load_explicit(&on,memory_order_acquire);
     if(v>=0)return v;
-    if(!nx_compat_mode())return 0;
+    if(!nx_compat_mode()||!mc7_display_enabled())return 0;
     const char *e=getenv("MC7_UW");
     const char *tmp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
     if((!tmp||!*tmp||!build||!*build)&&!e)return 0;
