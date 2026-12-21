@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * MC7 151, Hogwarts on stock b208. Append a private descriptor set to a
+ * MC7 152, Hogwarts on stock b208. Append a private descriptor set to a
  * compatible pipeline layout. The guest sees its original pipeline, set
  * layouts, texel views and descriptor updates. Every miss takes the old path.
  * Metadata is bounded, owned by one selected device and never accessed
@@ -39,7 +39,8 @@ static unsigned grid_idx(uint64_t x){
 #define GRID_FN(f) ((PFN_##f)r56_cached_proc(dev,#f))
 static void grid_start(VkDevice dev,const VkPhysicalDeviceProperties *hp){
     const char *push=getenv("DM_VK_PUSH_DESC"),*ta=getenv("MC7_TBUF_ATOMIC");
-    if(!dev||!push||strcmp(push,"0")||(ta&&!strcmp(ta,"0"))||
+    const char *mpg=getenv("DM_VK_MALI_TBUF_ATOMIC_SSBO");
+    if(!dev||!push||strcmp(push,"0")||(ta&&!strcmp(ta,"0"))||(mpg&&*mpg=='0')||
        hp->vendorID!=0x13b5u||!strstr(hp->deviceName,"G720")||
        hp->limits.maxStorageBufferRange<MC7_GRID_BYTES||hp->limits.maxBoundDescriptorSets<4||
        !hp->limits.minStorageBufferOffsetAlignment||atomic_load(&grid_device))return;
@@ -61,7 +62,7 @@ static void grid_start(VkDevice dev,const VkPhysicalDeviceProperties *hp){
     }
     pthread_mutex_unlock(&grid_mu);
     if(layout)drop(dev,layout,NULL);
-    else LOGI("MC7 151 grid SSBO guard ready");
+    else LOGI("MC7 152 grid SSBO guard ready");
 }
 static void grid_stop(VkDevice dev){
     if(!grid_enabled(dev))return;
@@ -191,7 +192,7 @@ static void grid_variant(VkDevice dev,VkPipelineCache cache,const VkComputePipel
     memcpy(words,code.w,code.n*4);words[code.set_word]=pl.extra;
     char error[256]={0};
     if(mc7_spv_validate(words,code.n,error,sizeof error)!=1){
-        LOGI("MC7 151 grid rejected binding=%u: %.200s",code.binding,error);free(words);return;
+        LOGI("MC7 152 grid rejected binding=%u: %.200s",code.binding,error);free(words);return;
     }
     VkShaderModuleCreateInfo sm={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=code.n*4,.pCode=words};
     VkShaderModule tmp=VK_NULL_HANDLE;
@@ -211,7 +212,7 @@ static void grid_variant(VkDevice dev,VkPipelineCache cache,const VkComputePipel
     }
     pthread_mutex_unlock(&grid_mu);
     if(alt)GRID_FN(vkDestroyPipeline)(dev,alt,NULL);
-    else LOGI("MC7 151 grid SSBO pipeline ready binding=%u set=%u",code.binding,pl.extra);
+    else LOGI("MC7 152 grid SSBO pipeline ready binding=%u set=%u",code.binding,pl.extra);
 }
 static void grid_forget_pipe(VkDevice dev,VkPipeline src){
     if(!src||!grid_enabled(dev)||!atomic_load(&grid_live))return;

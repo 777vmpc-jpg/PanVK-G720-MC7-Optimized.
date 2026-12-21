@@ -60,6 +60,6 @@ static bool grid_dispatch(PFN_vkCmdDispatch fn,VkCommandBuffer cb,uint32_t x,uin
     bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p.src);
     static atomic_uint reports;
     if(atomic_fetch_add(&reports,1)<12)
-        LOGI("MC7 151 grid SSBO dispatch binding=%u words=%u groups=%ux%ux%u",p.binding,MC7_GRID_BYTES/4,x,y,z);
+        LOGI("MC7 152 grid SSBO dispatch binding=%u words=%u groups=%ux%ux%u",p.binding,MC7_GRID_BYTES/4,x,y,z);
     return true;
 }

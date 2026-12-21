@@ -129,3 +129,9 @@ uint32_t *vka_spv_clip_synth_fs(uint32_t loc, uint32_t plane_mask, size_t *out_n
 // Rejects EarlyFragmentTests, interlocks, control barriers, Clip/CullDistance reads, and colliding Input locations.
 // Returns malloc'd SPIR-V (*out_nw words), or NULL with reason in err.
 uint32_t *vka_spv_clip_inject_fs(const uint32_t *w, size_t nw, uint32_t loc, uint32_t plane_mask, size_t *out_nw, char *err, size_t errn);
+
+// PEANUTS(mali-port HL): rewrite STORAGE_TEXEL_BUFFER bindings (Dim=Buffer, Format=R32ui) in set `set` whose bits are set in `bind_mask`
+// and which are accessed exclusively via OpImageTexelPointer (+ OpAtomic*) and optional OpImageQuerySize into StorageBuffer runtime arrays
+// (`struct { uint data[]; }`). Works around Mali-G925 r49p1 truncating OpImageTexelPointer coordinates on Buffer images mod 65536.
+// Returns malloc'd SPIR-V (*out_nw words) and sets *out_mask to rewritten binding bits; NULL with *out_mask=0 and err empty when nothing matches.
+uint32_t *vka_spv_tbuf_atomic_ssbo(const uint32_t *w, size_t nw, uint32_t set, uint64_t bind_mask, size_t *out_nw, uint64_t *out_mask, char *err, size_t errn);

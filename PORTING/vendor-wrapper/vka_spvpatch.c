@@ -3229,3 +3229,211 @@ fail:
     return NULL;
 #undef FAIL
 }
+
+// PEANUTS(mali-port HL): rewrite STORAGE_TEXEL_BUFFER (Dim=Buffer, Format=R32ui) bindings accessed only via
+// OpImageTexelPointer(+OpAtomic*) and optional OpImageQuerySize to StorageBuffer (`struct { uint data[]; }`).
+// Mali-G925 r49p1 wraps OpImageTexelPointer coordinates on Buffer images modulo 65536 (0x10000); StorageBuffer
+// OpAccessChain + OpAtomic* uses full 32-bit indexing across maxStorageBufferRange.
+uint32_t *vka_spv_tbuf_atomic_ssbo(const uint32_t *w, size_t nw, uint32_t set, uint64_t bind_mask, size_t *out_nw, uint64_t *out_mask, char *err, size_t errn) {
+#define FAIL(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    enum {
+        OpT_RTA = 29, OpT_Struct = 30, OpT_Img = 25, OpConst = 43,
+        OpImgTexelPtr = 60, OpArrLen = 68, OpImgQSize = 104,
+        OpAtLoad = 227, OpAtStore = 228, OpAtXor = 242,
+        DecBlock = 2, DecBBlock = 3, DecStride = 6, DecRestrict = 19, DecCoherent = 23,
+        DecNonWr = 24, DecNonRd = 25, DecBind = 33, DecSet = 34, DecOff = 35,
+        SC_UC = 0, SC_Uni = 2, SC_SB = 12, DimBuf = 5, FmtR32ui = 33
+    };
+    if (out_nw) *out_nw = 0;
+    if (out_mask) *out_mask = 0;
+    if (err && errn) err[0] = 0;
+    if (!bind_mask || nw < 5 || w[0] != 0x07230203) return NULL;
+    uint32_t bound = w[3];
+    vec_t o = {0};
+    uint8_t *is_r32ui_img = NULL, *is_uc_img_ptr = NULL, *is_zero_const = NULL, *bad_dec = NULL;
+    int32_t *var_of = NULL, *img_load_of = NULL, *tptr_of = NULL;
+    uint32_t *dset = NULL, *dbind = NULL;
+    if (!bound || bound > (1u << 22)) FAIL("bad SPIR-V bound %u", bound);
+    if (!(is_r32ui_img = calloc(bound, 1)) || !(is_uc_img_ptr = calloc(bound, 1)) ||
+        !(is_zero_const = calloc(bound, 1)) || !(bad_dec = calloc(bound, 1)) ||
+        !(var_of = malloc(bound * sizeof *var_of)) || !(img_load_of = malloc(bound * sizeof *img_load_of)) ||
+        !(tptr_of = malloc(bound * sizeof *tptr_of)) || !(dset = malloc(bound * sizeof *dset)) ||
+        !(dbind = malloc(bound * sizeof *dbind)))
+        FAIL("out of memory");
+    for (uint32_t i = 0; i < bound; i++) { var_of[i] = -1; img_load_of[i] = -1; tptr_of[i] = -1; dset[i] = ~0u; dbind[i] = ~0u; }
+
+    uint32_t t_u32 = 0;
+    size_t first_type = nw, first_fn = nw;
+    struct { uint32_t id, bind; int bad, n_atom, n_qsize; } cand[16];
+    int ncand = 0;
+
+    // Pass 1: types, decorations, zero constants, candidate UniformConstant image variables
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (first_type == nw && ((op >= 19 && op <= 53) || op == OpVariable)) first_type = i;
+        if (first_fn == nw && op == OpFunction) first_fn = i;
+        if (op == OpDecorate && len >= 3 && w[i + 1] < bound) {
+            uint32_t id = w[i + 1], d = w[i + 2];
+            if (d == DecSet && len >= 4) dset[id] = w[i + 3];
+            else if (d == DecBind && len >= 4) dbind[id] = w[i + 3];
+            else if (d != DecNonWr && d != DecNonRd && d != DecCoherent && d != DecRestrict) bad_dec[id] = 1;
+        } else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32 && w[i + 3] == 0 && w[i + 1] < bound) {
+            t_u32 = w[i + 1];
+        } else if (op == OpT_Img && len >= 9 && w[i + 1] < bound && t_u32 && w[i + 2] == t_u32 &&
+                   w[i + 3] == DimBuf && w[i + 4] == 0 && w[i + 5] == 0 && w[i + 6] == 0 &&
+                   w[i + 7] == 2 && w[i + 8] == FmtR32ui) {
+            is_r32ui_img[w[i + 1]] = 1;
+        } else if (op == OpTypePointer && len >= 4 && w[i + 1] < bound && w[i + 2] == SC_UC &&
+                   w[i + 3] < bound && is_r32ui_img[w[i + 3]]) {
+            is_uc_img_ptr[w[i + 1]] = 1;
+        } else if (op == OpConst && len == 4 && w[i + 2] < bound && w[i + 3] == 0) {
+            is_zero_const[w[i + 2]] = 1;
+        } else if (op == OpVariable && len >= 4 && w[i + 3] == SC_UC && w[i + 1] < bound && is_uc_img_ptr[w[i + 1]] && w[i + 2] < bound) {
+            uint32_t id = w[i + 2];
+            if (dset[id] == set && dbind[id] < 64 && ((bind_mask >> dbind[id]) & 1ull) && !bad_dec[id] && ncand < 16) {
+                var_of[id] = ncand;
+                cand[ncand].id = id; cand[ncand].bind = dbind[id];
+                cand[ncand].bad = 0; cand[ncand].n_atom = 0; cand[ncand].n_qsize = 0;
+                ncand++;
+            }
+        }
+        i += len;
+    }
+    if (!ncand || !t_u32 || first_type == nw || first_fn == nw) goto clean;
+
+    // Pass 2: validate all uses inside functions
+    for (size_t i = first_fn; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (op == OpLoad && len == 4 && w[i + 3] < bound && var_of[w[i + 3]] >= 0 && w[i + 2] < bound) {
+            int c = var_of[w[i + 3]];
+            if (w[i + 1] >= bound || !is_r32ui_img[w[i + 1]]) cand[c].bad = 1;
+            else img_load_of[w[i + 2]] = c;
+            i += len; continue;
+        }
+        if (op == OpImgTexelPtr && len == 6 && w[i + 3] < bound && var_of[w[i + 3]] >= 0 && w[i + 2] < bound) {
+            int c = var_of[w[i + 3]];
+            if (w[i + 5] >= bound || !is_zero_const[w[i + 5]]) cand[c].bad = 1;
+            else tptr_of[w[i + 2]] = c;
+            i += len; continue;
+        }
+        if (op == OpImgQSize && len == 4 && w[i + 3] < bound && img_load_of[w[i + 3]] >= 0) {
+            int c = img_load_of[w[i + 3]];
+            if (w[i + 1] != t_u32) cand[c].bad = 1;
+            else cand[c].n_qsize++;
+            i += len; continue;
+        }
+        if (op >= OpAtLoad && op <= OpAtXor) {
+            int ptr_k = op == OpAtStore ? 1 : 3;
+            int hit = -1;
+            if ((uint32_t)ptr_k < len && w[i + ptr_k] < bound && tptr_of[w[i + ptr_k]] >= 0) {
+                hit = tptr_of[w[i + ptr_k]];
+                cand[hit].n_atom++;
+            }
+            for (uint32_t k = 1; k < len; k++) {
+                if ((int)k == ptr_k) continue;
+                uint32_t id = w[i + k];
+                if (id < bound) {
+                    if (var_of[id] >= 0) cand[var_of[id]].bad = 1;
+                    if (img_load_of[id] >= 0) cand[img_load_of[id]].bad = 1;
+                    if (tptr_of[id] >= 0) cand[tptr_of[id]].bad = 1;
+                }
+            }
+            i += len; continue;
+        }
+        // Any other opcode referencing a candidate var, loaded image, or texel pointer disqualifies that candidate
+        if (op != OpName && op != OpMemberName && op != OpEntryPoint && op != OpDecorate && op != OpMemberDecorate &&
+            op != OpDecorateId && op != OpDecorateString && op != OpMemberDecorateString) {
+            for (uint32_t k = 1; k < len; k++) {
+                if (op == OpExtInst && k == 4) continue;
+                uint32_t id = w[i + k];
+                if (id < bound) {
+                    if (var_of[id] >= 0) cand[var_of[id]].bad = 1;
+                    if (img_load_of[id] >= 0) cand[img_load_of[id]].bad = 1;
+                    if (tptr_of[id] >= 0) cand[tptr_of[id]].bad = 1;
+                }
+            }
+        }
+        i += len;
+    }
+
+    uint64_t rmask = 0;
+    for (int c = 0; c < ncand; c++) if (!cand[c].bad && cand[c].n_atom > 0) rmask |= 1ull << cand[c].bind;
+    if (!rmask) goto clean;
+
+    // Pass 3: emit rewritten SPIR-V
+    const uint32_t scb = w[1] >= 0x10300u ? SC_SB : SC_Uni;
+    const uint32_t blk = w[1] >= 0x10300u ? DecBlock : DecBBlock;
+    uint32_t nb = bound;
+    uint32_t t_rta = nb++, t_ssbo = nb++, p_ssbo = nb++, p_elem = nb++, c_zero = nb++;
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (i == first_type) {
+            uint32_t decs[] = {
+                4u << 16 | OpDecorate, t_rta, DecStride, 4u,
+                3u << 16 | OpDecorate, t_ssbo, blk,
+                5u << 16 | OpMemberDecorate, t_ssbo, 0u, DecOff, 0u,
+            };
+            if (!put_n(&o, decs, sizeof decs / 4)) FAIL("out of memory");
+        }
+        if (i == first_fn) {
+            uint32_t tys[] = {
+                3u << 16 | OpT_RTA, t_rta, t_u32,
+                3u << 16 | OpT_Struct, t_ssbo, t_rta,
+                4u << 16 | OpTypePointer, p_ssbo, scb, t_ssbo,
+                4u << 16 | OpTypePointer, p_elem, scb, t_u32,
+                4u << 16 | OpConst, t_u32, c_zero, 0u,
+            };
+            if (!put_n(&o, tys, sizeof tys / 4)) FAIL("out of memory");
+            for (int c = 0; c < ncand; c++) if (!cand[c].bad && cand[c].n_atom > 0) {
+                uint32_t v[] = {4u << 16 | OpVariable, p_ssbo, cand[c].id, scb};
+                if (!put_n(&o, v, 4)) FAIL("out of memory");
+            }
+        }
+        if (i < first_fn && op == OpVariable && len >= 4 && w[i + 2] < bound) {
+            int c = var_of[w[i + 2]];
+            if (c >= 0 && !cand[c].bad && cand[c].n_atom > 0) { i += len; continue; }
+        }
+        if (i >= first_fn) {
+            if (op == OpLoad && len == 4 && w[i + 2] < bound) {
+                int c = img_load_of[w[i + 2]];
+                if (c >= 0 && !cand[c].bad && cand[c].n_atom > 0) { i += len; continue; }
+            }
+            if (op == OpImgQSize && len == 4 && w[i + 3] < bound) {
+                int c = img_load_of[w[i + 3]];
+                if (c >= 0 && !cand[c].bad && cand[c].n_atom > 0) {
+                    uint32_t al[] = {5u << 16 | OpArrLen, w[i + 1], w[i + 2], cand[c].id, 0u};
+                    if (!put_n(&o, al, 5)) FAIL("out of memory");
+                    i += len; continue;
+                }
+            }
+            if (op == OpImgTexelPtr && len == 6 && w[i + 3] < bound) {
+                int c = var_of[w[i + 3]];
+                if (c >= 0 && !cand[c].bad && cand[c].n_atom > 0) {
+                    uint32_t ac[] = {6u << 16 | OpAccessChain, p_elem, w[i + 2], cand[c].id, c_zero, w[i + 4]};
+                    if (!put_n(&o, ac, 6)) FAIL("out of memory");
+                    i += len; continue;
+                }
+            }
+        }
+        if (!put_n(&o, in, len)) FAIL("out of memory");
+        i += len;
+    }
+    o.w[3] = nb;
+    if (out_nw) *out_nw = o.n;
+    if (out_mask) *out_mask = rmask;
+    free(is_r32ui_img); free(is_uc_img_ptr); free(is_zero_const); free(bad_dec);
+    free(var_of); free(img_load_of); free(tptr_of); free(dset); free(dbind);
+    return o.w;
+clean:
+    free(is_r32ui_img); free(is_uc_img_ptr); free(is_zero_const); free(bad_dec);
+    free(var_of); free(img_load_of); free(tptr_of); free(dset); free(dbind);
+    return NULL;
+fail:
+    free(o.w);
+    free(is_r32ui_img); free(is_uc_img_ptr); free(is_zero_const); free(bad_dec);
+    free(var_of); free(img_load_of); free(tptr_of); free(dset); free(dbind);
+    return NULL;
+#undef FAIL
+}

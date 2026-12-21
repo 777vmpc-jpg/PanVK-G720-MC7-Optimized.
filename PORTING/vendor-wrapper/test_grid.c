@@ -54,16 +54,23 @@ static void tiles(void){
 int main(int argc,char **argv){
     tiles();
     if(argc==1)return 0;
-    assert(argc==3);output=argv[2];
+    assert(argc==3||argc==4);output=argv[2];
     FILE *f=fopen(argv[1],"rb");assert(f);
     uint32_t words[8192];size_t n=fread(words,4,8192,f);assert(n>5&&feof(f));fclose(f);
     struct grid_code test={0};
+    if(argc==4&&!strcmp(argv[3],"mixed")){
+        assert(!grid_lower(words,n,&test));
+        puts("MaliPeanutGPT mixed image read + atomic rejected PASS");
+        return 0;
+    }
+    unsigned slot=argc==4?(unsigned)atoi(argv[3]):5;
+    assert(grid_binding(slot));
     assert(grid_lower(words,n,&test)&&test.binding==5);free(test.w);
     for(size_t i=5;i<n;i+=words[i]>>16){
         if(words[i]==0x40047&&words[i+2]==33&&words[i+3]==5){
             words[i+3]=6;assert(!grid_lower(words,n,&test));
             for(unsigned k=7;k<=8;k++){words[i+3]=k;assert(grid_lower(words,n,&test)&&test.binding==k);free(test.w);}
-            words[i+3]=5;
+            words[i+3]=slot;
         }
         if(words[i]==0x700f1){words[i]--;assert(!grid_lower(words,n,&test));words[i]++;}
     }
@@ -82,6 +89,9 @@ int main(int argc,char **argv){
     setenv("DM_VK_PUSH_DESC","0",1);
     grid_start(dev,&props);assert(!grid_enabled(dev));
     props.vendorID=0x13b5;strcpy(props.deviceName,"Mali-G720 MC7 test");
+    setenv("DM_VK_MALI_TBUF_ATOMIC_SSBO","0",1);
+    grid_start(dev,&props);assert(!grid_enabled(dev));
+    unsetenv("DM_VK_MALI_TBUF_ATOMIC_SSBO");
     grid_start(dev,&props);assert(grid_enabled(dev));
     VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=MC7_GRID_BYTES,
         .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT};
@@ -98,7 +108,7 @@ int main(int argc,char **argv){
     grid_buffer_note(dev,buf,&bi);
     VkBufferViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,.buffer=buf,.range=bi.size,.format=VK_FORMAT_R32_UINT};
     VkBufferView v;OK(vkCreateBufferView(dev,&vi,NULL,&v));grid_view_note(dev,v,&vi);
-    VkDescriptorSetLayoutBinding b={.binding=5,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
+    VkDescriptorSetLayoutBinding b={.binding=slot,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
     VkDescriptorSetLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&b};
     VkDescriptorSetLayout l;OK(vkCreateDescriptorSetLayout(dev,&li,NULL,&l));grid_layout(dev,l,&li);
     VkPipelineLayoutCreateInfo pi={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&l};
@@ -115,7 +125,7 @@ int main(int argc,char **argv){
     VkDescriptorPool pool;OK(vkCreateDescriptorPool(dev,&dp,NULL,&pool));
     VkDescriptorSetAllocateInfo da={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&l};
     VkDescriptorSet set;OK(vkAllocateDescriptorSets(dev,&da,&set));
-    VkWriteDescriptorSet wr={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=5,.descriptorCount=1,.descriptorType=b.descriptorType,.pTexelBufferView=&v};
+    VkWriteDescriptorSet wr={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=slot,.descriptorCount=1,.descriptorType=b.descriptorType,.pTexelBufferView=&v};
     vkUpdateDescriptorSets(dev,1,&wr,0,NULL);grid_writes(dev,1,&wr,0,NULL);
     struct grid_pipe gp;VkDescriptorBufferInfo gi;
     assert(grid_match(pipe,pl,set,&gp,&gi));

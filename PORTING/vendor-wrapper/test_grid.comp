@@ -3,6 +3,9 @@ layout(local_size_x=32) in;
 layout(set=0,binding=5,r32ui) uniform uimageBuffer grid;
 void main() {
     uint mask=1u<<gl_LocalInvocationIndex;
+#ifdef MIXED_USE
+    mask^=imageLoad(grid,1234).x;
+#endif
     imageAtomicOr(grid,0,mask);
     imageAtomicOr(grid,65535,mask);
     imageAtomicOr(grid,65536,mask);

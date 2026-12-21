@@ -1,0 +1,42 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Detect a wrong size query or a wrapped index by requiring writes to the
+; final element of the active view as well as both sides of 65536.
+OpCapability Shader
+OpCapability ImageBuffer
+OpCapability ImageQuery
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %lane
+OpExecutionMode %main LocalSize 32 1 1
+OpDecorate %lane BuiltIn LocalInvocationIndex
+OpDecorate %grid DescriptorSet 0
+OpDecorate %grid Binding 5
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%u = OpTypeInt 32 0
+%img = OpTypeImage %u Buffer 0 0 0 2 R32ui
+%pimg = OpTypePointer UniformConstant %img
+%pin = OpTypePointer Input %u
+%pword = OpTypePointer Image %u
+%zero = OpConstant %u 0
+%one = OpConstant %u 1
+%left = OpConstant %u 65535
+%right = OpConstant %u 65536
+%lane = OpVariable %pin Input
+%grid = OpVariable %pimg UniformConstant
+%main = OpFunction %void None %fn
+%start = OpLabel
+%idx = OpLoad %u %lane
+%mask = OpShiftLeftLogical %u %one %idx
+%resource = OpLoad %img %grid
+%len = OpImageQuerySize %u %resource
+%end = OpISub %u %len %one
+%a = OpImageTexelPointer %pword %grid %zero %zero
+%x = OpAtomicOr %u %a %one %zero %mask
+%b = OpImageTexelPointer %pword %grid %left %zero
+%y = OpAtomicOr %u %b %one %zero %mask
+%c = OpImageTexelPointer %pword %grid %right %zero
+%z = OpAtomicOr %u %c %one %zero %mask
+%d = OpImageTexelPointer %pword %grid %end %zero
+%q = OpAtomicOr %u %d %one %zero %mask
+OpReturn
+OpFunctionEnd
