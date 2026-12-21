@@ -32,15 +32,24 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     const bool stray=p1_title("/010075101EF84000");
     const bool ds2=p1_title("/0100AD80208A8000");
 
-    /* Memory & copy-mode staging (MaliPeanutGPT Auto/Perf policy on G720) */
-    setenv("DM_VK_MALI_STAGING","1",0);
-    setenv("DM_VK_MALI_HOST_CACHED","1",0);
-    setenv("DM_VK_MALI_READBACK_OPT","1",0);
-    setenv("DM_VK_MALI_UPLOAD_OPT","1",0);
-    setenv("DM_VK_MALI_ARCH_OPT","1",0);
-    setenv("DM_VK_WB_MALI_SYNC","1",0);
-    setenv("DM_DIRTY_CHUNK","1",0);
-    setenv("DM_VK_MALI_SW_CACHE","1",0);
+    /* These switches are consumed by the fork's memory backend, not the
+     * pinned stock Peanuts runtime. This does not change caller selections. */
+    if(is_mali_fork){
+        setenv("DM_VK_MALI_STAGING","1",0);
+        setenv("DM_VK_MALI_HOST_CACHED","1",0);
+        setenv("DM_VK_MALI_READBACK_OPT","1",0);
+        setenv("DM_VK_MALI_UPLOAD_OPT","1",0);
+        setenv("DM_VK_MALI_ARCH_OPT","1",0);
+        setenv("DM_VK_WB_MALI_SYNC","1",0);
+        setenv("DM_DIRTY_CHUNK","1",0);
+        setenv("DM_VK_MALI_SW_CACHE","1",0);
+    }
+    const char *build=getenv("DM_BUILD_COMMIT");
+    if(!is_mali_fork&&hogwarts&&p1_host_0221(build)){
+        /* CP3.1 baseline: use the native deferred dispatch barrier;
+         * never override the user's explicit setting or modify fog. */
+        setenv("DM_VK_DISPATCH_ORDER","0",0);
+    }
 
     /* 8GB RAM saver (<= 9 GiB total RAM): FC 27 file-backs shader code only so
      * texture pools never suffer thousands of major flash faults during gameplay;
@@ -59,7 +68,6 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
      *   tbuf GPU-copy/read-in-place hazards (routes buffer textures like FC27's
      *   crowd tables ID 2825/4116 via vka_tex.c row-wrapped snapshots instead of
      *   live placed-memory GPU copies). Explicit MC7_TBUF_GW=1 overrides. */
-    (void)is_mali_fork;
     const char *crp_ovr=getenv("MC7_CLASSIC_RP");
     if(crp_ovr&&*crp_ovr)setenv("DM_VK_CLASSIC_RP",crp_ovr,1);
     else setenv("DM_VK_CLASSIC_RP",hogwarts?"0":"1",1);
@@ -75,7 +83,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
      * the session (host docs, rendering.md). The launcher's Background pipelines (2) skipped 696 draws in the 134 log and 151 in the 136 one (and
      * ran in 114's log too). The 114 texel snapshots (DM_VK_TBUF_GW=0, P87 of 141) stay. MC7_DB_PSO_ASYNC=<n> keeps any other choice (2 = background). */
     if(mc7_db114()){const char *pa=getenv("MC7_DB_PSO_ASYNC");setenv("DM_VK_PSO_ASYNC",pa&&*pa?pa:"0",1);}
-    if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
+    if(is_mali_fork&&botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);
 
     /* 60 FPS stability on Mali-G720 MC7 (avoid lock handoff stutter & GPU downclocking) */
@@ -89,9 +97,22 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     setenv("DM_VK_ENC_SPIN",fc?"20":"25",0);
 
     /* Texture pipeline defaults */
-    setenv("DM_VK_MALI_BC_DECODE",fc?"1":"2",0);
-    if(fc)setenv("DM_VK_MALI_BC_ALIAS","1",0);
-    if(fc||stray)setenv("DM_VK_MALI_TEX_OUTPUT","1",0);
+    if(is_mali_fork){
+        setenv("DM_VK_MALI_BC_DECODE",fc?"1":"2",0);
+        if(fc)setenv("DM_VK_MALI_BC_ALIAS","1",0);
+        if(fc||stray)setenv("DM_VK_MALI_TEX_OUTPUT","1",0);
+    }
+}
+
+/* CP3.1 has a separate implementation and knows its own compatibility.
+ * Match its published revision, leave its preset/quality/thermal rules alone. */
+static inline bool mc7_cp31_fork_defaults(const char *build){
+    if(!p30_mali_cp31(build))return false;
+    if(p1_title("/0100F7E00C70E000")){
+        setenv("DM_VK_DISPATCH_ORDER","0",0);
+        setenv("DM_VK_MALI_TBUF_GPU_SYNC","1",0);
+    }
+    return true;
 }
 
 static inline int mc7_clip_emu_enabled(void){

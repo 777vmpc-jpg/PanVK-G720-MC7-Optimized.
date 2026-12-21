@@ -79,6 +79,42 @@ int main(void){
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
     assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
+    /* CP3.1 native host capability scope and explicit override behavior. */
+    const char *mali_only[]={"DM_VK_MALI_STAGING","DM_VK_MALI_HOST_CACHED",
+        "DM_VK_MALI_TBUF_GPU_SYNC","DM_VK_MALI_PASS_DUP_NULL","DM_VK_MALI_BC_ALIAS",
+        "DM_VK_MALI_BC_DECODE","DM_VK_MALI_TEX_OUTPUT"};
+    for(size_t j=0;j<sizeof(mali_only)/sizeof(*mali_only);j++)unsetenv(mali_only[j]);
+    unsetenv("DM_VK_DISPATCH_ORDER");
+    assert(!setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1));
+    reset("/t/0100C49025D3E000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!getenv("DM_VK_DISPATCH_ORDER"));
+    reset("/t/0100F7E00C70E000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_DISPATCH_ORDER"),"0"));
+    for(size_t j=0;j<sizeof(mali_only)/sizeof(*mali_only);j++)assert(!getenv(mali_only[j]));
+    assert(!setenv("DM_VK_DISPATCH_ORDER","1",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_DISPATCH_ORDER"),"1"));
+    unsetenv("DM_VK_DISPATCH_ORDER");
+    assert(!setenv("DM_BUILD_COMMIT","unknown",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!getenv("DM_VK_DISPATCH_ORDER"));
+    assert(!mc7_cp31_fork_defaults("5fda9d8bed6d-local"));
+    assert(!p30_mali_reviewed("5fda9d8bed6d"));
+    assert(p30_mali_package("dev.nxnative.peanutmali.bridge.test:game"));
+    assert(mc7_cp31_fork_defaults("5fda9d8bed6dd55695247ba9905790e032c0f125"));
+    assert(!strcmp(getenv("DM_VK_MALI_TBUF_GPU_SYNC"),"1"));
+    assert(!strcmp(getenv("DM_VK_DISPATCH_ORDER"),"0"));
+    assert(!setenv("DM_VK_MALI_TBUF_GPU_SYNC","0",1));
+    assert(mc7_cp31_fork_defaults("5fda9d8bed6d"));
+    assert(!strcmp(getenv("DM_VK_MALI_TBUF_GPU_SYNC"),"0"));
+    for(size_t j=0;j<sizeof(mali_only)/sizeof(*mali_only);j++)unsetenv(mali_only[j]);
+    unsetenv("DM_VK_DISPATCH_ORDER");
+    reset("/t/010035F022078000");
+    assert(mc7_cp31_fork_defaults("5fda9d8bed6d"));
+    assert(!getenv("DM_VK_DISPATCH_ORDER")&&!getenv("DM_VK_MALI_TBUF_GPU_SYNC"));
+    assert(!getenv("DM_VK_MALI_STAGING"));  /* retain fork auto-selection */
     puts("118.40.145 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }

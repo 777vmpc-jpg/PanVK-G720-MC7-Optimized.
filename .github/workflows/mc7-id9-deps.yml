@@ -1,0 +1,73 @@
+name: MC7 ID9 151 pinned ARM64 dependencies
+on:
+  push:
+    branches: [mali/mc7-151-cp31-id9]
+    paths: [".github/workflows/mc7-id9-deps.yml"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          packages: platform-tools
+      - name: Install pinned Android NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Cache pinned ARM64 SPIRV-Tools and Zstandard
+        id: dependencies
+        uses: actions/cache@v4
+        with:
+          key: mc7-android31-r29-arm64-7f2d9ee9-01e05779-f8745da6-v1
+          path: |
+            spirv-tools/include
+            spirv-tools/external/spirv-headers/include
+            spirv-android/source/opt/libSPIRV-Tools-opt.a
+            spirv-android/source/libSPIRV-Tools.a
+            zstd-src/lib
+            zstd-android/lib/libzstd.a
+      - name: Build pinned Khronos SPIRV-Tools optimizer for Android ARM64
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v2025.4 https://github.com/KhronosGroup/SPIRV-Tools.git spirv-tools
+          test "$(git -C spirv-tools rev-parse HEAD)" = 7f2d9ee926f98fc77a3ed1e1e0f113b8c9c49458
+          git init spirv-tools/external/spirv-headers
+          git -C spirv-tools/external/spirv-headers remote add origin https://github.com/KhronosGroup/SPIRV-Headers.git
+          git -C spirv-tools/external/spirv-headers fetch --depth=1 origin 01e0577914a75a2569c846778c2f93aa8e6feddd
+          git -C spirv-tools/external/spirv-headers checkout --detach FETCH_HEAD
+          test "$(git -C spirv-tools/external/spirv-headers rev-parse HEAD)" = 01e0577914a75a2569c846778c2f93aa8e6feddd
+          cmake -S spirv-tools -B spirv-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF \
+            -DSPIRV_TOOLS_BUILD_STATIC=ON -DBUILD_SHARED_LIBS=OFF
+          cmake --build spirv-android --target SPIRV-Tools-opt SPIRV-Tools-static --parallel 4
+          test -s spirv-android/source/opt/libSPIRV-Tools-opt.a
+          test -s spirv-android/source/libSPIRV-Tools.a
+      - name: Build pinned Zstandard decoder for Android ARM64
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch v1.5.7 https://github.com/facebook/zstd.git zstd-src
+          test "$(git -C zstd-src rev-parse HEAD)" = f8745da6ff1ad1e7bab384bd1f9d742439278e99
+          cmake -S zstd-src/build/cmake -B zstd-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF -DZSTD_BUILD_SHARED=OFF \
+            -DZSTD_BUILD_STATIC=ON -DZSTD_MULTITHREAD_SUPPORT=OFF
+          cmake --build zstd-android --target libzstd_static --parallel 4
+          test -s zstd-android/lib/libzstd.a

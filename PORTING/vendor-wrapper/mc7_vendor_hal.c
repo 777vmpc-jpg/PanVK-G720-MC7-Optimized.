@@ -4538,6 +4538,15 @@ static void p30_mali_defaults(void){
     pthread_mutex_lock(&perf_mu);
     if(atomic_load_explicit(&p30_defaults_done,memory_order_relaxed))goto done;
     const char *build=getenv("DM_BUILD_COMMIT");
+    if(mc7_cp31_fork_defaults(build)){
+        /* The readiness process may not have a title yet; retry on launch. */
+        const char *temp=getenv("DM_TEMP");
+        if(temp&&temp[0]=='/'){
+            LOGI("MC7 CP3.1: native fork owns Mali staging; old M6G policy skipped");
+            atomic_store_explicit(&p30_defaults_done,true,memory_order_release);
+        }
+        goto done;
+    }
     /* P31: the fork's native readiness reports staging only from the
      * explicit environment, not from the runtime auto-selection.
      * Readiness may run before DM_BUILD_COMMIT exists. Known Mali fork
