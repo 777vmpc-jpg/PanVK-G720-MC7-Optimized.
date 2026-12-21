@@ -105,10 +105,11 @@ static void grid_invalidate(VkDescriptorSet s){
 }
 static void grid_writes(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,uint32_t m,const VkCopyDescriptorSet *c){
     if(!grid_enabled(dev))return;
+    bool locked=false;
     for(unsigned i=0;i<n;i++){
         if(w[i].descriptorType!=VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)continue;
         VkDescriptorSet s=w[i].dstSet;
-        pthread_mutex_lock(&grid_mu);
+        if(!locked){pthread_mutex_lock(&grid_mu);locked=true;}
         struct grid_set *p=grid.sets+GRID_IDX(s);
         if(w[i].descriptorCount!=1||w[i].dstArrayElement||!w[i].pTexelBufferView||w[i].pNext)grid_invalidate(s);
         else if(grid_binding(w[i].dstBinding)){
@@ -117,13 +118,12 @@ static void grid_writes(VkDevice dev,uint32_t n,const VkWriteDescriptorSet *w,ui
             struct grid_view t=grid.views[GRID_IDX(v)];
             if(v&&t.view==v)*p=(struct grid_set){s,v,t.gen,w[i].dstBinding};
         }
-        pthread_mutex_unlock(&grid_mu);
     }
     if(m){
-        pthread_mutex_lock(&grid_mu);
+        if(!locked){pthread_mutex_lock(&grid_mu);locked=true;}
         for(unsigned i=0;i<m;i++)grid_invalidate(c[i].dstSet);
-        pthread_mutex_unlock(&grid_mu);
     }
+    if(locked)pthread_mutex_unlock(&grid_mu);
 }
 static void grid_layout(VkDevice dev,VkDescriptorSetLayout l,const VkDescriptorSetLayoutCreateInfo *ci){
     if(!grid_enabled(dev)||!l)return;
