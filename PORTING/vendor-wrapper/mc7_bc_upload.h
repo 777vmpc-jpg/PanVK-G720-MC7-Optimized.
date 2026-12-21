@@ -33,7 +33,7 @@ static uint64_t mc7_bc_row(uint64_t w,uint32_t tex){return (w*tex+3u)&~3ull;}
 struct bc_image {
     VkDevice dev;
     VkImage image;
-    VkFormat format,etc_format,native_format;
+    VkFormat format,etc_format,native_format,bc7_twin;
     VkExtent3D extent;
     VkImageType type;
     uint32_t mip_levels,array_layers;
@@ -707,9 +707,9 @@ static uint32_t p70_etc_min(void){
     return atomic_load(&p70_min_state);
 }
 static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
-    const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native){
+    const VkImageCreateInfo *ci,VkFormat format,VkFormat etc,VkFormat native,VkFormat twin){
     unsigned bucket=bc_image_bucket(image);
-    *i=(struct bc_image){.dev=dev,.image=image,.format=format,.etc_format=etc,.native_format=native,
+    *i=(struct bc_image){.dev=dev,.image=image,.format=format,.etc_format=etc,.native_format=native,.bc7_twin=twin,
         .extent=ci->extent,.type=ci->imageType,.mip_levels=ci->mipLevels,.array_layers=ci->arrayLayers,
         .usage=ci->usage,.flags=ci->flags};
     pthread_mutex_lock(&r47_image_mu);
@@ -837,7 +837,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
          * for the FC trace only, without exposing them as emulated BC. */
         if(r==VK_SUCCESS&&(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev||cv7_astc_only())){
             struct bc_image *i=malloc(sizeof(*i));
-            if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
+            if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format,VK_FORMAT_UNDEFINED);
         }
         return r;
     }
@@ -867,7 +867,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
         VkResult r=fn(dev,&mod,a,out);
         if(r){free(i);return r;}
-        bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat);
+        VkFormat twin=mc7_bc7_twin_permission(ci->format,compat,ci->flags,&chain.list);
+        bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat,twin);
         static atomic_uint ncompat;unsigned k=atomic_fetch_add(&ncompat,1);
         if(k<16||!(k&255u))LOGI("CV2P13 decoded compatibility image guest=%d native=%d %ux%ux%u mips=%u layers=%u (ASTC LDR retained; no ETC)",
             ci->format,compat,ci->extent.width,ci->extent.height,ci->extent.depth,ci->mipLevels,ci->arrayLayers);
@@ -1028,7 +1029,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
           (unsigned long long)count,ci->format,etc,ci->extent.width,ci->extent.height,ci->mipLevels,
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
-    bc_register_image(i,dev,*out,ci,ci->format,etc,mod.format);
+    bc_register_image(i,dev,*out,ci,ci->format,etc,mod.format,VK_FORMAT_UNDEFINED);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
@@ -1052,8 +1053,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base)
-        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(cv7_astc_only()&&cv12_active_compat_format(base)&&!etc&&ci->format!=base){
+        /* The image list was already translated at creation. A second
+         * view needs the matching translation, including on first use. */
+        if(!mc7_bc7_other_format(base)||ci->format!=mc7_bc7_other_format(base))
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        VkFormat permission=VK_FORMAT_UNDEFINED;
+        pthread_mutex_lock(&r47_image_mu);
+        for(const struct bc_image *i=bc_images[bc_image_bucket(ci->image)];i;i=i->next)
+            if(i->dev==dev&&i->image==ci->image&&i->format==base){
+                permission=i->bc7_twin;
+                break;
+            }
+        pthread_mutex_unlock(&r47_image_mu);
+        VkImageViewCreateInfo native;
+        VkResult result=mc7_bc7_twin_view(base,permission,ci,&native);
+        if(result==VK_SUCCESS)result=fn(dev,&native,a,out);
+        static atomic_uint seen;
+        if(atomic_fetch_add_explicit(&seen,1,memory_order_relaxed)<8)
+            LOGI("MC7 154 BC7 twin base=%d view=%d native=%d result=%d",base,ci->format,permission,result);
+        return result;
+    }
     if(etc&&(r44_is_astc(etc)?r45_astc_codec(base)!=r45_astc_codec(ci->format):
         r42_etc_mode(base)!=r42_etc_mode(ci->format)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     VkImageViewCreateInfo mod=*ci;

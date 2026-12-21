@@ -64,7 +64,7 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
      * - DM_VK_CLASSIC_RP=1 is required on Mali (except Hogwarts) to prevent
      *   crowd/lighting flicker and improve TBDR perf; force overwrite=1 so
      *   a launcher's DM_VK_CLASSIC_RP=0 cannot disable it unless MC7_CLASSIC_RP=0.
-     * - DM_VK_TBUF_GW=0 is required on Mali (except DS2 and Hogwarts) to stop FC27/Stray
+     * - DM_VK_TBUF_GW=0 is required on Mali (except DS2, Hogwarts and reviewed Sparking) to stop FC27/Stray
      *   tbuf GPU-copy/read-in-place hazards (routes buffer textures like FC27's
      *   crowd tables ID 2825/4116 via vka_tex.c row-wrapped snapshots instead of
      *   live placed-memory GPU copies). Explicit MC7_TBUF_GW=1 overrides. */
@@ -72,16 +72,18 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     if(crp_ovr&&*crp_ovr)setenv("DM_VK_CLASSIC_RP",crp_ovr,1);
     else setenv("DM_VK_CLASSIC_RP",hogwarts?"0":"1",1);
     const char *tgw_ovr=getenv("MC7_TBUF_GW");
-    /* P87: restore 114's CPU-consistent texel snapshots for DB, too.
-     * With explicit writeback on, maintain its SSBO write marks. */
-    if(tgw_ovr&&*tgw_ovr)setenv("DM_VK_TBUF_GW",tgw_ovr,1);
-    else setenv("DM_VK_TBUF_GW",mc7_mali_tbuf_writeback_default(hogwarts,ds2)?"1":"0",1);
-    if(mc7_db114()&&tgw_ovr&&!strcmp(tgw_ovr,"1"))setenv("DM_VK_SB_GW","1",0);
+    /* CP3.1 dm/games/010035F022078000: the first draw can depend on
+     * pending GPU stores. Keep the b208 policy across all init orders. */
+    if(is_mali_fork||!mc7_db_gpu_visibility(build)){
+        if(tgw_ovr&&*tgw_ovr)setenv("DM_VK_TBUF_GW",tgw_ovr,1);
+        else setenv("DM_VK_TBUF_GW",mc7_mali_tbuf_writeback_default(hogwarts,ds2)?"1":"0",1);
+        if(mc7_db114()&&tgw_ovr&&!strcmp(tgw_ovr,"1"))setenv("DM_VK_SB_GW","1",0);
+    }
     if(fc)setenv("DM_VK_PSO_ASYNC","0",1);
     /* 118.40.142: Sparking! ZERO makes a missing pipeline on the frame path, the pipeline half of what the host's README for the game asks on
      * Android (DM_VK_PSO_ASYNC=0: no skipped draws, no missing cel-shaded slashes and auras); a skipped draw's result the game keeps stays wrong for
      * the session (host docs, rendering.md). The launcher's Background pipelines (2) skipped 696 draws in the 134 log and 151 in the 136 one (and
-     * ran in 114's log too). The 114 texel snapshots (DM_VK_TBUF_GW=0, P87 of 141) stay. MC7_DB_PSO_ASYNC=<n> keeps any other choice (2 = background). */
+     * ran in 114's log too). MC7_DB_PSO_ASYNC=<n> keeps any other choice (2 = background). */
     if(mc7_db114()){const char *pa=getenv("MC7_DB_PSO_ASYNC");setenv("DM_VK_PSO_ASYNC",pa&&*pa?pa:"0",1);}
     if(is_mali_fork&&botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);

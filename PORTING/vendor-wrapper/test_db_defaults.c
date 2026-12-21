@@ -86,6 +86,27 @@ int main(void){
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
     assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
+    /* Reproduce a late defaults call after P92, the reverse order,
+     * and the title-readiness pass before the first Vulkan draw. */
+    assert(!setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1));
+    reset("/t/010035F022078000");
+    assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_TBUF_GW","0",1));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",2300));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_DB_P92","0",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
+    assert(!unsetenv("MC7_DB_P92"));
     /* CP3.1 native host capability scope and explicit override behavior. */
     const char *mali_only[]={"DM_VK_MALI_STAGING","DM_VK_MALI_HOST_CACHED",
         "DM_VK_MALI_TBUF_GPU_SYNC","DM_VK_MALI_PASS_DUP_NULL","DM_VK_MALI_BC_ALIAS",

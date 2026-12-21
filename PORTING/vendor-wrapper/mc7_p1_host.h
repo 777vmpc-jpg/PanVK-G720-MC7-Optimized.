@@ -140,13 +140,17 @@ static inline unsigned mc7_b2_tm_budget(const char *build){
  * compressed path is enabled and there is sufficient free RAM at startup.
  * Use the host's native GPU-written texel/storage visibility, DB only.
  * Explicit switches win. FC 114 crowd settings are untouched. */
-static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
+static inline bool mc7_db_gpu_visibility(const char *build){
     const char *off=getenv("MC7_DB_P92");
     if(!p1_host_0221(build)||!mc7_db114()||(off&&!strcmp(off,"0")))return false;
     const char *tgw=getenv("MC7_TBUF_GW");
-    if(!tgw||!*tgw)setenv("DM_VK_TBUF_GW","1",1);
-    if(getenv("DM_VK_TBUF_GW")&&!strcmp(getenv("DM_VK_TBUF_GW"),"1"))
-        setenv("DM_VK_SB_GW","1",0);
+    const char *selected=tgw&&*tgw?tgw:"1";
+    setenv("DM_VK_TBUF_GW",selected,1);
+    if(!strcmp(selected,"1"))setenv("DM_VK_SB_GW","1",0);
+    return true;
+}
+static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
+    if(!mc7_db_gpu_visibility(build))return false;
     const char *back=getenv("MC7_DB_FILEBACK_KINDS");
     if(back&&*back)setenv("DM_MEM_FILEBACK_KINDS",back,1);
     else if(avail>=2560u&&!mc7_db114_tex()){
