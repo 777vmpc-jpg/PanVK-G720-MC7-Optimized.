@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.167-FC148-MS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.169-FC-FP16-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -891,6 +891,7 @@ static bool p68_hold_on(void){
 #include "mc7_tbuf_mirror.h"
 #include "mc7_nan_bits.h"
 #include "mc7_nan_keep.h"
+#include "mc7_fc169_half.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
@@ -3489,7 +3490,10 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         }
         if(want_twin&&(expand?(!fill&&!mask):(!hold&&!fill&&!mask))){
             if(!twin_cand)twin_cand=calloc(n,1);
-            if(twin_cand)twin_cand[i]=1;
+            if(twin_cand){
+                unsigned half=mc7_nr_rp_half(ci[i].renderPass,ci[i].subpass);
+                twin_cand[i]=(uint8_t)(half?half:1);
+            }
             if(!expand||!hold)continue;
         }
         if(!mask&&!hold&&!fill)continue;
@@ -3546,27 +3550,43 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_FRAGMENT_BIT)continue;
                 size_t bytes=0;uint32_t *w=mc7_nr_words(ci[i].pStages[k].module,&bytes);
                 if(!w)break;
-                size_t on=0;unsigned hv=0,hs=0;
-                uint32_t *o=p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,true);
-                free(w);
-                if(!o)break;
-                VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
-                VkShaderModule nm=VK_NULL_HANDLE;
-                if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
-                    VkPipelineShaderStageCreateInfo tst[6];
-                    memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));
-                    tst[k].module=nm;
-                    VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
+                const bool exact_half=twin_cand[i]>1&&p1_title("/0100C49025D3E000")&&
+                    p1_host_0221(getenv("DM_BUILD_COMMIT"))&&fc169_target(w,bytes/4)==twin_cand[i];
+                /* Try the new guard once, then the old P68 variant if the
+                 * driver refuses it. Never retry device loss or exhaustion. */
+                for(unsigned attempt=0;attempt<(exact_half?2u:1u);attempt++){
+                    size_t on=0;unsigned hv=0,hs=0;
+                    bool extra=exact_half&&attempt==0;
+                    uint32_t *o=extra?fc169_half_hold(w,bytes/4,&on,&hv,&hs,false):
+                        p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,true);
+                    if(o&&extra){char err[160]="";if(mc7_spv_validate(o,on,err,sizeof err)!=1){free(o);o=NULL;}}
+                    if(!o){if(extra)continue;break;}
+                    VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
+                    VkShaderModule nm=VK_NULL_HANDLE;
+                    VkResult tr=p84_native_shader(mk,dev,&mi,NULL,&nm);
                     VkPipeline hp=VK_NULL_HANDLE;
-                    if(p40_dual_create2(next,dev,cache,1,&tci,a,&hp)==VK_SUCCESS&&hp){
+                    if(tr==VK_SUCCESS){
+                        VkPipelineShaderStageCreateInfo tst[6];
+                        memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));
+                        tst[k].module=nm;
+                        VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
+                        tr=p40_dual_create2(next,dev,cache,1,&tci,a,&hp);
+                        p84_forget(dev,nm);rm(dev,nm,NULL);
+                    }
+                    free(o);
+                    if(tr==VK_SUCCESS&&hp){
                         p68_twin_put(out[i],hp);held++;
+                        if(extra)LOGI("FC169 half exposure guard: fs=%016llx lanes=%u (finite FP16 range)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),(unsigned)twin_cand[i]);
                         static atomic_uint tlog;
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
+                        break;
                     }
-                    p84_forget(dev,nm);rm(dev,nm,NULL);
+                    if(hp){PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");if(dp)dp(dev,hp,a);}
+                    if(!extra||tr==VK_ERROR_DEVICE_LOST||tr==VK_ERROR_OUT_OF_HOST_MEMORY||tr==VK_ERROR_OUT_OF_DEVICE_MEMORY)break;
+                    LOGI("FC169 guard module or pipeline refused (%d); original P68 retry",tr);
                 }
-                free(o);break;
+                free(w);break;
             }
         }
     }

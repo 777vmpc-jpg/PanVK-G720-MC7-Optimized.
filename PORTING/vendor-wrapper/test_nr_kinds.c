@@ -41,6 +41,18 @@ int main(void){
     assert(mc7_nr_f32(sparse,2)==5);
     VkFormat mixed[2]={VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R8G8B8A8_SRGB};
     assert(mc7_nr_f32(mixed,2)==1);
+    assert(mc7_nr_half_format(VK_FORMAT_R16G16_SFLOAT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE)==2);
+    assert(mc7_nr_half_format(VK_FORMAT_R16G16B16A16_SFLOAT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE)==4);
+    assert(!mc7_nr_half_format(VK_FORMAT_R32G32B32A32_SFLOAT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE));
+    assert(!mc7_nr_half_format(VK_FORMAT_R16G16_SFLOAT,VK_ATTACHMENT_LOAD_OP_CLEAR,VK_ATTACHMENT_STORE_OP_STORE));
+    assert(!mc7_nr_half_format(VK_FORMAT_R16G16_SFLOAT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_DONT_CARE));
+    setenv("MC7_NARROW_RT","1",1);
+    VkAttachmentDescription att={.format=VK_FORMAT_R16G16_SFLOAT,.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD,.storeOp=VK_ATTACHMENT_STORE_OP_STORE};
+    VkAttachmentReference ar={.attachment=0};VkSubpassDescription sd={.colorAttachmentCount=1,.pColorAttachments=&ar};
+    VkRenderPassCreateInfo ri={.attachmentCount=1,.pAttachments=&att,.subpassCount=1,.pSubpasses=&sd};
+    VkRenderPass rp=(VkRenderPass)(uintptr_t)0x123;
+    mc7_nr_note_rp1(rp,&ri);assert(mc7_nr_rp_half(rp,0)==2);mc7_nr_rp_del(rp);assert(!mc7_nr_rp_half(rp,0));
+    att.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;mc7_nr_note_rp1(rp,&ri);assert(!mc7_nr_rp_half(rp,0));mc7_nr_rp_del(rp);
     puts("P94 P68 float-target kinds (original / 130 / handheld / docked single target) PASS");
     return 0;
 }

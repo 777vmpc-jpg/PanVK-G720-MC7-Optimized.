@@ -1,7 +1,7 @@
-name: MC7 167 FC148 exact native policy
+name: MC7 169 FC FP16 exposure policy
 on:
   push:
-    branches: [mali/mc7-167-fc148-ms]
+    branches: [mali/mc7-169-fc-fp16]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
