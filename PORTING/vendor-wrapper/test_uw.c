@@ -114,7 +114,9 @@ static void automatic(void){
     assert(!render_passes());
     puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
 }
+#include "test_fc160.h"
 int main(int argc,char **argv){
+    if((argc==2||argc==6)&&!strcmp(argv[1],"fc160")){test_fc160(argc,argv);return 0;}
     /* Explicitly enable the legacy camera only in its own test cases.
      * The unmodified Witcher launch must inherit the app's settings. */
     if(argc!=2||strcmp(argv[1],"witcher"))assert(!setenv("MC7_AUTO_20_9","1",1));

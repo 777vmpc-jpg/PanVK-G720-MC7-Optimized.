@@ -37,7 +37,7 @@ static void fc159_trace(struct fc159_record *s,VkPipeline pipe){
     s->screen=false;
     unsigned sample=atomic_fetch_add_explicit(&fc159_views,1,memory_order_relaxed)+1;
     if(sample<=6||!(sample%180)){
-        LOGI("MC7 159 FC camera candidate=%u extent=%ux%u VS=%016llx FS=%016llx crowd_refresh=%llu exposure=%u/%u switches=%u projection=original",
+        LOGI("MC7 159 FC camera candidate=%u extent=%ux%u VS=%016llx FS=%016llx crowd_refresh=%llu exposure=%u/%u switches=%u",
             sample,s->extent.width,s->extent.height,(unsigned long long)rec.vs,
             (unsigned long long)rec.fs,p65_crowd_refreshes(),atomic_load(&fc159_load_count),
             atomic_load(&fc159_pass_count),atomic_load(&fc159_swaps));

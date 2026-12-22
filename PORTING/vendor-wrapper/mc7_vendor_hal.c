@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.159-FC-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.160-FC-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -923,7 +923,13 @@ static bool p68_hold_on(void){
 static unsigned long long p65_crowd_refreshes(void){
     return atomic_load_explicit(&mc7_tm_st_replays,memory_order_relaxed);
 }
-__attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd_count=p65_crowd_refreshes; }
+static unsigned long long fc160_kib(void){
+    return atomic_load_explicit(&mc7_tm_st_kib,memory_order_relaxed);
+}
+__attribute__((constructor)) static void p65_uw_crowd_signal(void){
+    mc7_uw_crowd_count=p65_crowd_refreshes;
+    fc160_crowd_kib=fc160_kib;
+}
 #include "mc7_fc_bg_fill.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
@@ -1518,7 +1524,7 @@ static void mc7_fc157_prepare(void){
         atomic_store(&p22_thread_affinity,tune);
         atomic_store_explicit(&mc7_fc157_active,true,memory_order_release);
         atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
-        LOGI("MC7 159 FC 655360: exact 256x1 exposure LOAD/STORE, camera survey only, native geometry");
+        LOGI("MC7 160 FC 655360: 256x1 exposure LOAD/STORE, Fit native, Stretch scene filter");
         LOGI("MC7 157 FC core 24ce: adaptive BC=%d replay capacity=%d private cache, reset-only scratch trim",compressed,tune);
     }
 }
@@ -3070,7 +3076,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(projected)mc7_uw_remember(*out,projected);
     }
     if(uw&&r==VK_SUCCESS&&out&&(ci==&uwm||(ci==&lgm&&pre_lg==&uwm)))mc7_uw_remember(*out,uw_cls);
-    if(r==VK_SUCCESS&&out&&mc7_uw_on()>0)mc7_uw_gate_module(*out,h);
+    if(r==VK_SUCCESS&&out&&mc7_uw_on()==1)mc7_uw_gate_module(*out,h);
     if(ta&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 texel buffer atomics: module %016llx refused (%d), original kept",(unsigned long long)h,r);
         ci=pre_ta;r=r63_create_shader_inner(dev,ci,a,out);}
     if(tb&&r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST){LOGI("P41 integer-bit texel buffers: module %016llx refused (%d), original kept",(unsigned long long)h,r);
