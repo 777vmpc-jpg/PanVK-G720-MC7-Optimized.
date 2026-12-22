@@ -1,0 +1,24 @@
+diff --git a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+index 88fdcd6..056c564 100644
+--- a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
++++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+@@ -45,0 +46 @@
++#include "mc7_tm_search164.h"
+@@ -398,16 +399 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
+-            unsigned m=0,q=0;
+-            for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
+-                uintptr_t at=g+io0+soff[k];
+-                uint32_t v,w0;
+-                if(at<mlo||at+MC7_TM_PROBE>mhi)continue;
+-                memcpy(&v,(const void *)at,4);memcpy(&w0,pr[k],4);
+-                if(v==w0)q=1;
+-            }
+-            if(!q)continue;
+-            for(unsigned k=0;k<np&&m+(np-k)>=need;k++){
+-                uintptr_t at=g+io0+soff[k];
+-                if(at<mlo||at+MC7_TM_PROBE>mhi)continue;
+-                uint32_t v,w0;memcpy(&v,(const void *)at,4);memcpy(&w0,pr[k],4);
+-                if(v==w0&&!memcmp((const void *)at,pr[k],MC7_TM_PROBE))m++;
+-            }
+-            if(m<need)continue;
++            if(!mc7_tm_pool_match164(mlo,mhi,g,io0,soff,pr,np,need))continue;

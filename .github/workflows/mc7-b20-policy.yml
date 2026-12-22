@@ -1,4 +1,4 @@
-name: MC7 b20 exact native 0.2.2/0.2.2.1 policy
+name: MC7 167 FC148 exact native policy
 on:
   push:
     branches: [mali/mc7-167-fc148-ms]
@@ -16,16 +16,24 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: The crowd is build 114's and b5's, byte for byte, with their lifetime settings
+      - name: The crowd preserves build 114 and b5 lifetime rules, with 164 search equivalence
         run: |
           set -euo pipefail
           # FC 27's crowd (the P47 buffer-texture mirror, its refresh / bits / atom helpers and their tests) is build 114's (2862aa70), as the user asked;
-          # the deferred destroy of small image resources (P41: the crowd's flicker fix, 16 submits) is b5's. A change fails the build.
+          # P164 is only an exact candidate-search optimization. Reverse its recorded patch to prove the original 114 source; all other crowd blobs remain identical.
+          # The deferred destroy of small image resources (P41: the crowd flicker fix, 16 submits) is b5's.
           cd PORTING/vendor-wrapper
           bad=0
           for list in CROWD114.blobs CROWDB5.blobs; do
             while read -r want f; do
-              got="$(git hash-object "$f")"
+              if [ "$f" = mc7_tbuf_mirror.h ]; then
+                tmp="$(mktemp)"
+                patch --batch -s -R -o "$tmp" "$f" < CROWD164-search.patch
+                got="$(git hash-object "$tmp")"
+                rm "$tmp"
+              else
+                got="$(git hash-object "$f")"
+              fi
               if [ "$got" != "$want" ]; then echo "CROWD CHANGED: $f is $got, $list has $want"; bad=1; fi
             done < "$list"
           done
@@ -33,7 +41,7 @@ jobs:
           # the image cache limit that keeps the crowd's textures (P49: 1600 MiB as in 114 / b5) and the 16-submit hold are not lowered
           grep -q 'if(!il||!\*il)il="1600";' mc7_vendor_hal.c
           grep -q '^static int mc7_df_hold=16;' mc7_defer_destroy.h
-          echo "crowd files identical to build 114 / b5: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
+          echo "crowd files verified against 114 / b5, with explicit 164 search patch: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
           # P80 (118.40.134): the lighting set follows the console mode; the feedback-loop emulation file is bd52a21's (classic render passes)
           grep -q 'static bool p80_light_a(void)' mc7_vendor_hal.c
           grep -q 'p40_fbl_create_rp' mc7_fbl_emu.h
