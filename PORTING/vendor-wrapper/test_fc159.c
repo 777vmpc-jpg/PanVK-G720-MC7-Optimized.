@@ -30,6 +30,21 @@ static bool official;
 static bool mc7_fc161(void){return official;}
 #include "mc7_fc159_route.h"
 int main(void){
+    struct fc159_record legacy={.requested=H(VkPipeline,31),.bound=H(VkPipeline,31)};
+    VkPipeline old=H(VkPipeline,31),hold=H(VkPipeline,32);
+    VkRect2D bar={{0,0},{256,1}};
+    assert(fc163_legacy_enter(true,true,bar));
+    assert(!fc163_legacy_enter(false,true,bar)&&!fc163_legacy_enter(true,false,bar));
+    assert(fc163_legacy_select(&legacy,true,hold)==hold);
+    assert(!fc163_legacy_select(&legacy,true,hold));
+    assert(fc163_legacy_select(&legacy,false,VK_NULL_HANDLE)==old);
+    assert(!fc163_legacy_select(&legacy,false,VK_NULL_HANDLE));
+    bar.extent.width=1;assert(fc163_legacy_enter(true,true,bar));
+    bar.extent.width=257;assert(!fc163_legacy_enter(true,true,bar));
+    bar.extent.width=0;assert(!fc163_legacy_enter(true,true,bar));
+    assert(fc163_legacy_select(&legacy,true,hold)==hold);
+    fc163_legacy_reset(&legacy);  /* reset and secondary execution invalidate all bound state */
+    assert(!legacy.exposure&&!legacy.requested&&!legacy.bound&&!fc163_legacy_select(&legacy,false,hold));
     setenv("MC7_NARROW_RT","1",1);
     p68_n_bind=bind;
     VkPipelineShaderStageCreateInfo shader[2]={{.stage=VK_SHADER_STAGE_VERTEX_BIT,.module=H(VkShaderModule,1)},

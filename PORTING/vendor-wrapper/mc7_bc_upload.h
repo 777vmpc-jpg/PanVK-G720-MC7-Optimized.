@@ -12,6 +12,7 @@
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
 #include "mc7_cv12_copy.h"
+#include "mc7_optional_live.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
     if(mc7_bc_rgba8_only(f))return mc7_bc_fallback_format(f);
@@ -58,6 +59,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     struct mc7_push_arena push_arena;
     struct fc159_record fc159;
+    bool fc163_secondary;
     struct bc_cmd *reset_next;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
     bool fbl_in,fbl_classic,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
@@ -305,7 +307,7 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     if(c->error!=VK_ERROR_DEVICE_LOST)c->error=result;
     c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
     mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
-    c->fc159=(struct fc159_record){0};
+    fc163_legacy_reset(&c->fc159);
     c->fbl_in=c->fbl_classic=c->fbl_drawn=false;c->fbl_aspects=0;
     return release;
 }
@@ -758,7 +760,9 @@ static void bc_register_image(struct bc_image *i,VkDevice dev,VkImage image,
     pthread_mutex_unlock(&r47_image_mu);
 }
 static VkImage mc7_flat3d[256];
+static atomic_uint mc7_flat3d_live;
 static bool mc7_is_flat3d(VkImage img){
+    if(!img||!mc7_optional_any(&mc7_flat3d_live))return false;
     bool f=false;pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256&&!f;k++)f=mc7_flat3d[k]==img;
     pthread_mutex_unlock(&r47_image_mu);return f;
@@ -771,6 +775,7 @@ static bool mc7_is_flat3d(VkImage img){
  * (MC7_3D_PAD=1): the blocks stayed. */
 struct mc7_pad3d { VkImage img; uint32_t w,h,d,fmt,usage,flags,natural; };
 static struct mc7_pad3d mc7_pad3d_tab[256];
+static atomic_uint mc7_pad3d_live;
 static int mc7_pad3d_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
@@ -785,17 +790,17 @@ static void mc7_pad3d_note(VkImage img,const VkImageCreateInfo *ci){
     uint32_t bpp=ci->format==VK_FORMAT_R16G16B16A16_SFLOAT?8:ci->format==VK_FORMAT_R32G32B32A32_SFLOAT?16:4;
     pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256;k++)if(!mc7_pad3d_tab[k].img){mc7_pad3d_tab[k]=(struct mc7_pad3d){img,ci->extent.width,ci->extent.height,ci->extent.depth,
-        (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};break;}
+        (uint32_t)ci->format,ci->usage,ci->flags,ci->extent.width*ci->extent.height*ci->extent.depth*bpp};mc7_optional_add(&mc7_pad3d_live);break;}
     pthread_mutex_unlock(&r47_image_mu);
 }
 static void mc7_pad3d_forget(VkImage img){
-    if(!img)return;
+    if(!img||!mc7_optional_any(&mc7_pad3d_live))return;
     pthread_mutex_lock(&r47_image_mu);
-    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img)mc7_pad3d_tab[k].img=VK_NULL_HANDLE;
+    for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){mc7_pad3d_tab[k].img=VK_NULL_HANDLE;mc7_optional_remove(&mc7_pad3d_live);}
     pthread_mutex_unlock(&r47_image_mu);
 }
 static void mc7_pad3d_req(VkImage img,VkMemoryRequirements *r){
-    if(!r||!img)return;
+    if(!r||!img||!mc7_optional_any(&mc7_pad3d_live))return;
     struct mc7_pad3d p={0};
     pthread_mutex_lock(&r47_image_mu);
     for(int k=0;k<256;k++)if(mc7_pad3d_tab[k].img==img){p=mc7_pad3d_tab[k];break;}
@@ -857,7 +862,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         VkResult r=fn(dev,ci,a,out);
         if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
-            for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
+            for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;mc7_optional_add(&mc7_flat3d_live);break;}
             pthread_mutex_unlock(&r47_image_mu);}
         /* 118.40.63: diagnostic: 3D images and 32-bit float images with
          * sampled use, with whether the vendor driver filters the format
@@ -916,61 +921,68 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         return VK_SUCCESS;
     }
     VkImageCreateInfo mod=*ci;mod.format=mc7_bc_format(ci->format);
-    VkFormat etc=r32_etc_format(ci->format);
+    VkFormat etc=VK_FORMAT_UNDEFINED;
     VkPhysicalDevice pd=VK_NULL_HANDLE;
-    unsigned xc=r42_etc_mode(ci->format);
-    const char *extended=getenv("MC7_ETC_EXTENDED");
-    /* R62 optimizes the actual runtime shader: require its per-mode GPU
-     * probe even for BC1, not merely the separate reference probe.
-     * Failed modes use the existing non-ETC decoder path. */
-    if(!r42_runtime_mode(dev,ci->format)||(xc!=1&&extended&&!strcmp(extended,"0")))
-        etc=VK_FORMAT_UNDEFINED;
-    /* Limit the experimental path to large, single-layer, 2D compressed
-     * sampled images. Transfer-source usage is allowed for the matched
-     * host, but incompatible raw readback/copies are explicitly rejected. */
-    const char *mode=getenv("MC7_ETC_BC1");
-    bool allow_src=!mode||strcmp(mode,"1")!=0;
-    const uint32_t etc_min=p70_etc_min();
-    if(!etc||!decoder||!decoder->pipe[4]||!r32_etc_device(dev,&pd)||
-       ci->imageType!=VK_IMAGE_TYPE_2D||ci->arrayLayers!=1||ci->extent.depth!=1||
-       ci->extent.width<etc_min||ci->extent.height<etc_min||
-       !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
-       (!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))||
-       (ci->flags&~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))etc=VK_FORMAT_UNDEFINED;
-    if(etc&&ci->pNext){
-        const VkBaseInStructure *p=ci->pNext;
-        if(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext)etc=VK_FORMAT_UNDEFINED;
-        else{
-            const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)p;
-            if(list->viewFormatCount>32)etc=VK_FORMAT_UNDEFINED;
-            for(uint32_t j=0;etc&&j<list->viewFormatCount;j++)
-                if(!r32_etc_format(list->pViewFormats[j])||r42_etc_mode(list->pViewFormats[j])!=xc)etc=VK_FORMAT_UNDEFINED;
+    /* Strict ASTC creation below starts with etc=UNDEFINED and remaps
+     * its own chain/caps. The previous legacy ETC/ASTC prepass was
+     * discarded unconditionally, including its temporary caps result.
+     * Do not execute that dead work during bulk texture creation. */
+    if(!strict){
+        etc=r32_etc_format(ci->format);
+        unsigned xc=r42_etc_mode(ci->format);
+        const char *extended=getenv("MC7_ETC_EXTENDED");
+        /* R62 optimizes the actual runtime shader: require its per-mode GPU
+         * probe even for BC1, not merely the separate reference probe.
+         * Failed modes use the existing non-ETC decoder path. */
+        if(!r42_runtime_mode(dev,ci->format)||(xc!=1&&extended&&!strcmp(extended,"0")))
+            etc=VK_FORMAT_UNDEFINED;
+        /* Limit the experimental path to large, single-layer, 2D compressed
+         * sampled images. Transfer-source usage is allowed for the matched
+         * host, but incompatible raw readback/copies are explicitly rejected. */
+        const char *mode=getenv("MC7_ETC_BC1");
+        bool allow_src=!mode||strcmp(mode,"1")!=0;
+        const uint32_t etc_min=p70_etc_min();
+        if(!etc||!decoder||!decoder->pipe[4]||!r32_etc_device(dev,&pd)||
+           ci->imageType!=VK_IMAGE_TYPE_2D||ci->arrayLayers!=1||ci->extent.depth!=1||
+           ci->extent.width<etc_min||ci->extent.height<etc_min||
+           !(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
+           (!allow_src&&(ci->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))||
+           (ci->flags&~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))etc=VK_FORMAT_UNDEFINED;
+        if(etc&&ci->pNext){
+            const VkBaseInStructure *p=ci->pNext;
+            if(p->sType!=VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO||p->pNext)etc=VK_FORMAT_UNDEFINED;
+            else{
+                const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)p;
+                if(list->viewFormatCount>32)etc=VK_FORMAT_UNDEFINED;
+                for(uint32_t j=0;etc&&j<list->viewFormatCount;j++)
+                    if(!r32_etc_format(list->pViewFormats[j])||r42_etc_mode(list->pViewFormats[j])!=xc)etc=VK_FORMAT_UNDEFINED;
+            }
         }
-    }
-    /* PR112: prefer tested GPU BC1->ASTC only for the already eligible
-     * images, with format-list compatibility and native caps checked below.
-     * BC3/4/5 retain the R43 ETC2/EAC implementation. */
-    if(etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
-       decoder->pipe[r45_astc_pipe(ci->format)]&&r44_astc_format(ci->format)){
-        bool compatible=true;
-        if(ci->pNext){
-            const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)ci->pNext;
-            for(uint32_t j=0;j<list->viewFormatCount;j++)if(!r44_astc_format(list->pViewFormats[j]))compatible=false;
+        /* PR112: prefer tested GPU BC1->ASTC only for the already eligible
+         * images, with format-list compatibility and native caps checked below.
+         * BC3/4/5 retain the R43 ETC2/EAC implementation. */
+        if(etc&&r45_astc_prefer(ci->format)&&r45_astc_mode(dev,ci->format,false)&&
+           decoder->pipe[r45_astc_pipe(ci->format)]&&r44_astc_format(ci->format)){
+            bool compatible=true;
+            if(ci->pNext){
+                const VkImageFormatListCreateInfo *list=(const VkImageFormatListCreateInfo *)ci->pNext;
+                for(uint32_t j=0;j<list->viewFormatCount;j++)if(!r44_astc_format(list->pViewFormats[j]))compatible=false;
+            }
+            VkImageFormatProperties ap={0};
+            VkFormat af=r44_astc_format(ci->format);
+            if(compatible&&bc_etc_caps_query(decoder,pd,af,ci,&ap)&&
+               ap.maxExtent.width>=ci->extent.width&&ap.maxExtent.height>=ci->extent.height&&
+               ap.maxMipLevels>=ci->mipLevels&&ap.maxArrayLayers>=ci->arrayLayers&&
+               (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=af;
         }
-        VkImageFormatProperties ap={0};
-        VkFormat af=r44_astc_format(ci->format);
-        if(compatible&&bc_etc_caps_query(decoder,pd,af,ci,&ap)&&
-           ap.maxExtent.width>=ci->extent.width&&ap.maxExtent.height>=ci->extent.height&&
-           ap.maxMipLevels>=ci->mipLevels&&ap.maxArrayLayers>=ci->arrayLayers&&
-           (ap.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=af;
-    }
-    if(etc){
-        VkImageFormatProperties props={0};
-        if(!bc_etc_caps_query(decoder,pd,etc,ci,&props)||
-           props.maxExtent.width<ci->extent.width||props.maxExtent.height<ci->extent.height||
-           props.maxMipLevels<ci->mipLevels||props.maxArrayLayers<ci->arrayLayers||
-           !(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=VK_FORMAT_UNDEFINED;
-    }
+        if(etc){
+            VkImageFormatProperties props={0};
+            if(!bc_etc_caps_query(decoder,pd,etc,ci,&props)||
+               props.maxExtent.width<ci->extent.width||props.maxExtent.height<ci->extent.height||
+               props.maxMipLevels<ci->mipLevels||props.maxArrayLayers<ci->arrayLayers||
+               !(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))etc=VK_FORMAT_UNDEFINED;
+        }
+    } /* legacy compressed path only */
     struct cv8_astc_chain astc_chain={0};
     const void *astc_next=NULL;
     if(strict){
@@ -1067,7 +1079,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
 }
 static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
     mc7_pad3d_forget(img);mc7_fs_forget(img);
-    if(img){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img)mc7_flat3d[k]=VK_NULL_HANDLE;pthread_mutex_unlock(&r47_image_mu);}
+    if(img&&mc7_optional_any(&mc7_flat3d_live)){pthread_mutex_lock(&r47_image_mu);for(int k=0;k<256;k++)if(mc7_flat3d[k]==img){mc7_flat3d[k]=VK_NULL_HANDLE;mc7_optional_remove(&mc7_flat3d_live);}pthread_mutex_unlock(&r47_image_mu);}
     pthread_mutex_lock(&r47_image_mu);struct bc_image **p=&bc_images[bc_image_bucket(img)];
     while(*p&&((*p)->dev!=dev||(*p)->image!=img))p=&(*p)->next;
     if(*p){struct bc_image *i=*p;*p=i->next;
@@ -1158,7 +1170,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_alloc_cmd(VkDevice dev,const VkCommandB
     bool compute_elide=ai->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY&&!push_tracking&&p1_new_host(host)&&p1_title("/0100F2C0115B6000")&&(!csf||!strcmp(csf,"1"));
     for(uint32_t i=0;i<ai->commandBufferCount;i++){
         struct bc_cmd *c=calloc(1,sizeof(*c));if(!c){while(list){c=list;list=c->next;free(c);}return VK_ERROR_OUT_OF_HOST_MEMORY;}
-        c->dev=dev;c->pool=ai->commandPool;c->native_begin=begin;c->native_reset=reset;c->r58_push_tracking=push_tracking;c->r59_native_push=native_push;c->next=list;list=c;
+        c->dev=dev;c->pool=ai->commandPool;c->fc163_secondary=ai->level==VK_COMMAND_BUFFER_LEVEL_SECONDARY;c->native_begin=begin;c->native_reset=reset;c->r58_push_tracking=push_tracking;c->r59_native_push=native_push;c->next=list;list=c;
         c->pool_dedup=dedup;c->pool_keep_pipeline=keep_pipeline;c->p13_compute_elide=compute_elide;
     }
     if(dedup&&ai->commandBufferCount)atomic_store_explicit(&r55_graphics_dedup,true,memory_order_relaxed);
@@ -1352,7 +1364,8 @@ static VKAPI_ATTR void VKAPI_CALL r48_execute(VkCommandBuffer cb,uint32_t n,cons
      * Invalidate both the conventional and push descriptor histories. */
     struct bc_cmd *c=bc_find_cmd(cb);
     if(c){mc7_pool_bind_clear(&c->graphics_pool);r58_journal_clear(&c->r58_journal);
-        c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->p13_compute_known=false;}
+        c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->p13_compute_known=false;
+        if(atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire))fc163_legacy_reset(&c->fc159);}
 }
 static VkResult bc_temp_alloc(struct bc_cmd *c,struct bc_device *d,uint64_t size,struct bc_temp **out){
     /* Each scratch allocation is private to one recorded command buffer.

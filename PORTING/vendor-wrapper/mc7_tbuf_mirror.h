@@ -43,6 +43,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mc7_tm_search164.h"
 
 enum { MC7_TM_MEMS=4096, MC7_TM_BUFS=16384, MC7_TM_IMGS=32, MC7_TM_RANGES=24, MC7_TM_RECENT=64,
        MC7_TM_PROBES=3, MC7_TM_PROBE=64, MC7_TM_ROW=16384, MC7_TM_JOBS=96, MC7_TM_MIN=16384, MC7_TM_NPROBE=8, MC7_TM_WINDOWS=12, MC7_TM_ALIGN=256, MC7_TM_MAXBYTES=24<<20, MC7_TM_KNOWN=16 };
@@ -395,22 +396,7 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
     for(unsigned w=0;w<niv;w++){
         const uintptr_t mlo=iv[w].mlo,mhi=iv[w].mhi;
         for(uintptr_t g=iv[w].lo;g<=iv[w].hi;g+=MC7_TM_ALIGN){
-            unsigned m=0,q=0;
-            for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
-                uintptr_t at=g+io0+soff[k];
-                uint32_t v,w0;
-                if(at<mlo||at+MC7_TM_PROBE>mhi)continue;
-                memcpy(&v,(const void *)at,4);memcpy(&w0,pr[k],4);
-                if(v==w0)q=1;
-            }
-            if(!q)continue;
-            for(unsigned k=0;k<np&&m+(np-k)>=need;k++){
-                uintptr_t at=g+io0+soff[k];
-                if(at<mlo||at+MC7_TM_PROBE>mhi)continue;
-                uint32_t v,w0;memcpy(&v,(const void *)at,4);memcpy(&w0,pr[k],4);
-                if(v==w0&&!memcmp((const void *)at,pr[k],MC7_TM_PROBE))m++;
-            }
-            if(m<need)continue;
+            if(!mc7_tm_pool_match164(mlo,mhi,g,io0,soff,pr,np,need))continue;
             (*hits)++;
             if(found&&found!=(const uint8_t *)g)return NULL;               /* two storages that fit: no answer */
             found=(const uint8_t *)g;

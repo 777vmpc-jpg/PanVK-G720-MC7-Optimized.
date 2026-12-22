@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.163-FC158-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.164-FC-Scope-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1514,7 +1514,7 @@ static void mc7_fc157_prepare(void){
     if(mc7_fc163_native_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
                         getenv("PN_BUILD_ID"),getenv("MC7_LIGHT_SET"))){
         if(!atomic_exchange_explicit(&mc7_fc163_legacy_active,true,memory_order_acq_rel))
-            LOGI("MC7 163 FC b208: 158 legacy exposure, native camera");
+            LOGI("MC7 164 FC b208: 158 exposure scoped, native camera");
         return;
     }
     if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
@@ -2484,7 +2484,32 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescri
 #include "mc7_fbl_emu.h"
 static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
 static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
+#include "mc7_startup_upload164.h"
+static atomic_bool mc7_startup_upload_active;
+static atomic_uint_fast64_t mc7_startup_upload_last;
+static uint64_t mc7_startup_upload_begin;
+static void (*mc7_startup_env_changed)(void);
+static void mc7_startup_upload_tick(void){
+    if(!atomic_load_explicit(&mc7_startup_upload_active,memory_order_acquire))return;
+    const uint64_t now=r101_now_us();
+    uint64_t last=atomic_load_explicit(&mc7_startup_upload_last,memory_order_relaxed);
+    if(now<last||now-last<1000000u||
+       !atomic_compare_exchange_strong_explicit(&mc7_startup_upload_last,&last,now,memory_order_relaxed,memory_order_relaxed))return;
+    const unsigned avail=r105_available_mib();
+    const uint64_t crowd=p65_crowd_refreshes();
+    if(!mc7_startup_upload_stop(now-mc7_startup_upload_begin,avail,crowd))return;
+    const char *cur=getenv("DM_VK_UPLOAD_INFLIGHT_MB");
+    /* Do not overwrite a later explicit setting. */
+    if(cur&&!strcmp(cur,"64")){
+        if(setenv("DM_VK_UPLOAD_INFLIGHT_MB","32",1))return;
+        mc7_startup_env_changed();
+    }
+    atomic_store_explicit(&mc7_startup_upload_active,false,memory_order_release);
+    LOGI("MC7 164 FC startup upload window ended available=%u crowd=%llu",avail,(unsigned long long)crowd);
+}
+
 static void p23_cmd_sample(uint64_t elapsed,VkResult result){
+    mc7_startup_upload_tick();
     if(!atomic_load_explicit(&p22_thread_audit,memory_order_relaxed))return;
     atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
     atomic_fetch_add_explicit(&p23_cmd_us,elapsed,memory_order_relaxed);
@@ -2507,7 +2532,8 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
       (unsigned long long)atomic_load_explicit(&p23_wait_count,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_wait_us,memory_order_relaxed),
       (unsigned long long)atomic_load_explicit(&p23_wait_errors,memory_order_relaxed));
-    if(p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))
+    if(p40_totk_upload_host(getenv("DM_BUILD_COMMIT"))||
+       (p1_host_0221(getenv("DM_BUILD_COMMIT"))&&(mc7_db114()||p1_title("/0100C49025D3E000"))))
         LOGI("P40 TIMELINE wait_calls=%llu wait_wall_us=%llu replay_wait_wall_us=%llu",
              (unsigned long long)atomic_load_explicit(&p40_timeline_calls,memory_order_relaxed),
              (unsigned long long)atomic_load_explicit(&p40_timeline_us,memory_order_relaxed),
@@ -2550,7 +2576,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
     PFN_vkWaitSemaphores fn=(PFN_vkWaitSemaphores)r56_cached_proc(dev,"vkWaitSemaphores");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     if(!timeout)return fn(dev,info,timeout);
+    /* Preserve ordinary match timing overhead: for FC/DB record only
+     * the first 120 seconds; existing TOTK instrumentation unchanged. */
+    static atomic_int bounded=-1;
+    static atomic_uint_fast64_t first;
+    int mode=atomic_load_explicit(&bounded,memory_order_relaxed);
+    if(mode<0){mode=p1_host_0221(getenv("DM_BUILD_COMMIT"))&&(mc7_db114()||p1_title("/0100C49025D3E000"));
+        atomic_store_explicit(&bounded,mode,memory_order_relaxed);}
+    if(mode==2)return fn(dev,info,timeout);
     uint64_t start=r101_now_us();
+    if(mode==1){
+        uint64_t begin=atomic_load_explicit(&first,memory_order_relaxed);
+        if(!begin){atomic_compare_exchange_strong_explicit(&first,&begin,start,memory_order_relaxed,memory_order_relaxed);begin=atomic_load_explicit(&first,memory_order_relaxed);}
+        if(start>=begin&&start-begin>=120000000ull){
+            atomic_store_explicit(&bounded,2,memory_order_relaxed);return fn(dev,info,timeout);
+        }
+    }
     VkResult r=fn(dev,info,timeout);
     uint64_t stop=r101_now_us(),elapsed=start&&stop>=start?stop-start:0;
     atomic_fetch_add_explicit(&p40_timeline_calls,1,memory_order_relaxed);
@@ -3399,81 +3440,139 @@ static _Atomic(PFN_vkDestroyPipeline) p68_n_dp;
 
 #include "mc7_fc159_route.h"
 static bool p68_area_256x1(VkRect2D area) {
-    return area.extent.width > 0 && area.extent.width <= 256 && area.extent.height == 1;
+    return fc163_legacy_area(area);
+}
+static bool p68_legacy_scope_active(void){
+    return atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire);
+}
+static void p68_legacy_scope(VkCommandBuffer cb,VkRect2D area,bool inline_draw,unsigned shape){
+    struct bc_cmd *c=bc_find_cmd(cb);
+    if(!c||c->fc163_secondary)return;
+    struct fc159_record *s=&c->fc159;
+    const bool exposure=fc163_legacy_enter(true,inline_draw,area);
+    if(exposure){
+        static atomic_uint passes,preserving;
+        unsigned n=atomic_fetch_add_explicit(&passes,1,memory_order_relaxed)+1;
+        if(shape&FC159_LOAD_STORE)atomic_fetch_add_explicit(&preserving,1,memory_order_relaxed);
+        if(n<=4||!(n&2047u))LOGI("P68 FC scoped observation: legacy passes=%u known LOAD/STORE=%u current shape=%#x",
+            n,atomic_load_explicit(&preserving,memory_order_relaxed),shape);
+    }
+    if(exposure==s->exposure)return;
+    PFN_vkCmdBindPipeline bind=atomic_load(&p68_n_bind);
+    if(!bind){s->exposure=exposure;return;}
+    VkPipeline p=fc163_legacy_select(s,exposure,exposure?p68_twin_find(s->requested):VK_NULL_HANDLE);
+    if(p){
+        static atomic_uint enters,restores;
+        unsigned n=atomic_fetch_add_explicit(exposure?&enters:&restores,1,memory_order_relaxed)+1;
+        if(n<=4||!(n&2047u))
+            LOGI("P68 FC scoped exposure: %s #%u",exposure?"prebound original updated":"original restored",n);
+        bind(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p);
+    }
+}
+static void p68_legacy_classic(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,bool inline_draw){
+    const VkRect2D r=bi?bi->renderArea:(VkRect2D){0};
+    const unsigned shape=bi&&inline_draw&&p68_area_256x1(r)?fc159_rp_target(bi->renderPass):0;
+    p68_legacy_scope(cb,r,inline_draw,shape);
+}
+static void p68_legacy_dynamic(VkCommandBuffer cb,const VkRenderingInfo *ri){
+    const VkRect2D r=ri?ri->renderArea:(VkRect2D){0};
+    const bool inline_draw=ri&&!(ri->flags&(VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT|
+         VK_RENDERING_SUSPENDING_BIT|VK_RENDERING_RESUMING_BIT));
+    p68_legacy_scope(cb,r,inline_draw,
+        ri&&inline_draw&&fc159_dynamic_load(ri)?FC159_LOAD_STORE:0);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_begin_cb(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkBeginCommandBuffer f = atomic_load(&p68_n_begin);
     return f ? f(cb, bi) : VK_ERROR_INITIALIZATION_FAILED;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommandBufferResetFlags fl) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
     return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
     if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,sc==VK_SUBPASS_CONTENTS_INLINE);
+    else if(f&&p68_legacy_scope_active())p68_legacy_classic(cb,bi,sc==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2);
     if (f) f(cb, bi, si);
     if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
+    else if(f&&p68_legacy_scope_active())p68_legacy_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2khr);
     if (f) f(cb, bi, si);
     if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
+    else if(f&&p68_legacy_scope_active())p68_legacy_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (f) f(cb, ri);
     if(f&&mc7_fc_scoped_exposure())fc159_dynamic(cb,ri);
+    else if(f&&p68_legacy_scope_active())p68_legacy_dynamic(cb,ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (f) f(cb, ri);
     if(f&&mc7_fc_scoped_exposure())fc159_dynamic(cb,ri);
+    else if(f&&p68_legacy_scope_active())p68_legacy_dynamic(cb,ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp(VkCommandBuffer cb) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass f = atomic_load(&p68_n_erp);
     if (f) f(cb);
     if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
+    else if(f&&p68_legacy_scope_active())p68_legacy_scope(cb,(VkRect2D){0},false,0);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp2(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2);
     if (f) f(cb, ei);
     if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
+    else if(f&&p68_legacy_scope_active())p68_legacy_scope(cb,(VkRect2D){0},false,0);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp2khr(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2khr);
     if (f) f(cb, ei);
     if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
+    else if(f&&p68_legacy_scope_active())p68_legacy_scope(cb,(VkRect2D){0},false,0);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rend(VkCommandBuffer cb) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erend);
     if (f) f(cb);
     if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
+    else if(f&&p68_legacy_scope_active())p68_legacy_scope(cb,(VkRect2D){0},false,0);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
-    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure()&&!p68_legacy_scope_active())p68_cb_set(cb, false);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erendkhr);
     if (f) f(cb);
     if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
+    else if(f&&p68_legacy_scope_active())p68_legacy_scope(cb,(VkRect2D){0},false,0);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
     if(mc7_fc_scoped_exposure()&&point==VK_PIPELINE_BIND_POINT_GRAPHICS)pipe=fc159_binding(cb,pipe);
-    else if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
+    else if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&p68_legacy_scope_active()){
+        struct bc_cmd *c=bc_find_cmd(cb);
+        if(c&&!c->fc163_secondary){
+            struct fc159_record *s=&c->fc159;
+            s->requested=pipe;
+            VkPipeline twin=s->exposure?p68_twin_find(pipe):VK_NULL_HANDLE;
+            if(twin)pipe=twin;
+            s->bound=pipe;
+        }
+    }else if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
         VkPipeline twin = p68_twin_find(pipe);
         if (twin) {
             static atomic_uint act;
@@ -4132,7 +4231,10 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if(!strcmp(name,"vkGetDeviceQueue"))return (PFN_vkVoidFunction)p40_get_device_queue;
     if(!strcmp(name,"vkCreateSemaphore"))return (PFN_vkVoidFunction)p40_create_semaphore;
     if(!strcmp(name,"vkWaitForFences")&&p1_new_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p23_wait_fences;
-    if(!strcmp(name,"vkWaitSemaphores")&&p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))return (PFN_vkVoidFunction)p40_wait_semaphores;
+    if(!strcmp(name,"vkWaitSemaphores")&&
+       (p40_totk_upload_host(getenv("DM_BUILD_COMMIT"))||
+        (p1_host_0221(getenv("DM_BUILD_COMMIT"))&&(mc7_db114()||p1_title("/0100C49025D3E000")))))
+        return (PFN_vkVoidFunction)p40_wait_semaphores;
     if(!strcmp(name,"vkCreateGraphicsPipelines")&&p7_pipeline_feedback_requested())return (PFN_vkVoidFunction)p7_create_graphics;
     {
         if(p40_push_emu()){
@@ -4856,7 +4958,32 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
         setenv("DM_VK_IMG_RESERVE_MB",b.reserve,0);
         setenv("DM_VK_UPLOAD_BATCH_MB",b.batch,0);
-        setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
+        /* For the exact b208 FC host: the actual batch is 64 MiB in
+         * vka_dev.c, independent of DM_VK_UPLOAD_BATCH_MB. When the
+         * host's exported refresh is available, allow one full batch
+         * only during early loading with memory headroom. */
+        bool startup_window=false;
+        const char *existing=getenv("DM_VK_UPLOAD_INFLIGHT_MB");
+        bool official=atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire)&&p1_host_0221(build);
+        if(mc7_startup_upload_try(official,avail,existing,b.inflight,true)){
+            void *symbol=dlsym(RTLD_DEFAULT,"nxhost_env_changed");
+            if(!symbol){
+                void *host=dlopen("libnxhost.so",RTLD_NOLOAD|RTLD_NOW);
+                if(host){symbol=dlsym(host,"nxhost_env_changed");dlclose(host);}
+            }
+            Dl_info provenance={0};
+            if(symbol&&dladdr(symbol,&provenance)&&provenance.dli_fname&&strstr(provenance.dli_fname,"libnxhost")&&
+               !setenv("DM_VK_UPLOAD_INFLIGHT_MB","64",0)){
+                mc7_startup_env_changed=(void(*)(void))symbol;
+                mc7_startup_upload_begin=r101_now_us();
+                atomic_store_explicit(&mc7_startup_upload_last,mc7_startup_upload_begin,memory_order_relaxed);
+                mc7_startup_env_changed();
+                atomic_store_explicit(&mc7_startup_upload_active,true,memory_order_release);
+                startup_window=true;
+                LOGI("MC7 164 FC startup upload window 64 MiB, return to 32 on pressure/crowd/time");
+            }
+        }
+        if(!startup_window)setenv("DM_VK_UPLOAD_INFLIGHT_MB",b.inflight,0);
         setenv("DM_VK_PREWARM_MAX",b.prewarm,0);
         setenv("DM_VK_PREWARM","2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);

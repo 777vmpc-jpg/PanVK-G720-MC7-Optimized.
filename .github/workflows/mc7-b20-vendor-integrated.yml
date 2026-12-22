@@ -1,4 +1,4 @@
-name: MC7 163 FC158 ID9 - software Vulkan and ARM64 package
+name: MC7 164 FC Scope ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -71,6 +71,10 @@ jobs:
           spirv-val --target-env vulkan1.1 fc159.hold.spv
           spirv-val --target-env vulkan1.1 fc159.rgba.spv
           ./test-fc159-vk run
+          glslangValidator -V --target-env vulkan1.1 "$GITHUB_WORKSPACE/$src/test_fc_scope164.vert" -o /tmp/scope.vert.spv
+          glslangValidator -V --target-env vulkan1.1 "$GITHUB_WORKSPACE/$src/test_fc_scope164.frag" -o /tmp/scope.frag.spv
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$GITHUB_WORKSPACE/headers/include" "$GITHUB_WORKSPACE/$src/test_fc_scope164.c" -lvulkan -o /tmp/test-fc-scope164
+          /tmp/test-fc-scope164
       - name: BC1 RGB and RGBA, BC2, BC3 and BC7 mutable views on software Vulkan
         run: |
           set -euo pipefail
@@ -755,6 +759,10 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_image_memo.c -o /tmp/test-image-memo
           /tmp/test-image-memo
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_optional_live.c -o /tmp/test-optional-live
+          /tmp/test-optional-live
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_startup_upload164.c -o /tmp/test-startup-upload164
+          /tmp/test-startup-upload164
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv8_astc_chain.c -o /tmp/test-cv8-astc-chain
           /tmp/test-cv8-astc-chain
       - name: Test bounded fresh VMA prefix parser
@@ -888,6 +896,8 @@ jobs:
         run: |
           set -euxo pipefail
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_tbuf_mirror.c -o /tmp/test-tbuf-mirror
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_tm_search164.c -o /tmp/test-tm164
+          /tmp/test-tm164
           env -u DM_TEMP MC7_TBUF_MIRROR=0 /tmp/test-tbuf-mirror 0
           env -u DM_TEMP MC7_TBUF_MIRROR=1 /tmp/test-tbuf-mirror 1
           env -u MC7_TBUF_MIRROR DM_TEMP=/t/0100C49025D3E000 /tmp/test-tbuf-mirror 1
@@ -996,7 +1006,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 163 FC158 ID9
+      - name: Package MC7 164 FC Scope ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -1004,9 +1014,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-163-FC158-ID9",
-                      description="ID9 vendor bridge, Android ARM64. Official FC b208 uses build 158 exposure and native camera; retains BC7 RGBA8, scoped ASTC disk caches, and conservative DB draw/encoder limits. Original resolution. In-game validation pending.",
-                      author="MC7", packageVersion="MC7-163-FC158-ID9",
+          meta = dict(schemaVersion=1, name="MC7-164-FC-Scope-ID9",
+                      description="ID9 vendor bridge, Android ARM64. Official FC b208: 158 exposure scoped to inline primary passes, restore original pipeline on exit, native camera. Exact crowd search and image metadata optimizations; bounded FC startup upload trial on verified host. Preserve BC7 RGBA8, title caches, DB match settings, original resolution. In-game validation pending.",
+                      author="MC7", packageVersion="MC7-164-FC-Scope-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
@@ -1018,25 +1028,26 @@ jobs:
           grep -aFq 'MC7 159 FC exposure protection selected' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 159 FC camera candidate' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 160 FC Stretch frame=' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq 'MC7 163 FC b208: 158 legacy exposure, native camera' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq 'MC7 164 FC b208: 158 exposure scoped, native camera' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq 'P68 FC scoped exposure:' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 162 BC7=RGBA8' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.163-FC158-ID9' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq '118.40.164-FC-Scope-ID9' dist/package/libvulkan_mc7_vendor.so
           if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
             echo "Lab-only paths in package" >&2
             exit 1
           fi
           grep -aFq 'MC7 155 BC twin' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-163-FC158-ID9.zip
+          archive=MC7-164-FC-Scope-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 163 ID9 driver ZIP
+      - name: Upload MC7 164 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-163-FC158-ID9
-          path: dist/MC7-163-FC158-ID9.zip
+          name: MC7-164-FC-Scope-ID9
+          path: dist/MC7-164-FC-Scope-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

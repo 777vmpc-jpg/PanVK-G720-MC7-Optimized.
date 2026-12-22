@@ -18,6 +18,7 @@
  * MC7_FOG_SCAN=1 (118.40.76: opt-in; the 118.40.75 scans found no NaN or
  * infinity in the fog volumes). */
 #pragma once
+#include "mc7_optional_live.h"
 
 /* ---------- 1. device facts ---------- */
 static void mc7_d75_props(VkDevice dev){
@@ -103,6 +104,7 @@ static void mc7_ld_dump(VkDevice dev,unsigned n){
 enum { MC7_FS_N=64, MC7_FS_PICK=8, MC7_FS_BYTES=4u<<20 };
 static struct mc7_fs_img { VkImage img; VkDevice dev; uint32_t w,h,d,fmt,usage; } mc7_fs_tab[MC7_FS_N];
 static pthread_mutex_t mc7_fs_mu=PTHREAD_MUTEX_INITIALIZER;
+static atomic_uint mc7_fs_live;
 static int mc7_fs_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
     if(v>=0)return v;
@@ -128,13 +130,13 @@ static void mc7_fs_note(VkDevice dev,VkImage img,const VkImageCreateInfo *ci){
        !mc7_fs_bpp((uint32_t)ci->format)||!mc7_fs_on())return;
     pthread_mutex_lock(&mc7_fs_mu);
     for(int k=0;k<MC7_FS_N;k++)if(!mc7_fs_tab[k].img){
-        mc7_fs_tab[k]=(struct mc7_fs_img){img,dev,ci->extent.width,ci->extent.height,ci->extent.depth,(uint32_t)ci->format,ci->usage};break;}
+        mc7_fs_tab[k]=(struct mc7_fs_img){img,dev,ci->extent.width,ci->extent.height,ci->extent.depth,(uint32_t)ci->format,ci->usage};mc7_optional_add(&mc7_fs_live);break;}
     pthread_mutex_unlock(&mc7_fs_mu);
 }
 static void mc7_fs_forget(VkImage img){
-    if(!img)return;
+    if(!img||!mc7_optional_any(&mc7_fs_live))return;
     pthread_mutex_lock(&mc7_fs_mu);
-    for(int k=0;k<MC7_FS_N;k++)if(mc7_fs_tab[k].img==img)mc7_fs_tab[k].img=VK_NULL_HANDLE;
+    for(int k=0;k<MC7_FS_N;k++)if(mc7_fs_tab[k].img==img){mc7_fs_tab[k].img=VK_NULL_HANDLE;mc7_optional_remove(&mc7_fs_live);}
     pthread_mutex_unlock(&mc7_fs_mu);
 }
 static struct {

@@ -76,3 +76,19 @@ static inline VkPipeline fc159_select(struct fc159_record *s,VkPipeline variant)
     if(!p||s->bound==p)return VK_NULL_HANDLE;
     s->bound=p;return p;
 }
+
+/* FC 163 legacy extent retained; scope is a real primary inline pass.
+ * Never bind state in a secondary-only pass or in suspend/resume segments. */
+static inline bool fc163_legacy_area(VkRect2D area){
+    return area.extent.width>0&&area.extent.width<=256&&area.extent.height==1;
+}
+static inline void fc163_legacy_reset(struct fc159_record *s){
+    *s=(struct fc159_record){0};
+}
+static inline bool fc163_legacy_enter(bool primary,bool inline_draw,VkRect2D area){
+    return primary&&inline_draw&&fc163_legacy_area(area);
+}
+static inline VkPipeline fc163_legacy_select(struct fc159_record *s,bool in,VkPipeline twin){
+    s->exposure=in;
+    return fc159_select(s,twin);
+}

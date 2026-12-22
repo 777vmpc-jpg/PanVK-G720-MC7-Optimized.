@@ -40,6 +40,31 @@ static bool p57_on(void){
     return o!=0;
 }
 static uint64_t p57_start(void){return p57_on()?r101_now_us():0;}
+/* 164: 163 improved the match. Only time resource construction on the
+ * exact DB official host for its first 120 seconds; no per-draw/copy
+ * diagnostics or policy changes. Explicit MC7_SLOW_LOG remains authoritative.
+ * The host measured 2372 first images in one 12.9s frame; separate the
+ * bridge resource work from the host before changing its scheduling. */
+static uint64_t p57_resource_start(void){
+    if(p57_on())return r101_now_us();
+    static atomic_int db=-1;
+    int enabled=atomic_load_explicit(&db,memory_order_relaxed);
+    if(enabled<0){
+        const char *build=getenv("DM_BUILD_COMMIT"),*path=getenv("DM_TEMP"),*opt=getenv("MC7_SLOW_LOG");
+        if(!build||!path)return 0;
+        enabled=nx_compat_mode()&&p1_host_0221(build)&&mc7_db114()&&!opt;
+        atomic_store_explicit(&db,enabled,memory_order_relaxed);
+        if(enabled)LOGI("MC7 164 DB startup resource timing: create/requirements/view/allocate/bind, bounded to 120s");
+    }
+    if(!enabled)return 0;
+    static atomic_uint_fast64_t first;
+    uint64_t t=r101_now_us(),start=atomic_load_explicit(&first,memory_order_relaxed);
+    if(!start){atomic_compare_exchange_strong_explicit(&first,&start,t,memory_order_relaxed,memory_order_relaxed);start=atomic_load_explicit(&first,memory_order_relaxed);}
+    if(t<start)return 0;
+    if(t-start>=120000000u){atomic_store_explicit(&db,0,memory_order_relaxed);return 0;}
+    return t;
+}
+
 
 static void p57_summary(uint64_t now){
     uint64_t last=atomic_load_explicit(&p57_last_summary,memory_order_relaxed);
@@ -80,7 +105,7 @@ static void p57_end(int which,uint64_t t0,const char *fmt,...){
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL p57_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     VkResult r=bc_create_image(dev,ci,a,out);
     if(t0)p57_end(P57_CREATE_IMAGE,t0,"VkFormat %d %ux%ux%u levels %u layers %u usage 0x%x flags 0x%x result %d",
         ci?(int)ci->format:-1,ci?ci->extent.width:0,ci?ci->extent.height:0,ci?ci->extent.depth:0,
@@ -93,23 +118,23 @@ static VKAPI_ATTR void VKAPI_CALL p57_destroy_image(VkDevice dev,VkImage img,con
     if(t0)p57_end(P57_DESTROY_IMAGE,t0,"image");
 }
 static VKAPI_ATTR void VKAPI_CALL p57_img_req(VkDevice dev,VkImage img,VkMemoryRequirements *r){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     mc7_img_req(dev,img,r);
     if(t0)p57_end(P57_IMG_REQ,t0,"%llu bytes",r?(unsigned long long)r->size:0ull);
 }
 static VKAPI_ATTR void VKAPI_CALL p57_img_req2(VkDevice dev,const VkImageMemoryRequirementsInfo2 *i,VkMemoryRequirements2 *r){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     mc7_img_req2(dev,i,r);
     if(t0)p57_end(P57_IMG_REQ,t0,"%llu bytes (2)",r?(unsigned long long)r->memoryRequirements.size:0ull);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p57_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     VkResult r=bc_create_view(dev,ci,a,out);
     if(t0)p57_end(P57_CREATE_VIEW,t0,"VkFormat %d type %d result %d",ci?(int)ci->format:-1,ci?(int)ci->viewType:-1,(int)r);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p57_allocate(VkDevice dev,const VkMemoryAllocateInfo *info,const VkAllocationCallbacks *a,VkDeviceMemory *out){
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     VkResult r=bridge_allocate(dev,info,a,out);
     if(t0)p57_end(P57_ALLOC,t0,"%llu bytes type %u result %d",info?(unsigned long long)info->allocationSize:0ull,info?info->memoryTypeIndex:0u,(int)r);
     return r;
@@ -154,7 +179,7 @@ static _Atomic(PFN_vkBindImageMemory2) p57_native_bind_image2;
 static VKAPI_ATTR VkResult VKAPI_CALL p57_bind_image(VkDevice dev,VkImage img,VkDeviceMemory mem,VkDeviceSize off){
     PFN_vkBindImageMemory fn=atomic_load_explicit(&p57_native_bind_image,memory_order_acquire);
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     VkResult r=fn(dev,img,mem,off);
     if(t0)p57_end(P57_BIND_IMAGE,t0,"offset %llu result %d",(unsigned long long)off,(int)r);
     return r;
@@ -162,7 +187,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p57_bind_image(VkDevice dev,VkImage img,Vk
 static VKAPI_ATTR VkResult VKAPI_CALL p57_bind_image2(VkDevice dev,uint32_t n,const VkBindImageMemoryInfo *bi){
     PFN_vkBindImageMemory2 fn=atomic_load_explicit(&p57_native_bind_image2,memory_order_acquire);
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    uint64_t t0=p57_start();
+    uint64_t t0=p57_resource_start();
     VkResult r=fn(dev,n,bi);
     if(t0)p57_end(P57_BIND_IMAGE,t0,"%u binds (2) result %d",n,(int)r);
     return r;
