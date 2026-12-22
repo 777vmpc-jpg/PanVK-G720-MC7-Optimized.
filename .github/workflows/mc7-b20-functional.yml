@@ -1,7 +1,7 @@
 name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-170-fc-memos]
+    branches: [mali/mc7-171-fc-fixed]
     paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:
@@ -35,6 +35,11 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc169_guard.c -o /tmp/test-fc169
           /tmp/test-fc169 /tmp/fc169-in.spv /tmp/fc169-out.spv
           spirv-val --target-env vulkan1.1 /tmp/fc169-out.spv
+          spirv-as --target-env vulkan1.1 --preserve-numeric-ids PORTING/vendor-wrapper/test_fc171_fixed.spvasm -o /tmp/fc171-in.spv
+          spirv-val --target-env vulkan1.1 /tmp/fc171-in.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc171_fixed.c -o /tmp/test-fc171
+          /tmp/test-fc171 /tmp/fc171-in.spv /tmp/fc171-out.spv
+          spirv-val --target-env vulkan1.1 /tmp/fc171-out.spv
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p84_alpha.c -o /tmp/test-p84
           printf '%s\n' '#version 450' 'layout(constant_id=1) const uint af=0u;' 'layout(location=0) out vec4 c;' 'void main(){ uint f=af; if(f==1u) discard; c=vec4(1); }' >/tmp/p84.frag
           glslangValidator -V /tmp/p84.frag -o /tmp/p84-original.spv

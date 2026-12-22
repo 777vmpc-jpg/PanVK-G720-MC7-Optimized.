@@ -1,0 +1,25 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Synthetic fragment, no captured game code. Fixed IDs exercise the narrow rewrite.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %1 "main" %20
+OpExecutionMode %1 OriginUpperLeft
+OpDecorate %20 Location 0
+%2 = OpTypeVoid
+%3 = OpTypeFunction %2
+%4 = OpTypeFloat 32
+%5 = OpTypeVector %4 4
+%6 = OpTypePointer Output %5
+%20 = OpVariable %6 Output
+%234 = OpConstant %4 1
+%197 = OpConstant %4 2
+%199 = OpConstant %4 4
+%1 = OpFunction %2 None %3
+%21 = OpLabel
+%236 = OpFDiv %4 %234 %197
+%238 = OpFDiv %4 %234 %199
+%239 = OpFDiv %4 %197 %199
+%240 = OpCompositeConstruct %5 %236 %238 %239 %234
+OpStore %20 %240
+OpReturn
+OpFunctionEnd

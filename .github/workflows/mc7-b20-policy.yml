@@ -1,7 +1,7 @@
-name: MC7 170 FC native memos policy
+name: MC7 171 FC fixed normalization policy
 on:
   push:
-    branches: [mali/mc7-170-fc-memos]
+    branches: [mali/mc7-171-fc-fixed]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

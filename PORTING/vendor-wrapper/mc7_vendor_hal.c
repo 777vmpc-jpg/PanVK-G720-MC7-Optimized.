@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.170-FC-MEMOS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.171-FC-FIXED-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -892,6 +892,7 @@ static bool p68_hold_on(void){
 #include "mc7_nan_bits.h"
 #include "mc7_nan_keep.h"
 #include "mc7_fc169_half.h"
+#include "mc7_fc171_fixed.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
@@ -3552,12 +3553,18 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(!w)break;
                 const bool exact_half=twin_cand[i]>1&&p1_title("/0100C49025D3E000")&&
                     p1_host_0221(getenv("DM_BUILD_COMMIT"))&&fc169_target(w,bytes/4)==twin_cand[i];
-                /* Try the new guard once, then the old P68 variant if the
-                 * driver refuses it. Never retry device loss or exhaustion. */
-                for(unsigned attempt=0;attempt<(exact_half?2u:1u);attempt++){
+                /* 171: fixed reciprocal factors only on the exact traced
+                 * RGBA16F pass. Fall back to 169 guard, then original P68.
+                 * Never retry device loss or exhaustion. */
+                const char *fixed_env=getenv("MC7_FC_FIXED_EXPOSURE");
+                const bool fixed=exact_half&&twin_cand[i]==4&&fc171_target(w,bytes/4)&&
+                    (!fixed_env||strcmp(fixed_env,"0"));
+                for(unsigned attempt=0;attempt<(exact_half?2u+(unsigned)fixed:1u);attempt++){
                     size_t on=0;unsigned hv=0,hs=0;
-                    bool extra=exact_half&&attempt==0;
-                    uint32_t *o=extra?fc169_half_hold(w,bytes/4,&on,&hv,&hs,false):
+                    bool fixed_try=fixed&&attempt==0;
+                    bool extra=exact_half&&attempt<(1u+(unsigned)fixed);
+                    uint32_t *o=fixed_try?fc171_fixed_hold(w,bytes/4,&on,&hv,&hs):
+                        extra?fc169_half_hold(w,bytes/4,&on,&hv,&hs,false):
                         p68_hold_words(dev,w,bytes/4,&on,&hv,&hs,true);
                     if(o&&extra){char err[160]="";if(mc7_spv_validate(o,on,err,sizeof err)!=1){free(o);o=NULL;}}
                     if(!o){if(extra)continue;break;}
@@ -3576,7 +3583,8 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     free(o);
                     if(tr==VK_SUCCESS&&hp){
                         p68_twin_put(out[i],hp);held++;
-                        if(extra)LOGI("FC169 half exposure guard: fs=%016llx lanes=%u (finite FP16 range)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),(unsigned)twin_cand[i]);
+                        if(fixed_try)LOGI("FC171 fixed exposure: exact normalization shader fs=%016llx, two reciprocal factors set to 1.0",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module));
+                        else if(extra)LOGI("FC169 half exposure guard: fs=%016llx lanes=%u (finite FP16 range)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),(unsigned)twin_cand[i]);
                         static atomic_uint tlog;
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);
@@ -3584,7 +3592,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     }
                     if(hp){PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");if(dp)dp(dev,hp,a);}
                     if(!extra||tr==VK_ERROR_DEVICE_LOST||tr==VK_ERROR_OUT_OF_HOST_MEMORY||tr==VK_ERROR_OUT_OF_DEVICE_MEMORY)break;
-                    LOGI("FC169 guard module or pipeline refused (%d); original P68 retry",tr);
+                    LOGI("FC171/169 variant refused (%d); retry previous guard",tr);
                 }
                 free(w);break;
             }
