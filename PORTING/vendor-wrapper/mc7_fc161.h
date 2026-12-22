@@ -6,14 +6,17 @@
 /* The official NXNative 0.2.2.1 process owns one title. Its exposure
  * policy is independent of the Test/Core ABI, cache and CPU defaults.
  * Honor the launcher's explicit light set, including its legacy opt-ins. */
-static atomic_bool mc7_fc161_active;
+/* 163: Official b208 FC reported better exposure in 158. The new
+ * render-pass exposure selection stays Core-only; official uses 158's
+ * existing P68 legacy route. Do not remove the independent core fixes. */
+static atomic_bool mc7_fc163_legacy_active;
 static inline bool mc7_fc161(void){
-    return atomic_load_explicit(&mc7_fc161_active,memory_order_acquire);
+    return false; /* 161 scoped official path is retired for 163 */
 }
 static inline bool mc7_fc_scoped_exposure(void){
-    return mc7_fc161()||mc7_fc157();
+    return mc7_fc157();
 }
-static inline bool mc7_fc161_match(const char *process,const char *build,const char *path,
+static inline bool mc7_fc163_native_match(const char *process,const char *build,const char *path,
                                   const char *id,const char *light){
     static const char suffix[]="/0100C49025D3E000";
     if(!process||strcmp(process,"dev.nxnative.android.peanuts:game")||

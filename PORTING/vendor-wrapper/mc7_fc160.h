@@ -21,7 +21,7 @@ static bool fc160_stretch(void){
 static bool fc160_launch(void){
     const char *rev=getenv("DM_BUILD_COMMIT"),*id=getenv("PN_BUILD_ID"),*path=getenv("DM_TEMP");
     if(!rev||!id||!path||*path!='/'||getenv("MC7_AUTO_20_9")||getenv("MC7_UW")||
-       (!p1_host_0221(rev)&&!(mc7_fc157()&&!strcmp(rev,"24ce8a91a101"))))return false;
+       (!(mc7_fc157()&&!strcmp(rev,"24ce8a91a101"))))return false;
     size_t n=strlen(path);
     while(n&&path[n-1]=='/')--n;
     return n>=17&&!memcmp(path+n-17,"/0100C49025D3E000",17)&&

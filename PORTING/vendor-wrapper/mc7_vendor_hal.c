@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.162-BC7-RGBA8-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.163-FC158-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1510,11 +1510,11 @@ static void p30_mali_defaults(void);
  * its paths. Retry at title setup and device creation, never per draw. */
 static char mc7_fc157_process[256];
 static void mc7_fc157_prepare(void){
-    if(mc7_fc_scoped_exposure()||!nx_process)return;
-    if(mc7_fc161_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
+    if(mc7_fc_scoped_exposure()||atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire)||!nx_process)return;
+    if(mc7_fc163_native_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
                         getenv("PN_BUILD_ID"),getenv("MC7_LIGHT_SET"))){
-        if(!atomic_exchange_explicit(&mc7_fc161_active,true,memory_order_acq_rel))
-            LOGI("MC7 161 FC b208 655360: scoped exposure, 256x1 LOAD/STORE, active channels only");
+        if(!atomic_exchange_explicit(&mc7_fc163_legacy_active,true,memory_order_acq_rel))
+            LOGI("MC7 163 FC b208: 158 legacy exposure, native camera");
         return;
     }
     if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
