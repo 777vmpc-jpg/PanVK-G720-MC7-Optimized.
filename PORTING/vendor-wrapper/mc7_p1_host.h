@@ -168,6 +168,38 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
     if(!getenv("MC7_UPLOAD_MT_MIN"))setenv("DM_VK_UPLOAD_MT_MIN","131072",1);
     return true;
 }
+/* 155: a title directory is sufficient for portable defaults. Keep
+ * title-specific shader hooks and old host ABIs on their exact lists.
+ * No cache paths, display overrides, or forced synchronization here. */
+static inline bool mc7_generic_title(const char *build){
+    if(!p1_host_portable(build))return false;
+    const char *path=getenv("DM_TEMP");
+    if(!path)return false;
+    bool found=false;
+    for(const char *p=path;*p;){
+        if(*p=='/'){p++;continue;}
+        size_t len=strcspn(p,"/");
+        if(len==16&&p[0]=='0'&&p[1]=='1'&&strspn(p,"0123456789abcdefABCDEF")==16){
+            if(found)return false;
+            found=true;
+        }
+        p+=len;
+    }
+    return found&&!p1_021_profile(build)&&!p1_title("/01003D100E9C6000")&&
+        !p1_title("/01007EF00011E000")&&!p1_title("/010075101EF84000")&&
+        !p1_title("/0100AD80208A8000");
+}
+static inline void mc7_generic_detail(const char *build){
+    if(!mc7_generic_title(build))return;
+    const char *detail=getenv("MC7_FULL_DETAIL");
+    if(!detail||strcmp(detail,"0"))setenv("DM_VK_TEX_SOFT","0",0);
+    setenv("DM_VK_TEX_MEMO","1",0);
+    setenv("DM_THERMAL_CAP","1",0);
+    if(p1_host_0221(build)){
+        setenv("DM_VK_TABLE_PREMAKE","1",0);
+        setenv("DM_VK_POOL_FB","1",0);
+    }
+}
 /* CV2P6: stock 0.2.1 only. Use actual host implementations of async
  * pool return, equality-checked state memoization and parallel deswizzle.
  * Keep synchronization, image quality, game timing and thermal protection.
@@ -179,7 +211,9 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
  * and carry the compatible b2 pipeline/key cache across package labels.
  * B10 isolates the default FC cache; explicit host settings are retained. */
 static inline bool mc7_alt021_start(const char *build,unsigned avail){
-    if(!p1_host_portable(build)||(!p1_021_profile(build)&&!mc7_w5_witcher(build)))return false;
+    if(!p1_host_portable(build))return false;
+    bool generic=mc7_generic_title(build);
+    if(!generic&&!p1_021_profile(build)&&!mc7_w5_witcher(build))return false;
     const char *off=getenv("MC7_ALT021_PERF");
     if(off&&!strcmp(off,"0"))return false;
     bool ok=true;
@@ -194,6 +228,9 @@ static inline bool mc7_alt021_start(const char *build,unsigned avail){
     const char *floor=p1_title("/0100F7E00C70E000")?"2560":"2048";
     if(setenv("DM_VK_PREWARM_MEM_MB",floor,0))ok=false;
     if(setenv("DM_VK_PSO_PREP_MIN_AVAIL_MB",floor,0))ok=false;
+    /* The return value indicates the specific cache profile. Generic
+     * titles share only the startup memory and concurrency limits. */
+    if(generic)return false;
     /* FC: the 114 ALT021 trace prepared 936 keys on four workers,
      * discarded 472 and then ran under severe memory pressure. Limit
      * startup prewarm worker creation, not the guest's asynchronous
@@ -337,7 +374,10 @@ static inline bool mc7_cv6_performance(const char *build){
     const bool db=p1_title("/010035F022078000");
     const bool w3=p1_title("/01003D100E9C6000");
     const bool hog=p1_title("/0100F7E00C70E000");
-    if(!fc&&!db&&!w3&&!hog)return false;
+    if(!fc&&!db&&!w3&&!hog){
+        mc7_generic_detail(build);
+        return false;
+    }
     (void)mc7_p85_detail(build);
     (void)mc7_b7_native_detail(build);
     (void)mc7_b8_lighting(build);

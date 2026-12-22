@@ -147,8 +147,42 @@ static inline VkFormat cv12_compat_format(VkFormat f){
  * no conversion). With the format value as the mode the twin was "another codec" and every such BC7 texture of Sparking! ZERO was refused:
  * vkCreateImage -11 for VkFormat 145, 1268 times in the 134 host log and 1432 in the 136 one (textures read as unbound). BC6H's unsigned and
  * signed encodings, and the signed BC4/BC5, stay apart. */
+/* 155: only the two transfer curves of one encoding share bytes.
+ * BC1 RGB and BC1 RGBA have different alpha semantics. */
+static inline VkFormat mc7_bc_other_format(VkFormat f){
+    switch(f){
+#define MC7_BC_PAIR(codec) \
+    case VK_FORMAT_##codec##_UNORM_BLOCK:return VK_FORMAT_##codec##_SRGB_BLOCK; \
+    case VK_FORMAT_##codec##_SRGB_BLOCK:return VK_FORMAT_##codec##_UNORM_BLOCK
+    MC7_BC_PAIR(BC1_RGB);
+    MC7_BC_PAIR(BC1_RGBA);
+    MC7_BC_PAIR(BC2);
+    MC7_BC_PAIR(BC3);
+    MC7_BC_PAIR(BC7);
+#undef MC7_BC_PAIR
+    default:return VK_FORMAT_UNDEFINED;
+    }
+}
 static inline unsigned cv12_compat_mode(VkFormat f){
-    return f==VK_FORMAT_BC7_SRGB_BLOCK?(unsigned)VK_FORMAT_BC7_UNORM_BLOCK:(unsigned)f;
+    VkFormat other=mc7_bc_other_format(f);
+    return (unsigned)((other&&other<f)?other:f);
+}
+/* Decode preserves channel count, signedness and HDR precision. */
+static inline VkFormat mc7_bc_fallback_format(VkFormat f){
+    if(mc7_bc_other_format(f))
+        return cv12_compat_mode(f)==(unsigned)f?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_R8G8B8A8_SRGB;
+    if(f==VK_FORMAT_BC4_UNORM_BLOCK)return VK_FORMAT_R8_UNORM;
+    if(f==VK_FORMAT_BC5_UNORM_BLOCK)return VK_FORMAT_R8G8_UNORM;
+    return cv12_compat_format(f);
+}
+static inline VkFormat mc7_bc_route(VkFormat f,VkFormat astc,bool passed,bool force_decoded){
+    if(!mc7_bc_fallback_format(f))return VK_FORMAT_UNDEFINED;
+    if(!force_decoded&&!cv12_compat_format(f)&&astc&&passed)return astc;
+    return mc7_bc_fallback_format(f);
+}
+static inline bool mc7_bc_decoded_copy(VkFormat a,VkFormat b,VkFormat enc_a,VkFormat enc_b){
+    return !enc_a&&!enc_b&&mc7_bc_fallback_format(a)&&mc7_bc_fallback_format(b)&&
+        cv12_compat_mode(a)==cv12_compat_mode(b);
 }
 
 /* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
@@ -160,30 +194,23 @@ static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
     return cv12_compat_format(f);
 }
 
-/* A BC7 image in the decoded path holds one set of RGBA8 bytes.
- * Only its declared UNORM/sRGB twin can reinterpret the transfer curve.
- * Save the permission by value at creation, never a guest pNext pointer. */
-static inline VkFormat mc7_bc7_other_format(VkFormat f){
-    if(f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_BC7_SRGB_BLOCK;
-    if(f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_BC7_UNORM_BLOCK;
-    return VK_FORMAT_UNDEFINED;
-}
-static inline VkFormat mc7_bc7_twin_permission(VkFormat base,VkFormat native,
+/* Save the permission by value. Never retain a guest pNext pointer. */
+static inline VkFormat mc7_bc_twin_permission(VkFormat base,VkFormat native,
         VkImageCreateFlags flags,const VkImageFormatListCreateInfo *mapped){
-    VkFormat other=mc7_bc7_other_format(base);
+    VkFormat other=mc7_bc_other_format(base);
     if(!other||!(flags&VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)||
-       native!=cv12_title_compat_format(base,true))return VK_FORMAT_UNDEFINED;
-    VkFormat target=cv12_title_compat_format(other,true);
+       native!=mc7_bc_fallback_format(base))return VK_FORMAT_UNDEFINED;
+    VkFormat target=mc7_bc_fallback_format(other);
     if(!mapped||!mapped->viewFormatCount)return target;
     if(mapped->pViewFormats)for(uint32_t i=0;i<mapped->viewFormatCount;i++)
         if(mapped->pViewFormats[i]==target)return target;
     return VK_FORMAT_UNDEFINED;
 }
-static inline VkResult mc7_bc7_twin_view(VkFormat base,VkFormat permission,
+static inline VkResult mc7_bc_twin_view(VkFormat base,VkFormat permission,
         const VkImageViewCreateInfo *guest,VkImageViewCreateInfo *native){
-    if(!permission||!guest||!native||!mc7_bc7_other_format(base)||
-       guest->format!=mc7_bc7_other_format(base)||
-       cv12_title_compat_format(guest->format,true)!=permission)
+    if(!permission||!guest||!native||!mc7_bc_other_format(base)||
+       guest->format!=mc7_bc_other_format(base)||
+       mc7_bc_fallback_format(guest->format)!=permission)
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
     *native=*guest;
     native->format=permission;

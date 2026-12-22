@@ -1,4 +1,4 @@
-name: MC7 154 Native ID9 - software Vulkan and ARM64 package
+name: MC7 155 Native ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -34,7 +34,12 @@ jobs:
           ref: 'b208b0cc8ca47ddb38acfe956aa6e7a6a07847d2'
           persist-credentials: false
           path: native022
-      - name: Sparking ZERO BC7 mutable views on software Vulkan
+      - name: Portable title settings and BC format selection
+        run: |
+          set -euo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include harness/PORTING/vendor-wrapper/test_mc7_portable.c -o /tmp/mc7-portable
+          env -i PATH="$PATH" /tmp/mc7-portable
+      - name: BC1 RGB and RGBA, BC2, BC3 and BC7 mutable views on software Vulkan
         run: |
           set -euo pipefail
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include harness/PORTING/vendor-wrapper/test_db_bc7_vk.c -lvulkan -o /tmp/db-views
@@ -952,7 +957,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 154 Native ID9
+      - name: Package MC7 155 Native ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -960,32 +965,32 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-154-Native-ID9",
-                      description="ID9 vendor bridge. Sparking ZERO BC7 UNORM/sRGB views, early GPU visibility and descriptor updates on b208. Preserves FC 153 projection, menus and 114/B5 crowd. Device validation pending.",
-                      author="MC7", packageVersion="MC7-154-Native-ID9",
+          meta = dict(schemaVersion=1, name="MC7-155-Native-ID9",
+                      description="ID9 vendor bridge. NXNative portable defaults and BC textures with tested ASTC or decoded fallback. Native 1x, title profiles isolated. Device validation pending.",
+                      author="MC7", packageVersion="MC7-155-Native-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           grep -aFq 'Copyright (c) 2026 Swap2-Native contributors' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MaliPeanutGPT CP3.1, dm/gfx/vk_android/vka_spvpatch.c' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.154-Native-ID9' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq '118.40.155-Native-ID9' dist/package/libvulkan_mc7_vendor.so
           if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
             echo "Lab-only paths in package" >&2
             exit 1
           fi
-          grep -aFq 'MC7 154 BC7 twin' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-154-Native-ID9.zip
+          grep -aFq 'MC7 155 BC twin' dist/package/libvulkan_mc7_vendor.so
+          archive=MC7-155-Native-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 154 ID9 driver ZIP
+      - name: Upload MC7 155 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-154-Native-ID9
-          path: dist/MC7-154-Native-ID9.zip
+          name: MC7-155-Native-ID9
+          path: dist/MC7-155-Native-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

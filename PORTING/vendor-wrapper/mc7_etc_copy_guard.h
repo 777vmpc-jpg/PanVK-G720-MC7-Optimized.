@@ -32,13 +32,16 @@ static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage
 }
 #include "mc7_cv12_copy.h"
 static bool cv12_expanded_image(VkImage image){
-    return cv7_astc_only()&&cv12_active_compat_format(bc_find_image(image))!=VK_FORMAT_UNDEFINED;
+    if(!cv7_astc_only())return false;
+    VkFormat enc=VK_FORMAT_UNDEFINED;
+    VkFormat f=bc_find_image_pair(image,&enc);
+    return !enc&&mc7_bc_fallback_format(f)!=VK_FORMAT_UNDEFINED;
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
-    if(cv12_expanded_image(src)||cv12_expanded_image(dst)){
-        /* P89: a decoded BC7 texture and its sRGB twin hold the same R8G8B8A8 bytes */
-        const VkFormat a=bc_find_image(src),b=bc_find_image(dst);
-        return a==b||(cv12_active_compat_format(a)&&cv12_active_compat_format(b)&&cv12_compat_mode(a)==cv12_compat_mode(b));
+    if(cv7_astc_only()){
+        VkFormat ea,eb;
+        VkFormat a=bc_find_image_pair(src,&ea),b=bc_find_image_pair(dst,&eb);
+        if((a&&!ea)||(b&&!eb))return mc7_bc_decoded_copy(a,b,ea,eb);
     }
     VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
     unsigned am=9u,bm=9u;
