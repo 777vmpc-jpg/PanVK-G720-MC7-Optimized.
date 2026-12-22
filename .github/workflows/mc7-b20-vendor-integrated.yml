@@ -401,6 +401,7 @@ jobs:
           spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
           spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
           spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
+          env -i PATH="$PATH" /tmp/test-uw fc148
           env -i PATH="$PATH" /tmp/test-uw fc160 /tmp/test_uw.spv /tmp/test_uw_full.spv /tmp/test_uw_pull.spv /tmp/test_uw_2d.spv
           spirv-val --target-env vulkan1.1 /tmp/fc160-scene.spv
           /tmp/test-uw auto

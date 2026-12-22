@@ -116,6 +116,22 @@ static void automatic(void){
 }
 #include "test_fc160.h"
 int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"fc148")){
+        assert(!mc7_uw_on()); /* readiness has no title */
+        setenv("DM_TEMP","/data/files/0100C49025D3E000",1);
+        setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);
+        setenv("PN_BUILD_ID",MC7_FC_BUILD_655360,1);
+        setenv("DM_VK_STRETCH","1",1);
+        assert(mc7_display_enabled()&&!fc160_launch());
+        assert(!mc7_uw_on()&&!fc160_active());
+        assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+        assert(!strcmp(getenv("DM_VK_STRETCH"),"0"));
+        PFN_vkVoidFunction original=(PFN_vkVoidFunction)forward_present;
+        assert(mc7_uw_route("vkQueuePresentKHR",original)==original);
+        assert(!getenv("DM_RES_SCALE"));
+        puts("FC148 official 20:9, no heuristic squeeze or scale PASS");
+        return 0;
+    }
     if((argc==2||argc==6)&&!strcmp(argv[1],"fc160")){test_fc160(argc,argv);return 0;}
     /* Explicitly enable the legacy camera only in its own test cases.
      * The unmodified Witcher launch must inherit the app's settings. */

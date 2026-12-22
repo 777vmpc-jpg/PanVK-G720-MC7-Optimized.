@@ -94,13 +94,16 @@ static void test_fc160(int argc,char **argv){
     atomic_store(&mc7_fc157_active,true);
     assert(fc160_launch());
     setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);
-    assert(!fc160_launch()&&!mc7_uw_on()); /* official restores 158 native camera */
-    setenv("DM_TEMP","/data/files/010035F022078000",1);assert(!mc7_uw_on());
+    /* The official 148 route now caches a different process-wide
+     * decision. Do not initialise it inside this Core 24ce process
+     * fixture; test it in a fresh process (test-uw fc148). */
+    assert(!fc160_launch()&&mc7_display_enabled());
+    setenv("DM_TEMP","/data/files/010035F022078000",1);assert(!fc160_launch()&&!mc7_display_enabled());
     setenv("DM_TEMP","/data/files/0100C49025D3E000/",1);
-    setenv("PN_BUILD_ID",MC7_FC_CAMERA_BUILD,1);assert(!mc7_uw_on());
+    setenv("PN_BUILD_ID",MC7_FC_CAMERA_BUILD,1);assert(!fc160_launch()&&mc7_display_enabled());
     setenv("PN_BUILD_ID",MC7_FC_BUILD_655360,1);
-    setenv("DM_VK_PICTURE_ASPECT","20:9",1);assert(!mc7_uw_on());unsetenv("DM_VK_PICTURE_ASPECT");
-    setenv("DM_ASPECT_PLAN",MC7_FC_BUILD_655360 ",x",1);assert(!mc7_uw_on());unsetenv("DM_ASPECT_PLAN");
+    setenv("DM_VK_PICTURE_ASPECT","20:9",1);assert(!fc160_launch());unsetenv("DM_VK_PICTURE_ASPECT");
+    setenv("DM_ASPECT_PLAN",MC7_FC_BUILD_655360 ",x",1);assert(!fc160_launch());unsetenv("DM_ASPECT_PLAN");
     setenv("DM_BUILD_COMMIT","24ce8a91a101",1);
     unsetenv("DM_VK_STRETCH");assert(!mc7_uw_on());
     setenv("DM_VK_STRETCH","0",1);
