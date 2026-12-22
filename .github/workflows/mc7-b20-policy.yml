@@ -1,7 +1,7 @@
 name: MC7 b20 exact native 0.2.2/0.2.2.1 policy
 on:
   push:
-    branches: [mali/mc7-b20-vendor-integrated, mali/mc7-b23-baa800a-crowd]
+    branches: [mali/mc7-167-fc148-ms]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
