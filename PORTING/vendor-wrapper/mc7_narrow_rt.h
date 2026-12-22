@@ -8,6 +8,7 @@
  * Opt-in: MC7_NARROW_RT=1 (not measured on the G720). Fragment modules are
  * kept (copied) while it is on. */
 #include <stdlib.h>
+#include "mc7_fc159.h"
 #include <string.h>
 typedef struct { uint32_t *w; size_t n, cap; } mc7_nr_vec;
 static int mc7_nr_put(mc7_nr_vec *v,uint32_t x){
@@ -217,17 +218,17 @@ static int mc7_bg69_on(void);   /* mc7_fc_bg_fill.h */
 /* Classic VkRenderPass support: remember narrow-RT masks per subpass so
  * DM_VK_CLASSIC_RP=1 pipelines get identical 8/16-bit integer RT wrapping
  * (and, 118.40.122, whether a subpass has a 32-bit float colour target). */
-struct mc7_nr_rp { VkRenderPass rp; uint32_t nsub; uint32_t mask[8]; uint8_t f32[8]; uint8_t u8[8]; struct mc7_nr_rp *next; };
+struct mc7_nr_rp { VkRenderPass rp; uint8_t fc159; uint32_t nsub; uint32_t mask[8]; uint8_t f32[8]; uint8_t u8[8]; struct mc7_nr_rp *next; };
 static atomic_int mc7_nr_rp_used;
 static struct mc7_nr_rp *mc7_nr_rpmap[128];
 static unsigned mc7_nr_rpkey(VkRenderPass rp){return (unsigned)(((uintptr_t)rp^((uintptr_t)rp>>9))&127u);}
-static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks,const uint8_t *f32,const uint8_t *u8){
+static void mc7_nr_rp_put(VkRenderPass rp,uint32_t nsub,const uint32_t *masks,const uint8_t *f32,const uint8_t *u8,uint8_t target){
     if(!rp||!nsub)return;
     uint32_t any=0;if(nsub>8)nsub=8;
     for(uint32_t i=0;i<nsub;i++)any|=masks[i]|f32[i]|u8[i];
-    if(!any)return;
+    if(!any&&!target)return;
     struct mc7_nr_rp *e=calloc(1,sizeof(*e));if(!e)return;
-    e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));memcpy(e->f32,f32,nsub);memcpy(e->u8,u8,nsub);
+    e->fc159=target;e->rp=rp;e->nsub=nsub;memcpy(e->mask,masks,nsub*sizeof(uint32_t));memcpy(e->f32,f32,nsub);memcpy(e->u8,u8,nsub);
     unsigned k=mc7_nr_rpkey(rp);
     pthread_mutex_lock(&mc7_nr_mu);
     e->next=mc7_nr_rpmap[k];mc7_nr_rpmap[k]=e;
@@ -271,6 +272,15 @@ static int mc7_nr_rp_u8(VkRenderPass rp,uint32_t subpass){
     pthread_mutex_unlock(&mc7_nr_mu);
     return f;
 }
+static inline unsigned fc159_rp_target(VkRenderPass rp){
+    if(!rp||!atomic_load_explicit(&mc7_nr_rp_used,memory_order_acquire))return 0;
+    unsigned target=0;
+    pthread_mutex_lock(&mc7_nr_mu);
+    for(const struct mc7_nr_rp *e=mc7_nr_rpmap[mc7_nr_rpkey(rp)];e;e=e->next)
+        if(e->rp==rp){target=e->fc159;break;}
+    pthread_mutex_unlock(&mc7_nr_mu);
+    return target;
+}
 static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
     const int nr=mc7_nr_on(),fill=mc7_bg69_on()>0;
@@ -286,7 +296,22 @@ static void mc7_nr_note_rp1(VkRenderPass rp,const VkRenderPassCreateInfo *ci){
         if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
         if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
     }
-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
+    uint8_t target=0;
+    if(ci->subpassCount==1){
+        const VkSubpassDescription *sp=ci->pSubpasses;
+        if(sp->pDepthStencilAttachment&&sp->pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED)
+            target=FC159_DEPTH;
+        else if(sp->colorAttachmentCount==1&&sp->pColorAttachments&&!sp->pResolveAttachments&&
+                !sp->inputAttachmentCount&&sp->pColorAttachments->attachment<ci->attachmentCount){
+            const VkAttachmentDescription *color=&ci->pAttachments[sp->pColorAttachments->attachment];
+            if(color->samples==VK_SAMPLE_COUNT_1_BIT){
+                target=(uint8_t)fc159_channels(color->format);
+                if(target&&color->loadOp==VK_ATTACHMENT_LOAD_OP_LOAD&&color->storeOp==VK_ATTACHMENT_STORE_OP_STORE&&
+                   color->initialLayout!=VK_IMAGE_LAYOUT_UNDEFINED)target|=FC159_LOAD_STORE;
+            }
+        }
+    }
+    mc7_nr_rp_put(rp,nsub,masks,f32,u8,target);
 }
 static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
     if(!rp||!ci||!ci->attachmentCount||!ci->pAttachments||!ci->subpassCount||!ci->pSubpasses)return;
@@ -303,5 +328,20 @@ static void mc7_nr_note_rp2(VkRenderPass rp,const VkRenderPassCreateInfo2 *ci){
         if(nr){masks[s]=mc7_nr_mask(fmts,nc);f32[s]=(uint8_t)mc7_nr_f32(fmts,nc);}
         if(fill)u8[s]=(uint8_t)mc7_nr_u8(fmts,nc);
     }
-    mc7_nr_rp_put(rp,nsub,masks,f32,u8);
+    uint8_t target=0;
+    if(ci->subpassCount==1){
+        const VkSubpassDescription2 *sp=ci->pSubpasses;
+        if(sp->pDepthStencilAttachment&&sp->pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED)
+            target=FC159_DEPTH;
+        else if(sp->colorAttachmentCount==1&&sp->pColorAttachments&&!sp->pResolveAttachments&&
+                !sp->inputAttachmentCount&&sp->pColorAttachments->attachment<ci->attachmentCount){
+            const VkAttachmentDescription2 *color=&ci->pAttachments[sp->pColorAttachments->attachment];
+            if(color->samples==VK_SAMPLE_COUNT_1_BIT){
+                target=(uint8_t)fc159_channels(color->format);
+                if(target&&color->loadOp==VK_ATTACHMENT_LOAD_OP_LOAD&&color->storeOp==VK_ATTACHMENT_STORE_OP_STORE&&
+                   color->initialLayout!=VK_IMAGE_LAYOUT_UNDEFINED)target|=FC159_LOAD_STORE;
+            }
+        }
+    }
+    mc7_nr_rp_put(rp,nsub,masks,f32,u8,target);
 }

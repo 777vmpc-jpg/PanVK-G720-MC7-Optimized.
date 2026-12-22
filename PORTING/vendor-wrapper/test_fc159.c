@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <assert.h>
+#include <stdatomic.h>
+#include <string.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "mc7_fc159.h"
+#define LOGI(...) do{if(0)printf(__VA_ARGS__);}while(0)
+#define H(t,v) ((t)(uintptr_t)(v))
+static bool nx_compat_mode(void){return true;}
+static bool p1_title(const char *s){(void)s;return true;}
+static int mc7_spv_stage(const uint32_t *w,size_t n){(void)w;(void)n;return 0;}
+#include "mc7_narrow_rt.h"
+static int mc7_bg69_on(void){return 0;}
+static struct bc_cmd { struct fc159_record fc159; } cmd[2];
+static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){return &cmd[(uintptr_t)cb-1];}
+static uint64_t mc7_mod_hash(VkShaderModule m){return (uintptr_t)m;}
+static int mc7_uw_class(VkShaderModule m){return (uintptr_t)m==1;}
+static unsigned long long p65_crowd_refreshes(void){return 0;}
+static unsigned p68_ptr_hash(uintptr_t v,unsigned m){return (unsigned)v&m;}
+static pthread_mutex_t p68_mu=PTHREAD_MUTEX_INITIALIZER;
+static VkPipeline p68_twin_find(VkPipeline p){return (uintptr_t)p==3?H(VkPipeline,4):VK_NULL_HANDLE;}
+static _Atomic(PFN_vkCmdBindPipeline) p68_n_bind;
+static VkPipeline last;
+static void VKAPI_CALL bind(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline pipeline){
+    (void)cb;assert(point==VK_PIPELINE_BIND_POINT_GRAPHICS);last=pipeline;
+}
+#include "mc7_fc159_route.h"
+int main(void){
+    setenv("MC7_NARROW_RT","1",1);
+    p68_n_bind=bind;
+    VkPipelineShaderStageCreateInfo shader[2]={{.stage=VK_SHADER_STAGE_VERTEX_BIT,.module=H(VkShaderModule,1)},
+        {.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=H(VkShaderModule,2)}};
+    VkPipelineColorBlendAttachmentState blend={.colorWriteMask=15};
+    VkPipelineColorBlendStateCreateInfo color={.attachmentCount=1,.pAttachments=&blend};
+    VkPipelineMultisampleStateCreateInfo ms={.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT};
+    VkDynamicState states[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
+    VkPipelineDynamicStateCreateInfo dyn={.dynamicStateCount=2,.pDynamicStates=states};
+    VkPipelineRenderingCreateInfo fmt={.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    VkPipelineCreationFeedbackCreateInfo feedback={.sType=VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,.pNext=&fmt};
+    VkGraphicsPipelineCreateInfo g={.stageCount=2,.pStages=shader,.pColorBlendState=&color,.pMultisampleState=&ms,
+        .pNext=&feedback,.pDynamicState=&dyn};
+    assert(fc159_input_chain(&g)==(const VkBaseInStructure *)&fmt);
+    assert(fc159_pipeline_mask(&g,fc159_channels(VK_FORMAT_R16G16_SFLOAT))==3);
+    assert(fc159_pipeline_mask(&g,fc159_channels(VK_FORMAT_R32G32B32A32_SFLOAT))==15);
+    assert(!fc159_pipeline_mask(&g,fc159_channels(VK_FORMAT_R32_SFLOAT)));
+    assert(!fc159_channels(VK_FORMAT_B10G11R11_UFLOAT_PACK32));
+    blend.blendEnable=1;assert(!fc159_pipeline_mask(&g,15));blend.blendEnable=0;
+    states[1]=VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT;assert(!fc159_pipeline_mask(&g,15));
+    states[1]=VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
+    g.flags=VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    assert(!fc159_pipeline_mask(&g,15));g.flags=0;
+    VkCommandBuffer a=H(VkCommandBuffer,1),b=H(VkCommandBuffer,2);
+    VkPipeline p=H(VkPipeline,3),q=H(VkPipeline,4);
+    VkRenderingAttachmentInfo att={.imageView=H(VkImageView,1),.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD,.storeOp=VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo r={.colorAttachmentCount=1,.pColorAttachments=&att,.layerCount=1,.renderArea={{0,0},{256,1}}};
+    assert(fc159_binding(a,p)==p);
+    fc159_dynamic(a,&r);assert(last==q);
+    assert(fc159_binding(b,p)==p&&fc159_binding(a,p)==q);
+    fc159_scope(a,false,false,(VkRect2D){0});assert(last==p);
+    for(unsigned i=1;i<=512;i++){
+        r.renderArea.extent.width=i;
+        assert(fc159_dynamic_load(&r)==(i==256));
+    }
+    r.renderArea.extent.width=256;
+    att.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;fc159_dynamic(a,&r);assert(fc159_binding(a,p)==p);
+    att.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;att.storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    assert(!fc159_dynamic_load(&r));att.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+    r.pDepthAttachment=&att;assert(!fc159_dynamic_load(&r));
+    r.renderArea.extent=(VkExtent2D){1920,1080};
+    fc159_note_pipeline(&g,p);fc159_dynamic(a,&r);assert(fc159_binding(a,p)==p&&fc159_views==1);
+    fc159_forget_pipeline(p);fc159_dynamic(a,&r);assert(fc159_binding(a,p)==p&&fc159_views==1);
+    assert(!fc159_screen((VkRect2D){{0,0},{1024,1024}}));
+    VkAttachmentDescription ad={.format=VK_FORMAT_R16G16_SFLOAT,.samples=VK_SAMPLE_COUNT_1_BIT,
+        .initialLayout=VK_IMAGE_LAYOUT_GENERAL,.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD,.storeOp=VK_ATTACHMENT_STORE_OP_STORE};
+    VkAttachmentReference ref={0};
+    VkSubpassDescription sub={.colorAttachmentCount=1,.pColorAttachments=&ref};
+    VkRenderPassCreateInfo ci={.attachmentCount=1,.pAttachments=&ad,.subpassCount=1,.pSubpasses=&sub};
+    VkRenderPass rp=H(VkRenderPass,55);
+    mc7_nr_note_rp1(rp,&ci);assert(fc159_rp_target(rp)==(3|FC159_LOAD_STORE));
+    VkRenderPassBeginInfo bi={.renderPass=rp,.renderArea={{0,0},{256,1}}};
+    fc159_classic(a,&bi,true);assert(last==q);
+    fc159_scope(a,false,false,(VkRect2D){0});assert(last==p);
+    mc7_nr_rp_del(rp);assert(!fc159_rp_target(rp));
+    ad.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    mc7_nr_note_rp1(rp,&ci);fc159_classic(a,&bi,true);assert(fc159_binding(a,p)==p);
+    mc7_nr_rp_del(rp);
+    puts("PASS FC 159 exposure selection, original bind, dynamic state, load/store, camera trace and CB isolation");
+}

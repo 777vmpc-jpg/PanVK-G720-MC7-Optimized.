@@ -55,6 +55,7 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     struct mc7_push_arena push_arena;
+    struct fc159_record fc159;
     struct bc_cmd *reset_next;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
     bool fbl_in,fbl_classic,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
@@ -308,6 +309,7 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     if(c->error!=VK_ERROR_DEVICE_LOST)c->error=result;
     c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
     mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
+    c->fc159=(struct fc159_record){0};
     c->fbl_in=c->fbl_classic=c->fbl_drawn=false;c->fbl_aspects=0;
     return release;
 }

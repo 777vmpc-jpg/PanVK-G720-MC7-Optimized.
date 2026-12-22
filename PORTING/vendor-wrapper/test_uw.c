@@ -74,7 +74,12 @@ static int render_passes(void){
 /* the class the pass gives (0 = left as it is); the module written to out if any */
 static int run(const char *in,const char *out){
     size_t n=0,on=0;uint32_t *w=load(in,&n);if(!w){printf("cannot read %s\n",in);exit(2);}
-    int cls=0;uint32_t *o=mc7_uw_vs(w,n,&on,&cls);
+    int cls=0,trace=0;
+    uint32_t *original=malloc(n*4);assert(original);memcpy(original,w,n*4);
+    assert(!mc7_uw_vs(w,n,NULL,&trace)&&!memcmp(original,w,n*4));
+    free(original);
+    uint32_t *o=mc7_uw_vs(w,n,&on,&cls);
+    assert(!trace||cls==1);
     if(o&&out){FILE *f=fopen(out,"wb");if(!f||fwrite(o,4,on,f)!=on)exit(2);fclose(f);}
     free(o);free(w);
     return o?cls:0;

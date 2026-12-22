@@ -249,6 +249,9 @@ static uint32_t *mc7_uw_vs(const uint32_t *w,size_t nw,size_t *out_n,int *cls){
     }
     if(!entry_fn||!first_fn||!first_decl||!t_float||!t_v4||spec_used||odd||!stores)goto done;
     if((!pos_var&&!block_var)||(pos_var&&(!var_ptr[pos_var]||ptr_sc[var_ptr[pos_var]]!=3||ptr_pointee[var_ptr[pos_var]]!=t_v4)))goto done;
+    /* A NULL length requests classification only. Never emit a
+     * specialization constant or any code for the FC camera trace. */
+    if(!out_n){*cls=w_calc&&inputs?1:0;goto done;}
     int kind=w_calc?1:inputs&&mc7_uw_ui_on()>0?2:0;
     /* 118.40.81: a projected shader without vertex attributes pulls its
      * vertices from buffers: FC 27's UI (menus, the scene composited into
