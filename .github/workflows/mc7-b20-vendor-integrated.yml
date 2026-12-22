@@ -1,4 +1,4 @@
-name: MC7 164 FC Scope ID9 - software Vulkan and ARM64 package
+name: MC7 165 FC148 ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -71,6 +71,11 @@ jobs:
           spirv-val --target-env vulkan1.1 fc159.hold.spv
           spirv-val --target-env vulkan1.1 fc159.rgba.spv
           ./test-fc159-vk run
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$GITHUB_WORKSPACE/headers/include" "$GITHUB_WORKSPACE/$src/test_fc148_vk.c" -lvulkan -o /tmp/test-fc148-vk
+          ./test-fc148-vk prepare
+          spirv-val --target-env vulkan1.1 fc148.nan.spv
+          spirv-val --target-env vulkan1.1 fc148.naninf.spv
+          ./test-fc148-vk run
           glslangValidator -V --target-env vulkan1.1 "$GITHUB_WORKSPACE/$src/test_fc_scope164.vert" -o /tmp/scope.vert.spv
           glslangValidator -V --target-env vulkan1.1 "$GITHUB_WORKSPACE/$src/test_fc_scope164.frag" -o /tmp/scope.frag.spv
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$GITHUB_WORKSPACE/headers/include" "$GITHUB_WORKSPACE/$src/test_fc_scope164.c" -lvulkan -o /tmp/test-fc-scope164
@@ -1006,7 +1011,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 164 FC Scope ID9
+      - name: Package MC7 165 FC148 ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -1014,9 +1019,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-164-FC-Scope-ID9",
-                      description="ID9 vendor bridge, Android ARM64. Official FC b208: 158 exposure scoped to inline primary passes, restore original pipeline on exit, native camera. Exact crowd search and image metadata optimizations; bounded FC startup upload trial on verified host. Preserve BC7 RGBA8, title caches, DB match settings, original resolution. In-game validation pending.",
-                      author="MC7", packageVersion="MC7-164-FC-Scope-ID9",
+          meta = dict(schemaVersion=1, name="MC7-165-FC148-ID9",
+                      description="ID9 vendor bridge, Android ARM64. Official FC b208 restores FC-Texturas 148 P94 lighting, native 20:9 and probe-qualified ASTC BC7 with RGBA8 fallback. Keep 164 pipeline scope, crowd lookup, title caches and DB RGBA8 and match settings. No forced resolution reduction. In-game validation pending.",
+                      author="MC7", packageVersion="MC7-165-FC148-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
@@ -1028,26 +1033,27 @@ jobs:
           grep -aFq 'MC7 159 FC exposure protection selected' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 159 FC camera candidate' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 160 FC Stretch frame=' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq 'MC7 164 FC b208: 158 exposure scoped, native camera' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq 'MC7 165 FC b208: reference 148 exposure/20:9/texture profile, 164 pipeline scope retained' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'P68 FC scoped exposure:' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 162 BC7=RGBA8' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.164-FC-Scope-ID9' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq 'MC7 165 FC148 texture policy:' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq '118.40.165-FC148-ID9' dist/package/libvulkan_mc7_vendor.so
           if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
             echo "Lab-only paths in package" >&2
             exit 1
           fi
           grep -aFq 'MC7 155 BC twin' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-164-FC-Scope-ID9.zip
+          archive=MC7-165-FC148-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 164 ID9 driver ZIP
+      - name: Upload MC7 165 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-164-FC-Scope-ID9
-          path: dist/MC7-164-FC-Scope-ID9.zip
+          name: MC7-165-FC148-ID9
+          path: dist/MC7-165-FC148-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

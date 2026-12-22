@@ -23,7 +23,23 @@ static inline bool mc7_display_plan(void){
 }
 static inline bool mc7_display_enabled(void){
     const char *opt=getenv("MC7_AUTO_20_9");
-    return opt&&!strcmp(opt,"1");
+    if(opt)return !strcmp(opt,"1");
+    /* FC-Texturas 148 had automatic 20:9 enabled. Restore it only for
+     * the selected FC profile, including the verified readiness hint
+     * before DM_TEMP exists. Preserve the user's 0 override. */
+    const char *temp=getenv("DM_TEMP"),*host=getenv("DM_BUILD_COMMIT");
+    if(temp&&*temp)return mc7_fc148_profile(host,temp);
+    if(host&&*host&&!p1_host_0221(host))return false;
+    if(mc7_fc27_build())return true;
+    if(getenv("PN_BUILD_ID")&&*getenv("PN_BUILD_ID"))return false;
+    const char *variant=getenv("DM_PATCH_VARIANT");
+    if(variant&&*variant)return false;
+    static const char hint[]=MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,";
+    for(const char *rows=getenv("DM_FPS_LOCK_ROWS");rows&&*rows;){
+        if(!strncmp(rows,hint,sizeof(hint)-1))return true;
+        rows=strchr(rows,';');if(rows)rows++;
+    }
+    return false;
 }
 static inline bool mc7_display_20_9(const char *s){
     unsigned w,h;char end;

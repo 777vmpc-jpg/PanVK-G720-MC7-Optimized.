@@ -23,6 +23,11 @@ static void formats(void){
         assert(mc7_bc_route(f,VK_FORMAT_UNDEFINED,true,false)==fallback[i]);
         assert(mc7_bc_route(f,astc,true,true)==fallback[i]);
         assert(mc7_bc_route(f,astc,true,false)==(decoded?fallback[i]:astc));
+        /* Reference FC uses the probe-qualified BC7 path only.
+         * All other titles retain the exact global decoder. */
+        assert(mc7_bc_route_profile(f,astc,true,false,true)==((decoded&&i<14)?fallback[i]:astc));
+        assert(mc7_bc_route_profile(f,astc,false,false,true)==fallback[i]);
+        assert(mc7_bc_route_profile(f,astc,true,true,true)==fallback[i]);
         for(unsigned j=0;j<16;j++){
             VkFormat g=VK_FORMAT_BC1_RGB_UNORM_BLOCK+j;
             bool twin=dual&&(i^1u)==j;

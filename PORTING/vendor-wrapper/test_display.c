@@ -62,5 +62,29 @@ int main(void){
     unsetenv("MC7_AUTO_20_9");
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
     assert(mc7_display_20_9("2400:1080")&&!mc7_display_20_9("20:9x"));
+    /* 165: restore automatic 148 20:9 only for b208 FC. */
+    setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);
+    setenv("DM_TEMP","/t/0100C49025D3E000",1);
+    setenv("PN_BUILD_ID",MC7_FC_BUILD_655360,1);
+    assert(mc7_fc148_title()&&mc7_display_enabled());
+    assert(mc7_display_prepare()==MC7_DISPLAY_FC);
+    assert(!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+    setenv("MC7_AUTO_20_9","0",1);
+    assert(!mc7_display_enabled());
+    unsetenv("MC7_AUTO_20_9");unsetenv("DM_VK_PICTURE_ASPECT");
+    setenv("DM_TEMP","/t/010035F022078000",1);
+    assert(!mc7_fc148_title()&&!mc7_display_enabled());
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
+    setenv("DM_TEMP","/t/0100C49025D3E000.bad",1);
+    assert(!mc7_fc148_title()&&!mc7_display_enabled());
+    assert(!mc7_fc148_profile("24ce8a91a101","/t/0100C49025D3E000"));
+    unsetenv("DM_TEMP");unsetenv("PN_BUILD_ID");
+    setenv("DM_FPS_LOCK_ROWS",MC7_FC_BUILD_655360 ",fps_f64,0xda67198/0x8,2,0,60",1);
+    assert(mc7_display_enabled());
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST); /* await validated plan */
+    setenv("DM_TEMP","/t/0100F7E00C70E000",1);
+    assert(!mc7_display_enabled());
+    unsetenv("DM_FPS_LOCK_ROWS");unsetenv("DM_TEMP");
+    assert(!mc7_display_enabled());
     puts("0.2.0 / 0.2.1 display, native FC27, shader fallback PASS");
 }

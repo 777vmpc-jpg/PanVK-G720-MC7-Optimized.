@@ -208,6 +208,10 @@ static VkFormat r44_astc_format(VkFormat fmt){
     case VK_FORMAT_BC1_RGB_UNORM_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:return MC7_CV12_HDR_QUALIFIED?VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK:VK_FORMAT_UNDEFINED;
+    /* 148 reference includes these exact converters. Still require
+     * the native probe and valid format list/caps, never force a codec. */
+    case VK_FORMAT_BC7_UNORM_BLOCK:return mc7_fc148_title()&&(MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
+    case VK_FORMAT_BC7_SRGB_BLOCK:return mc7_fc148_title()&&(MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC4_UNORM_BLOCK:case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
@@ -215,10 +219,10 @@ static VkFormat r44_astc_format(VkFormat fmt){
     }
 }
 static unsigned r45_astc_pipe(VkFormat fmt){
-    switch(r45_astc_codec(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;case 0:return 10;case 9:return 12;default:return 0;}
+    switch(r45_astc_codec(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;case 0:return 10;case 8:return 11;case 9:return 12;default:return 0;}
 }
 static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
-    if(mc7_bc_rgba8_only(fmt))return false;
+    if(mc7_bc_rgba8_only(fmt)&&!mc7_fc148_title())return false;
     unsigned m=r45_astc_codec(fmt);
     return m<10&&atomic_load(&r44_astc_device)==dev&&
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
@@ -228,12 +232,12 @@ static bool cv7_astc_only(void){return nx_compat_mode()&&mc7_texture_policy(gete
 /* Pick the representation once per image. Never reinterpret existing
  * images based on the result of another device's startup probe. */
 static VkFormat mc7_bc_selected(VkFormat f,bool passed){
-    return mc7_bc_route(f,r44_astc_format(f),passed,false);
+    return mc7_bc_route_profile(f,r44_astc_format(f),passed,false,mc7_fc148_title());
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
         unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
-        return mc7_bc_compressed_runtime_mask(mask);
+        return mc7_fc148_title()?mask:mc7_bc_compressed_runtime_mask(mask);
     }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
@@ -460,8 +464,9 @@ static struct bc_device *bc_init(VkDevice dev){
         unsigned i=adaptive&&count==13?(step+5)%13:step;
         if(adaptive&&i==4)continue;
         if(adaptive&&i==0&&d->pipe[10]&&d->pipe[5]&&d->pipe[9]&&d->pipe[6])continue;
-        /* BC7 expanded decoder is required; skip the ASTC BC7 slot. */
-        if(i==11)continue;
+        /* FC only can reuse the probe-qualified reference converter.
+         * Keep expanded fallback and DB's exact RGBA8 decoder intact. */
+        if(i==11&&!mc7_fc148_title())continue;
         const bool optional=adaptive&&i==0;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){

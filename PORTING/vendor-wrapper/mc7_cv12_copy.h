@@ -192,10 +192,13 @@ static inline uint64_t mc7_bc_stripe_blocks(uint64_t limit,uint64_t row,uint64_t
     return (limit-256)/(row+(inplace?0:dst_row));
 }
 
-static inline VkFormat mc7_bc_route(VkFormat f,VkFormat astc,bool passed,bool force_decoded){
+static inline VkFormat mc7_bc_route_profile(VkFormat f,VkFormat astc,bool passed,bool force_decoded,bool fc148){
     if(!mc7_bc_fallback_format(f))return VK_FORMAT_UNDEFINED;
-    if(!force_decoded&&!mc7_bc_rgba8_only(f)&&!cv12_compat_format(f)&&astc&&passed)return astc;
+    if(!force_decoded&&(!mc7_bc_rgba8_only(f)||fc148)&&!cv12_compat_format(f)&&astc&&passed)return astc;
     return mc7_bc_fallback_format(f);
+}
+static inline VkFormat mc7_bc_route(VkFormat f,VkFormat astc,bool passed,bool force_decoded){
+    return mc7_bc_route_profile(f,astc,passed,force_decoded,false);
 }
 static inline bool mc7_bc_decoded_copy(VkFormat a,VkFormat b,VkFormat enc_a,VkFormat enc_b){
     return !enc_a&&!enc_b&&mc7_bc_fallback_format(a)&&mc7_bc_fallback_format(b)&&

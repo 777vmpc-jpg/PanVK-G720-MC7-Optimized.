@@ -8,8 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 153: don't expand FC lighting to additional attachments by default
- * on b208. Other host builds retain their previous console policy. */
+/* 165: restore the reference FC-Texturas 148 P94 lighting policy.
+ * Docked b208 only: single FP32 colour attachment Inf-hold; mixed MRT
+ * and other games maintain their original classification. */
 static inline int p94_light_mode(bool fc,bool exact,const char *opmode,const char *opt){
     if(!fc)return 0;
     if(opt&&*opt){
@@ -17,8 +18,8 @@ static inline int p94_light_mode(bool fc,bool exact,const char *opmode,const cha
         if(!strcmp(opt,"130")||!strcmp(opt,"2"))return 2;
         return 1; /* preserve previous explicit choice semantics */
     }
-    if(exact)return 0;
-    return !opmode||!*opmode||!strcmp(opmode,"0")?1:0;
+    if(!opmode||!*opmode||!strcmp(opmode,"0"))return 1;
+    return exact&&!strcmp(opmode,"1")?3:0;
 }
 static inline int p94_target_mode(int mode){
     return mode==2?1:mode==1?2:mode==3?3:0;

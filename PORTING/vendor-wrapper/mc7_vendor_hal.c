@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.164-FC-Scope-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.165-FC148-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1423,7 +1423,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (cv7_astc_only?d->astc_enabled:(etc_host&&
         (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)))));
     if(cv7_astc_only)LOGI("CV2P12 ASTC LDR policy: feature=%d probe_pending=%d; signed/HDR native-format compatibility fallback, no ETC",d->astc_enabled,d->probe_etc_pending);
-    if(cv7_astc_only)LOGI("MC7 162 BC7=RGBA8 (UNORM/sRGB), ASTC BC7 probe disabled");
+    if(cv7_astc_only){
+        if(mc7_fc148_title())LOGI("MC7 165 FC148 texture policy: ASTC BC7 candidate with hardware probe and RGBA8 fallback");
+        else LOGI("MC7 162 BC7=RGBA8 (UNORM/sRGB), ASTC BC7 probe disabled");
+    }
     if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",r47_astc_mask()&0x101u);
     d->probe_forced=etc&&!strcmp(etc,"1");
     d->probe_fc_blit=fc_etc&&d->etc_enabled;
@@ -1514,7 +1517,7 @@ static void mc7_fc157_prepare(void){
     if(mc7_fc163_native_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
                         getenv("PN_BUILD_ID"),getenv("MC7_LIGHT_SET"))){
         if(!atomic_exchange_explicit(&mc7_fc163_legacy_active,true,memory_order_acq_rel))
-            LOGI("MC7 164 FC b208: 158 exposure scoped, native camera");
+            LOGI("MC7 165 FC b208: reference 148 exposure/20:9/texture profile, 164 pipeline scope retained");
         return;
     }
     if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
@@ -4964,7 +4967,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
          * only during early loading with memory headroom. */
         bool startup_window=false;
         const char *existing=getenv("DM_VK_UPLOAD_INFLIGHT_MB");
-        bool official=atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire)&&p1_host_0221(build);
+        bool official=atomic_load_explicit(&mc7_fc163_legacy_active,memory_order_acquire)&&p1_host_0221(build)&&!mc7_fc148_title();
         if(mc7_startup_upload_try(official,avail,existing,b.inflight,true)){
             void *symbol=dlsym(RTLD_DEFAULT,"nxhost_env_changed");
             if(!symbol){

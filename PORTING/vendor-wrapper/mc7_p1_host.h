@@ -89,6 +89,18 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* 165: selected by the user from the original FC-Texturas (148)
+ * reference. Never use this for another game's texture or display policy. */
+static inline bool mc7_fc148_profile(const char *build,const char *temp){
+    static const char suffix[]="/0100C49025D3E000";
+    if(!p1_host_0221(build)||!temp||*temp!='/')return false;
+    size_t n=strlen(temp);
+    while(n&&temp[n-1]=='/')--n;
+    return n>=sizeof(suffix)-1&&!memcmp(temp+n-(sizeof(suffix)-1),suffix,sizeof(suffix)-1);
+}
+static inline bool mc7_fc148_title(void){
+    return mc7_fc148_profile(getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"));
+}
 /* B19: the official hotfix FC camera keeps its native aspect plan.
  * Only allow the pipeline-local background variant, never bake the
  * P62 heuristic into a module shared by HDR/data/replay passes.
