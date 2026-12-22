@@ -35,7 +35,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL track_pipes(VkDevice d,VkPipelineCache cac
 static VKAPI_ATTR VkResult VKAPI_CALL forward_present(VkQueue q,const VkPresentInfoKHR *pi){
     assert(q==NULL&&pi);return outcome;
 }
+static VkImage presented;
+static VkSemaphore sem=(VkSemaphore)(uintptr_t)45;
+static int fence;
+static unsigned releases,disposals;
+static VKAPI_ATTR VkResult VKAPI_CALL fake_release(VkQueue q,uint32_t count,const VkSemaphore *wait,VkImage img,int *fd){
+    assert(!q&&count==1&&wait==&sem&&img==presented&&fd==&fence);
+    ++releases;*fd=-1;return outcome;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL fake_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
+    (void)dev;(void)ci;(void)a;*out=(VkImage)(uintptr_t)99;return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL fake_dispose(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+    (void)dev;(void)a;assert(img==presented);++disposals;
+}
 static void display_frame(void){
+    if(presented){
+        unsigned before=releases;fence=71;
+        assert(fc160_release(NULL,1,&sem,presented,&fence)==outcome);
+        assert(fence==-1&&releases==before+1);return;
+    }
     VkPresentInfoKHR pi={.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,.swapchainCount=1,.pSwapchains=&surface};
     assert(fc160_present(NULL,&pi)==outcome);
 }
@@ -128,6 +147,27 @@ static void test_fc160(int argc,char **argv){
     ri.depthAttachmentFormat=VK_FORMAT_D32_SFLOAT;assert(fc160_pipeline(&ci));
     assert(fc160_panel((VkExtent2D){2400,1080})&&!fc160_panel((VkExtent2D){1920,1080}));
     mc7_uw_viewport(cmd,0,1,&full);
+    assert(mc7_uw_route("vkQueueSignalReleaseImageANDROID",(PFN_vkVoidFunction)fake_release)==(PFN_vkVoidFunction)fc160_release);
+    assert(mc7_uw_route("vkCreateImage",(PFN_vkVoidFunction)fake_image)==(PFN_vkVoidFunction)fc160_image);
+    assert(mc7_uw_route("vkDestroyImage",(PFN_vkVoidFunction)fake_dispose)==(PFN_vkVoidFunction)fc160_destroy);
+    VkImageCreateInfo create={.imageType=VK_IMAGE_TYPE_2D,.arrayLayers=1,.mipLevels=1,.extent={1220,2712,1}};
+    assert(fc160_image(NULL,&create,NULL,&presented)==VK_SUCCESS);
+    draw_frame(0,false); /* first HAL release identifies this image */
+    assert(fc160.android);
+    for(int i=0;i<FC160_SETTLE;i++)draw_frame(526,false);
+    draw_frame(526,true);draw_frame(0,false);
+    for(int i=0;i<FC160_SETTLE;i++)draw_frame(526,false);
+    outcome=VK_ERROR_DEVICE_LOST;draw_frame(526,true);outcome=VK_SUCCESS;
+    assert(!fc160.android&&!fc160.streak);
+    draw_frame(526,false);
+    fc160_destroy(NULL,presented,NULL);assert(disposals==1&&!fc160.android);
+    create.extent=(VkExtent3D){1920,1080,1};
+    assert(fc160_image(NULL,&create,NULL,&presented)==VK_SUCCESS);
+    for(int i=0;i<8;i++)draw_frame(526,false);
+    assert(!fc160.android);
+    fc160_destroy(NULL,presented,NULL);
+    presented=VK_NULL_HANDLE;
+    puts("PASS FC 160 Android HAL presentation, native fence forwarding and reused image handle");
     fc160_display(surface,(VkExtent2D){1920,1080});
     for(int i=0;i<8;i++)draw_frame(526,false);
     fc160_display(surface,(VkExtent2D){1220,2712});

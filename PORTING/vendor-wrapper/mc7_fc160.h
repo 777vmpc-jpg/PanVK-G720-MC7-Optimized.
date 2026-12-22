@@ -71,7 +71,7 @@ struct fc160_frame {
     VkSwapchainKHR display;
     unsigned long long count,kib;
     unsigned streak;
-    bool sampled,signal,wide;
+    bool sampled,signal,wide,khr,android;
 };
 static pthread_mutex_t fc160_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct fc160_frame fc160;
@@ -83,7 +83,7 @@ static void fc160_baseline(void){
 }
 static void fc160_display(VkSwapchainKHR sc,VkExtent2D e){
     pthread_mutex_lock(&fc160_lock);
-    fc160=(struct fc160_frame){.display=fc160_panel(e)?sc:VK_NULL_HANDLE};
+    fc160=(struct fc160_frame){.khr=true,.display=fc160_panel(e)?sc:VK_NULL_HANDLE};
     fc160_baseline();
     atomic_store(&fc160_bound,false);
     pthread_mutex_unlock(&fc160_lock);
@@ -94,7 +94,7 @@ static bool fc160_update(unsigned long long count,unsigned long long kib){
 }
 static bool fc160_scene(void){
     pthread_mutex_lock(&fc160_lock);
-    if(!fc160.sampled&&fc160.display&&mc7_uw_crowd_count&&fc160_crowd_kib){
+    if(!fc160.sampled&&(fc160.display||fc160.android)&&mc7_uw_crowd_count&&fc160_crowd_kib){
         fc160.sampled=true;
         fc160.signal=fc160_update(mc7_uw_crowd_count()-fc160.count,fc160_crowd_kib()-fc160.kib);
         fc160.wide=fc160.signal&&fc160.streak>=FC160_SETTLE&&fc160_stretch();
@@ -103,16 +103,65 @@ static bool fc160_scene(void){
     pthread_mutex_unlock(&fc160_lock);
     return wide;
 }
+/* Android's loader implements KHR presentation above a vendor HAL.
+ * See source.android.com/docs/core/graphics/implement-vulkan
+ * and frameworks/native/vulkan/libvulkan/swapchain.cpp.
+ * A wide render target alone never qualifies. Wait for the loader to
+ * release that exact image, without reading gralloc metadata or fences. */
+typedef VkResult (VKAPI_PTR *fc160_release_fn)(VkQueue,uint32_t,const VkSemaphore *,VkImage,int *);
+static _Atomic(fc160_release_fn) fc160_next_release;
+static _Atomic(PFN_vkCreateImage) fc160_next_image;
+static _Atomic(PFN_vkDestroyImage) fc160_next_destroy;
 static _Atomic(PFN_vkQueuePresentKHR) fc160_next_present;
-static VKAPI_ATTR VkResult VKAPI_CALL fc160_present(VkQueue q,const VkPresentInfoKHR *pi){
-    PFN_vkQueuePresentKHR next=atomic_load(&fc160_next_present);
+static struct {VkImage image;bool released;} fc160_images[32];
+static VKAPI_ATTR VkResult VKAPI_CALL fc160_image(VkDevice dev,const VkImageCreateInfo *ci,
+        const VkAllocationCallbacks *a,VkImage *out){
+    PFN_vkCreateImage next=atomic_load(&fc160_next_image);
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r=next(dev,ci,a,out);
+    if(r==VK_SUCCESS&&out&&*out&&ci&&ci->imageType==VK_IMAGE_TYPE_2D&&ci->arrayLayers==1&&
+       ci->mipLevels==1&&ci->extent.depth==1&&fc160_panel((VkExtent2D){ci->extent.width,ci->extent.height})){
+        pthread_mutex_lock(&fc160_lock);
+        for(unsigned i=0;i<32;i++)if(!fc160_images[i].image){
+            fc160_images[i].image=*out;fc160_images[i].released=false;break;
+        }
+        pthread_mutex_unlock(&fc160_lock);
+    }
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL fc160_destroy(VkDevice dev,VkImage img,const VkAllocationCallbacks *a){
+    PFN_vkDestroyImage next=atomic_load(&fc160_next_destroy);
+    if(img){
+        pthread_mutex_lock(&fc160_lock);
+        for(unsigned i=0;i<32;i++)if(fc160_images[i].image==img){
+            if(fc160_images[i].released&&!fc160.khr){
+                fc160.android=false;fc160.streak=0;fc160_baseline();
+            }
+            fc160_images[i].image=VK_NULL_HANDLE;fc160_images[i].released=false;break;
+        }
+        pthread_mutex_unlock(&fc160_lock);
+    }
+    if(next)next(dev,img,a);
+}
+/* Called once per presented frame. Prefer the public path if exposed.
+ * Do not hold our lock across driver calls or touch app synchronization. */
+static void fc160_boundary(const VkPresentInfoKHR *pi,VkImage img){
     static unsigned frames,events;
     static bool previous;
     bool stretch=fc160_stretch();
     pthread_mutex_lock(&fc160_lock);
-    const bool single=fc160.display&&pi&&pi->swapchainCount==1&&pi->pSwapchains&&
+    if(fc160.khr&&!pi){pthread_mutex_unlock(&fc160_lock);return;}
+    bool single=fc160.display&&pi&&pi->swapchainCount==1&&pi->pSwapchains&&
         pi->pSwapchains[0]==fc160.display;
+    if(!fc160.khr){
+        if(img)for(unsigned i=0;i<32;i++)if(fc160_images[i].image==img){
+            single=true;
+            if(!fc160_images[i].released)fc160.signal=false; /* a new swapchain image */
+            fc160_images[i].released=true;
+            break;
+        }
+        fc160.android=single;
+    }
     unsigned long long n=mc7_uw_crowd_count?mc7_uw_crowd_count()-fc160.count:0;
     unsigned long long kb=fc160_crowd_kib?fc160_crowd_kib()-fc160.kib:0;
     if(single&&stretch&&fc160.signal&&fc160_update(n,kb)){
@@ -122,18 +171,32 @@ static VKAPI_ATTR VkResult VKAPI_CALL fc160_present(VkQueue q,const VkPresentInf
     ++frames;
     if(frames<=3||!(frames%600)||(events<32&&bound!=previous)){
         if(bound!=previous)++events;
-        LOGI("MC7 160 FC Stretch frame=%u stretch=%d panel=%d depth=%d updates=%llu KiB=%llu stable=%u variant=%d",
-             frames,stretch,single,fc160.sampled,n,kb,fc160.streak,bound);
+        LOGI("MC7 160 FC Stretch frame=%u stretch=%d hal=%d panel=%d depth=%d updates=%llu KiB=%llu stable=%u variant=%d",
+             frames,stretch,!fc160.khr,single,fc160.sampled,n,kb,fc160.streak,bound);
     }
     previous=bound;
     fc160_baseline();
     pthread_mutex_unlock(&fc160_lock);
-    VkResult r=next(q,pi);
+}
+static VkResult fc160_result(VkResult r){
     if(r!=VK_SUCCESS){
         pthread_mutex_lock(&fc160_lock);
-        fc160.streak=0;
+        fc160.streak=0;fc160.android=false;
         fc160_baseline();
         pthread_mutex_unlock(&fc160_lock);
     }
     return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL fc160_present(VkQueue q,const VkPresentInfoKHR *pi){
+    PFN_vkQueuePresentKHR next=atomic_load(&fc160_next_present);
+    if(!next)return VK_ERROR_INITIALIZATION_FAILED;
+    fc160_boundary(pi,VK_NULL_HANDLE);
+    return fc160_result(next(q,pi));
+}
+static VKAPI_ATTR VkResult VKAPI_CALL fc160_release(VkQueue q,uint32_t count,
+        const VkSemaphore *wait,VkImage image,int *fd){
+    fc160_release_fn next=atomic_load(&fc160_next_release);
+    if(!next)return VK_ERROR_INITIALIZATION_FAILED;
+    fc160_boundary(NULL,image);
+    return fc160_result(next(q,count,wait,image,fd));
 }

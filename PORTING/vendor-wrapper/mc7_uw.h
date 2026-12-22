@@ -1053,6 +1053,9 @@ static PFN_vkVoidFunction mc7_uw_route(const char *name,PFN_vkVoidFunction f){
     if(!f||!name||mc7_uw_on()<=0)return f;
 #define UWR(n,slot,T,fn) if(!strcmp(name,n)){atomic_store(&slot,(T)f);return (PFN_vkVoidFunction)fn;}
     if(fc160_active()){
+        UWR("vkCreateImage",fc160_next_image,PFN_vkCreateImage,fc160_image)
+        UWR("vkDestroyImage",fc160_next_destroy,PFN_vkDestroyImage,fc160_destroy)
+        UWR("vkQueueSignalReleaseImageANDROID",fc160_next_release,fc160_release_fn,fc160_release)
         UWR("vkQueuePresentKHR",fc160_next_present,PFN_vkQueuePresentKHR,fc160_present)
     }
     UWR("vkCreateGraphicsPipelines",mc7_uw_pipes_next,PFN_vkCreateGraphicsPipelines,mc7_uw_pipelines)
