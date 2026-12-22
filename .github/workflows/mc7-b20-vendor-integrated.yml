@@ -1,4 +1,4 @@
-name: MC7 155 Native ID9 - software Vulkan and ARM64 package
+name: MC7 156 Universal ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -34,6 +34,14 @@ jobs:
           ref: 'b208b0cc8ca47ddb38acfe956aa6e7a6a07847d2'
           persist-credentials: false
           path: native022
+      - name: Android dispatch selection and independent Vulkan global entry points
+        run: |
+          set -euo pipefail
+          src=harness/PORTING/vendor-wrapper
+          icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          test -f "$icd"
+          export VK_ICD_FILENAMES="$icd"
+          bash "$src/test_mc7_loader.sh" "$PWD/headers/include" full
       - name: Portable title settings and BC format selection
         run: |
           set -euo pipefail
@@ -936,6 +944,11 @@ jobs:
           grep -Eq 'Class: +ELF64' dist/elf-header.txt
           grep -Eq 'Type: +DYN' dist/elf-header.txt
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +HMI$' dist/elf-symbols.txt
+          for sym in vkGetInstanceProcAddr vkGetDeviceProcAddr vkCreateInstance vkEnumerateInstanceVersion vkEnumerateInstanceLayerProperties vkEnumerateInstanceExtensionProperties; do
+            grep -E "GLOBAL +DEFAULT +[0-9]+ +$sym$" dist/elf-symbols.txt
+          done
+          grep -aFq 'MC7 156 native HAL dispatch' "$so"
+          grep -aFq '/system/lib64/libvulkan.so' "$so"
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
       - name: Record CV2P12 ARM64 link preflight (not an installable driver)
@@ -957,7 +970,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 155 Native ID9
+      - name: Package MC7 156 Universal ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -965,32 +978,32 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-155-Native-ID9",
-                      description="ID9 vendor bridge. NXNative portable defaults and BC textures with tested ASTC or decoded fallback. Native 1x, title profiles isolated. Device validation pending.",
-                      author="MC7", packageVersion="MC7-155-Native-ID9",
+          meta = dict(schemaVersion=1, name="MC7-156-Universal-ID9",
+                      description="ID9 vendor bridge. Android ARM64. Native HAL dispatch for Vulkan emulators, ports and recompilations. Direct entry points use the Android loader. NXNative profiles isolated. Device validation pending.",
+                      author="MC7", packageVersion="MC7-156-Universal-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           grep -aFq 'Copyright (c) 2026 Swap2-Native contributors' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MaliPeanutGPT CP3.1, dm/gfx/vk_android/vka_spvpatch.c' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.155-Native-ID9' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq '118.40.156-Universal-ID9' dist/package/libvulkan_mc7_vendor.so
           if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
             echo "Lab-only paths in package" >&2
             exit 1
           fi
           grep -aFq 'MC7 155 BC twin' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-155-Native-ID9.zip
+          archive=MC7-156-Universal-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 155 ID9 driver ZIP
+      - name: Upload MC7 156 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-155-Native-ID9
-          path: dist/MC7-155-Native-ID9.zip
+          name: MC7-156-Universal-ID9
+          path: dist/MC7-156-Universal-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

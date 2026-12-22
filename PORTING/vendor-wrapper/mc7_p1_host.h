@@ -555,6 +555,21 @@ static inline bool p30_mali_package(const char *name){
            (name&&!strncmp(name,"dev.nxnative.peanutmali.",24));
 }
 static inline bool p30_mc7_package(const char *name){return p30_process_matches(name,"dev.nxnative.peanutmali.mc7");}
+/* Match Android package boundaries. A port with "peanuts" or "nxnative"
+ * somewhere in its name must never acquire another runtime's ABI. */
+static inline bool mc7_nx_package(const char *name){
+    if(!name||mc7_core2_candidate(name))return false;
+    if(p30_mali_package(name))return p30_mc7_package(name);
+    return p30_process_matches(name,"dev.nxnative")||
+        p30_process_matches(name,"dev.peanuts")||
+        p30_process_matches(name,"dev.nxnative.android")||
+        p30_process_matches(name,"dev.peanuts.android")||
+        !strncmp(name,"dev.nxnative.android.",sizeof("dev.nxnative.android.")-1)||
+        !strncmp(name,"dev.peanuts.android.",sizeof("dev.peanuts.android.")-1);
+}
+static inline bool mc7_use_vendor_dispatch(bool nx,bool mali_fork,bool core2,bool diagnostics){
+    return !nx&&!mali_fork&&!core2&&!diagnostics;
+}
 /* CP3.1 runs its own renderer. Never run the older M6G tuning block on
  * this revision. The abbreviated spelling is the full runtime build ID. */
 static inline bool p30_mali_cp31(const char *build){

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.155-Native-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.156-Universal-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -219,14 +219,16 @@ static void load_vendor(void)
     if (try_vendor("/vendor/lib64/hw/vulkan.mali.so"))
         return;
     char prop[PROP_VALUE_MAX] = {0};
-    if (__system_property_get("ro.hardware.vulkan", prop) > 0 &&
-        strspn(prop, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == strlen(prop)) {
+    const char *const keys[]={"ro.hardware.vulkan","ro.board.platform"};
+    char previous[PROP_VALUE_MAX]="mali";
+    for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++){
+        if(__system_property_get(keys[i],prop)<=0||!strcmp(prop,previous)||
+           !strcmp(prop,"mali")||
+           strspn(prop,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=strlen(prop))continue;
         char path[256];
-        int n = snprintf(path, sizeof(path), "/vendor/lib64/hw/vulkan.%s.so", prop);
-        if (n > 0 && (size_t)n < sizeof(path) &&
-            strcmp(path, "/vendor/lib64/hw/vulkan.mali.so") &&
-            try_vendor(path))
-            return;
+        int n=snprintf(path,sizeof(path),"/vendor/lib64/hw/vulkan.%s.so",prop);
+        if(n>0&&(size_t)n<sizeof(path)&&try_vendor(path))return;
+        memcpy(previous,prop,strlen(prop)+1);
     }
     LOGE("Vendor HAL unavailable in current linker namespace");
 }
@@ -1106,7 +1108,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
-            LOGI("MC7 155 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("MC7 156 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
@@ -1498,7 +1500,7 @@ static void init_android(void)
                             !strncmp(drv,"/data/data/dev.asterwake.android/",sizeof("/data/data/dev.asterwake.android/")-1));
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
     core2_candidate=mc7_core2_candidate(name);
-    nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process&&!core2_candidate;
+    nx_process=(mc7_nx_package(name)||aw)&&!p30_mali_process&&!core2_candidate;
     p1_mc7_host=p30_mc7_process;
     LOGI("CV2P11 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
 }
@@ -5445,19 +5447,27 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
      * exactly as the installed ARM driver exposes them. */
     b->hal = *v;
     atomic_store(&native_gipa, v->GetInstanceProcAddr);
-    b->hal.GetInstanceProcAddr = bridge_gipa;
     b->hal.common.module = (struct hw_module_t *)mod;
     b->hal.common.close = bridge_close;
     b->vendor = raw;
     *out = &b->hal.common;
     pthread_once(&android_once,init_android);
+    /* 156: the copied vendor table already contains native GIPA. Other
+     * emulators, ports and recompilations keep the exact same dispatch
+     * for both instance and device calls, even with multiple devices. */
+    if(mc7_use_vendor_dispatch(nx_process,p30_mali_process,core2_candidate,
+                               p3_sample_mode()||p37_enabled()||p40_auto())){
+        LOGI("MC7 156 native HAL dispatch, no NXNative hooks");
+        return 0;
+    }
+    b->hal.GetInstanceProcAddr=bridge_gipa;
     if(p30_mali_process)p30_mali_defaults();
     /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
-        if(mc7_db114())LOGI("MC7 155 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
+        if(mc7_db114())LOGI("MC7 156 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
         if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",
@@ -5532,3 +5542,6 @@ EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM = {
         .methods = &methods,
     },
 };
+
+/* Direct loader entry points are separate from the Android HAL above. */
+#include "mc7_android_entry.h"
