@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "mc7_fc157.h"
 #include "mc7_p1_host.h"
+#include "mc7_fc161.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void){
@@ -20,6 +21,26 @@ int main(void){
     assert(!mc7_fc157_match(game,build,temp,NULL));
     assert(!p1_host_portable(build)&&!p1_host_recognized(build));
     assert(!strcmp(mc7_fc157_cache_owner(),"dev.nxnative.android.peanuts"));
+    const char *host="dev.nxnative.android.peanuts:game",*rev="b208b0cc8ca4";
+    const char *folder="/storage/emulated/0/Android/data/dev.nxnative.android.peanuts/files/temp/0100C49025D3E000";
+    assert(!mc7_fc_scoped_exposure()&&!mc7_fc161());
+    assert(mc7_fc161_match(host,rev,folder,main_id,NULL));
+    assert(mc7_fc161_match(host,rev,"/t/0100C49025D3E000/",MC7_FC_BUILD_655360,""));
+    assert(!mc7_fc161_match(host,rev,NULL,main_id,NULL));
+    assert(!mc7_fc161_match(host,rev,folder,NULL,NULL));
+    assert(!mc7_fc161_match(host,rev,folder,main_id,"130"));
+    assert(!mc7_fc161_match(host,rev,folder,main_id,"0"));
+    assert(!mc7_fc161_match(game,rev,folder,main_id,NULL));
+    assert(!mc7_fc161_match(host,build,folder,main_id,NULL));
+    assert(!mc7_fc161_match(host,"7ee9f0c957e9",folder,main_id,NULL));
+    assert(!mc7_fc161_match(host,rev,"/t/0100C49025D3E000.bad",main_id,NULL));
+    assert(!mc7_fc161_match(host,rev,"/t/010035F022078000",main_id,NULL));
+    assert(!mc7_fc161_match(host,rev,folder,MC7_FC_BUILD_655360 "Z",NULL));
+    atomic_store(&mc7_fc161_active,true);
+    assert(!mc7_fc157()&&mc7_fc_scoped_exposure());
+    assert(!strcmp(mc7_fc157_cache_owner(),"dev.nxnative.android.peanuts"));
+    atomic_store(&mc7_fc161_active,false);
+    puts("PASS FC 161 exact b208 official game process, title, build and explicit lighting selection");
     atomic_store(&mc7_fc157_active,true);
     assert(!strcmp(mc7_fc157_cache_owner(),"dev.peanuts.android.test"));
     const unsigned big[]={512,512,512,512,898,898,898,1024};

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.160-FC-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.161-FC-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -520,6 +520,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
 #include "mc7_fc157.h"
+#include "mc7_fc161.h"
 #include "mc7_peanut_gpt.h"
 #include "mc7_mpg_notice.h"
 #include "mc7_dual_spv.h"
@@ -882,7 +883,7 @@ static bool p40_nan_guard_on(void){
  * Wherever the guard is on (FC 27 on the 0.1.11 family); MC7_NAN_HOLD=0 off,
  * 1 also without the guard. */
 static bool p68_hold_on(void){
-    if(mc7_fc157()){
+    if(mc7_fc_scoped_exposure()){
         const char *pref=getenv("MC7_NAN_HOLD");
         return !pref||strcmp(pref,"0")!=0;
     }
@@ -1508,7 +1509,13 @@ static void p30_mali_defaults(void);
  * its paths. Retry at title setup and device creation, never per draw. */
 static char mc7_fc157_process[256];
 static void mc7_fc157_prepare(void){
-    if(mc7_fc157()||!nx_process)return;
+    if(mc7_fc_scoped_exposure()||!nx_process)return;
+    if(mc7_fc161_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
+                        getenv("PN_BUILD_ID"),getenv("MC7_LIGHT_SET"))){
+        if(!atomic_exchange_explicit(&mc7_fc161_active,true,memory_order_acq_rel))
+            LOGI("MC7 161 FC b208 655360: scoped exposure, 256x1 LOAD/STORE, active channels only");
+        return;
+    }
     if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
         const char *astc=getenv("MC7_ASTC"),*policy=getenv("MC7_THREAD_POLICY");
         const bool compressed=!astc||strcmp(astc,"0");
@@ -3394,77 +3401,77 @@ static bool p68_area_256x1(VkRect2D area) {
     return area.extent.width > 0 && area.extent.width <= 256 && area.extent.height == 1;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_begin_cb(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkBeginCommandBuffer f = atomic_load(&p68_n_begin);
     return f ? f(cb, bi) : VK_ERROR_INITIALIZATION_FAILED;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommandBufferResetFlags fl) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
     return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
-    if(!mc7_fc157())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
-    if(f&&mc7_fc157())fc159_classic(cb,bi,sc==VK_SUBPASS_CONTENTS_INLINE);
+    if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,sc==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
-    if(!mc7_fc157())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2);
     if (f) f(cb, bi, si);
-    if(f&&mc7_fc157())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
+    if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
-    if(!mc7_fc157())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2khr);
     if (f) f(cb, bi, si);
-    if(f&&mc7_fc157())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
+    if(f&&mc7_fc_scoped_exposure())fc159_classic(cb,bi,si&&si->contents==VK_SUBPASS_CONTENTS_INLINE);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
-    if(!mc7_fc157())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (f) f(cb, ri);
-    if(f&&mc7_fc157())fc159_dynamic(cb,ri);
+    if(f&&mc7_fc_scoped_exposure())fc159_dynamic(cb,ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
-    if(!mc7_fc157())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (f) f(cb, ri);
-    if(f&&mc7_fc157())fc159_dynamic(cb,ri);
+    if(f&&mc7_fc_scoped_exposure())fc159_dynamic(cb,ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp(VkCommandBuffer cb) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass f = atomic_load(&p68_n_erp);
     if (f) f(cb);
-    if(f&&mc7_fc157())fc159_scope(cb,false,false,(VkRect2D){0});
+    if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp2(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2);
     if (f) f(cb, ei);
-    if(f&&mc7_fc157())fc159_scope(cb,false,false,(VkRect2D){0});
+    if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp2khr(VkCommandBuffer cb, const VkSubpassEndInfo *ei) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkCmdEndRenderPass2 f = atomic_load(&p68_n_erp2khr);
     if (f) f(cb, ei);
-    if(f&&mc7_fc157())fc159_scope(cb,false,false,(VkRect2D){0});
+    if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rend(VkCommandBuffer cb) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erend);
     if (f) f(cb);
-    if(f&&mc7_fc157())fc159_scope(cb,false,false,(VkRect2D){0});
+    if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
-    if(!mc7_fc157())p68_cb_set(cb, false);
+    if(!mc7_fc_scoped_exposure())p68_cb_set(cb, false);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erendkhr);
     if (f) f(cb);
-    if(f&&mc7_fc157())fc159_scope(cb,false,false,(VkRect2D){0});
+    if(f&&mc7_fc_scoped_exposure())fc159_scope(cb,false,false,(VkRect2D){0});
 }
 static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
-    if(mc7_fc157()&&point==VK_PIPELINE_BIND_POINT_GRAPHICS)pipe=fc159_binding(cb,pipe);
+    if(mc7_fc_scoped_exposure()&&point==VK_PIPELINE_BIND_POINT_GRAPHICS)pipe=fc159_binding(cb,pipe);
     else if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
         VkPipeline twin = p68_twin_find(pipe);
         if (twin) {
@@ -3520,7 +3527,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     const bool expand=p80_light_a();   /* P80: the 118.40.130 hold / twin selection (handheld) or baa800a's */
     if((!nr_on&&!fill_on)||!n||!ci)return p40_dual_create2(next,dev,cache,n,ci,a,out);
     const bool hold_on=nr_on&&p68_hold_on();
-    const bool strict=mc7_fc157();
+    const bool strict=mc7_fc_scoped_exposure();
     uint32_t held=0,filled=0;uint64_t fill_last=0;
     VkGraphicsPipelineCreateInfo *c=NULL;VkPipelineShaderStageCreateInfo *st=NULL;VkShaderModule *tmp=NULL;
     uint8_t *twin_cand=NULL;
@@ -3552,6 +3559,9 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         const bool fill=fill_on&&u8&&!mask&&!f32&&
             (!mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))||mc7_b20_flat_fill(ci+i));
         bool hold16=false,want_twin=false;
+        /* In particular b208's legacy FP32 path must not discard pixels
+         * in an unrelated pass. A 256-wide static viewport is insufficient.
+         * An eligible variant must also match the pass at record time. */
         if(strict&&hold_on&&!mask&&!fill&&f32){
             /* No broad changes to FP32, static viewports or HDR output.
              * The variant is selected only inside a verified exposure pass. */
@@ -3635,7 +3645,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         made=held=filled=0;
     }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}free(c);free(st);free(tmp);}
-    if(strict&&r==VK_SUCCESS&&out)
+    if(mc7_fc157()&&r==VK_SUCCESS&&out)
         for(uint32_t i=0;i<n;i++)fc159_note_pipeline(ci+i,out[i]);
     if(twin_cand&&r==VK_SUCCESS&&mk&&rm){
         for(uint32_t i=0;i<n;i++){
@@ -3663,6 +3673,13 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     }
                     if(hp){
                         held++;
+                        if(mc7_fc161()){
+                            static atomic_uint masks;
+                            unsigned m=twin_cand[i]&15u;
+                            if(!(atomic_fetch_or_explicit(&masks,1u<<m,memory_order_relaxed)&(1u<<m)))
+                                LOGI("MC7 161 FC b208 exposure variant fs=%016llx mask=0x%x",
+                                     (unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),m);
+                        }
                         static atomic_uint tlog;
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);

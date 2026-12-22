@@ -26,6 +26,8 @@ static VkPipeline last;
 static void VKAPI_CALL bind(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline pipeline){
     (void)cb;assert(point==VK_PIPELINE_BIND_POINT_GRAPHICS);last=pipeline;
 }
+static bool official;
+static bool mc7_fc161(void){return official;}
 #include "mc7_fc159_route.h"
 int main(void){
     setenv("MC7_NARROW_RT","1",1);
@@ -86,5 +88,28 @@ int main(void){
     ad.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     mc7_nr_note_rp1(rp,&ci);fc159_classic(a,&bi,true);assert(fc159_binding(a,p)==p);
     mc7_nr_rp_del(rp);
+    official=true;
+    fc159_dynamic(a,NULL);
+    assert(fc159_binding(a,p)==p);
+    /* A compatible pass with CLEAR must not inherit a hold. A new
+     * pipeline bind is not mandatory between render passes. */
+    ad.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+    mc7_nr_note_rp1(rp,&ci);fc159_classic(a,&bi,true);assert(last==q);
+    fc159_scope(a,false,false,(VkRect2D){0});assert(last==p);
+    mc7_nr_rp_del(rp);
+    ad.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+    mc7_nr_note_rp1(rp,&ci);fc159_classic(a,&bi,true);assert(last==p);
+    mc7_nr_rp_del(rp);
+    r.pDepthAttachment=NULL;r.renderArea=(VkRect2D){{0,0},{256,1}};
+    fc159_dynamic(a,&r);assert(last==q);
+    fc159_dynamic(a,NULL);assert(last==p);
+    r.renderArea.offset.x=1;fc159_dynamic(a,&r);assert(last==p);
+    r.renderArea=(VkRect2D){{0,0},{128,1}};fc159_dynamic(a,&r);assert(last==p);
+    r.renderArea=(VkRect2D){{0,0},{256,1}};att.storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    fc159_dynamic(a,&r);assert(last==p);
+    blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_B_BIT;
+    assert(fc159_pipeline_mask(&g,fc159_channels(VK_FORMAT_R16G16_SFLOAT))==1);
+    assert(fc159_pipeline_mask(&g,fc159_channels(VK_FORMAT_R16G16B16A16_SFLOAT))==5);
+    puts("PASS FC 161 b208 classic, dynamic, mask, CLEAR, offset, short rows and stale binding");
     puts("PASS FC 159 exposure selection, original bind, dynamic state, load/store, camera trace and CB isolation");
 }

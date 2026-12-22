@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
-/* Core 24ce, FC 1.8f.2caf only. The screen trace stores hashes of
+/* FC 655360 exposure shared by Core 24ce and official b208.
+ * The Core-only screen trace stores hashes of
  * projected vertex programs. No guest buffer reads or shader dumps. */
 struct fc159_program { VkPipeline pipe; uint64_t vs,fs; };
 static struct fc159_program fc159_programs[4096];
@@ -47,7 +48,10 @@ static VkPipeline fc159_variant(VkPipeline original){
     VkPipeline twin=p68_twin_find(original);
     if(twin){
         unsigned swaps=atomic_fetch_add_explicit(&fc159_swaps,1,memory_order_relaxed)+1;
-        if(swaps<=4||!(swaps%1024))LOGI("MC7 159 FC exposure protection selected #%u",swaps);
+        if(swaps<=4||!(swaps%1024)){
+            if(mc7_fc161())LOGI("MC7 161 FC b208 exposure selected #%u",swaps);
+            else LOGI("MC7 159 FC exposure protection selected #%u",swaps);
+        }
     }
     return twin;
 }
@@ -61,7 +65,7 @@ static void fc159_scope(VkCommandBuffer cb,bool exposure,bool screen,VkRect2D ar
         if(seen<=6||!(seen%1024))LOGI("MC7 159 FC 256x1 passes=%u eligible=%u selected=%u",seen,
             atomic_load(&fc159_load_count),atomic_load(&fc159_swaps));
     }
-    s->screen=screen;s->probes=0;s->extent=area.extent;
+    s->screen=screen&&!mc7_fc161();s->probes=0;s->extent=area.extent;
     if(!s->exposure&&!exposure)return;
     s->exposure=exposure;
     PFN_vkCmdBindPipeline bind=atomic_load(&p68_n_bind);
@@ -71,7 +75,7 @@ static void fc159_scope(VkCommandBuffer cb,bool exposure,bool screen,VkRect2D ar
 }
 static void fc159_classic(VkCommandBuffer cb,const VkRenderPassBeginInfo *bi,bool inline_draw){
     VkRect2D r=bi?bi->renderArea:(VkRect2D){0};
-    unsigned target=bi&&inline_draw&&(fc159_area(r)||fc159_screen(r))?fc159_rp_target(bi->renderPass):0;
+    unsigned target=bi&&inline_draw&&(fc159_area(r)||(!mc7_fc161()&&fc159_screen(r)))?fc159_rp_target(bi->renderPass):0;
     fc159_scope(cb,fc159_area(r)&&(target&FC159_LOAD_STORE),fc159_screen(r)&&(target&FC159_DEPTH),r);
 }
 static void fc159_dynamic(VkCommandBuffer cb,const VkRenderingInfo *ri){

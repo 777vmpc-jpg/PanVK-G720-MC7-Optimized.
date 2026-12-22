@@ -36,7 +36,9 @@ static VkDeviceMemory allocate(VkDevice d,VkPhysicalDevice pd,VkMemoryRequiremen
     }
     abort();
 }
-static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,unsigned channels){
+/* b208 previously reduced the entire vec4 even for RG16F. Use the
+ * same input, viewport, image format and clear value on both paths. */
+static unsigned exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,unsigned channels,bool legacy){
     const VkFormat fmt=channels==2?VK_FORMAT_R16G16_SFLOAT:VK_FORMAT_R16G16B16A16_SFLOAT;
     const VkImageSubresourceRange range={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     const VkRect2D area={{0,0},{256,1}};
@@ -64,7 +66,7 @@ static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,unsigned channels)
     VkPipelineLayout layout;OK(vkCreatePipelineLayout(d,&lc,NULL,&layout));
     VkPipelineShaderStageCreateInfo stages[]={
         {INFO(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_VERTEX_BIT,.module=module(d,"fc159.vert.spv"),.pName="main"},
-        {INFO(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=module(d,channels==2?"fc159.hold.spv":"fc159.rgba.spv"),.pName="main"}};
+        {INFO(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=module(d,legacy?"fc161.legacy.spv":channels==2?"fc159.hold.spv":"fc159.rgba.spv"),.pName="main"}};
     VkPipelineVertexInputStateCreateInfo vi={INFO(PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO)};
     VkPipelineInputAssemblyStateCreateInfo ia={INFO(PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO),.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
     VkViewport vp={0,0,256,1,0,1};
@@ -105,21 +107,25 @@ static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,unsigned channels)
     OK(vkQueueSubmit(q,1,&submit,VK_NULL_HANDLE));OK(vkQueueWaitIdle(q));
     void *ptr;OK(vkMapMemory(d,bm,0,VK_WHOLE_SIZE,0,&ptr));
     const uint16_t valid[4]={0x3800,0x3400,0x3c00,0x3800};
+    unsigned stale=0;
     for(unsigned i=0;i<256;i++){
-        bool held=(i%8>=1&&i%8<=(channels==2?3u:5u));
+        bool held=(i%8>=1&&i%8<=(!legacy&&channels==2?3u:5u));
+        if(channels==2&&(i%8==4||i%8==5)&&((uint16_t *)ptr)[channels*i]==0x4000)stale++;
         for(unsigned k=0;k<channels;k++)assert(((uint16_t *)ptr)[channels*i+k]==(held?0x4000:valid[k]));
     }
-    printf("PASS FC 159 Vulkan pixels 256x1 format=%d finite, NaN, +/-Inf and unused lanes\n",fmt);
+    printf("PASS FC 161 synthetic Vulkan 256x1 format=%d legacy=%u stale RG=%u\n",fmt,(unsigned)legacy,stale);
     vkUnmapMemory(d,bm);vkDestroyCommandPool(d,pool,NULL);
     vkDestroyPipeline(d,pipe,NULL);vkDestroyPipelineLayout(d,layout,NULL);
     for(unsigned i=0;i<2;i++)vkDestroyShaderModule(d,stages[i].module,NULL);
     vkDestroyFramebuffer(d,fb,NULL);vkDestroyRenderPass(d,rp,NULL);
     vkDestroyImageView(d,view,NULL);vkDestroyImage(d,img,NULL);vkFreeMemory(d,im,NULL);
     vkDestroyBuffer(d,buf,NULL);vkFreeMemory(d,bm,NULL);
+    return stale;
 }
 int main(int argc,char **argv){
     assert(argc==2);
     if(!strcmp(argv[1],"prepare")){
+        prepare(0,"fc161.legacy.spv");
         prepare(3,"fc159.hold.spv");prepare(15,"fc159.rgba.spv");return 0;
     }
     VkApplicationInfo app={INFO(APPLICATION_INFO),.apiVersion=VK_API_VERSION_1_1};
@@ -130,7 +136,10 @@ int main(int argc,char **argv){
     VkDeviceQueueCreateInfo qi={INFO(DEVICE_QUEUE_CREATE_INFO),.queueCount=1,.pQueuePriorities=&priority};
     VkDeviceCreateInfo di={INFO(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};
     VkDevice d;OK(vkCreateDevice(pd,&di,NULL,&d));VkQueue q;vkGetDeviceQueue(d,0,0,&q);
-    exercise(d,pd,q,2);exercise(d,pd,q,4);
+    unsigned a=exercise(d,pd,q,2,true),b=exercise(d,pd,q,2,false);
+    assert(a==64&&b==0);
+    printf("PASS FC 161 A/B RG16F synthetic invalid unused B/A: stale samples %u -> %u of 64\n",a,b);
+    exercise(d,pd,q,4,false);
     vkDestroyDevice(d,NULL);vkDestroyInstance(instance,NULL);
     return 0;
 }
