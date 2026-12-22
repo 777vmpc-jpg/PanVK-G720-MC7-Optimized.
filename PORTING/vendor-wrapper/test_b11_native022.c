@@ -98,6 +98,9 @@ int main(int argc,char **argv){
     assert(!unsetenv("DM_VK_ZSHARE"));
     assert(!unsetenv("DM_VK_IMG_DEAD"));
     assert(mc7_fc27_docked_655360(host,MC7_FC_BUILD_655360,NULL));
+    /* 165 restores 148 automatic 20:9 only on official b208 FC. */
+    assert(mc7_display_prepare()==(p1_host_0221(host)?MC7_DISPLAY_FC:MC7_DISPLAY_HOST));
+    assert(!setenv("MC7_AUTO_20_9","0",1));
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST);
     assert(!setenv("MC7_AUTO_20_9","1",1));
     assert(mc7_display_prepare()==MC7_DISPLAY_FC);
