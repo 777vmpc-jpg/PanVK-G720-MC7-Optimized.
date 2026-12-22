@@ -5,6 +5,7 @@
  * Internal buffers live until the host resets/frees the command buffer.
  */
 #include "bc/panvk_bc.h"
+#include "bc/mc7_fc166_s3tc_spv.h"
 #include "bc/mc7_etc_runtime_spv.h"
 #include "bc/mc7_astc_spv.h"
 #include "mc7_copy_coalesce.h"
@@ -208,10 +209,9 @@ static VkFormat r44_astc_format(VkFormat fmt){
     case VK_FORMAT_BC1_RGB_UNORM_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:return MC7_CV12_HDR_QUALIFIED?VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK:VK_FORMAT_UNDEFINED;
-    /* 148 reference includes these exact converters. Still require
-     * the native probe and valid format list/caps, never force a codec. */
-    case VK_FORMAT_BC7_UNORM_BLOCK:return mc7_fc148_title()&&(MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
-    case VK_FORMAT_BC7_SRGB_BLOCK:return mc7_fc148_title()&&(MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
+    /* 166: physical tests confirm BC7 ASTC conversion is exceptionally
+     * expensive; use the accurate expanded decoder on all titles. */
+    case VK_FORMAT_BC7_UNORM_BLOCK:case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC4_UNORM_BLOCK:case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
@@ -222,7 +222,7 @@ static unsigned r45_astc_pipe(VkFormat fmt){
     switch(r45_astc_codec(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;case 0:return 10;case 8:return 11;case 9:return 12;default:return 0;}
 }
 static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
-    if(mc7_bc_rgba8_only(fmt)&&!mc7_fc148_title())return false;
+    if(mc7_bc_rgba8_only(fmt)||(mc7_fc148_title()&&mc7_fc166_exact(fmt)))return false;
     unsigned m=r45_astc_codec(fmt);
     return m<10&&atomic_load(&r44_astc_device)==dev&&
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
@@ -237,7 +237,7 @@ static VkFormat mc7_bc_selected(VkFormat f,bool passed){
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
         unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
-        return mc7_fc148_title()?mask:mc7_bc_compressed_runtime_mask(mask);
+        return mc7_fc148_title()?mc7_fc166_astc_mask(mask):mc7_bc_compressed_runtime_mask(mask);
     }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
@@ -416,7 +416,8 @@ static struct bc_device *bc_init(VkDevice dev){
     /* Do not cache a reduced pipeline set while the startup probe is
      * still pending. A failed ASTC probe must not disable signed/HDR
      * decoded compatibility pipelines. */
-    if(cv7_astc_only()&&atomic_load(&r44_astc_device)!=dev){
+    const bool fc166=mc7_fc148_title();
+    if(cv7_astc_only()&&!fc166&&atomic_load(&r44_astc_device)!=dev){
         bool pending=false;pthread_mutex_lock(&memory_lock);
         for(struct tracked_device *td=devices;td;td=td->next)
             if(td->device==dev){pending=td->probe_etc_pending;break;}
@@ -451,11 +452,12 @@ static struct bc_device *bc_init(VkDevice dev){
     VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&d->set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if((r=pl(dev,&li,NULL,&d->layout)))goto done;
     const struct {const uint32_t *code;size_t size;} shaders[]={
-        {panvk_bc_s3tc_spv,sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
+        {fc166?mc7_fc166_s3tc_spv:panvk_bc_s3tc_spv,
+         fc166?sizeof(mc7_fc166_s3tc_spv):sizeof(panvk_bc_s3tc_spv)},{panvk_bc_rgtc_spv,sizeof(panvk_bc_rgtc_spv)},
         {panvk_bc_bc6_spv,sizeof(panvk_bc_bc6_spv)},{panvk_bc_bc7_spv,sizeof(panvk_bc_bc7_spv)},
         {mc7_etc_runtime_spv,sizeof(mc7_etc_runtime_spv)},{mc7_astc_spv,sizeof(mc7_astc_spv)},
         {mc7_astc3_spv,sizeof(mc7_astc3_spv)},{mc7_astc4_spv,sizeof(mc7_astc4_spv)},{mc7_astc6_spv,sizeof(mc7_astc6_spv)},{mc7_astc2_spv,sizeof(mc7_astc2_spv)},{mc7_astc0_spv,sizeof(mc7_astc0_spv)},{mc7_astc8_spv,sizeof(mc7_astc8_spv)},{mc7_astc9_spv,sizeof(mc7_astc9_spv)}};
-    unsigned count=atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
+    unsigned count=fc166?4:atomic_load(&r44_astc_device)==dev?13:r32_etc_device(dev,NULL)?5:4;
     const unsigned astc_modes[]={1,3,4,6,2,0,8,9};
     const bool adaptive=cv7_astc_only();
     /* Prepare ASTC first. Compile the extra lossless decoders only for
@@ -464,10 +466,9 @@ static struct bc_device *bc_init(VkDevice dev){
         unsigned i=adaptive&&count==13?(step+5)%13:step;
         if(adaptive&&i==4)continue;
         if(adaptive&&i==0&&d->pipe[10]&&d->pipe[5]&&d->pipe[9]&&d->pipe[6])continue;
-        /* FC only can reuse the probe-qualified reference converter.
-         * Keep expanded fallback and DB's exact RGBA8 decoder intact. */
-        if(i==11&&!mc7_fc148_title())continue;
-        const bool optional=adaptive&&i==0;
+        /* BC7 always decoded; skip its costly ASTC pipeline. */
+        if(i==11)continue;
+        const bool optional=adaptive&&!fc166&&i==0;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
@@ -499,6 +500,7 @@ static struct bc_device *bc_init(VkDevice dev){
             if((i<4&&!optional)||r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_DEVICE_MEMORY||r==VK_ERROR_OUT_OF_HOST_MEMORY)goto done;
             if(d->pipe[i]){BC_FN(PFN_vkDestroyPipeline,dp,"vkDestroyPipeline",dev);if(dp)dp(dev,d->pipe[i],NULL);d->pipe[i]=VK_NULL_HANDLE;}
             LOGI("R62 compressed pipeline unavailable=%d",r);r=VK_SUCCESS;if(i>=5||optional)continue;break;}
+        if(fc166&&i==0)LOGI("MC7 166 exact BC1-3 native decoder: GPU pixel validation on Mali-G720");
         if(i==4)LOGI("R62 ETC runtime pipeline initialized local=16x4 subgroup=16");
         if(i>=5)LOGI("R62 PR112 ASTC pipeline mode=%u local=16x4",astc_modes[i-5]);
     }

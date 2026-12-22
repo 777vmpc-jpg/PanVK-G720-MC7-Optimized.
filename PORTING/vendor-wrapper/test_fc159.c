@@ -45,6 +45,22 @@ int main(void){
     assert(fc163_legacy_select(&legacy,true,hold)==hold);
     fc163_legacy_reset(&legacy);  /* reset and secondary execution invalidate all bound state */
     assert(!legacy.exposure&&!legacy.requested&&!legacy.bound&&!fc163_legacy_select(&legacy,false,hold));
+    /* The 148 reference changes only explicit binds during the pass.
+     * No host bind means preserve the prebound original, even in 256x1.
+     * When a real hold bind occurs, restore it at exit (no 148 leak). */
+    struct fc159_record reference_state={.requested=old,.bound=old};
+    assert(!fc166_reference_scope(&reference_state,true));
+    assert(reference_state.exposure&&reference_state.bound==old);
+    assert(!fc166_reference_scope(&reference_state,false)&&reference_state.bound==old);
+    assert(!fc166_reference_scope(&reference_state,true));
+    assert(fc166_reference_bind(&reference_state,old,hold)==hold&&reference_state.bound==hold);
+    assert(fc166_reference_scope(&reference_state,false)==old&&reference_state.bound==old);
+    assert(!fc166_reference_scope(&reference_state,true)&&reference_state.bound==old);
+    assert(!fc166_reference_scope(&reference_state,false)&&reference_state.bound==old);
+    fc163_legacy_reset(&reference_state);
+    assert(!fc166_reference_scope(&reference_state,true));
+    assert(!fc166_reference_scope(&reference_state,false)&&!reference_state.bound);
+    puts("PASS FC148 explicit-bind semantics, no prebound substitution, safe exit");
     setenv("MC7_NARROW_RT","1",1);
     p68_n_bind=bind;
     VkPipelineShaderStageCreateInfo shader[2]={{.stage=VK_SHADER_STAGE_VERTEX_BIT,.module=H(VkShaderModule,1)},

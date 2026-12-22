@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.165-FC148-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.166-FC148-EXPOSURE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1419,12 +1419,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *etc=getenv("MC7_ETC_PROBE");
     int sdk=android_get_device_api_level();
     bool p63_title=p63_etc_title_host(host_build);
-    d->probe_etc_pending=robust&&single_queue&&
+    d->probe_etc_pending=!mc7_fc148_title()&&robust&&single_queue&&
         (cv7_astc_only?d->astc_enabled:(etc_host&&
         (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)))));
     if(cv7_astc_only)LOGI("CV2P12 ASTC LDR policy: feature=%d probe_pending=%d; signed/HDR native-format compatibility fallback, no ETC",d->astc_enabled,d->probe_etc_pending);
     if(cv7_astc_only){
-        if(mc7_fc148_title())LOGI("MC7 165 FC148 texture policy: ASTC BC7 candidate with hardware probe and RGBA8 fallback");
+        if(mc7_fc148_title())LOGI("MC7 166 FC texture policy: exact BC1-3/BC7 RGBA8, BC4 R8, BC5 RG8, signed/HDR retained; native ASTC unchanged");
         else LOGI("MC7 162 BC7=RGBA8 (UNORM/sRGB), ASTC BC7 probe disabled");
     }
     if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",r47_astc_mask()&0x101u);
@@ -1517,7 +1517,7 @@ static void mc7_fc157_prepare(void){
     if(mc7_fc163_native_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),
                         getenv("PN_BUILD_ID"),getenv("MC7_LIGHT_SET"))){
         if(!atomic_exchange_explicit(&mc7_fc163_legacy_active,true,memory_order_acq_rel))
-            LOGI("MC7 165 FC b208: reference 148 exposure/20:9/texture profile, 164 pipeline scope retained");
+            LOGI("MC7 166 FC b208: reference explicit exposure binds, 20:9/texture profile, safe exit restoration");
         return;
     }
     if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
@@ -3463,7 +3463,9 @@ static void p68_legacy_scope(VkCommandBuffer cb,VkRect2D area,bool inline_draw,u
     if(exposure==s->exposure)return;
     PFN_vkCmdBindPipeline bind=atomic_load(&p68_n_bind);
     if(!bind){s->exposure=exposure;return;}
-    VkPipeline p=fc163_legacy_select(s,exposure,exposure?p68_twin_find(s->requested):VK_NULL_HANDLE);
+    /* Preserve the 148's explicit-bind decision. 164 additionally
+     * substituted at pass begin even without a host bind. */
+    VkPipeline p=fc166_reference_scope(s,exposure);
     if(p){
         static atomic_uint enters,restores;
         unsigned n=atomic_fetch_add_explicit(exposure?&enters:&restores,1,memory_order_relaxed)+1;
@@ -3570,10 +3572,13 @@ static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBi
         struct bc_cmd *c=bc_find_cmd(cb);
         if(c&&!c->fc163_secondary){
             struct fc159_record *s=&c->fc159;
-            s->requested=pipe;
             VkPipeline twin=s->exposure?p68_twin_find(pipe):VK_NULL_HANDLE;
-            if(twin)pipe=twin;
-            s->bound=pipe;
+            if(twin){
+                static atomic_uint applied;
+                unsigned n=atomic_fetch_add_explicit(&applied,1,memory_order_relaxed)+1;
+                if(n<=8||!(n&1023u))LOGI("P68 FC148 explicit exposure bind #%u pipe %p -> %p",n,(void *)pipe,(void *)twin);
+            }
+            pipe=fc166_reference_bind(s,pipe,twin);
         }
     }else if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
         VkPipeline twin = p68_twin_find(pipe);

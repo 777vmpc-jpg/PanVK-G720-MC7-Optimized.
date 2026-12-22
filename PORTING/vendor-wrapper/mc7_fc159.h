@@ -92,3 +92,18 @@ static inline VkPipeline fc163_legacy_select(struct fc159_record *s,bool in,VkPi
     s->exposure=in;
     return fc159_select(s,twin);
 }
+
+/* 166: reference FC148 only replaced an explicit application bind
+ * within the exposure pass. Do not eagerly switch a pre-bound graphics
+ * pipeline at pass begin; the application may have intended it for a
+ * different target. Still restore after an actual substitution. */
+static inline VkPipeline fc166_reference_scope(struct fc159_record *s,bool in){
+    s->exposure=in;
+    if(in)return VK_NULL_HANDLE;
+    return fc159_select(s,VK_NULL_HANDLE);
+}
+static inline VkPipeline fc166_reference_bind(struct fc159_record *s,VkPipeline requested,VkPipeline twin){
+    s->requested=requested;
+    s->bound=s->exposure&&twin?twin:requested;
+    return s->bound;
+}

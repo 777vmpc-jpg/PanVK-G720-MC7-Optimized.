@@ -192,9 +192,19 @@ static inline uint64_t mc7_bc_stripe_blocks(uint64_t limit,uint64_t row,uint64_t
     return (limit-256)/(row+(inplace?0:dst_row));
 }
 
+/* MC7 166: Mali-G720 r49p1 measured BC7 1024x1024 conversion
+ * 4.612 ms decoded vs 599.812 ms ASTC median GPU time. BC4/5
+ * native decoded single/two channels avoid normal/roughness error.
+ * Preserve signed/HDR compatibility, and never modify native ASTC. */
+static inline bool mc7_fc166_exact(VkFormat f){
+    return mc7_bc_fallback_format(f)!=VK_FORMAT_UNDEFINED;
+}
+static inline unsigned mc7_fc166_astc_mask(unsigned mask){
+    (void)mask;return 0; /* FC emulated BC formats use verified native decoded representations. */
+}
 static inline VkFormat mc7_bc_route_profile(VkFormat f,VkFormat astc,bool passed,bool force_decoded,bool fc148){
     if(!mc7_bc_fallback_format(f))return VK_FORMAT_UNDEFINED;
-    if(!force_decoded&&(!mc7_bc_rgba8_only(f)||fc148)&&!cv12_compat_format(f)&&astc&&passed)return astc;
+    if(!force_decoded&&!mc7_bc_rgba8_only(f)&&!(fc148&&mc7_fc166_exact(f))&&!cv12_compat_format(f)&&astc&&passed)return astc;
     return mc7_bc_fallback_format(f);
 }
 static inline VkFormat mc7_bc_route(VkFormat f,VkFormat astc,bool passed,bool force_decoded){

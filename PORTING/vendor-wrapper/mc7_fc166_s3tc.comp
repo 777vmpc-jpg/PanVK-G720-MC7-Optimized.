@@ -1,0 +1,58 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// MC7: exact DXT/BC1-3 integer decoder. Descriptor-backed, one texel
+// per invocation, independent output words, no dynamic arrays or 64-bit ops.
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Scratch { uint data[]; } scratch;
+layout(push_constant) uniform Registers {
+    uvec2 src; uvec2 dst;
+    uint src_row_B; uint src_slice_B; uint dst_row_B; uint dst_slice_B;
+    int width; int height; int depth; uint format; int x0; int y0;
+} pc;
+uvec3 rgb565(uint v){
+    return uvec3((((v>>11u)&31u)*527u+23u)>>6u,
+                 (((v>>5u)&63u)*259u+33u)>>6u,((v&31u)*527u+23u)>>6u);
+}
+uint alpha_bc3(uint a,uint b,uint px){
+    uint e0=a&255u,e1=(a>>8u)&255u;
+    uint bit=16u+3u*px;
+    uint idx;
+    if(bit>=32u)idx=(b>>(bit-32u))&7u;
+    else {uint low=a>>bit;if(bit>29u)low|=b<<(32u-bit);idx=low&7u;}
+    if(idx==0u)return e0;
+    if(idx==1u)return e1;
+    if(e0>e1)return ((8u-idx)*e0+(idx-1u)*e1)/7u;
+    if(idx==6u)return 0u;
+    if(idx==7u)return 255u;
+    return ((6u-idx)*e0+(idx-1u)*e1)/5u;
+}
+void main(){
+    uvec3 p=gl_GlobalInvocationID;
+    if(pc.width<=0||pc.height<=0||pc.depth<=0||pc.format<131u||pc.format>138u)return;
+    if(p.x>=uint(pc.width)||p.y>=uint(pc.height)||p.z>=uint(pc.depth))return;
+    bool bc1=pc.format<=134u,bc1a=pc.format>=133u&&pc.format<=134u;
+    bool bc2=pc.format==135u||pc.format==136u;
+    uint px=(p.y&3u)*4u+(p.x&3u);
+    uint srcx=p.x+uint(pc.x0),srcy=p.y+uint(pc.y0);
+    // x0/y0 remain zero on all current uploads; support block-aligned
+    // subrectangles as well without changing the destination pitch.
+    px=(srcy&3u)*4u+(srcx&3u);
+    uint at=(pc.src.x+p.z*pc.src_slice_B+(srcy>>2u)*pc.src_row_B)/4u+(srcx>>2u)*(bc1?2u:4u);
+    uint v=scratch.data[at+(bc1?0u:2u)],bits=scratch.data[at+(bc1?1u:3u)];
+    uint c0=v&65535u,c1=v>>16u,i=(bits>>(2u*px))&3u;
+    uvec3 a=rgb565(c0),b=rgb565(c1),c;
+    uint alpha=255u;
+    bool four=!bc1||c0>c1;
+    if(i==0u)c=a;
+    else if(i==1u)c=b;
+    else if(i==2u)c=four?(2u*a+b)/3u:(a+b)/2u;
+    else if(four)c=(a+2u*b)/3u;
+    else {c=uvec3(0u);if(bc1a)alpha=0u;}
+    if(!bc1){
+        uint aa=scratch.data[at],ab=scratch.data[at+1u];
+        if(bc2)alpha=(((px<8u?aa:ab)>>(4u*(px&7u)))&15u)*17u;
+        else alpha=alpha_bc3(aa,ab,px);
+    }
+    uint dest=(pc.dst.x+p.z*pc.dst_slice_B+p.y*pc.dst_row_B)/4u+p.x;
+    scratch.data[dest]=c.r|(c.g<<8u)|(c.b<<16u)|(alpha<<24u);
+}

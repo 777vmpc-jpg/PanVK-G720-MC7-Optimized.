@@ -23,9 +23,9 @@ static void formats(void){
         assert(mc7_bc_route(f,VK_FORMAT_UNDEFINED,true,false)==fallback[i]);
         assert(mc7_bc_route(f,astc,true,true)==fallback[i]);
         assert(mc7_bc_route(f,astc,true,false)==(decoded?fallback[i]:astc));
-        /* Reference FC uses the probe-qualified BC7 path only.
-         * All other titles retain the exact global decoder. */
-        assert(mc7_bc_route_profile(f,astc,true,false,true)==((decoded&&i<14)?fallback[i]:astc));
+        /* FC physical format benchmark: native R/RG and exact BC7.
+         * Other games stay on the proven prior policy. */
+        assert(mc7_bc_route_profile(f,astc,true,false,true)==fallback[i]);
         assert(mc7_bc_route_profile(f,astc,false,false,true)==fallback[i]);
         assert(mc7_bc_route_profile(f,astc,true,true,true)==fallback[i]);
         for(unsigned j=0;j<16;j++){
@@ -37,8 +37,10 @@ static void formats(void){
             assert((mc7_bc_other_format(f)==g)==twin);
         }
     }
-    for(unsigned mask=0;mask<1024;mask++)
+    for(unsigned mask=0;mask<1024;mask++){
         assert(mc7_bc_compressed_runtime_mask(mask)==(mask&~(1u<<8)));
+        assert(mc7_fc166_astc_mask(mask)==0);
+    }
     assert(mc7_bc_rgba8_only(VK_FORMAT_BC7_UNORM_BLOCK));
     assert(mc7_bc_rgba8_only(VK_FORMAT_BC7_SRGB_BLOCK));
     assert(!mc7_bc_rgba8_only(VK_FORMAT_BC3_UNORM_BLOCK));

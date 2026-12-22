@@ -29,7 +29,8 @@ static VkDeviceMemory allocate(VkDevice d,VkPhysicalDevice pd,VkMemoryRequiremen
     }
     abort();
 }
-static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,bool restore){
+static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,unsigned mode){
+    const bool restore=mode!=0;
     const VkFormat fmt=VK_FORMAT_R8G8B8A8_UNORM;
     const VkImageSubresourceRange range={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     const VkRect2D area={{0,0},{256,2}},exposure={{0,0},{256,1}};
@@ -89,15 +90,20 @@ static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,bool restore){
     b.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,0,NULL,0,NULL,1,&b);
     VkRenderPassBeginInfo ri={INFO(RENDER_PASS_BEGIN_INFO),.renderPass=rp,.framebuffer=fb,.renderArea=exposure};
+    if(mode>=2)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,original);
     vkCmdBeginRenderPass(cb,&ri,VK_SUBPASS_CONTENTS_INLINE);
-    vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,twin);vkCmdSetScissor(cb,0,1,&exposure);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
+    /* 148/166 keep the existing bind (mode 2). 165 additionally
+     * selects the twin at begin even though host did not bind (3). */
+    if(mode!=2)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,twin);
+    vkCmdSetScissor(cb,0,1,&exposure);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
     b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,0,NULL,0,NULL,1,&b);
     if(restore)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,original);
-    ri.renderArea=area;
+    VkRect2D next=mode>=2?(VkRect2D){{0,1},{256,1}}:area;
+    ri.renderArea=next;
     vkCmdBeginRenderPass(cb,&ri,VK_SUBPASS_CONTENTS_INLINE);
     /* Second pass intentionally omits a host bind, as b208 may do. */
-    vkCmdSetScissor(cb,0,1,&area);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
+    vkCmdSetScissor(cb,0,1,&next);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
     b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
     vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&b);
     VkBufferImageCopy copy={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={256,2,1}};
@@ -114,7 +120,9 @@ static void exercise(VkDevice d,VkPhysicalDevice pd,VkQueue q,bool restore){
         green+=pix[4*i]==0&&pix[4*i+1]==255;
     }
     printf("FC_PIPELINE_SCOPE restore=%u red=%u green=%u of 512\n",restore,red,green);
-    assert(restore?green==512:red==512);
+    if(mode==3)assert(red==256&&green==256);
+    else assert(restore?green==512:red==512);
+    if(mode>=2)printf("FC148_PREBOUND mode=%u red=%u green=%u (no game draw capture)\n",mode,red,green);
     vkUnmapMemory(d,bm);vkDestroyCommandPool(d,pool,NULL);
     vkDestroyPipeline(d,original,NULL);vkDestroyPipeline(d,twin,NULL);vkDestroyPipelineLayout(d,layout,NULL);
     for(unsigned i=0;i<2;i++)vkDestroyShaderModule(d,stages[i].module,NULL);
@@ -133,7 +141,7 @@ int main(void){
     VkDeviceCreateInfo di={INFO(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};
     VkDevice d;OK(vkCreateDevice(pd,&di,NULL,&d));VkQueue q;vkGetDeviceQueue(d,0,0,&q);
     VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(pd,&props);printf("GPU=%s driver=%x\n",props.deviceName,props.driverVersion);
-    exercise(d,pd,q,false);exercise(d,pd,q,true);
+    exercise(d,pd,q,0);exercise(d,pd,q,1);exercise(d,pd,q,2);exercise(d,pd,q,3);
     puts("PASS physical Vulkan pipeline persistence: original restored on pass exit");
     vkDestroyDevice(d,NULL);vkDestroyInstance(instance,NULL);return 0;
 }
