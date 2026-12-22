@@ -302,6 +302,12 @@ static inline void mc7_b23_fc022(const char *build){
     if(p1_host_0221(build)){
         setenv("DM_VK_RT_LOG","256x1",0);
         setenv("DM_VK_RT_LOG_LINES","240",0);
+        /* 172: follow real scene render targets and their consumers after
+         * early startup, once per unique binding/target. CPU-only bounded
+         * trace, no per-frame readback or encoder disable. */
+        setenv("DM_VK_TEX_PEEK","all",0);
+        setenv("DM_VK_LOG_FROM","2500",0);
+        setenv("DM_VK_LOG_LINES","1600",0);
     }
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
