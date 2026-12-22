@@ -278,7 +278,8 @@ static inline bool mc7_b8_lighting(const char *build){
  * 2. 0.2.1 parity for the three new 0.2.2 data-path switches FC can reach
  *    (each documented as "0 ... as before"): GAR_MEMO (buffer address
  *    translation memo), UBM_HASH (uniform shadow memo) and GMEM_BYPASS
- *    (global-memory helper rewrite). Not a proven lighting fix.
+ *    (global-memory helper rewrite). Not a proven lighting fix. 170
+ *    restores the first two native defaults for exact b208 only.
  * PN_LOCK_SPIN=50 is already on for FC (mc7_peanut_gpt.h; host log
  * "ArbitrateLock spin: up to 50"). Never overwrites a launcher, Extra
  * environment or user value. */
@@ -286,9 +287,22 @@ static inline void mc7_b23_fc022(const char *build){
     if(!p1_host_022(build)||!p1_title("/0100C49025D3E000"))return;
     const char *tgw=getenv("MC7_TBUF_GW");
     if(!(tgw&&*tgw&&strcmp(tgw,"0")))setenv("DM_VK_SB_GW","0",0);
-    setenv("DM_VK_GAR_MEMO","0",0);
-    setenv("DM_VK_UBM_HASH","0",0);
+    /* 170 candidate: exact b208 FC only. These upstream caches check
+     * the full address/length plus map generations, and the uniform
+     * address/length/other-write clock plus update epoch/range respectively.
+     * Restore their native defaults without changing an explicit setting.
+     * GMEM_BYPASS remains off: it is a separate lowering path. */
+    const char *memo=p1_host_0221(build)?"1":"0";
+    setenv("DM_VK_GAR_MEMO",memo,0);
+    setenv("DM_VK_UBM_HASH",memo,0);
     setenv("DM_VK_GMEM_BYPASS","0",0);
+    /* Bounded, CPU-only host logging of actual sampled input IDs and
+     * host shader keys on the exposure pass. Unlike NANSCAN/TEX_STATS
+     * this does not add GPU dispatches or disable the encoder. */
+    if(p1_host_0221(build)){
+        setenv("DM_VK_RT_LOG","256x1",0);
+        setenv("DM_VK_RT_LOG_LINES","240",0);
+    }
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
  * 0.2.2 family. P87 restores the 114 policy: the launcher's instance

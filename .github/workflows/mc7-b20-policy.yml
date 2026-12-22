@@ -1,7 +1,7 @@
-name: MC7 169 FC FP16 exposure policy
+name: MC7 170 FC native memos policy
 on:
   push:
-    branches: [mali/mc7-169-fc-fp16]
+    branches: [mali/mc7-170-fc-memos]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -30,7 +30,10 @@ int main(int argc,char **argv){
         assert(mc7_cv6_performance(host)==(i==0||i==1||i==2||i==4));
         /* B22: B5 FC policy, host defaults for these three switches. */
         assert(!getenv("DM_VK_IMG_DEAD")&&!getenv("DM_VK_ZSHARE"));
-        assert(!getenv("DM_VK_RT_LOG")&&!getenv("DM_VK_RT_LOG_LINES"));
+        if(i==0&&p1_host_0221(host)){
+            assert(!strcmp(getenv("DM_VK_RT_LOG"),"256x1"));
+            assert(!strcmp(getenv("DM_VK_RT_LOG_LINES"),"240"));
+        }else assert(!getenv("DM_VK_RT_LOG")&&!getenv("DM_VK_RT_LOG_LINES"));
         if(i==0){
             assert(!strcmp(getenv("MC7_NAN_GUARD"),"0")&&!strcmp(getenv("MC7_NAN_HOLD"),"1"));
             assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
@@ -53,7 +56,7 @@ int main(int argc,char **argv){
          * and 0.2.1 parity for the new data-path memos. */
         if(i==0){
             assert(!strcmp(getenv("DM_VK_SB_GW"),"0"));
-            assert(!strcmp(getenv("DM_VK_GAR_MEMO"),"0")&&!strcmp(getenv("DM_VK_UBM_HASH"),"0"));
+            assert(!strcmp(getenv("DM_VK_GAR_MEMO"),p1_host_0221(host)?"1":"0")&&!strcmp(getenv("DM_VK_UBM_HASH"),p1_host_0221(host)?"1":"0"));
             assert(!strcmp(getenv("DM_VK_GMEM_BYPASS"),"0"));
         }else{
             assert(!getenv("DM_VK_SB_GW")&&!getenv("DM_VK_GAR_MEMO"));
@@ -72,14 +75,17 @@ int main(int argc,char **argv){
         assert(!setenv("DM_VK_SB_GW","1",1)&&!setenv("DM_VK_GAR_MEMO","1",1));
         assert(mc7_cv6_performance(host));
         assert(!strcmp(getenv("DM_VK_SB_GW"),"1")&&!strcmp(getenv("DM_VK_GAR_MEMO"),"1"));
-        assert(!strcmp(getenv("DM_VK_UBM_HASH"),"0")&&!strcmp(getenv("DM_VK_GMEM_BYPASS"),"0"));
+        assert(!strcmp(getenv("DM_VK_UBM_HASH"),p1_host_0221(host)?"1":"0")&&!strcmp(getenv("DM_VK_GMEM_BYPASS"),"0"));
         for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
         /* Texel-buffer write-back asked for: the store marks keep a reader. */
         assert(!setenv("MC7_TBUF_GW","1",1));
         assert(mc7_cv6_performance(host)&&!getenv("DM_VK_SB_GW"));
-        assert(!strcmp(getenv("DM_VK_GAR_MEMO"),"0"));
+        assert(!strcmp(getenv("DM_VK_GAR_MEMO"),p1_host_0221(host)?"1":"0"));
         for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
         assert(!setenv("MC7_TBUF_GW","0",1));
+        assert(!setenv("DM_VK_GAR_MEMO","0",1)&&!setenv("DM_VK_UBM_HASH","0",1));
+        assert(mc7_cv6_performance(host));
+        assert(!strcmp(getenv("DM_VK_GAR_MEMO"),"0")&&!strcmp(getenv("DM_VK_UBM_HASH"),"0"));
         assert(mc7_cv6_performance(host)&&!strcmp(getenv("DM_VK_SB_GW"),"0"));
         for(unsigned k=0;k<5;k++)assert(!unsetenv(b23[k]));
     }
