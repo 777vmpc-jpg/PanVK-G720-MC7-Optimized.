@@ -127,66 +127,27 @@ static VkDescriptorSetLayout p40_pl_set(VkPipelineLayout pl,uint32_t set){
     pthread_mutex_unlock(&p40_push_mu);
     return r;
 }
-/* Pools of one command buffer: reset when it is recorded again. */
-static void p40_push_pools_reset(struct bc_cmd *c){
-    if(!c||!c->p40_npools)return;
-    PFN_vkResetDescriptorPool rs=(PFN_vkResetDescriptorPool)r56_cached_proc(c->dev,"vkResetDescriptorPool");
-    for(uint32_t i=0;i<c->p40_npools;i++)if(rs)rs(c->dev,c->p40_pools[i],0);
-    c->p40_cur=0;   /* pools are retried newest first in p40_push_alloc */
-}
-static void p40_push_pools_free(struct bc_cmd *c){
-    if(!c||!c->p40_npools)return;
-    PFN_vkDestroyDescriptorPool dp=(PFN_vkDestroyDescriptorPool)r56_cached_proc(c->dev,"vkDestroyDescriptorPool");
-    for(uint32_t i=0;i<c->p40_npools;i++)if(dp)dp(c->dev,c->p40_pools[i],NULL);
-    c->p40_npools=c->p40_cur=0;
-}
-static VkDescriptorPool p40_push_pool_for(VkDevice dev,VkDescriptorSetLayout l){
-    PFN_vkCreateDescriptorPool cp=(PFN_vkCreateDescriptorPool)r56_cached_proc(dev,"vkCreateDescriptorPool");
-    VkDescriptorPoolSize sz[16];uint32_t n=0;
-    if(!cp||!p40_dsl_sizes(l,sz,&n)||!n)return VK_NULL_HANDLE;
-    for(uint32_t i=0;i<n;i++)sz[i].descriptorCount*=256u;
-    VkDescriptorPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=256,.poolSizeCount=n,.pPoolSizes=sz};
-    VkDescriptorPool p=VK_NULL_HANDLE;
-    VkResult r=cp(dev,&ci,NULL,&p);
-    static atomic_uint logged;
-    if(atomic_fetch_add(&logged,1)<4)LOGI("P40 push emulation: layout-sized pool types=%u result=%d",n,r);
-    return r==VK_SUCCESS?p:VK_NULL_HANDLE;
-}
-static VkDescriptorSet p40_push_alloc(struct bc_cmd *c,VkDescriptorSetLayout l){
-    PFN_vkAllocateDescriptorSets al=(PFN_vkAllocateDescriptorSets)r56_cached_proc(c->dev,"vkAllocateDescriptorSets");
-    if(!al)return VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorSetCount=1,.pSetLayouts=&l};
-    /* Try the pools this command buffer already has, newest first, then a
-     * new one sized for this layout. */
-    /* Pools of a command buffer fill in order: only the newest can have
-     * room, so a full one is never tried again (two at most for a layout
-     * of other descriptor types). */
-    for(uint32_t i=c->p40_npools,tries=0;i>0&&tries<2;i--,tries++){
-        ai.descriptorPool=c->p40_pools[i-1];
-        VkDescriptorSet s=VK_NULL_HANDLE;
-        if(al(c->dev,&ai,&s)==VK_SUCCESS)return s;
-    }
-    if(c->p40_npools>=64)return VK_NULL_HANDLE;
-    VkDescriptorPool p=p40_push_pool_for(c->dev,l);
-    if(!p)return VK_NULL_HANDLE;
-    c->p40_pools[c->p40_npools++]=p;
-    ai.descriptorPool=p;
-    VkDescriptorSet s=VK_NULL_HANDLE;
-    VkResult r=al(c->dev,&ai,&s);
-    static atomic_uint logged;
-    if(r!=VK_SUCCESS&&atomic_fetch_add(&logged,1)<6)LOGE("P40 push emulation: allocate from a layout-sized pool result=%d",r);
-    return r==VK_SUCCESS?s:VK_NULL_HANDLE;
-}
 static VKAPI_ATTR void VKAPI_CALL p40_push_set(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipelineLayout pl,
     uint32_t set,uint32_t n,const VkWriteDescriptorSet *w){
     uint64_t calls=atomic_fetch_add_explicit(&p40_push_calls,1,memory_order_relaxed)+1;
     struct bc_cmd *c=bc_find_cmd(cb);
     VkDescriptorSetLayout l=p40_pl_set(pl,set);
-    VkDescriptorSet s=c&&l?p40_push_alloc(c,l):VK_NULL_HANDLE;
+    VkDescriptorSet s=VK_NULL_HANDLE;
+    if(c&&c->error!=VK_SUCCESS)return;
+    VkResult result=c&&l&&n<=64?mc7_push_allocate(&c->push_arena,c->dev,l,&s):VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkUpdateDescriptorSets up=c?(PFN_vkUpdateDescriptorSets)r56_cached_proc(c->dev,"vkUpdateDescriptorSets"):NULL;
-    if(!s||!up||n>64){
+    if(result!=VK_SUCCESS||!s||!up){
+        /* Report failed recording at vkEndCommandBuffer instead of
+         * silently submitting draws with a previous descriptor set. */
+        if(c){
+            if(result==VK_ERROR_OUT_OF_POOL_MEMORY||result==VK_ERROR_FRAGMENTED_POOL)
+                c->error=VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            else if(result==VK_ERROR_INITIALIZATION_FAILED||result==VK_SUCCESS)
+                c->error=VK_ERROR_UNKNOWN;
+            else c->error=result;
+        }
         uint64_t f=atomic_fetch_add_explicit(&p40_push_failed,1,memory_order_relaxed)+1;
-        if(f<=8||!(f&1023u))LOGE("P40 push emulation: push dropped (tracked=%d layout=%d set=%d writes=%u)",c!=NULL,l!=VK_NULL_HANDLE,s!=VK_NULL_HANDLE,n);
+        if(f<=8||!(f&1023u))LOGE("MC7 158 push recording failed (result=%d tracked=%d layout=%d set=%d writes=%u)",result,c!=NULL,l!=VK_NULL_HANDLE,s!=VK_NULL_HANDLE,n);
         return;
     }
     VkWriteDescriptorSet copy[64],tw[64];VkBufferView twv[128];

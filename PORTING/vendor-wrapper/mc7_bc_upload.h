@@ -46,6 +46,7 @@ struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t of
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
 struct bc_device;
 #include "mc7_csf_state.h"
+#include "mc7_pool_reuse.h"
 struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_seen,p13_compute_repeat,p13_compute_skipped; struct bc_device *decoder; VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
     struct bc_push *pushes; struct bc_set_bind *sets; uint32_t np,ns,pcap,scap; bool overflow,simultaneous;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next;
@@ -53,13 +54,12 @@ struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_s
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
-    VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
+    struct mc7_push_arena push_arena;
+    struct bc_cmd *reset_next;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
     bool fbl_in,fbl_classic,fbl_has_depth,fbl_has_stencil,fbl_drawn; uint32_t fbl_aspects; VkRenderingInfo fbl_ri;
     VkRenderingAttachmentInfo fbl_col[8],fbl_depth,fbl_stencil;
     VkRenderPass fbl_rp_load; VkFramebuffer fbl_fb; VkRect2D fbl_area; uint32_t fbl_nviews,fbl_ncol; VkImageView fbl_views[9]; };   /* P40 push emulation (mc7_push_emu.h) */
-static void p40_push_pools_reset(struct bc_cmd *c);
-static void p40_push_pools_free(struct bc_cmd *c);
 /* Cache only successful immutable physical-device format queries, scoped
  * to the live decoder device. Extent and mip checks still run per image. */
 struct bc_etc_caps {
@@ -277,7 +277,6 @@ static VkFormat r32_image_etc(VkImage img){
 }
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
-    p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -304,7 +303,9 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *release=c->temps;c->temps=keep;
     if(keep)keep->used=false;
     r58_journal_clear(&c->r58_journal);
-    c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
+    c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;
+    VkResult result=mc7_push_retire(&c->push_arena,c->dev,retain,pressure);
+    if(c->error!=VK_ERROR_DEVICE_LOST)c->error=result;
     c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
     mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
     c->fbl_in=c->fbl_classic=c->fbl_drawn=false;c->fbl_aspects=0;
@@ -325,7 +326,7 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
     bc_free_temps(c->dev,bc_detach_temps(c,retain));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
-static void bc_free_tracking(struct bc_cmd *c){p40_push_pools_free(c);r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
+static void bc_free_tracking(struct bc_cmd *c){r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
 /* Allocate compute restoration history only when a command buffer uses it. */
 static bool bc_grow_pushes(struct bc_cmd *c){
     if(c->np<c->pcap)return true;
@@ -345,7 +346,7 @@ static bool bc_grow_sets(struct bc_cmd *c){
 }
 static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove,bool retain){
     struct bc_cmd *list=NULL;
-    struct bc_temp *release=NULL;
+    struct bc_cmd *reset=NULL;
     pthread_mutex_lock(&bc_mu);
     for(unsigned word=0;word<16;word++){
     uint64_t bits=r56_cmd_occupied[word];
@@ -357,8 +358,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
         if(c->dev!=dev||(!all&&c->pool!=pool)){p=&c->next;continue;}
         if(remove){*p=c->next;c->next=list;list=c;atomic_fetch_add_explicit(&r69_cmd_epoch[k],1,memory_order_release);}
         else{
-            struct bc_temp *t=bc_detach_temps(c,retain);
-            while(t){struct bc_temp *next=t->next;t->next=release;release=t;t=next;}
+            c->reset_next=reset;reset=c;
             p=&c->next;
         }
     }
@@ -366,10 +366,13 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     }
     }
     pthread_mutex_unlock(&bc_mu);
-    /* Reset has already completed in the native driver. These scratch
-     * objects are detached, private and no longer referenced by commands.
-     * Never hold the global tracking mutex across native resource frees. */
-    bc_free_temps(dev,release);
+    /* The app externally synchronizes the reset pool and its command
+     * buffers. Leave the registry links intact. Keep vendor reset, resource
+     * destruction and journal cleanup outside the global tracking lock. */
+    while(reset){
+        struct bc_cmd *c=reset;reset=c->reset_next;c->reset_next=NULL;
+        bc_reset_temps(c,retain);
+    }
     while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);bc_free_tracking(c);}
 }
 static void bc_destroy_device(VkDevice dev){
@@ -1428,7 +1431,7 @@ static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
  * source buffer is P42's private stage, written only by its readback (a
  * transfer), so the source dependency needs no drain of all commands. */
 static _Thread_local bool p56_own_src;
-static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc){
+static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLayout layout,uint32_t n,const VkBufferImageCopy *regions,VkFormat fmt,struct bc_cmd *c,bool etc,bool astc,bool can_inplace){
     PFN_vkCmdCopyBufferToImage fn=atomic_load(&bc_native_copy);if(!fn)return;
     if(!c||c->overflow||!n||n>256){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
     struct bc_device *d=c->decoder;
@@ -1455,14 +1458,14 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
      * descriptor set. Reduce dispatches instead of caching guest data. */
     VkBufferImageCopy joined[256];
     uint32_t merged=0,reused=0;
-    if(etc&&n>1&&p75_on()){
+    const bool batching=etc&&n>1&&p75_on();
+    if(batching){
         uint32_t count=mc7_bc_batch_layers(joined,regions,n,block);
         merged=n-count;
         regions=joined;n=count;
     }
     bool repeat[256]={0};
     uint64_t total=0,inplace_regions=0,inplace_bytes=0;
-    const bool can_inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
     const uint32_t dst_block=astc?16:block;
     VkBufferCopy copies[256];VkBufferImageCopy decoded[256];struct panvk_bc_decode_push pc[256];
     uint32_t etcpc[256][14];
@@ -1482,7 +1485,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         }
         /* Identical compressed source and geometry: both image writes
          * consume the same immutable decoded bytes in this batch. */
-        if(etc&&i&&p75_on()&&mc7_bc_same_source(&regions[i-1],r)){
+        if(batching&&i&&mc7_bc_same_source(&regions[i-1],r)){
             decoded[i]=*r;
             decoded[i].bufferOffset=decoded[i-1].bufferOffset;
             decoded[i].bufferRowLength=decoded[i-1].bufferRowLength;
@@ -1659,6 +1662,9 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
             }
     }
     uint32_t blk=panvk_bc_block_size(fmt),tex=mc7_bc_texel(fmt),dst_blk=astc?16:blk;
+    /* Use one device capability decision throughout this copy. Keep the
+     * byte/stride checks per region and per emitted stripe. */
+    const bool can_inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
     uint64_t total=0,region_bytes[256];
     for(uint32_t i=0;i<n;i++){
         const VkBufferImageCopy *r=&regions[i];
@@ -1683,18 +1689,18 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
             row=compact.row;slice=compact.slice;input=compact.bytes;
         }
         uint64_t output=etc?((w+3)/4)*dst_blk*((h+3)/4)*z:mc7_bc_row(w,tex)*h*z;
-        bool inplace=etc&&(astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt))&&
+        bool inplace=can_inplace&&
             row==((w+3)/4)*dst_blk&&slice==row*((h+3)/4)&&input==output;
         region_bytes[i]=((input+63)&~63ull)+(inplace?0:((output+63)&~63ull));
         total+=region_bytes[i];
     }
-    if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions,fmt,c,etc,astc);return;}
+    if(total<=BC_MAX_BYTES-128){bc_copy_batch(cb,src,img,layout,n,regions,fmt,c,etc,astc,can_inplace);return;}
     atomic_fetch_add(&bc_split,1);
     for(uint32_t i=0;i<n;i++){
         if(region_bytes[i]<=BC_MAX_BYTES-128){
             uint64_t bytes=region_bytes[i];uint32_t j=i+1;
             while(j<n&&region_bytes[j]<=BC_MAX_BYTES-128-bytes){bytes+=region_bytes[j];j++;}
-            bc_copy_batch(cb,src,img,layout,j-i,regions+i,fmt,c,etc,astc);
+            bc_copy_batch(cb,src,img,layout,j-i,regions+i,fmt,c,etc,astc,can_inplace);
             if(c->error)return;
             i=j-1;continue;
         }
@@ -1706,8 +1712,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
          * BC3/5 ASTC and same-size ETC/EAC require only one region;
          * BC1/4 ASTC expansion still reserves separate source/destination. */
         uint64_t dst_row=etc?((w+3)/4)*dst_blk:4*mc7_bc_row(w,tex);
-        bool stripe_inplace=etc&&row==dst_row&&blk==dst_blk&&
-            (astc?r45_astc_mode(c->dev,fmt,true):r42_runtime_mode(c->dev,fmt));
+        bool stripe_inplace=can_inplace&&row==dst_row&&blk==dst_blk;
         uint64_t stripe_blocks=(BC_MAX_BYTES-256)/(row+(stripe_inplace?0:dst_row));
         if(!stripe_blocks){bc_record_error(c,VK_ERROR_OUT_OF_DEVICE_MEMORY,fmt);return;}
         uint64_t stripe=4*stripe_blocks;
@@ -1724,7 +1729,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
                     part.imageOffset.z+=(int32_t)z;
                     part.imageExtent.height=(uint32_t)((h-y)<stripe?h-y:stripe);
                     part.imageExtent.depth=1;
-                    bc_copy_batch(cb,src,img,layout,1,&part,fmt,c,etc,astc);
+                    bc_copy_batch(cb,src,img,layout,1,&part,fmt,c,etc,astc,can_inplace);
                     if(c->error)return;
                 }
             }

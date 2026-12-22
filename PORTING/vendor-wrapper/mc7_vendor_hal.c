@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.157-Universal-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.158-Universal-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -666,17 +666,20 @@ static void p76_log_compile(struct p76_cache *p,uint64_t start,uint32_t n,VkResu
     if(slow<=8||!(slow&255u))LOGI("P76 %s pipeline cache path: %.2f ms n=%u result=%d slow_calls=%llu",
         kind,(double)(end-start)/1000.0,n,r,(unsigned long long)slow);
 }
-static VkResult p76_compute_call(PFN_vkCreateComputePipelines f,VkDevice dev,VkPipelineCache cache,
+static VkResult p76_compute_using(struct p76_cache *p,PFN_vkCreateComputePipelines f,VkDevice dev,VkPipelineCache cache,
     uint32_t n,const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
     if(!f)return VK_ERROR_INITIALIZATION_FAILED;
     if(cache||!n||!info)return f(dev,cache,n,info,a,out);
-    struct p76_cache *p=p76_find(dev);
     for(uint32_t i=0;p&&i<n;i++)if(!p76_cacheable(info[i].flags,info[i].pNext))p=NULL;
     VkPipelineCache selected=p76_acquire(p,cache);
     uint64_t start=selected?r101_now_us():0;
     VkResult r=f(dev,selected,n,info,a,out);
     p76_release(p,selected,cache,r,n);
     p76_log_compile(p,start,n,r,"compute");return r;
+}
+static VkResult p76_compute_call(PFN_vkCreateComputePipelines f,VkDevice dev,VkPipelineCache cache,
+    uint32_t n,const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
+    return p76_compute_using(cache||!n||!info?NULL:p76_find(dev),f,dev,cache,n,info,a,out);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p76_graphics(VkDevice dev,VkPipelineCache cache,
     uint32_t n,const VkGraphicsPipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out){
@@ -697,7 +700,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p76_compute(VkDevice dev,VkPipelineCache c
     struct p76_cache *p=p76_find(dev);
     PFN_vkCreateComputePipelines f=p?atomic_load(&p->compute):NULL;
     if(!f)f=(PFN_vkCreateComputePipelines)r56_cached_proc(dev,"vkCreateComputePipelines");
-    return p76_compute_call(f,dev,cache,n,info,a,out);
+    return p76_compute_using(p,f,dev,cache,n,info,a,out);
 }
 static PFN_vkVoidFunction p76_route(VkDevice dev,const char *name,PFN_vkVoidFunction next){
     if(!next||!name)return next;
@@ -1120,7 +1123,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
-            LOGI("MC7 157 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("MC7 158 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
@@ -5527,7 +5530,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
-        if(mc7_db114())LOGI("MC7 157 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
+        if(mc7_db114())LOGI("MC7 158 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
         if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",

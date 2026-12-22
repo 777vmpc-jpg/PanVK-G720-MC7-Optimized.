@@ -7,6 +7,9 @@ static VkPhysicalDeviceProperties props;
 static unsigned creates,destroys,queries;
 static size_t initial_bytes;
 static bool incomplete,oversize,reject_seed;
+static unsigned samples;
+static bool low;
+static bool memory_ok(void){samples++;return !low;}
 static unsigned char blob[96];
 
 static VKAPI_ATTR VkResult VKAPI_CALL create_cache(VkDevice dev,const VkPipelineCacheCreateInfo *ci,
@@ -63,21 +66,22 @@ int main(void){
     VkBaseInStructure normal={.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     assert(p76_cacheable(0,&normal));
     normal.pNext=&binary;assert(!p76_cacheable(0,&normal));
-    struct p76_cache *p=p76_new(dup(dir),VK_NULL_HANDLE,&props,create_cache,get_data,destroy_cache,NULL);
+    struct p76_cache *p=p76_new(dup(dir),VK_NULL_HANDLE,&props,create_cache,get_data,destroy_cache,memory_ok);
     assert(p&&creates==1&&p->loaded==sizeof blob);
     assert(p76_acquire(p,external)==external);
     p76_release(p,external,external,VK_SUCCESS,99);assert(!atomic_load(&p->built));
     assert(!pthread_rwlock_wrlock(&p->access));
     assert(p76_acquire(p,VK_NULL_HANDLE)==VK_NULL_HANDLE);
     pthread_rwlock_unlock(&p->access);assert(atomic_load(&p->contention)==1);
-    atomic_store(&p->pressure,true);assert(p76_acquire(p,VK_NULL_HANDLE)==VK_NULL_HANDLE);
-    atomic_store(&p->pressure,false);
+    low=true;assert(!p76_snapshot(p,false)&&samples==1&&atomic_load(&p->pressure));
+    assert(p76_acquire(p,VK_NULL_HANDLE)==VK_NULL_HANDLE);
+    low=false;assert(!p76_snapshot(p,false)&&samples==2&&!atomic_load(&p->pressure));
     VkPipelineCache c=p76_acquire(p,VK_NULL_HANDLE);assert(c==p->cache);
     p76_release(p,c,VK_NULL_HANDLE,VK_PIPELINE_COMPILE_REQUIRED,99);assert(!atomic_load(&p->built));
     c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,4);
     assert(atomic_load(&p->built)==4);
     incomplete=true;assert(!p76_snapshot(p,false));assert(!p->saved);
-    incomplete=false;assert(p76_snapshot(p,false));assert(p->saved==4);
+    incomplete=false;assert(p76_snapshot(p,false));assert(p->saved==4&&samples==4);
     assert(!p76_snapshot(p,false));
     c=p76_acquire(p,VK_NULL_HANDLE);p76_release(p,c,VK_NULL_HANDLE,VK_SUCCESS,16);
     oversize=true;assert(!p76_snapshot(p,false));assert(atomic_load(&p->saturated));

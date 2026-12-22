@@ -114,7 +114,12 @@ static void p76_release(struct p76_cache *p,VkPipelineCache selected,VkPipelineC
     pthread_rwlock_unlock(&p->access);
 }
 static bool p76_snapshot(struct p76_cache *p,bool final){
-    if(!p||p->dir<0||!p->cache||(p->memory_ok&&!p->memory_ok()))return false;
+    if(!p||p->dir<0||!p->cache)return false;
+    /* Sample once per worker tick, even with no new pipelines. Recovery
+     * must re-enable cache use without waiting for a new pipeline. */
+    bool pressure=p->memory_ok&&!p->memory_ok();
+    atomic_store_explicit(&p->pressure,pressure,memory_order_relaxed);
+    if(pressure||atomic_load_explicit(&p->saturated,memory_order_relaxed))return false;
     uint64_t built=atomic_load_explicit(&p->built,memory_order_relaxed);
     /* The previous 32-pipeline minimum could leave short game sessions
      * without a saved cache. One early snapshot after four creations,
@@ -156,14 +161,12 @@ static void *p76_worker(void *arg){
     pthread_mutex_lock(&p->mu);
     while(!p->stop){
         struct timespec until;clock_gettime(CLOCK_REALTIME,&until);
-        until.tv_sec+=p->saved?20:5;
+        until.tv_sec+=p->saved&&!atomic_load_explicit(&p->pressure,memory_order_relaxed)?20:5;
         int r=0;
         while(!p->stop&&r==0)r=pthread_cond_timedwait(&p->wake,&p->mu,&until);
         if(p->stop||r!=ETIMEDOUT)break;
         pthread_mutex_unlock(&p->mu);
-        bool pressure=p->memory_ok&&!p->memory_ok();
-        atomic_store_explicit(&p->pressure,pressure,memory_order_relaxed);
-        if(!pressure&&!atomic_load_explicit(&p->saturated,memory_order_relaxed))p76_snapshot(p,false);
+        p76_snapshot(p,false);
         pthread_mutex_lock(&p->mu);
     }
     pthread_mutex_unlock(&p->mu);return NULL;

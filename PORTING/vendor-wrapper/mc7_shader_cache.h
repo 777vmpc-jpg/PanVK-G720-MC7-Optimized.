@@ -257,6 +257,7 @@ static inline unsigned p85_pressure_level(unsigned available,unsigned previous,d
 static inline unsigned p83_trim_ram(unsigned level){
     const unsigned cap=level>=2?1u:level==1?2u:MC7_RAM_WAYS;
     unsigned removed=0;
+    uint32_t *retired[R103_RAM_SLOTS];
     pthread_mutex_lock(&r103_ram_mu);
     if(cap<p83_ram_ways){
         for(unsigned base=0;base<R103_RAM_SLOTS;base+=MC7_RAM_WAYS){
@@ -268,12 +269,15 @@ static inline unsigned p83_trim_ram(unsigned level){
                     live++;if(!oldest||e->stamp<oldest->stamp)oldest=e;
                 }
                 if(live<=cap)break;
-                free(oldest->payload);*oldest=(struct r103_ram_entry){0};removed++;
+                retired[removed++]=oldest->payload;*oldest=(struct r103_ram_entry){0};
             }
         }
     }
     p83_ram_ways=cap;
-    pthread_mutex_unlock(&r103_ram_mu);return removed;
+    pthread_mutex_unlock(&r103_ram_mu);
+    /* Readers take a copy under the lock. No payload pointer escapes. */
+    for(unsigned i=0;i<removed;i++)free(retired[i]);
+    return removed;
 }
 static inline unsigned mc7_ram_set(uint64_t h){
     return (unsigned)(h&(MC7_RAM_SETS-1))*MC7_RAM_WAYS;

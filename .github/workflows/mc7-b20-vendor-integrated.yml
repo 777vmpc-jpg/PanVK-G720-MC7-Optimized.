@@ -1,4 +1,4 @@
-name: MC7 157 Universal ID9 - software Vulkan and ARM64 package
+name: MC7 158 Universal ID9 - software Vulkan and ARM64 package
 on:
   push:
     branches: [mali/mc7-151-cp31-id9]
@@ -49,6 +49,8 @@ jobs:
           env -i PATH="$PATH" /tmp/mc7-portable
           cc -std=gnu11 -O2 -Wall -Wextra -Werror harness/PORTING/vendor-wrapper/test_mc7_fc157.c -o /tmp/mc7-fc157
           env -i PATH="$PATH" /tmp/mc7-fc157
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iheaders/include harness/PORTING/vendor-wrapper/test_mc7_pool_reuse.c -o /tmp/mc7-pools158
+          env -i PATH="$PATH" /tmp/mc7-pools158
       - name: BC1 RGB and RGBA, BC2, BC3 and BC7 mutable views on software Vulkan
         run: |
           set -euo pipefail
@@ -972,7 +974,7 @@ jobs:
           retention-days: 14
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
-      - name: Package MC7 157 Universal ID9
+      - name: Package MC7 158 Universal ID9
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         run: |
           set -euxo pipefail
@@ -980,9 +982,9 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-157-Universal-ID9",
-                      description="ID9 vendor bridge. Android ARM64. Native HAL and Android loader. FC 27 1.8f.2caf on 24ce core: replay CPU selection, pressure-aware scratch, private caches and device-tested BC routes. Device validation pending.",
-                      author="MC7", packageVersion="MC7-157-Universal-ID9",
+          meta = dict(schemaVersion=1, name="MC7-158-Universal-ID9",
+                      description="ID9 vendor bridge. Android ARM64. Native HAL and Android loader. Reuses push descriptor pools, trims idle pools under pressure and reduces cache and texture upload overhead. Original camera and resolution. Device validation pending.",
+                      author="MC7", packageVersion="MC7-158-Universal-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
@@ -990,23 +992,24 @@ jobs:
           grep -aFq 'Copyright (c) 2026 Swap2-Native contributors' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MaliPeanutGPT CP3.1, dm/gfx/vk_android/vka_spvpatch.c' dist/package/libvulkan_mc7_vendor.so
           grep -aFq 'MC7 157 FC core 24ce' dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.157-Universal-ID9' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq 'MC7 158 push recording failed' dist/package/libvulkan_mc7_vendor.so
+          grep -aFq '118.40.158-Universal-ID9' dist/package/libvulkan_mc7_vendor.so
           if grep -aEq 'MC7 (151|152) (grid SSBO|direct RVT)' dist/package/libvulkan_mc7_vendor.so; then
             echo "Lab-only paths in package" >&2
             exit 1
           fi
           grep -aFq 'MC7 155 BC twin' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-157-Universal-ID9.zip
+          archive=MC7-158-Universal-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
-      - name: Upload MC7 157 ID9 driver ZIP
+      - name: Upload MC7 158 ID9 driver ZIP
         if: github.ref_name == 'mali/mc7-151-cp31-id9'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-157-Universal-ID9
-          path: dist/MC7-157-Universal-ID9.zip
+          name: MC7-158-Universal-ID9
+          path: dist/MC7-158-Universal-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
