@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.167-FC148-MS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.168-FC-LUZ-DIAG-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3152,12 +3152,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
     const VkGraphicsPipelineCreateInfo *ci,const VkAllocationCallbacks *a,VkPipeline *out);
+#include "mc7_fc168_trace.h"
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp(VkDevice dev,const VkRenderPassCreateInfo *ci,const VkAllocationCallbacks *a,VkRenderPass *out){
     PFN_vkCreateRenderPass fn=(PFN_vkCreateRenderPass)r56_cached_proc(dev,"vkCreateRenderPass");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     (void)p80_light_a();
     VkResult r=(p40_fbl_emu()&&p1_title("/0100C49025D3E000"))?p40_fbl_create_rp(fn,dev,ci,a,out):fn(dev,ci,a,out);   /* classic passes: FC 27 only (Hogwarts keeps the dynamic-rendering split) */
-    if(r==VK_SUCCESS&&out)mc7_nr_note_rp1(*out,ci);
+    if(r==VK_SUCCESS&&out){mc7_nr_note_rp1(*out,ci);fc168_trace_rp1(*out,ci);}
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp2(VkDevice dev,const VkRenderPassCreateInfo2 *ci,const VkAllocationCallbacks *a,VkRenderPass *out){
@@ -3166,7 +3167,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_nr_create_rp2(VkDevice dev,const VkRen
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     (void)p80_light_a();   /* mc7_nr_expand before the note classifies the targets */
     VkResult r=fn(dev,ci,a,out);
-    if(r==VK_SUCCESS&&out)mc7_nr_note_rp2(*out,ci);
+    if(r==VK_SUCCESS&&out){mc7_nr_note_rp2(*out,ci);fc168_trace_rp2(*out,ci);}
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL mc7_nr_destroy_rp(VkDevice dev,VkRenderPass rp,const VkAllocationCallbacks *a){
@@ -3337,26 +3338,31 @@ static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommand
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(bi)fc168_trace_area(cb,bi->renderPass,bi->renderArea);
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(bi)fc168_trace_area(cb,bi->renderPass,bi->renderArea);
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2);
     if (f) f(cb, bi, si);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if(bi)fc168_trace_area(cb,bi->renderPass,bi->renderArea);
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2khr);
     if (f) f(cb, bi, si);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(ri)fc168_trace_area(cb,VK_NULL_HANDLE,ri->renderArea);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (f) f(cb, ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    if(ri)fc168_trace_area(cb,VK_NULL_HANDLE,ri->renderArea);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (f) f(cb, ri);
 }
@@ -3478,6 +3484,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         const bool hold=!mask&&((f32&1)||hold16)&&hold_on&&!p40_dual_any(1,ci+i);
         const bool hold_inf=(f32&4)!=0||hold16||p68_is_static_256x1(ci+i);
         if(expand&&hold&&!hold_inf&&p1_title("/0100C49025D3E000")&&p68_is_256x1_candidate(ci+i))want_twin=true;
+        if(hold_on&&f32)fc168_trace_pipeline(ci+i,f32,hold,want_twin,hold_inf);
         if(hold_on&&f32){
             static atomic_uint seen;
             const unsigned ix=atomic_fetch_add_explicit(&seen,1,memory_order_relaxed);
@@ -3560,6 +3567,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     VkPipeline hp=VK_NULL_HANDLE;
                     if(p40_dual_create2(next,dev,cache,1,&tci,a,&hp)==VK_SUCCESS&&hp){
                         p68_twin_put(out[i],hp);held++;
+                        if(p1_title("/0100C49025D3E000")&&atomic_load(&fc168_trace_notes)<=128)LOGI("FC168 twin fs=%016llx orig=%p twin=%p",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),(void *)out[i],(void *)hp);
                         static atomic_uint tlog;
                         if(atomic_fetch_add_explicit(&tlog,1,memory_order_relaxed)<8)
                             LOGI("P68 NaN hold twin ready: fs=%016llx (%u outputs, %u returns)",(unsigned long long)mc7_mod_hash(ci[i].pStages[k].module),hv,hs);

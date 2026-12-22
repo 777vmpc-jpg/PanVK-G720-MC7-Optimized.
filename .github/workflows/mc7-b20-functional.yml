@@ -1,7 +1,7 @@
 name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-167-fc148-ms]
+    branches: [mali/mc7-168-fc-luz-diag]
     paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:
@@ -30,6 +30,8 @@ jobs:
           mkdir -p results
           bash lab/smoke.sh . results/functional headers/include 2>&1 | tee results/functional.log
           python3 lab/analyze.py --selftest | tee results/log-parser.txt
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -I headers/include PORTING/vendor-wrapper/test_fc168_trace.c -o /tmp/test-fc168
+          /tmp/test-fc168 | tee results/fc168-trace.txt
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p84_alpha.c -o /tmp/test-p84
           printf '%s\n' '#version 450' 'layout(constant_id=1) const uint af=0u;' 'layout(location=0) out vec4 c;' 'void main(){ uint f=af; if(f==1u) discard; c=vec4(1); }' >/tmp/p84.frag
           glslangValidator -V /tmp/p84.frag -o /tmp/p84-original.spv

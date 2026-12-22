@@ -1,7 +1,7 @@
-name: MC7 167 FC148 exact native policy
+name: MC7 168 FC exposure diagnostic policy
 on:
   push:
-    branches: [mali/mc7-167-fc148-ms]
+    branches: [mali/mc7-168-fc-luz-diag]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
