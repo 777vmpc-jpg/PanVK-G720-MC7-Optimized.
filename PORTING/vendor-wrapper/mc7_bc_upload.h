@@ -14,6 +14,7 @@
 #include "mc7_cv12_copy.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
+    if(mc7_bc_rgba8_only(f))return mc7_bc_fallback_format(f);
     switch(f){
     case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_R8_UNORM;
     case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_R8_SNORM;
@@ -23,6 +24,7 @@ static VkFormat mc7_bc_format(VkFormat f){
     }
 }
 static uint32_t mc7_bc_texel(VkFormat f){
+    if(mc7_bc_rgba8_only(f))return 4;
     if(f==VK_FORMAT_BC4_UNORM_BLOCK||f==VK_FORMAT_BC4_SNORM_BLOCK)return 1;
     if(f==VK_FORMAT_BC5_UNORM_BLOCK||f==VK_FORMAT_BC5_SNORM_BLOCK)return 2;
     return panvk_bc_decoded_texel_size(f);
@@ -187,6 +189,7 @@ static unsigned r42_etc_mode(VkFormat fmt){
     }
 }
 static bool r42_runtime_mode(VkDevice dev,VkFormat fmt){
+    if(mc7_bc_rgba8_only(fmt))return false;
     unsigned m=r42_etc_mode(fmt);
     return m<9&&atomic_load(&r35_etc_inplace_device)==dev&&
         (atomic_load(&r42_etc_runtime_modes)&(1u<<m));
@@ -203,8 +206,6 @@ static VkFormat r44_astc_format(VkFormat fmt){
     case VK_FORMAT_BC1_RGB_UNORM_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return (MC7_CV11_QUALIFIED_MASK&1u)?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:return MC7_CV12_HDR_QUALIFIED?VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK:VK_FORMAT_UNDEFINED;
-    case VK_FORMAT_BC7_UNORM_BLOCK:return (MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_UNORM_BLOCK:VK_FORMAT_UNDEFINED;
-    case VK_FORMAT_BC7_SRGB_BLOCK:return (MC7_CV11_QUALIFIED_MASK&(1u<<8))?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_UNDEFINED;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
     case VK_FORMAT_BC4_UNORM_BLOCK:case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
@@ -212,32 +213,29 @@ static VkFormat r44_astc_format(VkFormat fmt){
     }
 }
 static unsigned r45_astc_pipe(VkFormat fmt){
-    switch(r45_astc_codec(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;case 0:return 10;case 8:return 11;case 9:return 12;default:return 0;}
+    switch(r45_astc_codec(fmt)){case 1:return 5;case 3:return 6;case 4:return 7;case 6:return 8;case 2:return 9;case 0:return 10;case 9:return 12;default:return 0;}
 }
 static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
+    if(mc7_bc_rgba8_only(fmt))return false;
     unsigned m=r45_astc_codec(fmt);
     return m<10&&atomic_load(&r44_astc_device)==dev&&
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
 }
 #include "mc7_cv8_astc_chain.h"
 static bool cv7_astc_only(void){return nx_compat_mode()&&mc7_texture_policy(getenv("DM_BUILD_COMMIT"));}
-static bool cv12_sparking_compat(void){
-    return cv7_astc_only()&&p1_title("/010035F022078000");
-}
 /* Pick the representation once per image. Never reinterpret existing
  * images based on the result of another device's startup probe. */
 static VkFormat mc7_bc_selected(VkFormat f,bool passed){
-    return mc7_bc_route(f,r44_astc_format(f),passed,
-        cv12_sparking_compat()&&cv12_compat_mode(f)==VK_FORMAT_BC7_UNORM_BLOCK);
+    return mc7_bc_route(f,r44_astc_format(f),passed,false);
 }
 static unsigned r47_astc_mask(void){
     if(cv7_astc_only()){
         unsigned mask=0x5eu|MC7_CV11_QUALIFIED_MASK|(MC7_CV12_HDR_QUALIFIED?0x200u:0u);
-        return cv12_sparking_compat()?mask&~(1u<<8):mask;
+        return mc7_bc_compressed_runtime_mask(mask);
     }
     const char *v=getenv("MC7_ASTC_MASK");
     /* R50: ETC2/EAC by default; all PR112 modes remain explicit opt-in. */
-    return (v?(unsigned)strtoul(v,NULL,0):0u)&0x5eu;
+    return mc7_bc_compressed_runtime_mask((v?(unsigned)strtoul(v,NULL,0):0u)&0x5eu);
 }
 static bool r45_astc_prefer(VkFormat fmt){
     unsigned m=r45_astc_codec(fmt);
@@ -261,10 +259,8 @@ static VkFormat r32_etc_format(VkFormat fmt){
     case VK_FORMAT_BC1_RGB_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
     case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
     case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK;
-    case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:
-    case VK_FORMAT_BC7_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
-    case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:
-    case VK_FORMAT_BC7_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+    case VK_FORMAT_BC2_UNORM_BLOCK:case VK_FORMAT_BC3_UNORM_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+    case VK_FORMAT_BC2_SRGB_BLOCK:case VK_FORMAT_BC3_SRGB_BLOCK:return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
     case VK_FORMAT_BC4_UNORM_BLOCK:return VK_FORMAT_EAC_R11_UNORM_BLOCK;
     case VK_FORMAT_BC4_SNORM_BLOCK:return VK_FORMAT_EAC_R11_SNORM_BLOCK;
     case VK_FORMAT_BC5_UNORM_BLOCK:return VK_FORMAT_EAC_R11G11_UNORM_BLOCK;
@@ -462,8 +458,9 @@ static struct bc_device *bc_init(VkDevice dev){
         unsigned i=adaptive&&count==13?(step+5)%13:step;
         if(adaptive&&i==4)continue;
         if(adaptive&&i==0&&d->pipe[10]&&d->pipe[5]&&d->pipe[9]&&d->pipe[6])continue;
-        if(adaptive&&i==3&&d->pipe[11]&&!cv12_sparking_compat())continue;
-        const bool optional=adaptive&&(i==0||(i==3&&!cv12_sparking_compat()));
+        /* BC7 expanded decoder is required; skip the ASTC BC7 slot. */
+        if(i==11)continue;
+        const bool optional=adaptive&&i==0;
         if(i>=5&&!(atomic_load(&r45_astc_modes)&r47_astc_mask()&(1u<<astc_modes[i-5])))continue;
         if(i>=5&&cv12_probe_pipeline_device==dev&&cv12_probe_pipelines[i]){
             d->pipe[i]=cv12_probe_pipelines[i];
@@ -541,7 +538,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
         }
     }
     if(!nx_compat_mode()||!panvk_format_is_bc(f))return;
-    const bool strict=cv7_astc_only();
+    const bool strict=cv7_astc_only()||mc7_bc_rgba8_only(f);
     if(!strict&&out->optimalTilingFeatures)return;
     if(strict)memset(out,0,sizeof(*out));
     VkFormat target=strict?cv12_query_target(pd,f):mc7_bc_format(f);
@@ -554,7 +551,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_format(VkPhysicalDevice pd,VkFormat f,VkFor
 static VKAPI_ATTR VkResult VKAPI_CALL bc_image_format(VkPhysicalDevice pd,VkFormat f,VkImageType type,VkImageTiling tiling,VkImageUsageFlags use,VkImageCreateFlags flags,VkImageFormatProperties *out){
     PFN_vkGetPhysicalDeviceImageFormatProperties fn=atomic_load(&bc_native_image_format);if(!fn)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     const bool bc=nx_compat_mode()&&panvk_format_is_bc(f);
-    const bool strict=bc&&cv7_astc_only();
+    const bool strict=bc&&(cv7_astc_only()||mc7_bc_rgba8_only(f));
     const bool eligible=bc_usage_ok(type,tiling,use,flags);
     if(strict&&(!eligible||!(use&VK_IMAGE_USAGE_SAMPLED_BIT)||
        !(use&VK_IMAGE_USAGE_TRANSFER_DST_BIT)))return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -598,7 +595,7 @@ static VkFormat cv12_query_target(VkPhysicalDevice pd,VkFormat f){
 static VKAPI_ATTR void VKAPI_CALL cv12_format2(VkPhysicalDevice pd,VkFormat f,VkFormatProperties2 *out){
     PFN_vkGetPhysicalDeviceFormatProperties2 fn=atomic_load(&bc_native_format2);
     if(!fn||!out)return;
-    if(!cv7_astc_only()||!panvk_format_is_bc(f)){fn(pd,f,out);return;}
+    if(!panvk_format_is_bc(f)||!(cv7_astc_only()||(nx_compat_mode()&&mc7_bc_rgba8_only(f)))){fn(pd,f,out);return;}
     VkFormat target=cv12_query_target(pd,f);
     fn(pd,target?target:f,out);
     const VkFormatFeatureFlags mask=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
@@ -621,7 +618,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL cv12_image_format2(VkPhysicalDevice pd,
     const VkPhysicalDeviceImageFormatInfo2 *in,VkImageFormatProperties2 *out){
     PFN_vkGetPhysicalDeviceImageFormatProperties2 fn=atomic_load(&bc_native_image_format2);
     if(!fn||!in||!out)return VK_ERROR_FORMAT_NOT_SUPPORTED;
-    if(!cv7_astc_only()||!panvk_format_is_bc(in->format))return fn(pd,in,out);
+    if(!panvk_format_is_bc(in->format)||!(cv7_astc_only()||(nx_compat_mode()&&mc7_bc_rgba8_only(in->format))))return fn(pd,in,out);
     memset(&out->imageFormatProperties,0,sizeof(out->imageFormatProperties));
     VkFormat target=cv12_query_target(pd,in->format);
     if(!target||!bc_usage_ok(in->type,in->tiling,in->usage,in->flags)||
@@ -884,7 +881,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
         return r;
     }
-    const bool strict=cv7_astc_only();
+    const bool strict=cv7_astc_only()||mc7_bc_rgba8_only(ci->format);
     if(!bc_device_enabled(dev)||!bc_usage_ok(ci->imageType,ci->tiling,ci->usage,ci->flags)||
        ci->samples!=VK_SAMPLE_COUNT_1_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if(strict&&(!(ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(ci->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)))
@@ -1089,7 +1086,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageV
         return VK_ERROR_FORMAT_NOT_SUPPORTED;}
     VkFormat base=bc_find_image_pair(ci->image,&etc);
     if(base==VK_FORMAT_UNDEFINED)return fn(dev,ci,a,out);
-    if(cv7_astc_only()&&mc7_bc_fallback_format(base)&&!etc&&ci->format!=base){
+    if((cv7_astc_only()||mc7_bc_rgba8_only(base))&&mc7_bc_fallback_format(base)&&!etc&&ci->format!=base){
         /* The image list was already translated at creation. A second
          * view needs the matching translation, including on first use. */
         if(!mc7_bc_other_format(base)||ci->format!=mc7_bc_other_format(base))
@@ -1439,7 +1436,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     struct bc_device *d=c->decoder;
     if(!d)c->decoder=d=bc_init(c->dev);
     if(!d){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
-    if(cv7_astc_only()){
+    if(cv7_astc_only()||mc7_bc_rgba8_only(fmt)){
         bool ok=astc?(r45_astc_pipe(fmt)&&d->pipe[r45_astc_pipe(fmt)]):
             (!etc&&mc7_bc_fallback_format(fmt)&&d->pipe[panvk_bc_shader_index(fmt)]);
         if(!ok){bc_record_error(c,VK_ERROR_FORMAT_NOT_SUPPORTED,fmt);return;}
@@ -1648,7 +1645,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
     bool etc=native_etc!=VK_FORMAT_UNDEFINED,astc=r44_is_astc(native_etc);
     /* Copy image metadata once for the whole batch; validate before any
      * scratch allocation or command recording, including later stripes. */
-    if(cv7_astc_only()){
+    if(cv7_astc_only()||mc7_bc_rgba8_only(fmt)){
         struct bc_image meta={0};
         pthread_mutex_lock(&r47_image_mu);
         const struct bc_image *i=bc_images[bc_image_bucket(img)];
@@ -1715,7 +1712,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_copy(VkCommandBuffer cb,VkBuffer src,VkImag
          * BC1/4 ASTC expansion still reserves separate source/destination. */
         uint64_t dst_row=etc?((w+3)/4)*dst_blk:4*mc7_bc_row(w,tex);
         bool stripe_inplace=can_inplace&&row==dst_row&&blk==dst_blk;
-        uint64_t stripe_blocks=(BC_MAX_BYTES-256)/(row+(stripe_inplace?0:dst_row));
+        uint64_t stripe_blocks=mc7_bc_stripe_blocks(BC_MAX_BYTES,row,dst_row,stripe_inplace);
         if(!stripe_blocks){bc_record_error(c,VK_ERROR_OUT_OF_DEVICE_MEMORY,fmt);return;}
         uint64_t stripe=4*stripe_blocks;
         for(uint32_t layer=0;layer<r->imageSubresource.layerCount;layer++){

@@ -16,7 +16,7 @@ static void formats(void){
     };
     for(unsigned i=0;i<16;i++){
         VkFormat f=VK_FORMAT_BC1_RGB_UNORM_BLOCK+i;
-        bool dual=i<8||i>=14,decoded=i==9||i==11||i==12||i==13;
+        bool dual=i<8||i>=14,decoded=i==9||i==11||i==12||i==13||i>=14;
         VkFormat astc=dual&&(i&1)?VK_FORMAT_ASTC_4x4_SRGB_BLOCK:VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
         assert(mc7_bc_fallback_format(f)==fallback[i]);
         assert(mc7_bc_route(f,astc,false,false)==fallback[i]);
@@ -32,6 +32,11 @@ static void formats(void){
             assert((mc7_bc_other_format(f)==g)==twin);
         }
     }
+    for(unsigned mask=0;mask<1024;mask++)
+        assert(mc7_bc_compressed_runtime_mask(mask)==(mask&~(1u<<8)));
+    assert(mc7_bc_rgba8_only(VK_FORMAT_BC7_UNORM_BLOCK));
+    assert(mc7_bc_rgba8_only(VK_FORMAT_BC7_SRGB_BLOCK));
+    assert(!mc7_bc_rgba8_only(VK_FORMAT_BC3_UNORM_BLOCK));
     assert(!mc7_bc_route(VK_FORMAT_R8_UNORM,VK_FORMAT_ASTC_4x4_UNORM_BLOCK,true,false));
     assert(!mc7_bc_decoded_copy(0,0,0,0));
 }
@@ -78,9 +83,29 @@ static void titles(void){
     assert(!strcmp(getenv("DM_VK_TEX_SOFT"),"1")&&!strcmp(getenv("DM_VK_PSO_SLOTS"),"3"));
     assert(!strcmp(getenv("DM_VK_PREWARM_MEM_MB"),"3072"));
 }
+static void bc7_scratch(void){
+    const uint64_t cap=8ull*1024*1024;
+    for(uint32_t w=4;w<=16384;w*=2){
+        const uint64_t row=(uint64_t)w*4, dst_row=16ull*w;
+        uint64_t blocks=mc7_bc_stripe_blocks(cap,row,dst_row,false);
+        assert(blocks&&blocks*(row+dst_row)+256<=cap);
+        assert((blocks+1)*(row+dst_row)+256>cap);
+        uint64_t stripe=blocks*4;
+        for(uint64_t y=0;y<w;y+=stripe){
+            uint64_t h=w-y<stripe?w-y:stripe;
+            assert(h%4==0&&(h/4)*(row+dst_row)+256<=cap);
+        }
+    }
+    assert(mc7_bc_stripe_blocks(cap,8192,32768,false)==204);
+    assert(mc7_bc_stripe_blocks(cap,16384,65536,false)==102);
+    assert(!mc7_bc_stripe_blocks(256,1,1,false));
+    assert(!mc7_bc_stripe_blocks(cap,0,1,false));
+    assert(!mc7_bc_stripe_blocks(cap,2,UINT64_MAX,false));
+}
 int main(void){
     formats();
     titles();
+    bc7_scratch();
     puts("PASS 16 BC variants, 256 decoded copy pairs, 64 synthetic title IDs across 3 NXNative builds");
     return 0;
 }

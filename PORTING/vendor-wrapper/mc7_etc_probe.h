@@ -214,8 +214,8 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
         cv12_probe_active=true;
         pthread_mutex_unlock(&bc_mu);
     }
-    /* P63: nine STRIDE regions per half, the ninth for BC7 (mode 8), which
-     * only the runtime stage below tests: its failure turns off BC7 alone. */
+    /* P63: nine STRIDE regions per half; 162 retains the ninth as a guard
+     * because BC7 is always decoded to RGBA8. */
     enum { SIDE=32,BLOCKS=SIDE*SIDE,STRIDE=BLOCKS*16,HALF=9*STRIDE,TOTAL=2*HALF };
     VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory mem=VK_NULL_HANDLE;
     VkDescriptorSetLayout layout=VK_NULL_HANDLE;VkDescriptorPool pool=VK_NULL_HANDLE;
@@ -324,11 +324,12 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             VkCommandBuffer rt=VK_NULL_HANDLE;
             VkResult ir=VK_SUCCESS;
             unsigned passed=0;
+            (void)r31_bc7_input; (void)r31_bc7_expected; /* offline reference only */
             memset(ptr,0xcd,TOTAL);
-            for(unsigned m=0;m<9;m++){
+            for(unsigned m=0;m<8;m++){
                 unsigned nw=(m==0||m==1||m==4||m==5)?2:4;
                 uint32_t *input=(uint32_t *)((char *)ptr+m*STRIDE);
-                for(unsigned j=0;j<BLOCKS;j++)memcpy(input+j*nw,m==8?r31_bc7_input[j&15]:r31_etc_input[m][j&1],nw*4);
+                for(unsigned j=0;j<BLOCKS;j++)memcpy(input+j*nw,r31_etc_input[m][j&1],nw*4);
             }
             VkShaderModuleCreateInfo rm={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(mc7_etc_runtime_spv),.pCode=mc7_etc_runtime_spv};
             if((ir=sm(dev,&rm,NULL,&runtime_shader)))goto inplace_done;
@@ -338,7 +339,7 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             bar(rt,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
             bind(rt,VK_PIPELINE_BIND_POINT_COMPUTE,runtime_pipeline);
             sets(rt,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&ds,0,NULL);
-            for(unsigned m=0;m<9;m++){
+            for(unsigned m=0;m<8;m++){
                 uint32_t block=(m==0||m==1||m==4||m==5)?8:16,offset=m*STRIDE;
                 struct r31_etc_push inplace={.src={offset,0},.dst={offset,0},
                     .src_row_B=SIDE*block,.src_slice_B=BLOCKS*block,.dst_row_B=SIDE*block,.dst_slice_B=BLOCKS*block,
@@ -351,16 +352,16 @@ static void r31_probe_etc(VkDevice dev,VkPhysicalDevice pd,VkQueue q,uint32_t fa
             VkSubmitInfo isub={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&rt};
             if((ir=submit(q,1,&isub,VK_NULL_HANDLE))||(ir=idle(q)))goto inplace_done;
             atomic_thread_fence(memory_order_seq_cst);
-            for(unsigned m=0;m<9;m++){
+            for(unsigned m=0;m<8;m++){
                 unsigned nw=(m==0||m==1||m==4||m==5)?2:4,bad=0,guard=0;
                 const uint32_t *out=(const uint32_t *)((const char *)ptr+m*STRIDE);
-                for(unsigned j=0;j<BLOCKS;j++)if(memcmp(out+j*nw,m==8?r31_bc7_expected[j&15]:r31_etc_expected[m][j&1],nw*4))bad++;
+                for(unsigned j=0;j<BLOCKS;j++)if(memcmp(out+j*nw,r31_etc_expected[m][j&1],nw*4))bad++;
                 for(unsigned j=BLOCKS*nw;j<STRIDE/4;j++)if(out[j]!=0xcdcdcdcdu)guard++;
                 if(!bad&&!guard)passed|=1u<<m;
                 LOGI("R42 ETC runtime probe mode=%u blocks=%u mismatches=%u guard=%u",m,BLOCKS,bad,guard);
             }
             for(unsigned j=HALF/4;j<TOTAL/4;j++)if(((const uint32_t *)ptr)[j]!=0xcdcdcdcdu){passed=0;break;}
-            if(passed){atomic_store(&r42_etc_runtime_modes,passed);atomic_store(&r35_etc_inplace_device,dev);}
+            if(passed){atomic_store(&r42_etc_runtime_modes,mc7_bc_compressed_runtime_mask(passed));atomic_store(&r35_etc_inplace_device,dev);}
 inplace_done:
             LOGI("R42 ETC runtime probe result=%d mode_mask=0x%x",ir,passed);
         }

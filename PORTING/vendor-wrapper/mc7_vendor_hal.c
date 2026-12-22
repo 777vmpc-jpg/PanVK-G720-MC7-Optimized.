@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.161-FC-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.162-BC7-RGBA8-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1423,6 +1423,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         (cv7_astc_only?d->astc_enabled:(etc_host&&
         (etc?strcmp(etc,"0")!=0:((d->etc_enabled||d->astc_enabled)&&(sdk<37||p63_title)))));
     if(cv7_astc_only)LOGI("CV2P12 ASTC LDR policy: feature=%d probe_pending=%d; signed/HDR native-format compatibility fallback, no ETC",d->astc_enabled,d->probe_etc_pending);
+    if(cv7_astc_only)LOGI("MC7 162 BC7=RGBA8 (UNORM/sRGB), ASTC BC7 probe disabled");
     if(cv7_astc_only)LOGI("CV2P11 ASTC candidate quality mask=0x%x (BC1 RGB bit 0, BC7 bit 8); hardware probe also required",r47_astc_mask()&0x101u);
     d->probe_forced=etc&&!strcmp(etc,"1");
     d->probe_fc_blit=fc_etc&&d->etc_enabled;

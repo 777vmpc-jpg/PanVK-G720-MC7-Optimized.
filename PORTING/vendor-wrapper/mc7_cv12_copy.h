@@ -175,9 +175,26 @@ static inline VkFormat mc7_bc_fallback_format(VkFormat f){
     if(f==VK_FORMAT_BC5_UNORM_BLOCK)return VK_FORMAT_R8G8_UNORM;
     return cv12_compat_format(f);
 }
+/* 162: Physical G720 r49p1 test of 161, eight BC7 modes, same 1024^2
+ * input: decoded RGBA8 5.775 ms / exact; ASTC 1343.957 ms / lossy.
+ * Make the performance policy immutable and independent of title/host.
+ * Scope: emulated BC uploads only; native ASTC assets stay native. */
+static inline bool mc7_bc_rgba8_only(VkFormat f){
+    return f==VK_FORMAT_BC7_UNORM_BLOCK||f==VK_FORMAT_BC7_SRGB_BLOCK;
+}
+static inline unsigned mc7_bc_compressed_runtime_mask(unsigned mask){
+    return mask&~(1u<<8);
+}
+/* Same scratch budget for expanded BC7 as other formats. Split on
+ * complete block rows; the guard includes alignment for both buffers. */
+static inline uint64_t mc7_bc_stripe_blocks(uint64_t limit,uint64_t row,uint64_t dst_row,bool inplace){
+    if(limit<=256||!row||(!inplace&&dst_row>UINT64_MAX-row))return 0;
+    return (limit-256)/(row+(inplace?0:dst_row));
+}
+
 static inline VkFormat mc7_bc_route(VkFormat f,VkFormat astc,bool passed,bool force_decoded){
     if(!mc7_bc_fallback_format(f))return VK_FORMAT_UNDEFINED;
-    if(!force_decoded&&!cv12_compat_format(f)&&astc&&passed)return astc;
+    if(!force_decoded&&!mc7_bc_rgba8_only(f)&&!cv12_compat_format(f)&&astc&&passed)return astc;
     return mc7_bc_fallback_format(f);
 }
 static inline bool mc7_bc_decoded_copy(VkFormat a,VkFormat b,VkFormat enc_a,VkFormat enc_b){
@@ -185,12 +202,10 @@ static inline bool mc7_bc_decoded_copy(VkFormat a,VkFormat b,VkFormat enc_a,VkFo
         cv12_compat_mode(a)==cv12_compat_mode(b);
 }
 
-/* Sparking ZERO: the actual frame-3 hang is dominated by BC7 uploads
- * (over 11k dispatches in the startup trace). Preserve the existing
- * ASTC converters for other titles and other BC formats. */
-static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
-    if(sparking&&f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_R8G8B8A8_UNORM;
-    if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
+/* Decoded-only mapping for validation of the view chain. Both transfer
+ * curves of BC7 now use identical RGBA8 bytes in every emulated title. */
+static inline VkFormat mc7_bc_decoded_only_format(VkFormat f){
+    if(mc7_bc_rgba8_only(f))return mc7_bc_fallback_format(f);
     return cv12_compat_format(f);
 }
 

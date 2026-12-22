@@ -32,21 +32,20 @@ static uint64_t r32_reject(VkCommandBuffer cb,const char *op,VkImage src,VkImage
 }
 #include "mc7_cv12_copy.h"
 static bool cv12_expanded_image(VkImage image){
-    if(!cv7_astc_only())return false;
     VkFormat enc=VK_FORMAT_UNDEFINED;
     VkFormat f=bc_find_image_pair(image,&enc);
-    return !enc&&mc7_bc_fallback_format(f)!=VK_FORMAT_UNDEFINED;
+    return (cv7_astc_only()||mc7_bc_rgba8_only(f))&&!enc&&mc7_bc_fallback_format(f)!=VK_FORMAT_UNDEFINED;
 }
 static bool r32_copy_compatible(VkImage src,VkImage dst){
-    if(cv7_astc_only()){
-        VkFormat ea,eb;
-        VkFormat a=bc_find_image_pair(src,&ea),b=bc_find_image_pair(dst,&eb);
-        if((a&&!ea)||(b&&!eb))return mc7_bc_decoded_copy(a,b,ea,eb);
+    VkFormat ea,eb;
+    VkFormat fa=bc_find_image_pair(src,&ea),fb=bc_find_image_pair(dst,&eb);
+    if(cv7_astc_only()||mc7_bc_rgba8_only(fa)||mc7_bc_rgba8_only(fb)){
+        if((fa&&!ea)||(fb&&!eb))return mc7_bc_decoded_copy(fa,fb,ea,eb);
     }
-    VkFormat a=r32_image_etc(src),b=r32_image_etc(dst);
+    VkFormat a=ea,b=eb;
     unsigned am=9u,bm=9u;
     if(r44_is_astc(a)&&r44_is_astc(b)){
-        am=r45_astc_codec(bc_find_image(src));bm=r45_astc_codec(bc_find_image(dst));
+        am=r45_astc_codec(fa);bm=r45_astc_codec(fb);
     }
     if(!cv12_copy_compatible(a,b,am,bm))return false;
     if(a!=b){

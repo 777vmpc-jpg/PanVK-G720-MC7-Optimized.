@@ -85,10 +85,10 @@ int main(void){
     assert(cv12_compat_format(VK_FORMAT_BC6H_UFLOAT_BLOCK)==VK_FORMAT_R16G16B16A16_SFLOAT);
     assert(cv12_compat_format(VK_FORMAT_BC6H_SFLOAT_BLOCK)==VK_FORMAT_R16G16B16A16_SFLOAT);
     assert(!cv12_compat_format(VK_FORMAT_BC7_UNORM_BLOCK));
-    assert(cv12_title_compat_format(VK_FORMAT_BC7_UNORM_BLOCK,true)==VK_FORMAT_R8G8B8A8_UNORM);
-    assert(cv12_title_compat_format(VK_FORMAT_BC7_SRGB_BLOCK,true)==VK_FORMAT_R8G8B8A8_SRGB);
-    assert(!cv12_title_compat_format(VK_FORMAT_BC7_UNORM_BLOCK,false));
-    assert(!cv12_title_compat_format(VK_FORMAT_BC3_UNORM_BLOCK,true));
+    assert(mc7_bc_decoded_only_format(VK_FORMAT_BC7_UNORM_BLOCK)==VK_FORMAT_R8G8B8A8_UNORM);
+    assert(mc7_bc_decoded_only_format(VK_FORMAT_BC7_SRGB_BLOCK)==VK_FORMAT_R8G8B8A8_SRGB);
+    assert(mc7_bc_rgba8_only(VK_FORMAT_BC7_UNORM_BLOCK));
+    assert(!mc7_bc_decoded_only_format(VK_FORMAT_BC3_UNORM_BLOCK));
     assert(!cv12_compat_format(VK_FORMAT_BC5_UNORM_BLOCK));
     struct cv12_pack_plan pack;
     assert(cv12_pack_upload(64,64,1,16,32768,524288,&pack));
