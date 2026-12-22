@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.156-Universal-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.157-Universal-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -519,6 +519,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 
 static unsigned r47_astc_mask(void);
 #include "mc7_p1_host.h"
+#include "mc7_fc157.h"
 #include "mc7_peanut_gpt.h"
 #include "mc7_mpg_notice.h"
 #include "mc7_dual_spv.h"
@@ -526,6 +527,14 @@ static unsigned r47_astc_mask(void);
 #include "mc7_p38_budget.h"
 static atomic_bool p38_fc_pressure;
 static atomic_bool p40_fc_replay_affinity;
+static atomic_bool p22_thread_audit,p22_thread_affinity;
+static atomic_uint mc7_fc157_pressure;
+static atomic_bool mc7_fc157_compressed;
+static void mc7_fc157_prepare(void);
+static bool mc7_texture_policy(const char *host){
+    return atomic_load_explicit(&mc7_fc157_compressed,memory_order_relaxed)||
+           mc7_cv2_texture_profile(host);
+}
 static _Atomic(VkDevice) r32_etc_passed_device;
 static _Atomic(VkDevice) p40_fc_etc_device;
 static atomic_uint p40_fc_etc_blit_modes;
@@ -594,7 +603,9 @@ static int p76_open_dir(void){
     static const char *const pkgs[]={"dev.nxnative.android.peanuts","dev.peanuts.app","dev.asterwake.android","dev.nxnative.peanutmali.mc7","dev.nxnative.peanutmali.gpt"};
     uid_t uid=getuid();char path[192];
     for(unsigned i=0;i<sizeof pkgs/sizeof pkgs[0];i++){
-        snprintf(path,sizeof path,"/data/user/%u/%s/cache",(unsigned)(uid/100000u),pkgs[i]);
+        if(mc7_fc157()&&i)break;
+        const char *owner=mc7_fc157()?mc7_fc157_cache_owner():pkgs[i];
+        snprintf(path,sizeof path,"/data/user/%u/%s/cache",(unsigned)(uid/100000u),owner);
         int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(parent<0)continue;
         struct stat st;
@@ -1070,8 +1081,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     bool add_dma=map2 && !dma && have_dma && (fd || have_fd);
     bool add_fd=add_dma && !fd;
     const char *astc_switch=getenv("MC7_ASTC"),*decode_switch=getenv("MC7_ASTC_DECODE_MODE");
+    if(nx_compat_mode())mc7_fc157_prepare();
     const char *astc_host=getenv("DM_BUILD_COMMIT");
-    const bool cv7_astc_only=nx_compat_mode()&&mc7_cv2_texture_profile(astc_host);
+    const bool cv7_astc_only=nx_compat_mode()&&mc7_texture_policy(astc_host);
     bool astc_requested=!mc7_db114_tex()&&(cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0));
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
     if ((add_ahb||add_dma||add_astc||p8) && info->enabledExtensionCount<4096) {
@@ -1108,7 +1120,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                  getenv("DM_VK_GIVEBACK_ASYNC")?getenv("DM_VK_GIVEBACK_ASYNC"):"host",
                  getenv("DM_VK_TEX_MEMO"),getenv("DM_VK_VIN_SKIP"),getenv("DM_VK_DRV_STAMP"),getenv("DM_VK_UPLOAD_MT"));
         if(mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT")))
-            LOGI("MC7 156 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
+            LOGI("MC7 157 Witcher app camera by default; native atomics, stock dead-image sweep=%s, ADPF span=%s",getenv("DM_VK_IMG_DEAD"),getenv("DM_VK_ADPF_SPAN")?getenv("DM_VK_ADPF_SPAN"):"host");
         if(mc7_w6_witcher(getenv("DM_BUILD_COMMIT")))
             LOGI("W16 Witcher: NaN keep=%s bit tests=%s ADPF floor=%s (native resolution, thermal protection retained)",getenv("MC7_NAN_KEEP")?getenv("MC7_NAN_KEEP"):"host",getenv("MC7_NAN_BITS")?getenv("MC7_NAN_BITS"):"host",getenv("DM_VK_GPU_FLOOR")?getenv("DM_VK_GPU_FLOOR"):"host");
         if(mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib()))
@@ -1478,6 +1490,29 @@ static ahb_handle_fn ahb_handle;
 static bool nx_process,p30_mali_process,p30_mc7_process,core2_candidate;
 static bool nx_compat_mode(void);
 static void p30_mali_defaults(void);
+/* Readiness can load this same library before the launcher installs
+ * its paths. Retry at title setup and device creation, never per draw. */
+static char mc7_fc157_process[256];
+static void mc7_fc157_prepare(void){
+    if(mc7_fc157()||!nx_process)return;
+    if(mc7_fc157_match(mc7_fc157_process,getenv("DM_BUILD_COMMIT"),getenv("DM_TEMP"),getenv("PN_BUILD_ID"))){
+        const char *astc=getenv("MC7_ASTC"),*policy=getenv("MC7_THREAD_POLICY");
+        const bool compressed=!astc||strcmp(astc,"0");
+        const bool tune=(!policy||strcmp(policy,"0"))&&!getenv("DM_VK_AFF_REPLAY")&&!getenv("DM_VK_AFF_ALL");
+        /* The runtime can snapshot live controls before opening the HAL.
+         * These are defaults only. Dispatch and scratch policy below do
+         * not depend on the runtime importing these settings. */
+        setenv("DM_VK_PRUNE_MS","2",0);
+        setenv("DM_VK_UPLOAD_INFLIGHT_MB","64",0);
+        atomic_store(&mc7_fc157_compressed,compressed);
+        atomic_store(&p38_fc_pressure,true);
+        atomic_store(&p40_fc_replay_affinity,true);
+        atomic_store(&p22_thread_affinity,tune);
+        atomic_store_explicit(&mc7_fc157_active,true,memory_order_release);
+        atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+        LOGI("MC7 157 FC core 24ce: adaptive BC=%d replay capacity=%d private cache, reset-only scratch trim",compressed,tune);
+    }
+}
 static void init_android(void)
 {
     void *a=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
@@ -1502,6 +1537,7 @@ static void init_android(void)
     core2_candidate=mc7_core2_candidate(name);
     nx_process=(mc7_nx_package(name)||aw)&&!p30_mali_process&&!core2_candidate;
     p1_mc7_host=p30_mc7_process;
+    if(nx_process)memcpy(mc7_fc157_process,name,sizeof(mc7_fc157_process));
     LOGI("CV2P11 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
 }
 static bool nx_compat_mode(void)
@@ -2260,7 +2296,6 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
-static atomic_bool p22_thread_audit,p22_thread_affinity;
 static _Thread_local char p24_record_name[16];
 static unsigned p22_cpu_capacity(unsigned cpu){
     char path[128],buf[32];
@@ -2278,7 +2313,10 @@ static void p22_thread_policy(void){
     checked=true;
     char name[16]={0};
     if(pthread_getname_np(pthread_self(),name,sizeof(name)))return;
+    const bool core_fc=mc7_fc157();
     bool replay=!strcmp(name,"vk-replay"),encoder=!strcmp(name,"vk-enc");
+    /* The encoder cost in the 24ce trace is low. Keep its original mask. */
+    if(core_fc&&!replay)return;
     if(!replay&&!encoder)return;
     memcpy(p24_record_name,name,sizeof(p24_record_name));
     cpu_set_t allowed,preferred;
@@ -2291,7 +2329,7 @@ static void p22_thread_policy(void){
     for(unsigned i=0;i<CPU_SETSIZE;i++){
         bool in_allowed=CPU_ISSET(i,&allowed)!=0;
         if(in_allowed)before++;
-        if(i<16u||in_allowed){
+        if(in_allowed||(!core_fc&&i<16u)){
             caps[i]=p22_cpu_capacity(i);
             if(caps[i]){
                 sys_cpus++;
@@ -2307,7 +2345,19 @@ static void p22_thread_policy(void){
     bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
     const bool fc_split=atomic_load_explicit(&p40_fc_replay_affinity,memory_order_relaxed);
     bool replay_tune=replay&&!host_all&&!host_replay&&fc_split;
-    if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
+    if(core_fc){
+        const unsigned threshold=complete&&replay_tune&&!host_aff&&
+            atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)?
+            mc7_fc157_threshold(caps,CPU_SETSIZE):0;
+        if(threshold){
+            for(unsigned i=0;i<CPU_SETSIZE;i++)
+                if(CPU_ISSET(i,&allowed)&&caps[i]>=threshold){CPU_SET(i,&preferred);after++;}
+            if(after>=2&&after<before){
+                rc=sched_setaffinity(0,sizeof(preferred),&preferred);
+                err=rc?errno:0;applied=rc==0;
+            }
+        }
+    }else if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
         unsigned threshold=max*80u/100u,non_max=0;
         int top_non_max=-1;
         for(unsigned i=0;i<CPU_SETSIZE;i++)
@@ -2375,7 +2425,8 @@ static void p26_sample_pressure(unsigned available){
         LOGI("P26 scratch pressure=%u previous=%u available_mib=%u; completed resets only",next,old,available);
     }
 #if defined(__BIONIC__) && defined(M_PURGE)
-    if(next>=1u){
+    /* Avoid a process-wide allocator purge from the command path. */
+    if(next>=1u&&!mc7_fc157()){
         static atomic_uint_fast64_t last_purge_s;
         struct timespec ts={0};
         if(!clock_gettime(CLOCK_MONOTONIC,&ts)&&ts.tv_sec>0){
@@ -2424,6 +2475,7 @@ static void p23_cmd_sample(uint64_t elapsed,VkResult result){
     int ok=getrusage(RUSAGE_SELF,&ru)==0;
     unsigned available=r105_available_mib();
     p26_sample_pressure(available);
+    if(mc7_fc157())p83_pressure_observe(available);
     LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
       p1_title("/0100F2C0115B6000")?"TOTK":"FC",
       (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
@@ -2517,6 +2569,7 @@ static void p83_pressure_observe(unsigned available){
     }
     p85_prev_us=now;
     const unsigned next=p85_pressure_level(available,p83_level,psi,fault_rate);
+    if(mc7_fc157())atomic_store_explicit(&mc7_fc157_pressure,next,memory_order_relaxed);
     if(next!=p83_level){
         unsigned removed=p83_trim_ram(next);p83_level=next;
         LOGI("P83/P85 shader RAM cache pressure=%u available=%u MiB psi=%.2f major_faults/s=%.1f evicted=%u (live images unchanged)",next,available,psi,fault_rate,removed);
@@ -2611,6 +2664,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     if(!queue)return result;
 
     int mark_dir=p63_app_cache_dir();
+    if(mark_dir<0&&mc7_fc157()){
+        LOGI("MC7 157 private probe directory unavailable, decoded BC retained");
+        p71_bc_early(dev);
+        return result;
+    }
     if(!p63_probe_begin_at(mark_dir,forced)){
         LOGI("P63 texture probe skipped: an earlier run stopped inside it, BC decoder kept (MC7_ETC_PROBE=1 retries)");
         close(mark_dir);
@@ -4433,6 +4491,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gipa(VkInstance inst, con
         if(t&&t[0]=='/'&&b&&*b){
             static atomic_bool gipa_title_done;
             if(!atomic_exchange_explicit(&gipa_title_done,true,memory_order_acq_rel)){
+                mc7_fc157_prepare();
                 mc7_peanut_gpt_apply_defaults(false);
                 (void)mc7_cv6_performance(b);
                 (void)mc7_alt021_start(b,r105_available_mib());
@@ -5461,13 +5520,14 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
         return 0;
     }
     b->hal.GetInstanceProcAddr=bridge_gipa;
+    if(nx_process)mc7_fc157_prepare();
     if(p30_mali_process)p30_mali_defaults();
     /* Native rows and verified host policies are consumed before game-side device creation. */
     if(nx_compat_mode()){
         (void)mc7_cv6_performance(getenv("DM_BUILD_COMMIT"));
         if(mc7_p86_resolution(getenv("DM_BUILD_COMMIT")))
             LOGI("P86 resolution: native 1x (DM_RES_SCALE=%s), app console mode=%s; default docked on reviewed profiles; explicit handheld kept",getenv("DM_RES_SCALE"),getenv("DM_OPMODE")?getenv("DM_OPMODE"):"profile");
-        if(mc7_db114())LOGI("MC7 156 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
+        if(mc7_db114())LOGI("MC7 157 DB staged copies, textures: %s",mc7_db114_tex()?"114 decoder (MC7_DB_TEX114=1)":"CV2 ASTC + decoded BC7 with sRGB twin");
         if(mc7_db114())LOGI("P87 DB 114 shaders: loop guard and shader rewrites off by default; native 1x; full mips");
         if(p1_host_022(getenv("DM_BUILD_COMMIT"))&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))
             LOGI("P85 detail: soft textures=%s, render scale=%s, merged instances=%s; P84 alpha freeze=%d (native game resolution still game-controlled)",

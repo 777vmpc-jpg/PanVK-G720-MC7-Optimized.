@@ -10,6 +10,7 @@
  * package) the test runs as before, unguarded.
  */
 #pragma once
+#include "mc7_fc157.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -22,7 +23,7 @@
 static int p63_app_cache_dir(void){
     char path[160];
     uid_t uid=getuid();
-    snprintf(path,sizeof(path),"/data/user/%u/dev.nxnative.android.peanuts/cache",(unsigned)(uid/100000u));
+    snprintf(path,sizeof(path),"/data/user/%u/%s/cache",(unsigned)(uid/100000u),mc7_fc157_cache_owner());
     int dir=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat st;
     if(dir>=0&&(fstat(dir,&st)||st.st_uid!=uid)){close(dir);dir=-1;}

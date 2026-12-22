@@ -3,6 +3,7 @@
  * Fixed slot namespace, exact input comparison, bounded reads, atomic publish.
  * Not a security boundary against other code running under the same app UID. */
 #pragma once
+#include "mc7_fc157.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -198,7 +199,7 @@ static bool r64_cache_put(int dir,const uint32_t *src,size_t n,const uint32_t *o
 }
 static int r64_open_cache_mode(bool deep){
     char path[160];uid_t uid=getuid();
-    snprintf(path,sizeof(path),"/data/user/%u/dev.nxnative.android.peanuts/cache",(unsigned)(uid/100000u));
+    snprintf(path,sizeof(path),"/data/user/%u/%s/cache",(unsigned)(uid/100000u),mc7_fc157_cache_owner());
     int parent=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(parent<0)return -1;
     struct stat st;

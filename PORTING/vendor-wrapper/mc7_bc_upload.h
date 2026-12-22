@@ -219,7 +219,7 @@ static bool r45_astc_mode(VkDevice dev,VkFormat fmt,bool inplace){
       ((inplace?atomic_load(&r45_astc_inplace):atomic_load(&r45_astc_modes))&(1u<<m));
 }
 #include "mc7_cv8_astc_chain.h"
-static bool cv7_astc_only(void){return nx_compat_mode()&&mc7_cv2_texture_profile(getenv("DM_BUILD_COMMIT"));}
+static bool cv7_astc_only(void){return nx_compat_mode()&&mc7_texture_policy(getenv("DM_BUILD_COMMIT"));}
 static bool cv12_sparking_compat(void){
     return cv7_astc_only()&&p1_title("/010035F022078000");
 }
@@ -288,6 +288,7 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
      * Retention never occurs before successful native reset/begin. */
     uint64_t limit=live<(24ull<<20)?(4ull<<20):live<(32ull<<20)?(2ull<<20):(1ull<<20);
     unsigned pressure=atomic_load_explicit(&p26_scratch_pressure,memory_order_relaxed);
+    pressure=mc7_fc157_scratch(pressure,atomic_load_explicit(&mc7_fc157_pressure,memory_order_relaxed));
     /* Keep small hot allocations at low headroom, avoiding a recreate
      * storm. Under critical pressure release only at safe reset points.
      * Do not touch active allocations or the hard allocation cap. */
