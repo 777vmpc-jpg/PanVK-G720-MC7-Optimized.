@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.182-FC-LUZ-TORCIDA-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.183-FC-GRAMADO-CACHE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4878,6 +4878,21 @@ static void mc7_fc_cache_limit(void){
         LOGI("P49 FC 27 image cache limit: %s MiB (MC7_IMG_LIMIT_MB; 0 = the host's limit)",strcmp(il,"0")?il:"host");
     }
 }
+/* P104 (118.40.183): a new image costs a stutter. Its guest storage is uncached here (P58), and
+ * before the image is made the host reads all of it, eight bytes at a time and up to twice,
+ * to learn whether it is empty: 667 ms for one 1080p target, 11.7 s of new images in the 180
+ * host log, 4.6 s of them in the match. The host can keep an image for two frames after the
+ * game gives its texture up, and hand it to the next texture of that storage and shape,
+ * without the read. For images made but not drawn yet it does so by default only in games
+ * whose profile has epoch 2, and FC 27's has none. DM_VK_TEX_LINGER_FRESH=0 or MC7_FC_KEEP=0:
+ * as the profile has it. The sweep of superseded images stays off: it makes images anew. */
+static void mc7_fc_image_keep(const char *build){
+    const char *e=getenv("MC7_FC_KEEP");
+    if(!p1_host_0221(build)||!p1_title("/0100C49025D3E000"))return;
+    if(!e||strcmp(e,"0"))setenv("DM_VK_TEX_LINGER_FRESH","1",0);
+    LOGI("P104 FC images kept for the next texture of the same place and shape: %s (MC7_FC_KEEP=0 off)",
+        getenv("DM_VK_TEX_LINGER_FRESH")?getenv("DM_VK_TEX_LINGER_FRESH"):"host");
+}
 /* P38: stock NXNative 0.1.11 has these same live encoder and
  * graphics ADPF options. Do not inject Mali-fork-only staging switches.
  * Unknown versions may consume the stable optional host defaults but
@@ -4887,6 +4902,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     if(!p1_title("/0100C49025D3E000")||(off&&!strcmp(off,"0")))return;
     const bool exact=(reviewed||p1_host_portable(build))&&p1_is_0111(build);
     if(p1_host_portable(build))mc7_fc_cache_limit();
+    mc7_fc_image_keep(build);
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
@@ -5113,9 +5129,9 @@ static void p95_fc_prepare(const char *build){
     struct timespec t0,t1;uint32_t made=0,refused=0,warped=0;bool fresh=false;
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
-    const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
+    const char *dim=getenv("MC7_FC_DIM");p97_grass=!(dim&&!strcmp(dim,"0"));
         clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5126,7 +5142,7 @@ static void p95_fc_prepare(const char *build){
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
     LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
-    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"darker by up to 0.9 stops in high-contrast shots, the pitch as metered":"as metered");
+    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 0.9 stops in high-contrast shots":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
     static const uint64_t last[]={UINT64_C(0x6c1b070417bfd32e),UINT64_C(0x4818965724d6d261)};
     if(p96_visit(src,last,2,p103_fc_say)<=0)LOGI("P103 FC picture shaders: not in this pack");

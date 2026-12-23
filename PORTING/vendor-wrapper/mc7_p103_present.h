@@ -15,10 +15,12 @@
  * What they read and write is what the screen shows (sRGB coded, a UNORM image), so the
  * curves are in screen values: a colour whose luma l is above the knee k is scaled to luma
  * k + d/(1+A d), d = l-k, so that l = 1 comes out at `top`. The slope at the knee is 1,
- * the hue stays, everything below is as it was. Play: from 70 % to 87 % (the 45 and 72 % of
- * light of 180). Replays, cutscenes, close shots: from 40 % to 72 % (184 of 255).
- * MC7_FC_HILIGHT=<top in percent of light, play>, MC7_FC_REPLAY=<top in percent of the
- * screen's scale>; 0 or 100 off. Text and scores are in the picture by then, and are held too.
+ * the hue stays, everything below is as it was. From 70 % to 82 % (45 and 64 % of light, 209
+ * of 255), and since 183 the same in play, replays, cutscenes and close shots: 182 ended
+ * replays at 184 and play at 221, so one shirt was grey in one and white in the other (what
+ * makes close shots too bright is the exposure, see mc7_p97_exposure.h).
+ * MC7_FC_HILIGHT=<top in percent of light>, MC7_FC_REPLAY=<another top for replays and
+ * close shots, in percent of the screen's scale>, from 40 % or less up; 0 or 100 off. Text and scores are in the picture by then, and are held too.
  *
  * Which curve a frame needs comes with the draw: a viewport of one depth between 0.6 (play)
  * and 0.7 (replay), which the shader reads from gl_FragCoord.z; the triangle lies at 0 and
@@ -37,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-enum{P101_KNEE=45,P101_TOP=72,P101_REPLAY=72};   /* percent: of light, of light, of the screen's scale */
+enum{P101_KNEE=45,P101_TOP=64,P101_REPLAY=0};   /* percent: of light, of light, of the screen's scale (0: as in play) */
 #define P101_Z_PLAY 0.6f
 #define P101_Z_SPAN 0.1f
 /* MC7_FC_HILIGHT: 50 to 99; 0 or 100 off (0 returned); anything else the default */

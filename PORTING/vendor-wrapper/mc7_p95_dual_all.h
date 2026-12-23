@@ -27,7 +27,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/statvfs.h>
-#define P95_MAGIC UINT64_C(0x3131353950434d37)
+#define P95_MAGIC UINT64_C(0x3231353950434d37)
 #define P95_THREADS 4
 /* FC 27's exposure: the 256-bin histogram of 16x16 tiles, and its reduction */
 #define P96_KEY_HIST UINT64_C(0xa1181f933d1a660e)

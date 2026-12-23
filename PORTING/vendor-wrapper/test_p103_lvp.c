@@ -99,12 +99,14 @@ static void passes(void){
  for(int i=0;i<7;i++)g=p101_weight(g,P101_SCENE_PLAY);
  assert(g==0&&p101_weight(1,P101_SCENE_MENU)==0);
  assert(p101_zoom_percent(NULL)==127&&p101_zoom_percent("0")==100&&p101_zoom_percent("115")==115&&p101_zoom_percent("900")==160&&p101_zoom_percent("x")==127);
- assert(p101_top(NULL)==72&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==72);
+ assert(p101_top(NULL)==64&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==64);
  /* the present: a curve for a match scene shown a moment ago, none for menus, videos and before any scene */
  assert(p103_depth(P101_SCENE_PLAY,0,1000,1010)==P101_Z_PLAY&&p103_depth(P101_SCENE_CLOSE,1,1000,1500)==P101_Z_PLAY+P101_Z_SPAN&&p103_depth(P101_SCENE_CLOSE,1,1000,1501)==0);
  assert(p103_depth(P101_SCENE_MENU,0,1000,1010)==0&&p103_depth(0,1,0,10)==0&&NEAR(p103_depth(P101_SCENE_PLAY,.5f,5,5),.65,1e-6));
  assert(NEAR(p101_screen(.72f),.865,.001)&&NEAR(p101_screen(1),1,1e-6));
- assert(p101_replay(NULL)==72&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&p101_replay("x")==72);
+ assert(!p101_replay(NULL)&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&!p101_replay("x"));
+ /* the defaults: one curve for both, white at 209 of 255 */
+ {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,209,.6)&&p101_curve(.42f,a)==.42f);}
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){

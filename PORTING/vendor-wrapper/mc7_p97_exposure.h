@@ -28,6 +28,14 @@
  * it follows how mixed the picture is: nothing for the pitch, up to 0.65 stops for
  * shots with sky, white shirts or posts; 179: up to 0.9, as 178 was still too bright
  * there (see also mc7_p103_present.h). A matter of taste, not a repair.
+ *
+ * P97 grass (118.40.183): the 182 photos have the same pitch at a luma of 104 to 107
+ * in play, 151 in a close goal shot and 85 behind the goal, because exposure follows
+ * the whole picture and grass is 90 % of it in one shot and 28 % in another. In play
+ * the picture's mean is the grass's own (ratio 0.92 to 1.03 in three photos), so the
+ * mean module now hands on the mean of the tiles that are grass, in every shot with
+ * more than a few of them. Shots without grass keep the dim above.
+ * MC7_FC_DIM=0: as metered.
  */
 #ifndef MC7_P97_EXPOSURE_H
 #define MC7_P97_EXPOSURE_H
@@ -44,15 +52,16 @@ static const p97_swap p97_swaps[]={
 };
 /* The replacement (malloc'd) for exactly these words, or NULL. hash: p95_hash of them.
  * added: workgroup bytes past what the original has (the table never shrinks). */
-static bool p97_dim;   /* set once, before the library is built */
+static bool p97_grass;   /* set once, before the library is built */
 static inline uint32_t *p97_exposure(uint64_t hash,size_t n,size_t *on,uint32_t shared,uint32_t *added){
  for(unsigned i=0;i<sizeof p97_swaps/sizeof *p97_swaps;i++){
   const p97_swap *s=&p97_swaps[i];
   if(s->words!=n||s->hash!=hash)continue;
-  const bool dim=p97_dim&&s->spv==p97_mean_spv;
-  const uint32_t *spv=dim?p97_dim_spv:s->spv;const size_t sn=dim?sizeof p97_dim_spv/4:s->n;
+  const bool grass=p97_grass&&s->spv==p97_mean_spv;
+  const uint32_t *spv=grass?p97_grass_spv:s->spv;const size_t sn=grass?sizeof p97_grass_spv/4:s->n;
+  const uint32_t need=s->shared+(grass?4096u:0u);   /* the grass module's second sum */
   uint32_t *o=malloc(sn*4);if(!o)return NULL;
-  memcpy(o,spv,sn*4);*on=sn;*added=s->shared>shared?s->shared-shared:0;
+  memcpy(o,spv,sn*4);*on=sn;*added=need>shared?need-shared:0;
   return o;
  }
  return NULL;

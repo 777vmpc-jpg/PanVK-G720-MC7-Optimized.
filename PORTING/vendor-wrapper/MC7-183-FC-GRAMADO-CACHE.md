@@ -1,0 +1,11 @@
+# FC 183 one light on the pitch, images kept
+Base 182. Not tested on a device.
+
+- **Same pitch in every shot** (`mc7_p97_exposure.h`, `test_p97/mean.comp`): the 182 photos have the grass at a median luma of 104 to 107 in play, 107 from the corner, 151 in a close goal shot and 85 behind the goal. The game's exposure follows the mean of the whole picture; grass is about 90 % of it in play and 28 % in the close shot. In play that mean is the grass's own (0.92 to 1.03 of it). The module that hands on the mean now hands on the mean of the tiles that are grass (green over red over blue), whole from 15 % of the picture on, nothing below 3 %. Shots without grass keep the dim of 179. At most three stops either way.
+- What this cannot change: exposure limits and the time the game takes to adapt after a cut, and any grading it sets per camera. Grass is recognised by the colour of a tile's mean before grading; if a stadium's light hides that, the shot is metered as in 182.
+- **Same whites** (`mc7_p103_present.h`): one curve for play, replays, cutscenes and close shots, 70 to 82 % of the screen's scale (209 of 255). 182 ended replays at 184 and play at 221.
+- **Images kept** (P104, `DM_VK_TEX_LINGER_FRESH=1`): the 180 host log has 11.7 s of new images, 4.6 s of them after loading; one 1080p image took 667 ms. Before it makes an image the host reads its guest storage, uncached here, eight bytes at a time, to learn whether it is empty. The host's own cache hands an image to the next texture of the same storage and shape for two frames, without that read; for images not drawn yet it was off for this game. How many of these stutters it avoids is not known yet.
+- Not done: the read itself is in the host's code. The host's pipeline cache (53 MB, 1140 pipelines made ahead) already works: one pipeline was made in a frame in that run. The sweep of superseded images (about 300 MiB) stays off: B17 had it on, with no fewer page faults, and images would be made anew.
+- Resolution, camera, textures, menu zoom and crowd unchanged.
+- **Switches**: `MC7_FC_DIM=0` as metered; `MC7_FC_HILIGHT` (64); `MC7_FC_REPLAY` (0: as in play; 40 to 99: a top of its own); `MC7_FC_KEEP=0`.
+- **Log**: `P97 FC exposure: metered on the pitch`, `P103 host's last step`, `P104 FC images kept`.

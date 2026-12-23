@@ -52,27 +52,42 @@ static void dispatch(const uint32_t *spv,size_t n,VkDescriptorType t2,VkBuffer t
  submit();
 }
 static uint32_t rnd=4711;static float r01(void){rnd=rnd*1664525u+1013904223u;return (float)(rnd>>8)/16777216.0f;}
-/* mean.comp's DIM, in stops */
+/* mean.comp's GRASS: the dim without grass, in stops */
 static double darker(const double m[4]){
  double x=(log(fmax(m[0]*.2126+m[1]*.7152+m[2]*.0722,1.9073486328125e-06))-m[3]-.2)/.7;x=x<0?0:x>1?1:x;return .9*x*x*(3-2*x);
 }
+static double step_(double a,double b,double x){x=(x-a)/(b-a);x=x<0?0:x>1?1:x;return x*x*(3-2*x);}
+static double lum_(const double *m){return m[0]*.2126+m[1]*.7152+m[2]*.0722;}
+/* how much of a tile is grass */
+static double green(const float *t){
+ if(!(t[0]>0&&t[1]>1.02*t[0]&&t[2]>=0&&t[2]<.75*t[1]))return 0;
+ return step_(1.02,1.14,t[1]/t[0])*(1-step_(.55,.75,t[2]/t[1]));
+}
+/* what the module should hand on: m the plain means, t the tiles */
+static void metered(const float *t,uint32_t n,const double m[4],double o[4]){
+ double g[3]={0};for(uint32_t j=0;j<n;j++){const double k=green(t+j*4),c[3]={t[j*4],t[j*4+1],t[j*4+2]};if(k>0){g[0]+=k*lum_(c);g[1]+=k*t[j*4+3];g[2]+=k;}}
+ double ev=darker(m),el=ev;const double share=step_(.03,.15,g[2]/n);
+ if(share>0){double a=log2(g[0]/g[2]/lum_(m)),b=(g[1]/g[2]-m[3])/log(2);a=a>3?3:a<-3?-3:a;b=b>3?3:b<-3?-3:b;ev+=share*(a-ev);el+=share*(b-el);}
+ for(int k=0;k<3;k++)o[k]=m[k]*exp2(ev);
+ o[3]=m[3]+el*log(2);
+}
 static bool near_(double a,double b){return fabs(a-b)<=2e-5*(fabs(b)+1.0);}
 int main(int c,char **v){
- if(c>1){char p[512];snprintf(p,sizeof p,"%s/p97-dim.spv",v[1]);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_dim_spv,1,sizeof p97_dim_spv,f)==sizeof p97_dim_spv);fclose(f);}
+ if(c>1){char p[512];snprintf(p,sizeof p,"%s/p97-grass.spv",v[1]);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_grass_spv,1,sizeof p97_grass_spv,f)==sizeof p97_grass_spv);fclose(f);}
  if(c>1)for(int i=0;i<2;i++){char p[512];snprintf(p,sizeof p,"%s/p97-%d.spv",v[1],i);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_swaps[i].spv,4,p97_swaps[i].n,f)==p97_swaps[i].n);fclose(f);}
  /* the table: exact modules only, and the shared bytes come out right */
  size_t on=0;uint32_t add=0,*o=p97_exposure(p97_swaps[0].hash,p97_swaps[0].words,&on,1280,&add);
  assert(o&&on==p97_swaps[0].n&&!memcmp(o,p97_swaps[0].spv,on*4)&&1280+add==p97_swaps[0].shared);free(o);
  assert(!p97_exposure(p97_swaps[0].hash,p97_swaps[0].words+1,&on,1280,&add)&&!p97_exposure(p97_swaps[0].hash^1,p97_swaps[0].words,&on,1280,&add)&&
         !p97_exposure(p97_swaps[0].hash,p97_swaps[1].words,&on,1280,&add));
- /* 177: only the mean module changes with the dim setting */
- p97_dim=true;
+ /* 177: only the mean module changes with the setting; its second sum needs 4 KiB more */
+ p97_grass=true;
  for(unsigned i=0;i<3;i++){
-  o=p97_exposure(p97_swaps[i].hash,p97_swaps[i].words,&on,p97_swaps[i].shared,&add);assert(o&&!add);
-  if(i==1)assert(on==sizeof p97_dim_spv/4&&!memcmp(o,p97_dim_spv,on*4));else assert(on==p97_swaps[i].n&&!memcmp(o,p97_swaps[i].spv,on*4));
+  o=p97_exposure(p97_swaps[i].hash,p97_swaps[i].words,&on,p97_swaps[i].shared,&add);assert(o&&add==(i==1?4096u:0u));
+  if(i==1)assert(on==sizeof p97_grass_spv/4&&!memcmp(o,p97_grass_spv,on*4));else assert(on==p97_swaps[i].n&&!memcmp(o,p97_swaps[i].spv,on*4));
   free(o);
  }
- p97_dim=false;
+ p97_grass=false;
  VkApplicationInfo ai={VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};VkInstanceCreateInfo ici={VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&ai};VkInstance in;OK(vkCreateInstance(&ici,0,&in));
  uint32_t n=1;VkResult er=vkEnumeratePhysicalDevices(in,&n,&pd);assert(er>=0&&n);
  VkPhysicalDeviceFeatures fe={.shaderStorageImageWriteWithoutFormat=VK_TRUE};float q=1;VkDeviceQueueCreateInfo qi={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueCount=1,.pQueuePriorities=&q};
@@ -114,12 +129,28 @@ int main(int c,char **v){
   const uint32_t N=counts[i%(sizeof counts/4)],use=N<32?N:N&~31u;memcpy(&f3[3],&N,4);
   dispatch(p97_mean_spv,sizeof p97_mean_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];mbad+=!near_(((float *)back.p)[k],s/use);}
-  dispatch(p97_dim_spv,sizeof p97_dim_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
+  dispatch(p97_grass_spv,sizeof p97_grass_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   double a[4];for(int k=0;k<4;k++){a[k]=0;for(uint32_t j=0;j<use;j++)a[k]+=t[j*4+(uint32_t)k];a[k]/=use;}
   const double e=darker(a);most=e>most?e:most;least=e<least?e:least;
   for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],k<3?a[k]*exp2(e):a[k]+e*log(2));
  }
  printf("P97 mean: %u wrong of %zu (as metered, and %.2f to %.2f stops darker by scene)\n",mbad,sizeof counts*8,least,most);
  if(least>0||most<.8)return 1;
+ /* one pitch in the shots of the 182 photos: the share of grass, and how bright the rest is. The reading is the pitch's own in each */
+ static const struct{unsigned of8;float rest;const char *what;}shots[]={{8,.16f,"play"},{6,.05f,"corner"},{2,.02f,"goal, dark stand"},{2,1.6f,"goal, white net and sky"},{0,.05f,"no grass"}};
+ double first=0;
+ for(unsigned s=0;s<5;s++){
+  for(int j=0;j<256;j++){const bool g=(unsigned)j%8<shots[s].of8;const float l=(g?.16f:shots[s].rest)*(1+.1f*r01());float *o=tw+(base&63)/4+j*4;
+   o[0]=g?l*.74f:l;o[1]=g?l*1.12f:l;o[2]=g?l*.3f:l;o[3]=logf(o[0]*.2126f+o[1]*.7152f+o[2]*.0722f)-(g?.05f:.3f);}
+  const uint32_t N=128;memcpy(&f3[3],&N,4);
+  dispatch(p97_grass_spv,sizeof p97_grass_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
+  double a[4],w[4];for(int k=0;k<4;k++){a[k]=0;for(uint32_t j=0;j<N;j++)a[k]+=t[j*4+(uint32_t)k];a[k]/=N;}
+  metered(t,N,a,w);for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],w[k]);
+  const float *b=back.p;const double got[3]={b[0],b[1],b[2]};if(!s)first=exp(b[3]);
+  printf("P97 %s: metered %.3f, log %.3f; plain %.3f, log %.3f\n",shots[s].what,lum_(got),exp(b[3]),lum_(a),exp(a[3]));
+  if(shots[s].of8&&(fabs(exp(b[3])/first-1)>.03||fabs(lum_(got)/.16-1)>.12))return 1;
+ }
+ /* tiles that are not numbers are not grass and do not spread */
+ {float *o=tw+(base&63)/4;o[0]=NAN;o[5]=NAN;assert(!green(o)&&!green(o+4));}
  return bad||mbad;
 }

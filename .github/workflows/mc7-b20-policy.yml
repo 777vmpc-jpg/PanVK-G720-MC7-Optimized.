@@ -1,7 +1,7 @@
-name: MC7 182 FC light at the last step, faster crowd search policy
+name: MC7 183 FC one light on the pitch, images kept policy
 on:
   push:
-    branches: [mali/mc7-182-fc-luz-torcida]
+    branches: [mali/mc7-183-fc-gramado-cache]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
