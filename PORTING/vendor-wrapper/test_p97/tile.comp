@@ -1,0 +1,39 @@
+#version 450
+// P97, tile average (stands for a1181f933d1a660e): one workgroup averages a 32x32 block of a half-size target.
+// 256 threads take four samples each; the group's mean colour and mean natural log of luminance go to its tile.
+layout(local_size_x=256) in;
+layout(set=0,binding=3,std140) uniform C3 { vec4 c3[4096]; };
+layout(set=0,binding=5,std140) uniform C0 { vec4 c0[4096]; };
+layout(set=0,binding=4,std140) uniform C1 { vec4 c1[4096]; };
+layout(set=0,binding=1,std430) buffer S0 { uint tiles[]; };
+layout(set=0,binding=2) uniform sampler2D source;
+shared vec4 sums[256];
+vec3 fetch(float x,float y){
+  precise vec2 p=vec2(fma(x,c3[3].x,c3[3].z),fma(y,c3[3].y,c3[3].w));
+  vec3 c=textureLod(source,mix(p,vec2(0.0),isnan(p)),0.0).xyz;
+  c=mix(max(c,vec3(0.0)),vec3(0.0),isnan(c));
+  return min(c,c3[0].xyz);
+}
+float lum(vec3 c){ precise float l=fma(c.z,c3[1].z,fma(c.y,c3[1].y,c.x*c3[1].x)); return log2(max(l,1.9073486328125e-06)); }
+void main(){
+  uint i=gl_LocalInvocationID.x,l=i&63u;
+  // 8x8 blocks of 2x2 quads, two blocks across and two down, sixteen pixels apart in the source
+  uint x=(gl_WorkGroupID.x<<5)+(((i>>6)&1u)<<3)+((l&1u)|(((l>>2)&7u)&~1u));
+  uint y=(gl_WorkGroupID.y<<5)+((i>>7)<<3)+(((l>>1)&3u)|(((l>>3)&7u)&~3u));
+  x+=x; y+=y;
+  float x0=float(x),x1=float(x+32u),y0=float(y),y1=float(y+32u);
+  vec3 a=fetch(x0,y0),b=fetch(x1,y0),c=fetch(x0,y1),d=fetch(x1,y1);
+  precise vec3 rgb=(d+((a+b)+c))*0.25;
+  precise float g=fma(lum(d),c1[0].x,fma(lum(c),c1[0].x,fma(lum(a),c1[0].x,lum(b)*0.693147182464599609375)))*0.25;
+  sums[i]=vec4(rgb,g);
+  for(uint k=1u;k<256u;k<<=1){
+    barrier();
+    if((i&(2u*k-1u))==0u){ precise vec4 s=sums[i]+sums[i+k]; sums[i]=s; }
+  }
+  if(i!=0u)return;
+  uint base=floatBitsToUint(c0[49].x);
+  uint at=((gl_WorkGroupID.y*floatBitsToUint(c3[4].x)+gl_WorkGroupID.x)<<4)+(base&63u);
+  precise vec4 m=sums[0]*(1.0/256.0);
+  tiles[at>>2]=floatBitsToUint(m.x); tiles[(at+4u)>>2]=floatBitsToUint(m.y);
+  tiles[(at+8u)>>2]=floatBitsToUint(m.z); tiles[(at+12u)>>2]=floatBitsToUint(m.w);
+}

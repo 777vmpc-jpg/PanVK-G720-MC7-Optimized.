@@ -81,7 +81,8 @@ int main(int argc,char **argv){
   assert(!memcmp(o,w2,two)&&o[two/4]==1u<<16);free(o);
   if(i==E+3)assert(!memcmp(b+1,&m[e[i].mod+1],16));
  }
- assert(p96_visit(src,say)==2&&seen==2);
+ static const uint64_t watch[3]={P96_KEY_REDUCE,42,P96_KEY_HIST};
+ assert(p96_visit(src,watch,3,say)==2&&seen==2);
  assert(duals==want);munmap(p,(size_t)ds.st_size);
  struct stat a,b2;stat(dst,&a);
  assert(p95_rewrite(src,dst,none,nowarp,1,&made,&refused,&warped,&fresh)==1&&!fresh&&made==want);stat(dst,&b2);assert(a.st_ino==b2.st_ino);
@@ -98,7 +99,7 @@ int main(int argc,char **argv){
  assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==1&&fresh);
  /* another chain, a cut file, no file: refused, nothing written */
  unlink(dst);memcpy(f+24,"x",1);save(src,f,n);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1&&access(dst,F_OK));
- memcpy(f,&h,128);save(src,f,n-1);assert(p96_visit(src,say)==-1);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1);
+ memcpy(f,&h,128);save(src,f,n-1);assert(p96_visit(src,watch,3,say)==-1);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1);
  unlink(src);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1&&access(dst,F_OK));
  assert(!rmdir(dir));   /* no temporary left */
  free(exp);free(blob);free(f);free(w2);free(w3);

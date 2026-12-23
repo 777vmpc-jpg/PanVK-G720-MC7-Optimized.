@@ -1,7 +1,7 @@
-name: MC7 174 FC exposure policy
+name: MC7 175 FC exposure policy
 on:
   push:
-    branches: [mali/mc7-174-fc-exposure]
+    branches: [mali/mc7-175-fc-exposure2]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

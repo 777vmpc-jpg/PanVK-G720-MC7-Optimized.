@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.174-FC-EXPOSURE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.175-FC-EXPOSURE2-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4884,31 +4884,39 @@ static void p78_host_pool(const char *build){
 }
 #include "mc7_p95_dual_all.h"
 #include "mc7_p96_warp32.h"
+#include "mc7_p97_exposure.h"
 static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
     uint32_t *d=mc7_ds_patch(w,n,on);
     if(d){char err[160]="";if(mc7_spv_validate(d,*on,err,sizeof err)!=1){
         LOGI("P91 FC shader variant refused: %s",err);free(d);return NULL;}}
     return d;
 }
-/* P96 (118.40.174): mc7_p96_warp32.h; the validator has the last word, as for P91. */
-static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,char *why,size_t wn){
+/* P97 (mc7_p97_exposure.h) for the two shaders it knows, else P96 (mc7_p96_warp32.h); the validator has the last word, as for P91. */
+static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,bool *known,char *why,size_t wn){
     const char *e=NULL;char err[160]="";
-    uint32_t *d=p96_warp(w,n,on,shared,added,&e);
+    uint32_t *d=p97_exposure(p95_hash((const uint8_t *)w,n*4),n,on,shared,added);
+    *known=d!=NULL;
+    if(!d)d=p96_warp(w,n,on,shared,added,&e);
     if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){free(d);d=NULL;e=err;}
     snprintf(why,wn,"%s",e?e:"");
     return d;
 }
 static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){
-    char why[160];return p96_fc_why(w,n,on,shared,added,why,sizeof why);
+    char why[160];bool known;return p96_fc_why(w,n,on,shared,added,&known,why,sizeof why);
 }
-/* One line per exposure shader with what became of it, then its original module (zstd, base64): if it is refused, or exposure is still
- * wrong, the next build can be exact. MC7_FC_WARP32_DUMP=0 leaves the module out of the log. */
+/* The exposure pair: one line each. Compute shaders of FC that still run as one-lane subgroups: a line with what P96 says of them and the
+ * original module (zstd, base64), to tell which of them need more than one lane. MC7_FC_WARP32_DUMP=0 leaves the modules out of the log. */
+static const uint64_t p96_fc_watch[]={P96_KEY_HIST,P96_KEY_REDUCE,UINT64_C(0x6aa3af31831910f6),UINT64_C(0xc22e98a6160841e8),
+    UINT64_C(0xb0f8f9d1248d8af4),UINT64_C(0x0e63b702d529782e)};
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;uint32_t added=0;char why[160];
-    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,why,sizeof why);
-    LOGI("P96 FC exposure shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",(unsigned long long)e->key,
-        e->local[0],e->local[1],e->local[2],e->shared,d?"32-lane warps kept":"left as it was: ",why,n,on,added);
+    size_t on=0;uint32_t added=0;char why[160];bool known;
+    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,&known,why,sizeof why);
+    const bool pair=e->key==P96_KEY_HIST||e->key==P96_KEY_REDUCE;
+    LOGI("%s FC compute shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",known?"P97":"P96",(unsigned long long)e->key,
+        e->local[0],e->local[1],e->local[2],e->shared,known&&d?"exposure averaged over the whole screen":
+        !d?"left as it was: ":pair?"32-lane warps kept":"could keep its 32-lane warps (MC7_FC_WARP32=all)",why,n,on,added);
     free(d);
+    if(known)return;
     const char *off=getenv("MC7_FC_WARP32_DUMP");if(off&&!strcmp(off,"0"))return;
     size_t cap=ZSTD_compressBound(n*4);uint8_t *z=malloc(cap);size_t zn=z?ZSTD_compress(z,cap,w,n*4,19):0;
     if(z&&!ZSTD_isError(zn)&&zn&&zn<=96u*1024u){
@@ -4965,9 +4973,9 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P96 FC 32-lane warps in compute: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair",r==1?warped:0u);
-    if(mode&&p96_visit(src,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
+    if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);

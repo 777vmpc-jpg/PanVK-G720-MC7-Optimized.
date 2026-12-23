@@ -302,13 +302,15 @@ static inline void mc7_b23_fc022(const char *build){
     if(p1_host_0221(build)){
         setenv("DM_VK_RT_LOG","256x1",0);
         setenv("DM_VK_RT_LOG_LINES","240",0);
-        /* 174: what the two exposure shaders leave in their buffers, frame
-         * by frame, and who reads it. Read by the CPU, bounded; replaces
-         * 172's trace of every texture (DM_VK_TEX_PEEK). */
+        /* 174: what the two exposure shaders leave in their buffers and who
+         * reads it. Read by the CPU, bounded; replaces 172's trace of every
+         * texture (DM_VK_TEX_PEEK). 175: fewer lines (4000 were 1000 frames),
+         * and the constants of the second, for its number of tiles. */
         setenv("DM_VK_SB_PEEK","595d7a47ad27b74b,a1181f933d1a660e",0);
         setenv("DM_VK_SB_WATCH","1",0);
+        setenv("DM_VK_UB_PEEK","595d7a47ad27b74b",0);
         setenv("DM_VK_LOG_FROM","2500",0);
-        setenv("DM_VK_LOG_LINES","4000",0);
+        setenv("DM_VK_LOG_LINES","1500",0);
     }
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact

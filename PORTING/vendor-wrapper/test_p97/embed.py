@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""embed.py <tile.spv> <mean.spv>: the words of P97's two modules as C arrays (mc7_p97_spv.h)."""
+import struct, sys
+print("/* SPDX-License-Identifier: GPL-3.0-or-later\n * Made by test_p97/embed.py from test_p97/tile.comp and mean.comp (glslangValidator, spirv-opt -O). */")
+for name, path in zip(("tile", "mean"), sys.argv[1:3]):
+    data = open(path, "rb").read()
+    words = struct.unpack("<%dI" % (len(data) // 4), data)
+    print("static const uint32_t p97_%s_spv[%d]={" % (name, len(words)))
+    for i in range(0, len(words), 10):
+        print("".join("0x%x," % w for w in words[i:i + 10]))
+    print("};")

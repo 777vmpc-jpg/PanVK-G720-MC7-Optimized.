@@ -853,3 +853,7 @@ Não testado em aparelho.
 ## 118.40.174 — FC: exposição automática (P96), warps de 32 em compute
 Vídeo da 173: no corte para a câmera aberta o brilho médio vai de 137 a 237 e volta em 2 s = adaptação de exposição partindo de valor errado. P95 confirmado no log. Candidatos: `a1181f933d1a660e` (histograma, pela forma) e `595d7a47ad27b74b` (redução); o host os roda na Mali com 1 lane por subgrupo. P96 mantém os warps via memória de workgroup, só com fluxo provado uniforme; senão fica como estava. O log mc7_display leva os dois módulos (base64): não publicar nem commitar. Detalhes em `PORTING/vendor-wrapper/MC7-174-FC-EXPOSURE.md`.
 Não testado em aparelho.
+
+## 118.40.175 — FC: exposição pela média da tela inteira (P97)
+Log da 174: P96 recusou os dois shaders. Com o código deles: `a1181f933d1a660e` faz a média de um bloco da tela, `595d7a47ad27b74b` a média dos blocos. Com 1 lane por subgrupo a "média" da tela era UM bloco dos 32 primeiros. P97 troca os dois por módulos próprios com as mesmas somas (idênticos bit a bit num interpretador), só para o hash exato. O log leva agora outros 4 shaders de compute que ainda rodam com 1 lane: não publicar nem commitar. Detalhes em `PORTING/vendor-wrapper/MC7-175-FC-EXPOSURE2.md`.
+Não testado em aparelho.

@@ -27,7 +27,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/statvfs.h>
-#define P95_MAGIC UINT64_C(0x3230353950434d37)
+#define P95_MAGIC UINT64_C(0x3330353950434d37)
 #define P95_THREADS 4
 /* FC 27's exposure: the 256-bin histogram of 16x16 tiles, and its reduction */
 #define P96_KEY_HIST UINT64_C(0xa1181f933d1a660e)
@@ -111,8 +111,8 @@ done:
  if(p!=MAP_FAILED)munmap(p,n);
  close(fd);return ok;
 }
-/* What P96 does to the exposure pair of this pack, whether or not the library was built now: say(key, words, n, entry). */
-static inline int p96_visit(const char *src,void (*say)(const p91_entry *,const uint32_t *,size_t)){
+/* say(entry, words, n) for the base module of each of these compute shaders the pack has; how many, or -1. */
+static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,void (*say)(const p91_entry *,const uint32_t *,size_t)){
  int seen=0;struct stat st;const int fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return -1;
  uint8_t *p=MAP_FAILED;const p91_header *h=NULL;
  if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=128&&st.st_size<=P91_MAX)p=mmap(NULL,(size_t)st.st_size,PROT_READ,MAP_PRIVATE,fd,0);
@@ -120,7 +120,9 @@ static inline int p96_visit(const char *src,void (*say)(const p91_entry *,const 
  if(p91_valid_as(p,(size_t)st.st_size,&h,false)){
   const p91_entry *e=(const p91_entry *)(p+h->eo);const p91_mod *m=(const p91_mod *)(p+h->mo);
   for(uint32_t i=0;i<h->ec;i++){
-   const p91_mod *b=p96_base(&e[i],m,1);bool oom=false;if(!b)continue;
+   unsigned k=0;while(k<nk&&keys[k]!=e[i].key)k++;
+   if(k==nk)continue;
+   const p91_mod *b=p96_base(&e[i],m,2);bool oom=false;if(!b)continue;
    uint32_t *w=p95_words(p+h->off,b,&oom);if(!w)continue;
    say(&e[i],w,b->size/4);free(w);seen++;
   }

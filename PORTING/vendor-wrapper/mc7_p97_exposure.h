@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * P97 (118.40.175): FC 27's automatic exposure, averaged over the whole screen.
+ *
+ * The 174 device log carried the code of the two shaders P96 refused:
+ * a1181f933d1a660e averages a block of the frame into a tile, 595d7a47ad27b74b
+ * averages the tiles into the texel exposure is taken from. Both add up 32-lane
+ * warps first and join the eight warps through workgroup memory afterwards. As
+ * one-lane subgroups (what the host does on 16-lane Mali) nothing is added: a
+ * tile is one thread's four samples, and the screen's average is ONE tile of
+ * the first 32. Exposure then follows whatever is under that tile.
+ *
+ * P96 cannot help: warps past the last one skip the second sum, so a barrier
+ * there would hang. These modules (test_p97/tile.comp, mean.comp) do the same sums in
+ * the same order without subgroups. Used only for exactly the reviewed modules.
+ */
+#ifndef MC7_P97_EXPOSURE_H
+#define MC7_P97_EXPOSURE_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include "mc7_p97_spv.h"
+typedef struct { uint64_t hash; size_t words; const uint32_t *spv; size_t n; uint32_t shared; } p97_swap;
+static const p97_swap p97_swaps[]={
+ {UINT64_C(0xa830f40a2720aed7),19729,p97_tile_spv,sizeof p97_tile_spv/4,4096},   /* a1181f933d1a660e */
+ {UINT64_C(0x92020c374fc2a200),19480,p97_mean_spv,sizeof p97_mean_spv/4,5120},   /* 595d7a47ad27b74b */
+};
+/* The replacement (malloc'd) for exactly these words, or NULL. hash: p95_hash of them.
+ * added: workgroup bytes past what the original has (the table never shrinks). */
+static inline uint32_t *p97_exposure(uint64_t hash,size_t n,size_t *on,uint32_t shared,uint32_t *added){
+ for(unsigned i=0;i<sizeof p97_swaps/sizeof *p97_swaps;i++){
+  const p97_swap *s=&p97_swaps[i];
+  if(s->words!=n||s->hash!=hash)continue;
+  uint32_t *o=malloc(s->n*4);if(!o)return NULL;
+  memcpy(o,s->spv,s->n*4);*on=s->n;*added=s->shared>shared?s->shared-shared:0;
+  return o;
+ }
+ return NULL;
+}
+#endif
