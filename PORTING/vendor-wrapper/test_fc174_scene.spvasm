@@ -1,0 +1,28 @@
+; Synthetic test-only module with three scalar multiplications.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %1 "main" %20
+OpExecutionMode %1 OriginUpperLeft
+OpDecorate %20 Location 0
+%2 = OpTypeVoid
+%3 = OpTypeFunction %2
+%4 = OpTypeFloat 32
+%5 = OpTypeVector %4 4
+%6 = OpTypePointer Output %5
+%20 = OpVariable %6 Output
+%899 = OpConstant %4 0.5
+%597 = OpConstant %4 0.5
+%605 = OpConstant %4 2
+%607 = OpConstant %4 0.25
+%609 = OpConstant %4 2
+%601 = OpConstant %4 0.125
+%613 = OpConstant %4 2
+%1 = OpFunction %2 None %3
+%21 = OpLabel
+%606 = OpFMul %4 %597 %605
+%610 = OpFMul %4 %607 %609
+%614 = OpFMul %4 %601 %613
+%900 = OpCompositeConstruct %5 %606 %610 %614 %605
+OpStore %20 %900
+OpReturn
+OpFunctionEnd

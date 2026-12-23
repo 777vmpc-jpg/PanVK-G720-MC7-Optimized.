@@ -1048,7 +1048,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,cons
  * once per matching view creation, not in descriptor updates/draws. */
 static bool fc173_sky_on(void){
     const char *e=getenv("MC7_FC_SKY_LIGHT");
-    return (!e||strcmp(e,"1"))&&p1_title("/0100C49025D3E000")&&p1_host_0221(getenv("DM_BUILD_COMMIT"));
+    return (e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000")&&p1_host_0221(getenv("DM_BUILD_COMMIT"));
 }
 static bool fc173_sky_tracked(VkDevice dev,VkImage img){
     bool found=false;

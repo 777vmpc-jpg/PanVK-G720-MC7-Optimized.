@@ -1,7 +1,7 @@
-name: MC7 173 FC sky radiance policy
+name: MC7 174 FC scene gain policy
 on:
   push:
-    branches: [mali/mc7-173-fc-sky]
+    branches: [mali/mc7-174-fc-scene]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

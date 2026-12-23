@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.173-FC-SKY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.174-FC-SCENE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -893,6 +893,7 @@ static bool p68_hold_on(void){
 #include "mc7_nan_keep.h"
 #include "mc7_fc169_half.h"
 #include "mc7_fc172_half.h"
+#include "mc7_fc174_scene.h"
 #include "mc7_tbuf_bits.h"
 #include "mc7_tbuf_atom.h"
 #include "mc7_draw_time.h"
@@ -2784,6 +2785,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     size_t bytes=0;uint64_t h=0;
     const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    bool fc174_patched=false;
+    /* 174: known actual HDR colour-correction shaders and no user override. */
+    if(!p&&ci&&ci->pCode&&!(ci->codeSize%4)&&p1_title("/0100C49025D3E000")&&p1_host_0221(getenv("DM_BUILD_COMMIT"))){
+        const char *e=getenv("MC7_FC_SCENE_HALF");
+        if(!e||strcmp(e,"0")){
+            size_t on=0;
+            p=fc174_apply(ci->pCode,ci->codeSize/4,h,&on);
+            if(p){
+                char err[160]="";
+                if(mc7_spv_validate(p,on,err,sizeof err)==1){bytes=on*4;fc174_patched=true;}
+                else{LOGI("FC174 HDR scene shader validation rejected %016llx: %s",(unsigned long long)h,err);free(p);p=NULL;}
+            }else if(ci->codeSize==14668||ci->codeSize==15692)
+                LOGI("FC174 HDR candidate size=%zu hash=%016llx not matched",ci->codeSize,(unsigned long long)h);
+        }
+    }
     const char *witcher_patch=NULL;
     uint32_t *w18_previous=NULL;
     VkShaderModuleCreateInfo w18_retry={0};
@@ -3011,6 +3027,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         ci=&w18_retry;
         r=r63_create_shader_inner(dev,ci,a,out);
         witcher_patch="previous-fallback";
+    }
+    if(fc174_patched){
+        if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
+            LOGI("FC174 HDR scene shader %016llx rejected (%d); native retry",(unsigned long long)h,r);
+            ci=original;r=r63_create_shader_inner(dev,ci,a,out);
+        }else if(r==VK_SUCCESS)LOGI("FC174 HDR scene gain x0.5 accepted fs=%016llx (pre-LUT RGB, UI unchanged)",(unsigned long long)h);
     }
     if(witcher_patch){
         if(r!=VK_SUCCESS&&r!=VK_ERROR_DEVICE_LOST&&r!=VK_ERROR_OUT_OF_DEVICE_MEMORY&&r!=VK_ERROR_OUT_OF_HOST_MEMORY){
