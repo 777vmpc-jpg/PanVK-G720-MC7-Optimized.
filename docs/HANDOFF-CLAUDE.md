@@ -929,3 +929,9 @@ Não testado em aparelho.
 Log: `P106 ... level held from picture to picture` e, a cada 1500 imagens, `P106 level held at`, com quantas imagens mudaram a luz dentro de uma cena (deve ser pouco).
 Leva a correção do Sparking! ZERO da 187, ainda sem retorno do usuário.
 Não testado em aparelho.
+
+## 118.40.189 — FC: piscada clara em cenas e replays (defeito da 188)
+188 no aparelho (`MC7_FC_LEVEL=70`, `MC7_FC_SCENE=70`): em cenas, replays e no gol a luz subia e descia do nada. A 188 andava no máximo ~0,007 por quadro dentro da cena e via o corte só pela média medida, que nos vídeos acha de um sexto a três quartos dos cortes. Depois de um corte perdido ou de uma mudança de exposição do próprio jogo, a imagem ficava até 30 % clara demais por mais de um segundo.
+`level.vert`: diferença até 0,015 só anda 3 % por quadro; o excesso é seguido por inteiro a partir de 1/15. Corte = diferença média de seis partes da imagem > 0,025 (0,015 quando falta trocar o tipo). O tipo (jogo ou cena) troca no corte ou até 5 quadros depois; no meio da cena, em 45 quadros. Estado: nível, 2 x idade + tipo, seis médias em dois números. Simulado nos vídeos: 385 imagens mais de 10 % claras demais na 188, nenhuma na 189.
+De fábrica `MC7_FC_LEVEL` 73 e `MC7_FC_SCENE` 74 (usuário). Log novo: `P106 light inside a shot` (mudanças de mais de 3 % num quadro sem corte, com a idade e o tipo) e o total de trocas de tipo; se ainda houver piscada, é por aí.
+Não testado em aparelho.

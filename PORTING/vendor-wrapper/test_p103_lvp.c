@@ -115,8 +115,8 @@ static void passes(void){
  assert(!p101_replay(NULL)&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&!p101_replay("x"));
  /* the defaults: one curve for both, white at 191 of 255, the pitch below the knee */
  {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,191,.6)&&p101_curve(.42f,a)==.42f);}
- assert(p106_level(NULL)==70&&!p106_level("0")&&p106_level("5")==40&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==70);
- assert(p106_scene(NULL)==80&&p106_scene("0")==100&&p106_scene("60")==60&&p106_scene("5")==40&&p106_scene("900")==130&&p106_scene("x")==80&&p106_scene("-3")==80);
+ assert(p106_level(NULL)==73&&!p106_level("0")&&p106_level("5")==40&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==73);
+ assert(p106_scene(NULL)==74&&p106_scene("0")==100&&p106_scene("60")==60&&p106_scene("5")==40&&p106_scene("900")==130&&p106_scene("x")==74&&p106_scene("-3")==74);
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){
@@ -187,27 +187,40 @@ static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  *pitch=n?sum/n*255:0;printf("P106 %s, %u %%: level %.3f, %u wrong, pitch %.0f, white %.0f\n",name,percent,s,bad,*pitch,255*(double)p101_curve(p106_tone(1,(float)s),bd));
  free(vv);free(p);return bad>W*H/500;
 }
-/* 188: the level held. A picture's own level at a cut, the same one while the picture trembles, a slow way to another, the scenes' share. */
+/* 188, 189: the level held. A picture's own level at a cut, the same one while the picture trembles, close behind when the game's own light
+ * moves; the scenes' share at a cut and slowly inside a shot. */
 static double held_draw(VkPipeline p,uint32_t scene){VkViewport at={0,0,W,H,P101_Z_PLAY,P101_Z_PLAY};first_instance=scene;draw(p,-1,at);first_instance=0;return px[(20*W+7)*4+1];}
 static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,unsigned slot){
  size_t vn=0,pn=0;const uint64_t at=kept_at+16*slot;const float *k=kept+4*slot;
  uint32_t *vv=p106_vertex(hv,hvn,70,80,at,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,at,&pn);assert(vv&&p);
  const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  const float other=kept[4*(slot^1)];
-#define WANT(x) do{if(!(x)){printf("FAIL %s held: %s (level %.4f, seen %.4f, age %.0f, measured %.4f)\n",name,#x,k[0],k[1],k[2],k[3]);return 1;}}while(0)
- shot(20,.50f,.3f);const double a=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],a,2e-3)&&k[2]==0&&NEAR(k[3],a,2e-3));
+#define AGE (floor(k[1]/2))
+#define KIND (k[1]-2*AGE)
+#define WANT(x) do{if(!(x)){printf("FAIL %s held: %s (level %.4f, age %.0f, kind %.3f, measured %.4f, line %d)\n",name,#x,k[0],AGE,KIND,level_of(.7),__LINE__);return 1;}}while(0)
+ shot(20,.50f,.3f);const double a=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],a,2e-3)&&k[1]==0);
  double lo=9,hi=0,mlo=9,mhi=0;                                    /* a trembling picture: about 1.5 % of light each way */
- for(int i=0;i<30;i++){shot(20,.50f+.004f*(float)((i*7)%5-2),.3f);held_draw(b,0);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,k[3]);mhi=fmax(mhi,k[3]);}
- printf("P106 %s held: measured %.4f to %.4f, shown %.4f to %.4f\n",name,mlo,mhi,lo,hi);WANT(k[2]==30&&mhi-mlo>.008&&(hi-lo)<.2*(mhi-mlo));
- shot(20,.62f,.3f);const double cut=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],cut,2e-3)&&k[2]==0&&cut<a-.03);       /* a cut: at once */
- double was=k[0],most=0;for(int i=0;i<80;i++){shot(20,.62f-.0015f*(float)i,.3f);held_draw(b,0);most=fmax(most,fabs(k[0]-was));was=k[0];}
- WANT(k[2]==80&&most<.0075&&fabs(k[0]-k[3])<.06);                  /* a slow change: followed, never in a step */
- shot(0,0,.75f);held_draw(b,0);const double play=k[0];WANT(NEAR(play,level_of(.7),2e-3)&&k[2]==0);
- held_draw(b,1);WANT(k[2]==1&&NEAR(k[0],level_of(.7*.8),2e-3)&&k[0]<play-.03);  /* a replay named one picture late */
- for(int i=0;i<8;i++)held_draw(b,1);
- const double sc=k[0];held_draw(b,0);WANT(fabs(k[0]-sc)<.0075);        /* the kind changing inside a shot: no jump */
+ for(int i=0;i<30;i++){shot(20,.50f+.004f*(float)((i*7)%5-2),.3f);const double m=level_of(.7);held_draw(b,0);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,m);mhi=fmax(mhi,m);}
+ printf("P106 %s held: measured %.4f to %.4f, shown %.4f to %.4f\n",name,mlo,mhi,lo,hi);WANT(AGE==30&&KIND==0&&mhi-mlo>.008&&(hi-lo)<.2*(mhi-mlo));
+ shot(20,.62f,.3f);const double cut=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],cut,2e-3)&&AGE==0&&cut<a-.03);       /* a cut: at once */
+ double far=0,was=k[0],most=0;int age=0;
+ for(int r=0;r<2;r++)for(int i=1;i<=16;i++){                              /* the game's own light, down and up in a quarter of a second, no cut */
+  shot(20,r?.46f+.01f*(float)i:.62f-.01f*(float)i,.3f);held_draw(b,0);far=fmax(far,fabs(k[0]-level_of(.7)));WANT(AGE==++age);}
+ printf("P106 %s held: the game's light moving, at most %.4f from the measured\n",name,far);WANT(far<.05);
+ for(int i=0;i<80;i++)held_draw(b,0);
+ WANT(NEAR(k[0],level_of(.7),4e-3));                                       /* and none of it left */
+ shot(0,0,.75f);held_draw(b,0);const double play=k[0],scene=level_of(.7*.8);WANT(NEAR(play,level_of(.7),2e-3)&&AGE==0);
+ held_draw(b,1);WANT(AGE==1&&KIND==1&&k[0]<scene+.02&&play>scene+.03);      /* a replay named one picture late */
+ for(int i=0;i<40;i++)held_draw(b,1);
+ WANT(NEAR(k[0],scene,4e-3));
+ for(int i=0;i<3;i++)held_draw(b,0);
+ WANT(fabs(k[0]-scene)<.006&&KIND>.9);for(int i=0;i<3;i++)held_draw(b,1);WANT(KIND==1&&fabs(k[0]-scene)<.006);   /* the kind gone for three pictures: nothing seen */
+ was=k[0];for(int i=0;i<200;i++){held_draw(b,0);most=fmax(most,fabs(k[0]-was));was=k[0];}
+ WANT(KIND==0&&most<.012&&NEAR(k[0],play,4e-3));                         /* gone for good without a cut: no jump, and there in the end */
+ shot(0,0,.71f);held_draw(b,1);WANT(AGE==0&&KIND==1&&NEAR(k[0],level_of(.7*.8),2e-3));   /* a cut to much the same light, the kind due */
+ shot(0,0,.75f);held_draw(b,0);WANT(AGE==0&&KIND==0);
  for(int j=0;j<4;j++)kept[4*slot+j]=NAN;
- held_draw(b,0);WANT(NEAR(k[0],play,2e-3)&&k[2]==0);
+ held_draw(b,0);WANT(NEAR(k[0],play,2e-3)&&k[1]==0);
  WANT(!memcmp(&other,&kept[4*(slot^1)],4));                                /* no other pair's place */
  return 0;
 }

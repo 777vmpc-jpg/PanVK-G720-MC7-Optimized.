@@ -42,14 +42,14 @@
  * which are in the picture, lose less than the pitch. The pitch is brought to what play has, a picture without one to about
  * the same mean; never brighter, never by more than s = 0.6. Same frame, no memory: nothing to adapt after a cut.
  * White now ends at 75 % of the screen's scale (191 of 255) from a knee at 58 %: close shots still had shirts at 207.
- * MC7_FC_LEVEL=<percent of that brightness, 40 to 160>, 0 off; 70 since 188 (the user's choice on the device).
+ * MC7_FC_LEVEL=<percent of that brightness, 40 to 160>, 0 off; 73 since 189 (the user's choice on the device).
  *
  * 188: the level is held from picture to picture. Its 576 points gave another mean each frame (stripes, players and lines passing them),
  * 1.1 to 1.6 % of light apart: the pitch shimmered, and the score, which stands still, moved four to five times as much in the 185
  * videos as before P106. The pixel shader now stores the level it was given, a vec4 at `state` (a buffer of the driver's, by address),
- * and the vertex shader starts from it: see level.vert. In the user's videos that leaves 0.03 to 0.06 %. Without the two device features
+ * and the vertex shader starts from it: see level.vert. 189: followed at once when it is far off, and by a better sign of a cut. Without the two device features
  * (bufferDeviceAddress, fragmentStoresAndAtomics) the level is measured afresh as before.
- * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 80 unless set; 100 as play. The draw says which
+ * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 74 unless set; 100 as play. The draw says which
  * by its first instance.
  */
 #ifndef MC7_P103_PRESENT_H
@@ -229,7 +229,7 @@ static inline const char *p103_present(const uint32_t *w,size_t n){
  return NULL;
 }
 /* MC7_FC_LEVEL: percent, 40 to 160; 0 off; anything else the default */
-enum{P106_LEVEL=70,P106_SCENE=80};
+enum{P106_LEVEL=73,P106_SCENE=74};
 static inline uint32_t p106_level(const char *s){
  if(!s||!*s)return P106_LEVEL;
  char *end;const long v=strtol(s,&end,10);

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.188-FC-FIRME-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.189-FC-REPLAY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3387,6 +3387,7 @@ static uint32_t p101_menu_zoom(void) {
 }
 /* P103 (118.40.182): see mc7_p103_present.h. What was shown last, for the present on its own thread. */
 static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER;
+static atomic_uint p106_kinds;   /* play to replay or close shot, or back */
 static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
 static atomic_uint p103_top, p103_replay, p103_made;   /* percent, 0 off; host shaders with the curve */
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
@@ -3401,6 +3402,7 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (k != P101_SHOW) return;
     const uint64_t now = p99_now_ms();
     pthread_mutex_lock(&p103_mu);
+    if ((scene == P101_SCENE_CLOSE) != (p103_scene == P101_SCENE_CLOSE)) atomic_fetch_add_explicit(&p106_kinds, 1, memory_order_relaxed);
     p103_weight = p101_weight(p103_weight, scene); p103_scene = scene; p103_ms = now; p103_since = 0;
     pthread_mutex_unlock(&p103_mu);
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
@@ -3495,20 +3497,23 @@ static uint64_t p106_state(VkDevice dev, unsigned *slot) {
     pthread_mutex_unlock(&p106_mu);
     return at;
 }
-/* At each picture, the present thread: how often the level moved inside a shot by more than an eye may see (1.2 % of light). */
+/* At each picture, the present thread, one or two pictures late: the changes of light inside a shot that an eye may take for a flash. */
 static void p106_watch(unsigned total) {
-    static float last[P106_SLOTS], seen[P106_SLOTS]; static unsigned moved, cuts, slot;
+    static float last[P106_SLOTS][4]; static unsigned moved, cuts, slot, logged;
     pthread_mutex_lock(&p106_mu);
     const float *all = p106_seen; const unsigned used = p106_used;
     pthread_mutex_unlock(&p106_mu);
     if (!all) return;
-    for (unsigned i = 0; i < used; i++) {   /* the pairs drawn since the last look: another mean was measured */
-        const float l = all[4 * i], now = all[4 * i + 1], age = all[4 * i + 2];
-        if (!(l > 0) || now == seen[i]) continue;
-        if (age < 1) cuts++; else if (age >= 5 && last[i] > 0 && fabsf(l - last[i]) > 0.006f * last[i]) moved++;
-        last[i] = l; seen[i] = now; slot = i;
+    for (unsigned i = 0; i < used; i++) {   /* the pairs drawn since the last look */
+        float v[4]; memcpy(v, all + 4 * i, sizeof v);
+        if (!(v[0] > 0) || !memcmp(v, last[i], sizeof v)) continue;
+        const float was = last[i][0]; memcpy(last[i], v, sizeof v); slot = i;
+        if (v[1] < 2) { cuts++; continue; }
+        if (!(was > 0) || fabsf(v[0] - was) <= 0.03f * was) continue;
+        moved++;
+        if (logged < 200) { logged++; const unsigned n = (unsigned)(v[1] * 0.5f); LOGI("P106 light inside a shot: %.3f -> %.3f, %u pictures after the cut, %.0f %% replay or close shot", was, v[0], n, 100.0 * (v[1] - 2.0f * n)); }
     }
-    if (!(total % 1500)) LOGI("P106 level held at %.3f, measured %.3f; since the start %u pictures moved inside a shot, about %u cuts", all[4 * slot], all[4 * slot + 3], moved, cuts);
+    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u quick changes inside a shot, about %u cuts, %u changes between play and close shots", all[4 * slot], moved, cuts, atomic_load(&p106_kinds));
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
