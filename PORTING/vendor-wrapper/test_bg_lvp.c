@@ -26,7 +26,7 @@
 static bool nx_compat_mode(void){return true;}
 static PFN_vkVoidFunction vendor_device_proc(VkDevice d,const char *n){(void)d;(void)n;return NULL;}
 #include "mc7_p1_host.h"
-#include "mc7_p100_menu.h"
+#include "mc7_fc_bg_fill.h"
 #define W 160
 #define H 90
 #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
@@ -223,28 +223,6 @@ int main(int argc,char **argv){
         printf("P69 %-58s original %3d/%3d/%3d, P62 %3d/%3d/%3d, P69 %3d/%3d/%3d cols, rows %d %d: %s\n",u[i].what,
                co[0],co[1],co[2],c62[0],c62[1],c62[2],cp_[0],cp_[1],cp_[2],ro,rp_,ok?"ok":"FAIL");
     }
-    /* P100 (118.40.178): the menu photo's corners, also in a shader with attributes and a computed w, and the
-     * room's mesh, stretched whole. want: covered columns of the middle row */
-    size_t wn=0,qn=0,rn=0;uint32_t *w3=load(argv[3],&wn);int cq=0,cr=0;
-    uint32_t *qw=mc7_bg_vs_ex(w3,wn,&qn,&cq,&mc7_p100_quad),*rw=mc7_bg_vs_ex(w3,wn,&rn,&cr,&mc7_p100_mesh);
-    if(!qw||!rw||cq!=1||cr!=1){printf("FAIL: P100 bands not taken\n");return 1;}
-    VkPipeline pq=mkpipe(mkmod(qw,qn),S_3D),pr2=mkpipe(mkmod(rw,rn),S_3D);
-    struct { const char *what;bool room;float xt,xb,y,wt,wb;bool fill;int mid; } v3[]={
-        {"photo, tilted",false,0.7928f,0.8107f,1,1,1,true,W},
-        {"photo, corners past the frame, w not 1",false,0.785f,0.82f,1.4f,3,2.2f,true,W},
-        {"photo over the whole frame (stays)",false,1,1,1,1,1,true,W},
-        {"card +-0.5 (stays)",false,0.5f,0.5f,1,1,1,false,80},
-        {"card +-0.8 short of the frame (stays)",false,0.8f,0.8f,0.9f,1,1,false,128},
-        {"room, a part inside the frame",true,0.8f,0.8f,0.5f,1,1,false,W},
-        {"room, a narrow part",true,0.25f,0.25f,1,2,2,false,52},
-    };
-    for(size_t i=0;i<sizeof v3/sizeof v3[0];i++){
-        int cn[3],rows;draw4(v3[i].room?pr2:pq,S_3D,-v3[i].xt,v3[i].xt,-v3[i].xb,v3[i].xb,-v3[i].y,v3[i].y,v3[i].wt,v3[i].wb,false,cn,&rows);
-        const bool ok=(!v3[i].fill||(cn[0]==W&&cn[2]==W))&&cn[1]==v3[i].mid;if(!ok)fails++;
-        printf("P100 %-42s %3d/%3d/%3d cols: %s\n",v3[i].what,cn[0],cn[1],cn[2],ok?"ok":"FAIL");
-    }
-    free(qw);free(rw);free(w3);
-    (void)p100_on;(void)p100_mod_put;(void)p100_mod_forget;(void)p100_mod_get;(void)p100_twin_put;(void)p100_wrap;
     if(fails)printf("FAIL (%d)\n",fails);else printf("PASS\n");
     (void)mc7_uw_route;(void)mc7_uw_forget;(void)mc7_uw_remember;(void)mc7_uw_gate_module;(void)mc7_uw_vs;(void)mc7_uw_fs;(void)mc7_bg_note;
     (void)mc7_bg69_on;(void)mc7_bg69_put;(void)mc7_bg69_forget;(void)mc7_bg69_words;

@@ -1,12 +1,12 @@
 #version 450
 // P97, mean of the tiles (stands for 595d7a47ad27b74b): one workgroup reduces up to 256 tiles to one texel.
-// DIM (118.40.178): the more the picture mixes very bright and dark parts (log of the mean over the mean of the logs), the darker
-// than metered it settles: nothing for a view of the pitch, up to 0.65 stops for close shots with sky, white shirts, posts and net.
+// DIM (118.40.178, stronger in 179): the more the picture mixes very bright and dark parts (log of the mean over the mean of the logs), the darker
+// than metered it settles: nothing for a view of the pitch, up to 0.9 stops for close shots with sky, white shirts, posts and net.
 // rgb is the mean colour, w the mean natural log of luminance.
 #ifdef DIM
 float darker(vec4 m){
   float mixed=log(max(dot(m.xyz,vec3(0.2126,0.7152,0.0722)),1.9073486328125e-06))-m.w;
-  return mixed>0.0?0.65*smoothstep(0.2,1.0,mixed):0.0;   // not a number: as metered
+  return mixed>0.0?0.9*smoothstep(0.2,0.9,mixed):0.0;   // not a number: as metered
 }
 #define DIMMED float ev=darker(m); m=vec4(m.xyz*exp2(ev),m.w+ev*0.69314718056);
 #else

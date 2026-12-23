@@ -1,7 +1,7 @@
-name: MC7 178 FC menu background, light and frame time policy
+name: MC7 179 FC menu scene, highlights and resolution policy
 on:
   push:
-    branches: [mali/mc7-178-fc-menu-light]
+    branches: [mali/mc7-179-fc-nitidez-menu]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

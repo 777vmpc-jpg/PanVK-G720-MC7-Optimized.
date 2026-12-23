@@ -57,9 +57,8 @@ static int mc7_bg_on(void){
 static uint32_t mc7_bg_bits(float f){uint32_t b;memcpy(&b,&f,4);return b;}
 /* The corner band and what is done there. scale 0: the vertex moved to the
  * frame's side, x = +-w (P62); scale > 0: x multiplied by it (P69). */
-/* world (P100): also a projected shader with vertex attributes; any_w: vertices behind the eye too. */
-struct mc7_bg_band { float xlo,xhi,ylo,yhi,scale; bool world,any_w; };
-static const struct mc7_bg_band mc7_bg_band_p62={0.797f,0.803f,0.997f,1.003f,0.0f,false,false};
+struct mc7_bg_band { float xlo,xhi,ylo,yhi,scale; };
+static const struct mc7_bg_band mc7_bg_band_p62={0.797f,0.803f,0.997f,1.003f,0.0f};
 /* P69 (118.40.123): FC 27's menu pictures are not flat. The 113 screenshot
  * (2712x1220) has the menu background's sides leaning: x = 0.793 w at the
  * frame's top, 0.811 w at its bottom (a picture tilted in 3D, its corners
@@ -68,7 +67,7 @@ static const struct mc7_bg_band mc7_bg_band_p62={0.797f,0.803f,0.997f,1.003f,0.0
  * to 0.83 w at the frame's top or bottom (|y| from 0.98 w to 1.1 w) has its
  * x multiplied by 1.29: the whole picture, tilted or flat, covers the frame
  * (0.775 x 1.29 = 1.0) and keeps its shape, stretched across. */
-static const struct mc7_bg_band mc7_bg_band_p69={0.775f,0.83f,0.98f,1.10f,1.29f,false,false};
+static const struct mc7_bg_band mc7_bg_band_p69={0.775f,0.83f,0.98f,1.10f,1.29f};
 /* malloc'd module with the snap, or NULL; *cls 1 = projected, vertices pulled
  * from buffers; 2 = constant w with vertex attributes; 3 = constant w without. */
 static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls,const struct mc7_bg_band *band){
@@ -138,7 +137,7 @@ static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls
     if(!entry_fn||!first_fn||!t_float||!t_v4||odd||!stores)goto done;
     if(!pos_var&&!(block_var&&struct_v4))goto done;
     if(pos_var&&(!var_ptr[pos_var]||ptr_sc[var_ptr[pos_var]]!=3||ptr_pointee[var_ptr[pos_var]]!=t_v4))goto done;
-    if(w_calc&&inputs&&!(band&&band->world))goto done;   /* the 3D world and its shadow maps: as drawn */
+    if(w_calc&&inputs)goto done;   /* the 3D world and its shadow maps: as drawn */
     int kind=w_calc?1:inputs?2:3;
     /* Classification-only mode: identical structural checks, but no
      * output allocation, instruction emission or discarded module. */
@@ -165,7 +164,7 @@ static uint32_t *mc7_bg_vs_ex(const uint32_t *w,size_t nw,size_t *out_n,int *cls
                 { uint32_t o[3]={t_int,c_member,pos_member};mc7_uw_ins(&v,43,o,3); }
             }
             if(new_bool){uint32_t o[1]={new_bool};mc7_uw_ins(&v,20,o,1);}                                /* OpTypeBool */
-            { uint32_t o[3]={t_float,c_zero,band->any_w?0xff7fffffu:0u};mc7_uw_ins(&v,43,o,3); }          /* 0.0; any w: the lowest float */
+            { uint32_t o[3]={t_float,c_zero,0u};mc7_uw_ins(&v,43,o,3); }                                  /* 0.0 */
             { uint32_t o[3]={t_float,c_xlo,mc7_bg_bits(band->xlo*band->xlo)};mc7_uw_ins(&v,43,o,3); }      /* |x| / w from (P62 0.797) */
             { uint32_t o[3]={t_float,c_xhi,mc7_bg_bits(band->xhi*band->xhi)};mc7_uw_ins(&v,43,o,3); }      /* to (0.803) */
             { uint32_t o[3]={t_float,c_ylo,mc7_bg_bits(band->ylo*band->ylo)};mc7_uw_ins(&v,43,o,3); }      /* |y| / w from (0.997) */

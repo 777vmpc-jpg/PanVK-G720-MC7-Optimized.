@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.178-FC-MENU-LUZ-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.179-FC-NITIDEZ-MENU-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -906,7 +906,6 @@ static unsigned long long p65_crowd_refreshes(void){
 }
 __attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd_count=p65_crowd_refreshes; }
 #include "mc7_fc_bg_fill.h"
-#include "mc7_p100_menu.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 /* P80 (118.40.134, rewritten in 118.40.139): FC 27's lighting set. Three sets, one per piece of evidence:
@@ -2755,9 +2754,9 @@ static int p66_on(VkDevice dev){
 /* P69 (118.40.123): the module P62 took, made again with the P69 band
  * (mc7_fc_bg_fill.h), then the passes the module hook runs after P62: clip
  * emulation, the loop guard, DenormPreserve and P66. NULL: not taken. */
-static uint32_t *p69_chain(VkDevice dev,const struct mc7_bg_band *band,const uint32_t *w,size_t nw,size_t *on){
+static uint32_t *p69_chain(VkDevice dev,const uint32_t *w,size_t nw,size_t *on){
     size_t n=0,tn=0;int cls=0;
-    uint32_t *cur=mc7_bg_vs_ex(w,nw,&n,&cls,band),*t;
+    uint32_t *cur=mc7_bg_vs_ex(w,nw,&n,&cls,&mc7_bg_band_p69),*t;
     if(!cur)return NULL;
     if(mc7_clip_emu_enabled()&&(t=mc7_clip_emu_apply(cur,n,&tn))){free(cur);cur=t;n=tn;}
     const unsigned cap=p64_loop_cap();
@@ -3029,19 +3028,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
     /* P69 (118.40.123): the stretch kept for the pipelines that draw into the 8-bit frame */
     if(bg&&!uw_back&&r==VK_SUCCESS&&out&&*out&&pre_uw&&pre_uw->pCode&&mc7_bg69_on()>0){
-        size_t pn=0;uint32_t *pw=p69_chain(dev,&mc7_bg_band_p69,pre_uw->pCode,pre_uw->codeSize/4,&pn);
+        size_t pn=0;uint32_t *pw=p69_chain(dev,pre_uw->pCode,pre_uw->codeSize/4,&pn);
         if(pw)mc7_bg69_put(*out,h,pw,pn);
-    }
-    /* P100 (118.40.178): the marked vertex shaders of FC 27's menu backgrounds (mc7_p100_menu.h) */
-    if(r==VK_SUCCESS&&out&&*out&&pre_uw&&pre_uw->pCode&&pre_uw->codeSize>=24&&!(pre_uw->codeSize%4)&&p100_on()>0){
-        const int kind=p100_kind(pre_uw->pCode,pre_uw->codeSize/4);
-        if(kind){
-            size_t pn=0;char msg[160]="";
-            uint32_t *pw=p69_chain(dev,kind==P100_QUAD?&mc7_p100_quad:&mc7_p100_mesh,pre_uw->pCode,pre_uw->codeSize/4,&pn);
-            if(pw&&mc7_spv_validate(pw,pn,msg,sizeof msg)!=1){free(pw);pw=NULL;}
-            LOGI("P100 menu %s: vertex module %016llx %s %s",kind==P100_QUAD?"photo":kind==P100_MESH?"room":"room depth",(unsigned long long)h,pw?"stretched copy kept":"not changed:",pw?"":msg[0]?msg:"another shape than expected");
-            if(pw)p100_mod_put(*out,kind,pw,pn);
-        }
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
@@ -3051,7 +3039,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
     p84_forget(dev,m);
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);p100_mod_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -3360,12 +3348,13 @@ static bool p99_on(void) {
     const char *b = getenv("DM_BUILD_COMMIT");
     return nx_compat_mode() && b && p1_host_0221(b) && p1_title("/0100C49025D3E000");
 }
-static uint32_t p99_pct(void) {
-    static _Atomic uint32_t v;
+static uint32_t p99_fixed(void) {   /* MC7_FC_GPU_SCALE, or P99_AUTO */
+    static _Atomic uint32_t v = 1;
     uint32_t p = atomic_load_explicit(&v, memory_order_relaxed);
-    if (!p) atomic_store_explicit(&v, p = p99_percent(getenv("MC7_FC_GPU_SCALE")), memory_order_relaxed);
+    if (p == 1) atomic_store_explicit(&v, p = p99_percent(getenv("MC7_FC_GPU_SCALE")), memory_order_relaxed);
     return p;
 }
+static _Atomic uint32_t p101_pct = 180;   /* the factor in use: p101_pace_init's for play until the first match frames */
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static VKAPI_ATTR VkResult VKAPI_CALL p99_create_pool(VkDevice dev, const VkQueryPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkQueryPool *out) {
     PFN_vkCreateQueryPool f = atomic_load(&p99_n_create);
@@ -3373,7 +3362,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL p99_create_pool(VkDevice dev, const VkQuer
     VkResult r = f(dev, ci, a, out);
     if (r == VK_SUCCESS && p99_pool(ci)) {
         atomic_store(&p99_qp, *out);
-        LOGI("P99 FC GPU time seen by the game: %u %% of the real one, for its own dynamic resolution (MC7_FC_GPU_SCALE=100 off)", p99_pct());
+        if (p99_fixed()) LOGI("P99 FC GPU time seen by the game: %u %% of the real one, for its own dynamic resolution (MC7_FC_GPU_SCALE=100 off)", p99_fixed());
+        else LOGI("P99 FC GPU time seen by the game: follows the frame rate, for its own dynamic resolution (MC7_FC_GPU_SCALE=100 off, or a fixed percentage)");
     }
     return r;
 }
@@ -3382,8 +3372,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL p99_get_results(VkDevice dev, VkQueryPool 
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = f(dev, qp, first, n, size, data, stride, fl);
     if (r != VK_SUCCESS || !qp || qp != atomic_load_explicit(&p99_qp, memory_order_relaxed)) return r;
-    const uint32_t pct = p99_pct();
-    if (p99_results(data, size, n, stride, fl, pct)) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p99_clock ck;
+    const uint32_t pct = p99_fixed() ? p99_fixed() : atomic_load_explicit(&p101_pct, memory_order_relaxed);
+    pthread_mutex_lock(&mu);
+    const bool done = p99_results(data, size, n, stride, fl, &ck, pct);
+    pthread_mutex_unlock(&mu);
+    if (done) {
         static atomic_uint reads; static _Atomic uint64_t last;
         const unsigned k = atomic_fetch_add_explicit(&reads, 1, memory_order_relaxed) + 1;
         if (k == 1 || !(k & 255u)) {   /* proof that the game asks for GPU times at all */
@@ -3422,9 +3416,74 @@ static PFN_vkVoidFunction mc7_p99_wrap(const char *name, PFN_vkVoidFunction real
     return real;
 }
 
+/* P101 (118.40.179): see mc7_p101_scene.h. */
+static _Atomic(PFN_vkCmdSetViewport) p101_n_vp;
+static _Atomic(PFN_vkCmdDraw) p101_n_draw;
+static _Thread_local struct { VkCommandBuffer cb; bool vp, show; VkViewport v; } p101_cb;   /* a command buffer has one recorder at a time */
+static uint32_t p101_menu_zoom(void) {
+    static atomic_uint v;
+    unsigned z = atomic_load_explicit(&v, memory_order_relaxed);
+    if (z) return z;
+    if (mc7_bg69_on() <= 0) return 100;   /* not decided yet, or no 20:9 picture to fill */
+    const char *e = getenv("MC7_FC_MENU_FILL3");
+    z = e && !strcmp(e, "0") ? 100u : p101_zoom_percent(getenv("MC7_FC_MENU_ZOOM"));
+    unsigned u = 0;
+    if (atomic_compare_exchange_strong(&v, &u, z)) LOGI("P101 FC 27 menu scene shown at %u %% over the 20:9 frame, players and room together (MC7_FC_MENU_FILL3=0 off)", z);
+    return z;
+}
+static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
+    if (p101_cb.cb == cb) p101_cb.show = false;
+    if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q; static p101_pace p; static uint64_t said; static bool init;
+    const uint32_t kind = mc7_nr_rp_kind(bi->renderPass), w = bi->renderArea.extent.width;
+    if (!kind) return;
+    pthread_mutex_lock(&mu);
+    const int k = p101_step(&q, kind, w);
+    if (!init) { p101_pace_init(&p); init = true; }
+    if ((k == P101_SCENE_PLAY || k == P101_SCENE_CLOSE) && !p99_fixed()) {
+        const uint64_t now = p99_now_ms();
+        const uint32_t pct = p101_frame(&p, w, k == P101_SCENE_CLOSE, now);
+        atomic_store_explicit(&p101_pct, pct, memory_order_relaxed);
+        if (p.news && now - said >= 5000) {
+            said = now; p.news = false;
+            LOGI("P101 resolution: %u.%u fps, scene %u wide on average; GPU time seen in play %u %%, in replays %u %%", p.fps10 / 10, p.fps10 % 10, p.avg, p.pct[0], p.pct[1]);
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    if (k == P101_SHOW && p101_menu_zoom() > 100) {
+        if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
+        p101_cb.show = true;
+    }
+}
+static VKAPI_ATTR void VKAPI_CALL p101_set_viewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v) {
+    PFN_vkCmdSetViewport f = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
+    if (v && !first && n) {
+        if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.show = false; }
+        p101_cb.v = *v; p101_cb.vp = true;
+    }
+    if (f) f(cb, first, n, v);
+}
+static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) {
+    PFN_vkCmdDraw f = atomic_load_explicit(&p101_n_draw, memory_order_relaxed);
+    PFN_vkCmdSetViewport s = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
+    if (!f) return;
+    if (!p101_cb.show || p101_cb.cb != cb || !p101_cb.vp || vc != 3 || ic != 1 || !s) { f(cb, vc, ic, fv, fi); return; }
+    p101_cb.show = false;
+    const VkViewport was = p101_cb.v, z = p101_zoom(was, p101_menu_zoom());
+    s(cb, 0, 1, &z); f(cb, vc, ic, fv, fi); s(cb, 0, 1, &was);
+    static atomic_uint n; const unsigned k = atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) + 1;
+    if (k == 1 || k == 1000 || k == 100000) LOGI("P101 menu scene: %u frames zoomed (viewport %.0f,%.0f %.0fx%.0f -> %.0f,%.0f %.0fx%.0f)", k, was.x, was.y, was.width, was.height, z.x, z.y, z.width, z.height);
+}
+static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
+    if (!real || !name) return real;
+    if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
+    if (!strcmp(name, "vkCmdDraw")) { atomic_store(&p101_n_draw, (PFN_vkCmdDraw)real); return (PFN_vkVoidFunction)p101_draw; }
+    return real;
+}
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     if (bi) p99_area(bi->renderArea);
+    p101_begin(cb, bi);
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
 }
@@ -3536,7 +3595,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     uint32_t made=0;
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
-        uint32_t mask=0;int f32=0,u8=0,front=0;
+        uint32_t mask=0;int f32=0,u8=0;
         for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
@@ -3544,19 +3603,14 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
                         f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
                     u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
-                front=r->depthAttachmentFormat==VK_FORMAT_D32_SFLOAT_S8_UINT;
             }
         if(!mask&&!f32&&!u8&&ci[i].renderPass){
             if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
             u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
         }
-        if(ci[i].renderPass)front=mc7_nr_rp_ds(ci[i].renderPass,ci[i].subpass);
         /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
-        bool photo=false;   /* P100: the front end's HDR frame (D32S8 depth) */
-        if(front&&fill_on&&!mask&&!f32)for(uint32_t k=0;k<ci[i].stageCount;k++)
-            if(ci[i].pStages[k].stage==VK_SHADER_STAGE_VERTEX_BIT&&p100_mod_get(ci[i].pStages[k].module,NULL,NULL)==P100_QUAD)photo=true;
-        const bool fill=fill_on&&(u8||photo||(front&&p100_on()>0))&&!mask&&!f32&&
+        const bool fill=fill_on&&u8&&!mask&&!f32&&
             (!mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))||mc7_b20_flat_fill(ci+i));
         bool hold16=false,want_twin=false;
         if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
@@ -3593,8 +3647,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
             size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
             if(fill){
-                if(photo){p100_mod_get(ci[i].pStages[k].module,&o,&on);vh=mc7_mod_hash(ci[i].pStages[k].module);}
-                else o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
+                o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
                 if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
                 if(!o)break;
             }else{
@@ -3621,7 +3674,6 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                 st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
-                if(photo){static atomic_uint pn;const unsigned q=atomic_fetch_add(&pn,1)+1;if(q<=8||!(q&31u))LOGI("P100 menu photo: %u pipelines with the stretched corners",q);}
                 if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
             }
             free(o);break;
@@ -3637,36 +3689,6 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         made=held=filled=0;
     }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}free(c);free(st);free(tmp);}
-    /* P100: a stretched twin for the menu room's pipelines, bound draw by draw (mc7_p100_menu.h) */
-    if(r==VK_SUCCESS&&mk&&rm&&p100_on()>0&&atomic_load(&p100_nmod))for(uint32_t i=0;i<n;i++){
-        if(!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
-        int front=ci[i].renderPass?mc7_nr_rp_ds(ci[i].renderPass,ci[i].subpass):0;
-        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
-            if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)front|=((const VkPipelineRenderingCreateInfo *)b)->depthAttachmentFormat==VK_FORMAT_D32_SFLOAT_S8_UINT;
-        if(!front)continue;
-        for(uint32_t k=0;k<ci[i].stageCount;k++){
-            if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_VERTEX_BIT)continue;
-            const int kind=p100_mod_get(ci[i].pStages[k].module,NULL,NULL);
-            if(kind!=P100_MESH&&kind!=P100_MESH_DEPTH)break;
-            size_t on=0;uint32_t *o=NULL;(void)p100_mod_get(ci[i].pStages[k].module,&o,&on);
-            if(!o)break;
-            VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
-            VkShaderModule nm=VK_NULL_HANDLE;VkPipeline tp=VK_NULL_HANDLE;
-            VkResult tr=p84_native_shader(mk,dev,&mi,NULL,&nm);
-            free(o);
-            if(tr==VK_SUCCESS){
-                VkPipelineShaderStageCreateInfo tst[6];memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));tst[k].module=nm;
-                VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
-                tr=p40_dual_create2(next,dev,cache,1,&tci,a,&tp);
-                p84_forget(dev,nm);rm(dev,nm,NULL);
-            }
-            const bool kept=tr==VK_SUCCESS&&tp&&p100_twin_put(out[i],tp,kind);
-            if(tp&&!kept){PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");if(dp)dp(dev,tp,a);}
-            static atomic_uint pt;const unsigned q=atomic_fetch_add(&pt,1)+1;
-            if(q<=8||!(q&31u)||!kept)LOGI("P100 menu %s: pipeline %u %s (%d)",kind==P100_MESH?"room":"room depth",q,kept?"has a stretched twin":"stays as the game draws it",tr);
-            break;
-        }
-    }
     if(twin_cand&&r==VK_SUCCESS&&mk&&rm){
         for(uint32_t i=0;i<n;i++){
             if(!twin_cand[i]||!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
@@ -4331,7 +4353,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_p99_wrap(name,mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))))));
-    return p1_title("/0100C49025D3E000")?p100_wrap(name,base):base;
+    return p1_title("/0100C49025D3E000")?p101_wrap(name,base):base;
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
@@ -5047,9 +5069,18 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     }
     free(z);
 }
-static void p100_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    LOGI("P100 FC vertex shader %016llx: kind %d, %zu words",(unsigned long long)e->key,p100_key_kind(e->key),n);
-    fc_module_dump("P100",e->key,w,n);
+/* P101 (mc7_p101_tone.h): the validator has the last word here too */
+static uint32_t p101_hilight;   /* percent, 0 off */
+static uint32_t *p101_fc_transform(const uint32_t *w,size_t n,size_t *on){
+    char err[160]="";uint32_t *d=p101_tone(w,n,p101_hilight,on);
+    if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){LOGI("P101 FC tone shader variant refused: %s",err);free(d);d=NULL;}
+    return d;
+}
+static void p101_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    size_t on=0;uint32_t *d=p101_hilight?p101_fc_transform(w,n,&on):NULL;
+    LOGI("P101 FC tone shader %016llx: whites above %d %% held to %u %%: %s, %zu -> %zu words (MC7_FC_HILIGHT=0 off)",(unsigned long long)e->key,P101_KNEE,p101_hilight,
+        d?"in place":p101_hilight?"not this shape, as the game has it":"off",n,on);
+    free(d);fc_module_dump("P101",e->key,w,n);
 }
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;uint32_t added=0;char why[160];bool known;
@@ -5094,9 +5125,9 @@ static void p95_fc_prepare(const char *build){
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
-    const char *fill=getenv("MC7_FC_MENU_FILL3");const bool marks=!(fill&&!strcmp(fill,"0"));
+    p101_hilight=p101_top(getenv("MC7_FC_HILIGHT"));
     clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(marks?P100_MODE:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p101_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(p101_hilight?P101_MODE|p101_hilight<<16:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5105,12 +5136,12 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced, menu background marks included (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced, the tone shader included (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
-    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"darker by up to 0.65 stops in high-contrast shots, the pitch as metered":"as metered");
+    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"darker by up to 0.9 stops in high-contrast shots, the pitch as metered":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
-    static const uint64_t menu[]={P100_KEY_QUAD,P100_KEY_MESH,P100_KEY_MESH_DEPTH};
-    if(marks&&r==1)LOGI("P100 FC menu background shaders: %d of 3 in this pack, marked in the private library (MC7_FC_MENU_FILL3=0 off)",p96_visit(src,menu,3,p100_fc_say));
+    static const uint64_t tone[]={P101_KEY_TONE};
+    if(p96_visit(src,tone,1,p101_fc_say)==0)LOGI("P101 FC tone shader: not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);

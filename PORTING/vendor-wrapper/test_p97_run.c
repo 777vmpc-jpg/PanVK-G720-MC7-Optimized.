@@ -54,7 +54,7 @@ static void dispatch(const uint32_t *spv,size_t n,VkDescriptorType t2,VkBuffer t
 static uint32_t rnd=4711;static float r01(void){rnd=rnd*1664525u+1013904223u;return (float)(rnd>>8)/16777216.0f;}
 /* mean.comp's DIM, in stops */
 static double darker(const double m[4]){
- double x=(log(fmax(m[0]*.2126+m[1]*.7152+m[2]*.0722,1.9073486328125e-06))-m[3]-.2)/.8;x=x<0?0:x>1?1:x;return .65*x*x*(3-2*x);
+ double x=(log(fmax(m[0]*.2126+m[1]*.7152+m[2]*.0722,1.9073486328125e-06))-m[3]-.2)/.7;x=x<0?0:x>1?1:x;return .9*x*x*(3-2*x);
 }
 static bool near_(double a,double b){return fabs(a-b)<=2e-5*(fabs(b)+1.0);}
 int main(int c,char **v){
@@ -120,6 +120,6 @@ int main(int c,char **v){
   for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],k<3?a[k]*exp2(e):a[k]+e*log(2));
  }
  printf("P97 mean: %u wrong of %zu (as metered, and %.2f to %.2f stops darker by scene)\n",mbad,sizeof counts*8,least,most);
- if(least>0||most<.6)return 1;
+ if(least>0||most<.8)return 1;
  return bad||mbad;
 }
