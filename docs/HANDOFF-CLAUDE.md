@@ -879,3 +879,8 @@ Não testado em aparelho.
 179 no aparelho: ombro nos brancos e zoom do menu entraram (menu aprovado pelo usuário); jogo 59–60 fps, mas ainda em 1000x568 quase sempre, porque o fator ficou em 191–215 % e o jogo não sobe de volta. Agora há uma largura desejada (`p101_size`): jogo 1472 (1328–1712, desce <53 fps, sobe ≥58), replay/close 1328 (1176–1472, desce <27, sobe ≥37); o fator anda até a cena chegar lá, e no replay pode ir abaixo de 100 % (até 60). O log da 179 trouxe o FS `ab2b6579dacf38a0`: uma só leitura bilinear amplia a cena; P102 troca por cinco com realce limitado ao mínimo/máximo dos vizinhos. Brancos: joelho 45 %, topo 72 %.
 Chaves: `MC7_FC_SHARP` (80), `MC7_FC_HILIGHT` (72), `MC7_FC_GPU_SCALE`. No log procurar `P101 resolution` e `P102`.
 Não testado em aparelho.
+
+## 118.40.181 — FC: resolução do jogo/launcher sem interferência, curva própria de luz nos replays
+**Pedido do usuário (vale sempre): NÃO mexer mais na resolução; ele escolhe 1080p ou 720p no Peanuts Native.** Removido tudo que escalava os carimbos de GPU (177–180). Nitidez P102 desligada por padrão. O FS `ab2b6579dacf38a0` grava luz linear (termina decodificando sRGB): 72 % de luz = 221/255 na tela, por isso a 180 não mudou nada para o usuário. Replay/cena/close (pré-passe D32 do mesmo tamanho da cena) agora com curva em valores de tela: joelho 40 %, topo 72 % (184/255). O tipo da cena chega ao shader pela profundidade do viewport do triângulo final (0,6 jogo; 0,7 replay) via `gl_FragCoord.z`. Jogo e menu com a curva da 180.
+Chaves: `MC7_FC_REPLAY` (72), `MC7_FC_HILIGHT` (72, em luz), `MC7_FC_SHARP` (0). No log: `P101 frames shown so far`.
+Não testado em aparelho.

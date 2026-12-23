@@ -11,7 +11,8 @@
  * point gets brighter or darker (in luma) than what is around it, so no halos and no new
  * highlights. In the 178 videos' frames, reduced and enlarged again, it brings back
  * 4 to 11 % of the edges lost and comes nearer to the original in every one.
- * MC7_FC_SHARP=<percent>, 0 off.
+ * MC7_FC_SHARP=<percent>. 118.40.181: off unless asked for. The game draws at its own
+ * size again, often the image's, where this only roughens the crowd.
  *
  * The patch: the shader must have exactly one read at an explicit level from a plain
  * 2D float texture, with nothing but the level; four more follow it with constant
@@ -23,8 +24,8 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-enum{P102_SHARP=80};
-/* MC7_FC_SHARP: 1 to 200 percent, 0 off; anything else the default */
+enum{P102_SHARP=0};
+/* MC7_FC_SHARP: 1 to 200 percent; anything else off */
 static inline uint32_t p102_strength(const char *s){
  if(!s||!*s)return P102_SHARP;
  char *end;const long v=strtol(s,&end,10);

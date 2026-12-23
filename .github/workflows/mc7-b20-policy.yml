@@ -1,7 +1,7 @@
-name: MC7 180 FC sharpness, highlights and resolution policy
+name: MC7 181 FC replay light, resolution untouched policy
 on:
   push:
-    branches: [mali/mc7-180-fc-nitido-leve]
+    branches: [mali/mc7-181-fc-replay-luz]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

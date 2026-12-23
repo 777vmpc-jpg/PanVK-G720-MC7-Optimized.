@@ -87,32 +87,21 @@ static void passes(void){
  p101_seq s={0};
 #define ST(k,w) p101_step(&s,k,w)
  for(int i=0;i<3;i++){   /* frames of the 178 profile */
-  assert(ST(play,1000)==P101_SCENE_PLAY&&!ST(taa,1000)&&!ST(ldr,1920)&&!ST(ui,1920)&&!ST(ldr,1920));
-  assert(!ST(pre,1000)&&ST(close,1000)==P101_SCENE_CLOSE&&!ST(half,960)&&!ST(taa,1000)&&!ST(ldr,1920)&&!ST(ui,1920));
-  assert(ST(menu,1920)==P101_SCENE_MENU&&!ST(more,1920)&&!ST(taa,1920)&&!ST(ldr,660)&&ST(ldr,1920)==P101_SHOW&&!ST(ui,1920)&&!ST(ldr,1920));
+  assert(ST(play,1000)==P101_SCENE_PLAY&&!ST(taa,1000)&&ST(ldr,1920)==P101_SHOW&&s.shown==P101_SCENE_PLAY&&!ST(ui,1920)&&!ST(ldr,1920));
+  assert(!ST(pre,1000)&&ST(close,1000)==P101_SCENE_CLOSE&&!ST(half,960)&&!ST(taa,1000)&&!ST(ldr,320)&&ST(ldr,1920)==P101_SHOW&&s.shown==P101_SCENE_CLOSE&&!ST(ui,1920)&&!ST(ldr,1920));
+  assert(ST(menu,1920)==P101_SCENE_MENU&&!ST(more,1920)&&!ST(taa,1920)&&!ST(ldr,660)&&ST(ldr,1920)==P101_SHOW&&s.shown==P101_SCENE_MENU&&!ST(ui,1920)&&!ST(ldr,1920));
  }
  assert(!ST(pre,640)&&ST(play,1000)==P101_SCENE_PLAY);
- /* the pace against games that lower and raise their size at different times, change it a step at a time, and a GPU like the
-  * 178 and 179 profiles': play 11.8 ms + 3 a megapixel, replays 19 + 9; starting from the smallest size at the old factor */
- static const double lim[4][2]={{31,23},{33,26},{28,18},{45,34}};static const uint16_t sz[8]={1000,1176,1328,1472,1592,1712,1824,1920};
- for(int c=0;c<2;c++)for(int g=0;g<(c?4:3);g++){   /* the last holds on up to 45 ms: replays only, 178's play went down at 28 to 36 */
-  p101_pace p;p101_pace_init(&p);double now=1000,sum=0,ws=0;uint32_t pct=p.pct[0],k=0,n=0,changes=0,first=0;
-  for(int i=0;i<60*180;i++){
-   const double w=sz[k],ms=(c?19:11.8)+(c?9:3)*w*w*.5625/1e6,ft=fmax(16.67,ms*1.05);now+=ft;
-   pct=p101_frame(&p,(uint32_t)w,c,(uint64_t)now);
-   if(!(i%20)){const double seen=ms*pct/100;if(seen>lim[g][0]&&k){k--;changes++;}else if(seen<lim[g][1]&&k<7){k++;changes++;}}
-   if(!first&&sz[k]>=1328)first=(uint32_t)now-1000;
-   if(i>60*90){sum+=ft;ws+=w;n++;}
-  }
-  const double fps=1000.0*n/sum;ws/=n;printf("P101 pace %s, game %d: %.1f fps, %.0f wide, wants %u, factor %u, %u changes of size, sharp after %.1f s\n",c?"replay":"play",g,fps,ws,p101_size[p.aim[c]],pct,changes,first/1000.0);
-  assert(c?fps>27&&ws>1100:fps>54&&ws>1300);assert(c||(first&&first<12000));
- }
- p101_pace p;p101_pace_init(&p);uint64_t now=1;for(int i=0;i<400;i++){now+=100;p101_frame(&p,1000,false,now);}assert(p.pct[0]==150&&p.pct[1]==130);   /* loading: no change */
- for(int i=0;i<5;i++)assert(p101_frame(&p,1000,true,now+=16)==150);
- assert(p101_frame(&p,1000,true,now+=16)==130);
+ /* the depth pass must be the scene's own size, at 720p's smallest too */
+ assert(!ST(pre,667)&&ST(close,667)==P101_SCENE_CLOSE&&!ST(pre,960)&&ST(play,1280)==P101_SCENE_PLAY);
+ /* the replays' share: at once, then gone over eight frames; a shot whose prepass comes and goes stays near it */
+ float g=0;g=p101_weight(g,P101_SCENE_PLAY);assert(g==0);g=p101_weight(g,P101_SCENE_CLOSE);assert(g==1);g=p101_weight(g,P101_SCENE_PLAY);assert(g==.875f);
+ for(int i=0;i<7;i++)g=p101_weight(g,P101_SCENE_PLAY);
+ assert(g==0&&p101_weight(1,P101_SCENE_MENU)==0);
  assert(p101_zoom_percent(NULL)==127&&p101_zoom_percent("0")==100&&p101_zoom_percent("115")==115&&p101_zoom_percent("900")==160&&p101_zoom_percent("x")==127);
  assert(p101_top(NULL)==72&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==72);
- assert(p102_strength(NULL)==80&&!p102_strength("0")&&p102_strength("120")==120&&p102_strength("900")==200&&p102_strength("x")==80);
+ assert(p102_strength(NULL)==0&&!p102_strength("0")&&p102_strength("120")==120&&p102_strength("900")==200&&p102_strength("x")==0);
+ assert(p101_replay(NULL)==72&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&p101_replay("x")==72);
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){
@@ -127,7 +116,7 @@ static void picture(void){
 static int sharp(VkShaderModule vs,const uint32_t *pw,size_t pn,const uint32_t *rw,size_t rn,const char *out){
  size_t n=0,m=0,z=0;uint32_t *o=p102_sharp(pw,pn,80,&n);assert(o&&n>pn);
  assert(!p102_sharp(pw,pn,0,&z)&&!p102_sharp(rw,rn,80,&z)&&!p102_sharp(pw,4,80,&z)&&!p102_sharp(o,n,80,&z));   /* off, five reads, cut short, twice */
- uint32_t *both=p101_tone(o,n,72,&m);assert(both);FILE *f=fopen(out,"wb");assert(f&&fwrite(both,4,m,f)==m);fclose(f);
+ uint32_t *both=p101_tone(o,n,72,72,&m);assert(both);FILE *f=fopen(out,"wb");assert(f&&fwrite(both,4,m,f)==m);fclose(f);
  /* hard edges, a net's thin lines, hues, black, light above one, an alpha */
  for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const float k=x<10?(x/5%2?.9f:.1f):x<20?(x%4==0||y%4==0?3.0f:.05f):x<30?(float)((x*7+y*13)%17)/17:x<33?0:.4f;t[0]=k;t[1]=k*.6f;t[2]=y<TH/2?k:k*.2f;t[3]=(float)x/TW;}
  picture();const VkViewport full={0,0,W,H,0,1};static float plain[W*H*4],ref[W*H*4];
@@ -144,22 +133,33 @@ static int sharp(VkShaderModule vs,const uint32_t *pw,size_t pn,const uint32_t *
 int main(int c,char **v){
  assert(c==8);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
  passes();
- uint32_t *o=p101_tone(fw,fn,80,&on);assert(o&&on>fn);
+ uint32_t *o=p101_tone(fw,fn,80,72,&on);assert(o&&on>fn);
  FILE *f=fopen(v[4],"wb");assert(f&&fwrite(o,4,on,f)==on);fclose(f);
- size_t z=0;assert(!p101_tone(fw,fn,100,&z)&&!p101_tone(vw,vn,80,&z)&&!p101_tone(fw,4,80,&z));
- uint32_t *two=p101_tone(tw,tn,80,&z);if(two){printf("the two-colour shader: output 0 alone patched, %zu words\n",z);free(two);}
+ size_t z=0;assert(!p101_tone(fw,fn,100,72,&z)&&!p101_tone(fw,fn,0,0,&z)&&!p101_tone(fw,fn,0,30,&z)&&!p101_tone(vw,vn,80,72,&z)&&!p101_tone(fw,4,80,72,&z));
+ uint32_t *two=p101_tone(tw,tn,80,72,&z);if(two){printf("the two-colour shader: output 0 alone patched, %zu words\n",z);free(two);}
  device();VkShaderModule vs=mod(vw,vn);VkPipeline a=pipe_(vs,mod(fw,fn)),b=pipe_(vs,mod(o,on));
  static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};
- draw(a,0,full);memcpy(was,px,sizeof was);draw(b,0,full);
- unsigned bad=0,same=0,held=0;float top=0;
- for(int i=0;i<W*H;i++){
-  const float *p=was+i*4,*g=px+i*4;const float l=.2126f*p[0]+.7152f*p[1]+.0722f*p[2];
-  if(l!=l){bad+=!(g[1]==p[1]&&g[2]==p[2]);continue;}
-  const float k=l>0?p101_curve(l,80)/l:1;for(int j=0;j<3;j++){bad+=!NEAR(g[j],p[j]*k,1e-5);if(p[0]==p[2]&&g[j]>top)top=g[j];}
-  bad+=g[3]!=p[3];if(l<=P101_KNEE/100.0f)same++;else held++;
+ draw(a,0,full);memcpy(was,px,sizeof was);
+ /* each curve by the depth of the viewport; the depths a game gives (0 to 1, all at 0, all at 1) are play's */
+ static const struct{float lo,hi,h;}at[]={{0,1,0},{0,0,0},{1,1,0},{P101_Z_PLAY,P101_Z_PLAY,0},{P101_Z_PLAY+P101_Z_SPAN,P101_Z_PLAY+P101_Z_SPAN,1},{P101_Z_PLAY+.5f*P101_Z_SPAN,P101_Z_PLAY+.5f*P101_Z_SPAN,.5f}};
+ const p101_bend bp=p101_play(80),bc=p101_close(80,72);
+ for(unsigned m=0;m<sizeof at/sizeof *at;m++){
+  VkViewport vp=full;vp.minDepth=at[m].lo;vp.maxDepth=at[m].hi;draw(b,0,vp);
+  const p101_bend bd={bp.k+at[m].h*(bc.k-bp.k),bp.a+at[m].h*(bc.a-bp.a)};
+  unsigned bad=0,same=0,held=0;float top=0;
+  for(int i=0;i<W*H;i++){
+   const float *p=was+i*4,*g=px+i*4;const float l=.2126f*p[0]+.7152f*p[1]+.0722f*p[2];
+   if(l!=l){bad+=!(g[1]==p[1]&&g[2]==p[2]);continue;}
+   const float k=l>0?p101_curve(l,bd)/l:1;for(int j=0;j<3;j++){bad+=!NEAR(g[j],p[j]*k,2e-5);if(p[0]==p[2]&&g[j]>top)top=g[j];}
+   bad+=g[3]!=p[3];if(l<=bd.k)same++;else held++;
+  }
+  printf("P101 tone, depth %.2f to %.2f: %u wrong, %u pixels as they were, %u held, white %.3f\n",at[m].lo,at[m].hi,bad,same,held,(double)top);
+  if(bad||!same||!held||(at[m].h==0&&!NEAR(top,.8,.01))||(at[m].h==1&&!NEAR(top,p101_light(.72f),.01)))return 1;
  }
- printf("P101 tone: %u wrong, %u pixels as they were, %u held, white %.3f\n",bad,same,held,(double)top);
- if(bad||!same||!held||!NEAR(top,.8,.01))return 1;
+ /* play off, replays on: play as the game has it */
+ size_t rn2=0;uint32_t *ro=p101_tone(fw,fn,0,72,&rn2);assert(ro);draw(pipe_(vs,mod(ro,rn2)),0,full);
+ for(int i=0;i<W*H*4;i++)if(px[i]==px[i]&&!NEAR(px[i],was[i],2e-5)){puts("FAIL play changed");return 1;}
+ free(ro);
  /* the zoom: what the picture's own coordinates are at the frame's edges and middle, both viewport directions */
  for(int flip=0;flip<2;flip++){
   const VkViewport n=flip?(VkViewport){0,H,W,-H,0,1}:full;draw(a,1,p101_zoom(n,127));
