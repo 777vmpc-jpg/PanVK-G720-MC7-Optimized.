@@ -27,11 +27,12 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/statvfs.h>
-#define P95_MAGIC UINT64_C(0x3330353950434d37)
+#define P95_MAGIC UINT64_C(0x3430353950434d37)
 #define P95_THREADS 4
 /* FC 27's exposure: the 256-bin histogram of 16x16 tiles, and its reduction */
 #define P96_KEY_HIST UINT64_C(0xa1181f933d1a660e)
 #define P96_KEY_REDUCE UINT64_C(0x595d7a47ad27b74b)
+#define P98_KEY_BINS UINT64_C(0x0e63b702d529782e)
 typedef uint32_t *(*p96_transform)(const uint32_t *,size_t,size_t *,uint32_t shared,uint32_t *added);
 typedef struct {
  uint64_t magic,src_size,src_ino; int64_t src_sec,src_nsec;
@@ -61,7 +62,7 @@ static inline const p91_mod *p95_base(const p91_entry *e,const p91_mod *m){
 }
 /* The base module of a compute entry P96 rewrites. mode: 0 none, 1 the exposure pair, 2 all with subgroup operations. */
 static inline const p91_mod *p96_base(const p91_entry *e,const p91_mod *m,uint32_t mode){
- if(!mode||e->stage!=5||!(e->flags&4u)||(mode==1&&e->key!=P96_KEY_HIST&&e->key!=P96_KEY_REDUCE))return NULL;
+ if(!mode||e->stage!=5||!(e->flags&4u)||(mode==1&&e->key!=P96_KEY_HIST&&e->key!=P96_KEY_REDUCE&&e->key!=P98_KEY_BINS))return NULL;
  for(unsigned i=0;i<e->count;i++)if(m[e->mod+i].variant==0)return m[e->mod+i].size<=(4u<<20)?&m[e->mod+i]:NULL;
  return NULL;
 }

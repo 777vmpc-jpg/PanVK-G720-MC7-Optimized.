@@ -296,22 +296,11 @@ static inline void mc7_b23_fc022(const char *build){
     setenv("DM_VK_GAR_MEMO",memo,0);
     setenv("DM_VK_UBM_HASH",memo,0);
     setenv("DM_VK_GMEM_BYPASS","0",0);
-    /* Bounded, CPU-only host logging of actual sampled input IDs and
-     * host shader keys on the exposure pass. Unlike NANSCAN/TEX_STATS
-     * this does not add GPU dispatches or disable the encoder. */
-    if(p1_host_0221(build)){
-        setenv("DM_VK_RT_LOG","256x1",0);
-        setenv("DM_VK_RT_LOG_LINES","240",0);
-        /* 174: what the two exposure shaders leave in their buffers and who
-         * reads it. Read by the CPU, bounded; replaces 172's trace of every
-         * texture (DM_VK_TEX_PEEK). 175: fewer lines (4000 were 1000 frames),
-         * and the constants of the second, for its number of tiles. */
-        setenv("DM_VK_SB_PEEK","595d7a47ad27b74b,a1181f933d1a660e",0);
-        setenv("DM_VK_SB_WATCH","1",0);
-        setenv("DM_VK_UB_PEEK","595d7a47ad27b74b",0);
-        setenv("DM_VK_LOG_FROM","2500",0);
-        setenv("DM_VK_LOG_LINES","1500",0);
-    }
+    /* 176: the exposure diagnostics of 172-175 are gone. No 60 Hz vote for
+     * the window: on a 120 Hz panel the vote showed frames for 2 or 4
+     * refreshes and never 3, so a frame a little late stayed 33 ms. An
+     * experiment; DM_VK_FRAME_RATE=1 restores the host's vote. */
+    if(p1_host_0221(build))setenv("DM_VK_FRAME_RATE","0",0);
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
  * 0.2.2 family. P87 restores the 114 policy: the launcher's instance

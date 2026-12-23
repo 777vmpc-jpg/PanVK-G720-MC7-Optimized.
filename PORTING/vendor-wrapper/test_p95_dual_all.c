@@ -81,6 +81,9 @@ int main(int argc,char **argv){
   assert(!memcmp(o,w2,two)&&o[two/4]==1u<<16);free(o);
   if(i==E+3)assert(!memcmp(b+1,&m[e[i].mod+1],16));
  }
+ /* 176: the histogram module is taken in the default mode too */
+ {p91_entry k={.key=P98_KEY_BINS,.stage=5,.flags=4,.count=1};p91_mod one={.size=64};
+  assert(p96_base(&k,&one,1)==&one&&!p96_base(&k,&one,0));k.key^=1;assert(!p96_base(&k,&one,1)&&p96_base(&k,&one,2)==&one);}
  static const uint64_t watch[3]={P96_KEY_REDUCE,42,P96_KEY_HIST};
  assert(p96_visit(src,watch,3,say)==2&&seen==2);
  assert(duals==want);munmap(p,(size_t)ds.st_size);

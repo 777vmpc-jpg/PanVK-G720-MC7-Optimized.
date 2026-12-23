@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.175-FC-EXPOSURE2-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.176-FC-HIST-PACE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4904,20 +4904,20 @@ static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t share
 static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){
     char why[160];bool known;return p96_fc_why(w,n,on,shared,added,&known,why,sizeof why);
 }
-/* The exposure pair: one line each. Compute shaders of FC that still run as one-lane subgroups: a line with what P96 says of them and the
- * original module (zstd, base64), to tell which of them need more than one lane. MC7_FC_WARP32_DUMP=0 leaves the modules out of the log. */
+/* One line for each FC compute shader that the host would run as one-lane subgroups: replaced, or what P96 says of it. MC7_FC_WARP32_DUMP=1
+ * adds the original modules that were not replaced to the log (zstd, base64), to study them. */
 static const uint64_t p96_fc_watch[]={P96_KEY_HIST,P96_KEY_REDUCE,UINT64_C(0x6aa3af31831910f6),UINT64_C(0xc22e98a6160841e8),
-    UINT64_C(0xb0f8f9d1248d8af4),UINT64_C(0x0e63b702d529782e)};
+    UINT64_C(0xb0f8f9d1248d8af4),P98_KEY_BINS};
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;uint32_t added=0;char why[160];bool known;
     uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,&known,why,sizeof why);
     const bool pair=e->key==P96_KEY_HIST||e->key==P96_KEY_REDUCE;
     LOGI("%s FC compute shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",known?"P97":"P96",(unsigned long long)e->key,
-        e->local[0],e->local[1],e->local[2],e->shared,known&&d?"exposure averaged over the whole screen":
+        e->local[0],e->local[1],e->local[2],e->shared,known&&d?(e->key==P98_KEY_BINS?"histogram counts each pixel once":"exposure averaged over the whole screen"):
         !d?"left as it was: ":pair?"32-lane warps kept":"could keep its 32-lane warps (MC7_FC_WARP32=all)",why,n,on,added);
     free(d);
     if(known)return;
-    const char *off=getenv("MC7_FC_WARP32_DUMP");if(off&&!strcmp(off,"0"))return;
+    const char *dump=getenv("MC7_FC_WARP32_DUMP");if(!dump||strcmp(dump,"1"))return;
     size_t cap=ZSTD_compressBound(n*4);uint8_t *z=malloc(cap);size_t zn=z?ZSTD_compress(z,cap,w,n*4,19):0;
     if(z&&!ZSTD_isError(zn)&&zn&&zn<=96u*1024u){
         static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -4974,7 +4974,7 @@ static void p95_fc_prepare(const char *build){
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
     LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
-        mode==0?"off":mode==2?"all":"exposure pair",r==1?warped:0u);
+        mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
 }
 static void p59_gpu_prof(const char *build){

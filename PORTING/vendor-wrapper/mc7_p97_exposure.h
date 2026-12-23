@@ -12,6 +12,14 @@
  * P96 cannot help: warps past the last one skip the second sum, so a barrier
  * there would hang. These modules (test_p97/tile.comp, mean.comp) do the same sums in
  * the same order without subgroups. Used only for exactly the reviewed modules.
+ *
+ * P98 (118.40.176): 0e63b702d529782e counts a tile's pixels in 256 bins and adds
+ * them to a histogram. Each thread adds its own bin, and the warp's lanes with the
+ * same address first add up among themselves (a XOR butterfly over 32 lanes).
+ * Addresses are all different, so on real warps nothing is added; as one-lane
+ * subgroups every shuffle returns the own value and each thread adds its count 32
+ * times. test_p97/hist.comp adds it once. The other three FC compute shaders that
+ * run as one-lane subgroups take per-thread paths when the ballot is not full.
  */
 #ifndef MC7_P97_EXPOSURE_H
 #define MC7_P97_EXPOSURE_H
@@ -24,6 +32,7 @@ typedef struct { uint64_t hash; size_t words; const uint32_t *spv; size_t n; uin
 static const p97_swap p97_swaps[]={
  {UINT64_C(0xa830f40a2720aed7),19729,p97_tile_spv,sizeof p97_tile_spv/4,4096},   /* a1181f933d1a660e */
  {UINT64_C(0x92020c374fc2a200),19480,p97_mean_spv,sizeof p97_mean_spv/4,5120},   /* 595d7a47ad27b74b */
+ {UINT64_C(0x47fd683ee2e1c70a),2355,p97_hist_spv,sizeof p97_hist_spv/4,1024},    /* 0e63b702d529782e (P98) */
 };
 /* The replacement (malloc'd) for exactly these words, or NULL. hash: p95_hash of them.
  * added: workgroup bytes past what the original has (the table never shrinks). */

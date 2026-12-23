@@ -1,0 +1,34 @@
+#version 450
+// P98, tile histogram (stands for 0e63b702d529782e): a 16x16 group counts its pixels' 8-bit values in 256 bins of
+// workgroup memory, then each thread adds its own bin to the global histogram. The original adds up a warp's lanes
+// when they name one address, which they never do in real warps (address = thread index) but always do as one-lane
+// subgroups: the own value was then added for each of the 32 lanes, and every count came out 32 times too large.
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0,std140) uniform Support { uint s0; uint s1[8]; vec4 s2; vec4 s3; int s4; float scale[73]; };
+layout(set=0,binding=4,std140) uniform C3 { vec4 c3[4096]; };
+layout(set=0,binding=5,std140) uniform C0 { vec4 c0[4096]; };
+layout(set=0,binding=3,std430) buffer Out { uint total[]; };
+layout(set=0,binding=1) uniform sampler2D mask;
+layout(set=0,binding=2) uniform sampler2D value;
+shared uint bins[256];
+// the host's render scale of texture n, as the original applies it to a fetch coordinate
+int scaled(int v,int n){ return scale[1+n]==1.0 ? v : int(float(v)*scale[1+n]); }
+void main(){
+  uint x=(gl_WorkGroupID.x<<4)+gl_LocalInvocationID.x, y=(gl_WorkGroupID.y<<4)+gl_LocalInvocationID.y;
+  uint me=(gl_LocalInvocationID.y<<4)+gl_LocalInvocationID.x;
+  bool inside=x<floatBitsToUint(c3[0].x) && y<floatBitsToUint(c3[0].y);
+  uint bin=0u;
+  if(inside){
+    // a NaN or negative coordinate reads column or row 0
+    float u=trunc(float(x)*c3[0].z), v=trunc(float(y)*c3[0].w);
+    u=isnan(u)?0.0:max(u,0.0); v=isnan(v)?0.0:max(v,0.0);
+    if(!(texelFetch(mask,ivec2(scaled(int(uint(u)),0),scaled(int(uint(v)),0)),0).x>0.0))
+      bin=floatBitsToUint(texelFetch(value,ivec2(scaled(int(x),1),scaled(int(y),1)),0).x);
+  }
+  bins[me]=0u;
+  barrier();
+  if(inside) atomicAdd(bins[(bin<<2)>>2],1u);
+  barrier();
+  uint address=(me<<2)+floatBitsToUint(c0[49].x);
+  atomicAdd(total[uint(int(address)-(floatBitsToInt(c0[49].x)&(-64)))>>2],bins[me]);
+}
