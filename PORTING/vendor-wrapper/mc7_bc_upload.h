@@ -12,6 +12,7 @@
 #include "mc7_pool_bind.h"
 #include "mc7_push_journal.h"
 #include "mc7_cv12_copy.h"
+#include "mc7_fc173_sky.h"
 static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd);
 static VkFormat mc7_bc_format(VkFormat f){
     switch(f){
@@ -835,7 +836,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }
         /* Native images can also participate in mixed copies. Track these
          * for the FC trace only, without exposing them as emulated BC. */
-        if(r==VK_SUCCESS&&(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev||cv7_astc_only())){
+        if(r==VK_SUCCESS&&(atomic_load_explicit(&p40_fc_etc_device,memory_order_relaxed)==dev||cv7_astc_only()||
+            (ci&&fc173_sky_image(ci->format,ci->imageType,ci->extent,ci->mipLevels,ci->arrayLayers,ci->usage,ci->flags)&&p1_title("/0100C49025D3E000")&&p1_host_0221(getenv("DM_BUILD_COMMIT"))))){
             struct bc_image *i=malloc(sizeof(*i));
             if(i)bc_register_image(i,dev,*out,ci,VK_FORMAT_UNDEFINED,VK_FORMAT_UNDEFINED,ci->format);
         }
@@ -1042,8 +1044,34 @@ static VKAPI_ATTR void VKAPI_CALL bc_destroy_image(VkDevice dev,VkImage img,cons
     pthread_mutex_unlock(&r47_image_mu);
     BC_FN(PFN_vkDestroyImage,fn,"vkDestroyImage",dev);if(fn)fn(dev,img,a);
 }
+/* 173: only the observed FC b208 environment probe. The lookup is
+ * once per matching view creation, not in descriptor updates/draws. */
+static bool fc173_sky_on(void){
+    const char *e=getenv("MC7_FC_SKY_LIGHT");
+    return (!e||strcmp(e,"1"))&&p1_title("/0100C49025D3E000")&&p1_host_0221(getenv("DM_BUILD_COMMIT"));
+}
+static bool fc173_sky_tracked(VkDevice dev,VkImage img){
+    bool found=false;
+    pthread_mutex_lock(&r47_image_mu);
+    for(const struct bc_image *i=bc_images[bc_image_bucket(img)];i;i=i->next)
+        if(i->dev==dev&&i->image==img){
+            found=i->format==VK_FORMAT_UNDEFINED&&fc173_sky_image(i->native_format,i->type,i->extent,i->mip_levels,i->array_layers,i->usage,i->flags);
+            break;
+        }
+    pthread_mutex_unlock(&r47_image_mu);
+    return found;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_view(VkDevice dev,const VkImageViewCreateInfo *ci,const VkAllocationCallbacks *a,VkImageView *out){
     BC_FN(PFN_vkCreateImageView,fn,"vkCreateImageView",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
+    if(fc173_sky_view_shape(ci)&&fc173_sky_on()&&fc173_sky_tracked(dev,ci->image)){
+        VkImageViewCreateInfo sky;VkImageViewUsageCreateInfo usage;
+        if(fc173_sky_make_view(ci,&sky,&usage)){
+            VkResult r=fn(dev,&sky,a,out);
+            if(r==VK_SUCCESS){LOGI("FC173 sky probe: sampled RGB disabled image=%p view=%p, 128x128 six faces six mips",(void*)ci->image,(void*)*out);return r;}
+            if(r==VK_ERROR_DEVICE_LOST||r==VK_ERROR_OUT_OF_HOST_MEMORY||r==VK_ERROR_OUT_OF_DEVICE_MEMORY)return r;
+            LOGI("FC173 sky probe view refused (%d); original view retained",r);
+        }
+    }
     VkFormat etc=VK_FORMAT_UNDEFINED;
     /* MC7_3D_FLAT: a 2D / 2D-array view of a 3D image made without the
      * 2D-array flag is not valid: refused, the host reads it as unbound. */

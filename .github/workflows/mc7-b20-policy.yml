@@ -1,7 +1,7 @@
-name: MC7 172 FC half normalization policy
+name: MC7 173 FC sky radiance policy
 on:
   push:
-    branches: [mali/mc7-172-fc-half]
+    branches: [mali/mc7-173-fc-sky]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

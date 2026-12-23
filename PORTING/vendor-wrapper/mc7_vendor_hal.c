@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.172-FC-HALF-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.173-FC-SKY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3558,9 +3558,9 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                  * Never retry device loss or exhaustion. */
                 const char *fixed_env=getenv("MC7_FC_FIXED_EXPOSURE");
                 const bool fixed=exact_half&&twin_cand[i]==4&&fc171_target(w,bytes/4)&&
-                    (!fixed_env||strcmp(fixed_env,"0"));
+                    (fixed_env&&!strcmp(fixed_env,"1"));
                 const char *half_env=getenv("MC7_FC_HALF_EXPOSURE");
-                const bool half=fixed&&(!half_env||strcmp(half_env,"0"));
+                const bool half=fixed&&half_env&&!strcmp(half_env,"1");
                 for(unsigned attempt=0;attempt<(exact_half?2u+(unsigned)fixed+(unsigned)half:1u);attempt++){
                     size_t on=0;unsigned hv=0,hs=0;
                     bool half_try=half&&attempt==0;

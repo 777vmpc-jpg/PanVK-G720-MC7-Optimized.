@@ -1,7 +1,7 @@
 name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-172-fc-half]
+    branches: [mali/mc7-173-fc-sky]
     paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:
@@ -43,6 +43,8 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc172_half.c -o /tmp/test-fc172
           /tmp/test-fc172 /tmp/fc171-in.spv /tmp/fc172-out.spv
           spirv-val --target-env vulkan1.1 /tmp/fc172-out.spv
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_fc173_sky.c -o /tmp/test-fc173
+          /tmp/test-fc173
           cc -std=c11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_p84_alpha.c -o /tmp/test-p84
           printf '%s\n' '#version 450' 'layout(constant_id=1) const uint af=0u;' 'layout(location=0) out vec4 c;' 'void main(){ uint f=af; if(f==1u) discard; c=vec4(1); }' >/tmp/p84.frag
           glslangValidator -V /tmp/p84.frag -o /tmp/p84-original.spv

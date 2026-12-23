@@ -30,11 +30,7 @@ int main(int argc,char **argv){
         assert(mc7_cv6_performance(host)==(i==0||i==1||i==2||i==4));
         /* B22: B5 FC policy, host defaults for these three switches. */
         assert(!getenv("DM_VK_IMG_DEAD")&&!getenv("DM_VK_ZSHARE"));
-        if(i==0&&p1_host_0221(host)){
-            assert(!strcmp(getenv("DM_VK_RT_LOG"),"256x1"));
-            assert(!strcmp(getenv("DM_VK_RT_LOG_LINES"),"240"));
-            assert(!strcmp(getenv("DM_VK_TEX_PEEK"),"all")&&!strcmp(getenv("DM_VK_LOG_FROM"),"2500")&&!strcmp(getenv("DM_VK_LOG_LINES"),"1600"));
-        }else assert(!getenv("DM_VK_RT_LOG")&&!getenv("DM_VK_RT_LOG_LINES")&&!getenv("DM_VK_TEX_PEEK")&&!getenv("DM_VK_LOG_FROM")&&!getenv("DM_VK_LOG_LINES"));
+        assert(!getenv("DM_VK_RT_LOG")&&!getenv("DM_VK_RT_LOG_LINES")&&!getenv("DM_VK_TEX_PEEK")&&!getenv("DM_VK_LOG_FROM")&&!getenv("DM_VK_LOG_LINES"));
         if(i==0){
             assert(!strcmp(getenv("MC7_NAN_GUARD"),"0")&&!strcmp(getenv("MC7_NAN_HOLD"),"1"));
             assert(!strcmp(getenv("DM_VK_POOL_FB"),"1")&&!strcmp(getenv("DM_VK_TABLE_PREMAKE"),"1"));
