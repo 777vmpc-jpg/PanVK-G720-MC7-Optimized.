@@ -1,7 +1,7 @@
-name: MC7 189 FC replay light policy
+name: MC7 190 FC lag policy
 on:
   push:
-    branches: [mali/mc7-189-fc-replay]
+    branches: [mali/mc7-190-fc-lag]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

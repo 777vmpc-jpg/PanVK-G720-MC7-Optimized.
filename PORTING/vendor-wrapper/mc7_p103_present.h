@@ -49,6 +49,10 @@
  * videos as before P106. The pixel shader now stores the level it was given, a vec4 at `state` (a buffer of the driver's, by address),
  * and the vertex shader starts from it: see level.vert. 189: followed at once when it is far off, and by a better sign of a cut. Without the two device features
  * (bufferDeviceAddress, fragmentStoresAndAtomics) the level is measured afresh as before.
+ * 190: measured in the vertex stage the 1296 points were read one after the other, by one vertex, with nothing else to run: the host logs have
+ * the time a picture takes beyond the game's own GPU work at 2.7 ms (173 to 180), 4.2 (185, measured) and 5.6 (188, measured and held).
+ * Now 108 invocations of a compute shader read them just before the pass, the vertex shader hands the level on, and the pixel shader
+ * stores nothing. MC7_FC_LIGHT_CS=0, or no compute pipeline: as in 189.
  * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 74 unless set; 100 as play. The draw says which
  * by its first instance.
  */
@@ -243,25 +247,37 @@ static inline uint32_t p106_scene(const char *s){
  if(*end||v<0)return P106_SCENE;
  return !v?100u:v<40?40u:v>130?130u:(uint32_t)v;
 }
-/* P106's shader (malloc'd) for the host's vertex shader w: fsr.vert or rot.vert, by their exact words; NULL for any other */
-static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
- const uint32_t *v=NULL;size_t m=0;
- if(!percent)return NULL;
-#define P106_USE(x) (v=state?p106_##x##_held_spv:p106_##x##_spv,m=(state?sizeof p106_##x##_held_spv:sizeof p106_##x##_spv)/4)
- if(n==213&&p103_hash(w,n)==UINT64_C(0x7c6da16f8313935a))P106_USE(cover);
- else if(n==314&&p103_hash(w,n)==UINT64_C(0x2895c94dc2b9bb6e))P106_USE(turned);
-#undef P106_USE
- if(!v)return NULL;
+/* m words of a P106 shader (malloc'd) with the specialisation constants written in by their number: TONE, SCENE, the address; need: which it must have */
+static inline uint32_t *p106_fill(const uint32_t *v,size_t m,uint32_t percent,uint32_t scene,uint64_t state,uint32_t need,size_t *on){
  uint32_t *o=malloc(m*4);if(!o)return NULL;
  memcpy(o,v,m*4);
- /* the specialisation constants by their number: TONE, SCENE, the address */
  const float t=(float)percent/100.0f,sc=(float)scene/100.0f;uint32_t val[4]={0,0,(uint32_t)state,(uint32_t)(state>>32)},id[4]={0};unsigned set=0;
  memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);
  for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16){
   if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<4)id[o[i+3]]=o[i+1];
   if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<4;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
  }
- if(set!=(state?15u:3u)){free(o);return NULL;}
+ if(set!=need){free(o);return NULL;}
  *on=m;return o;
+}
+/* the host's vertex shader w by its exact words: 1 fsr.vert, 2 rot.vert, 0 any other */
+static inline int p106_host_vertex(const uint32_t *w,size_t n){
+ return n==213&&p103_hash(w,n)==UINT64_C(0x7c6da16f8313935a)?1:n==314&&p103_hash(w,n)==UINT64_C(0x2895c94dc2b9bb6e)?2:0;
+}
+/* P106's shader for the host's vertex shader w, NULL for any other */
+static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
+ const int k=percent?p106_host_vertex(w,n):0;
+ if(!k)return NULL;
+#define P106_USE(x) p106_fill(p106_##x##_spv,sizeof p106_##x##_spv/4,percent,scene,state,state?15u:3u,on)
+ return state?k==1?P106_USE(cover_held):P106_USE(turned_held):k==1?P106_USE(cover):P106_USE(turned);
+#undef P106_USE
+}
+/* 190: the same measuring as a compute shader of 108 invocations, which leaves the level at `state`, and the vertex shader that hands it on */
+static inline uint32_t *p106_light(uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
+ return percent&&state?p106_fill(p106_light_spv,sizeof p106_light_spv/4,percent,scene,state,15u,on):NULL;
+}
+static inline uint32_t *p106_vertex_seen(const uint32_t *w,size_t n,uint64_t state,size_t *on){
+ const int k=state?p106_host_vertex(w,n):0;
+ return k==1?p106_fill(p106_cover_seen_spv,sizeof p106_cover_seen_spv/4,0,0,state,12u,on):k==2?p106_fill(p106_turned_seen_spv,sizeof p106_turned_seen_spv/4,0,0,state,12u,on):NULL;
 }
 #endif

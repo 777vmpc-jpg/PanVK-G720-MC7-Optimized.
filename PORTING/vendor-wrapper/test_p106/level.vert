@@ -1,8 +1,15 @@
 #version 450
-#ifdef HELD
+#ifdef LIGHT
+#define HELD
+#endif
+#if defined(HELD)||defined(SEEN)
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
+#ifdef LIGHT
+layout(buffer_reference,std430,buffer_reference_align=16) buffer State { vec4 v; };
+#else
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer State { vec4 v; };
+#endif
 layout(constant_id=2) const uint LOW=0u;    // the address, written in the words
 layout(constant_id=3) const uint HIGH=0u;
 #endif
@@ -18,17 +25,31 @@ layout(constant_id=3) const uint HIGH=0u;
 // is let be and a large one is followed at once, so no cut has to be known for the level; six parts of the picture tell a cut for the kind.
 // gl_InstanceIndex, which the driver sets and the host has at 0: 1 = replay, cutscene or close shot (SCENE). It takes effect at a cut and
 // inside a shot comes over 45 pictures, so that a shot whose kind comes and goes does not pulse.
+// 190: read one after the other by one vertex, the 1296 points kept the whole GPU waiting for about 3 ms of every picture. With -DLIGHT this
+// is a compute shader, run just before the host's pass: 108 invocations read 12 points each, the first of them does the rest and leaves the
+// level at State; with -DSEEN the covering triangle, which only hands that on. The sums and the filter are the same lines for all.
+#ifdef LIGHT
+layout(local_size_x=108) in;
+layout(push_constant) uniform K { uint close; } kind_;
+#endif
+#ifndef SEEN
 layout(set=0,binding=0) uniform sampler2D picture;
+#endif
+#ifndef LIGHT
 layout(location=7) flat out vec4 level;   // the level; twice the pictures since the last cut plus the kind, 0 to 1; six parts' means, three to a number
 #ifdef TURNED
 layout(push_constant) uniform P { vec4 m; vec2 t; } pc;
 layout(location=0) out vec2 uv;
 #endif
+#endif
+#ifndef SEEN
 const vec3 Y=vec3(0.2126,0.7152,0.0722);
 layout(constant_id=0) const float TONE=1.0;   // the defaults are overwritten in the words: MC7_FC_LEVEL / 100
 layout(constant_id=1) const float SCENE=1.0;  // MC7_FC_SCENE / 100, of TONE
 const float PITCH=0.135,WHOLE=0.150;    // light: what the pitch, and a picture without one, may have at most (the play camera: 0.14 to 0.16)
+#endif
 const float FLOOR=0.45;
+#ifndef SEEN
 const float CUT=0.025,CUT_KIND=0.015;   // of the scale, the six parts from one picture to the next; the second when another kind is due
 const float STILL=0.015,QUICK=15.0;     // the difference let be; how soon the rest of it is followed: 1/15 more, at once
 vec3 parts(float v){ return vec3(mod(v,256.0),mod(floor(v/256.0),256.0),floor(v/65536.0)); }
@@ -40,23 +61,45 @@ float hold(float m,float t){
   float M=pow(m,1.0/2.2),T=pow(t,1.0/2.2);
   return (T*M+sqrt(T*T*M*M+4.0*M*T*(1.0-M)))/(2.0*M);
 }
+float all=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
+void point(int x,int y){
+  vec3 c=light(clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0));
+  float l=dot(c,Y),gr=c.y/max(c.x,1e-4),bg=c.z/max(c.y,1e-4);
+  // grass: green over red, little blue; not pure green, not as bright as a lit board
+  float k=smoothstep(1.08,1.3,gr)*(1.0-smoothstep(2.2,3.0,gr))*(1.0-smoothstep(0.36,0.5,bg))*smoothstep(0.004,0.012,l)*(1.0-smoothstep(0.55,0.7,l));
+  all+=min(l,0.6); pitch+=k*l; weight+=k;
+  vec3 at=sqrt(l)*vec3(equal(ivec3(x/16),ivec3(0,1,2)));if(y<14)top+=at;else low+=at;
+}
+#endif
+#ifdef LIGHT
+shared vec3 part[108][3];
+#endif
 void main(){
+#ifndef LIGHT
   vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);
   gl_Position=vec4(p*2.0-1.0,0.0,1.0);
 #ifdef TURNED
   uv=vec2(dot(pc.m.xy,p),dot(pc.m.zw,p))+pc.t;
 #endif
-  float all=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
-  for(int y=0;y<27;y++)for(int x=0;x<48;x++){
-    vec3 c=light(clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0));
-    float l=dot(c,Y),gr=c.y/max(c.x,1e-4),bg=c.z/max(c.y,1e-4);
-    // grass: green over red, little blue; not pure green, not as bright as a lit board
-    float k=smoothstep(1.08,1.3,gr)*(1.0-smoothstep(2.2,3.0,gr))*(1.0-smoothstep(0.36,0.5,bg))*smoothstep(0.004,0.012,l)*(1.0-smoothstep(0.55,0.7,l));
-    all+=min(l,0.6); pitch+=k*l; weight+=k;
-    vec3 at=sqrt(l)*vec3(equal(ivec3(x/16),ivec3(0,1,2)));if(y<14)top+=at;else low+=at;
-  }
+#endif
+#ifdef SEEN
+  vec4 v=State(uvec2(LOW,HIGH)).v;
+  level=v.x>=FLOOR&&v.x<=1.0?v:vec4(1.0,0.0,0.0,0.0);      // nothing measured yet, or not a number: the picture as it is
+#else
+#ifdef LIGHT
+  int me=int(gl_LocalInvocationIndex);
+  for(int i=me*12;i<me*12+12;i++)point(i%48,i/48);
+  part[me][0]=vec3(all,pitch,weight);part[me][1]=top;part[me][2]=low;
+  memoryBarrierShared();barrier();
+  if(me!=0)return;
+  for(int i=1;i<108;i++){vec3 a=part[i][0];all+=a.x;pitch+=a.y;weight+=a.z;top+=part[i][1];low+=part[i][2];}
+  const float kind_is=kind_.close==1u?1.0:0.0;
+#else
+  for(int y=0;y<27;y++)for(int x=0;x<48;x++)point(x,y);
+  const float kind_is=gl_InstanceIndex==1?1.0:0.0;
+#endif
   all/=1296.0; pitch/=max(weight,1e-3);
-  float share=smoothstep(0.06,0.3,weight/1296.0),kind=gl_InstanceIndex==1?1.0:0.0,age=0.0;
+  float share=smoothstep(0.06,0.3,weight/1296.0),kind=kind_is,age=0.0;
   float a=pack(top/224.0),b=pack(low/208.0);
 #ifdef HELD
   vec4 was=State(uvec2(LOW,HIGH)).v;
@@ -81,5 +124,10 @@ void main(){
     to=clamp(was.x+0.03*d+sign(d)*x*min(1.0,x*QUICK),FLOOR,1.0);
   }
 #endif
+#ifdef LIGHT
+  State(uvec2(LOW,HIGH)).v=vec4(to,2.0*age+kind,a,b);
+#else
   level=vec4(to,2.0*age+kind,a,b);
+#endif
+#endif
 }

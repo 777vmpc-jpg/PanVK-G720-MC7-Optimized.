@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.189-FC-REPLAY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.190-FC-LAG-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3443,9 +3443,11 @@ static atomic_uint p106_open;
 static _Thread_local bool p106_measured;   /* the vertex module made last here gives the level */
 /* 188: where the level is left between pictures. 16 bytes for each pair of modules, in one small buffer the pixel shader writes and the
  * vertex shader reads, by address. Host visible, so the log can say how steady it was. Kept until the process ends. */
-enum { P106_SLOTS = 64 };
+enum { P106_SLOTS = 64, P106_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT };
 static _Thread_local unsigned p106_slot;
+static _Thread_local bool p106_lit;   /* 190: that module only hands on what the compute shader left */
 static atomic_bool p106_can;   /* the device was made with both features */
+static atomic_bool p106_can_light;   /* with bufferDeviceAddress, all that the compute shader needs */
 static pthread_mutex_t p106_mu = PTHREAD_MUTEX_INITIALIZER;
 static VkDevice p106_dev; static uint64_t p106_at; static float *p106_seen; static unsigned p106_used;
 static void p106_features(const VkDeviceCreateInfo *ci) {
@@ -3455,7 +3457,7 @@ static void p106_features(const VkDeviceCreateInfo *ci) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) address |= ((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES) address |= ((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
     }
-    atomic_store(&p106_can, store && address);
+    atomic_store(&p106_can, store && address); atomic_store(&p106_can_light, address);
 }
 static bool p106_memory(VkDevice dev) {   /* p106_mu held */
     PFN_vkCreateBuffer cb = (PFN_vkCreateBuffer)r56_cached_proc(dev, "vkCreateBuffer");
@@ -3491,7 +3493,7 @@ static bool p106_memory(VkDevice dev) {   /* p106_mu held */
 /* The next free 16 bytes, or 0: then the level is measured afresh for each picture. */
 static uint64_t p106_state(VkDevice dev, unsigned *slot) {
     uint64_t at = 0;
-    if (!atomic_load(&p106_can)) return 0;
+    if (!atomic_load(&p106_can) && !atomic_load(&p106_can_light)) return 0;
     pthread_mutex_lock(&p106_mu);
     if ((p106_dev == dev || p106_memory(dev)) && p106_used < P106_SLOTS) { *slot = p106_used++; at = p106_at + 16u * *slot; }
     pthread_mutex_unlock(&p106_mu);
@@ -3520,36 +3522,113 @@ static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescript
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
     const VkDescriptorSetLayoutBinding *b = ci && !ci->pNext && !ci->flags && ci->bindingCount == 1 ? ci->pBindings : NULL;
     if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p106_level(getenv("MC7_FC_LEVEL"))) return f(dev, ci, a, out);
-    VkDescriptorSetLayoutBinding w = *b; w.stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+    VkDescriptorSetLayoutBinding w = *b; w.stageFlags |= P106_STAGES;
     VkDescriptorSetLayoutCreateInfo c = *ci; c.pBindings = &w;
     const VkResult r = f(dev, &c, a, out);
     if (r == VK_SUCCESS) atomic_fetch_add(&p106_open, 1);
     return r;
 }
+/* 190: the light measured by a compute shader between the host's barrier and its pass, see mc7_p103_present.h. One pipeline, one place for the
+ * level; the set is the host's own, whose layout is made just like this one (p106_layout), so it can be bound to either. */
+static struct { VkDevice dev; bool tried; uint64_t at; unsigned slot; VkPipelineLayout layout; VkPipeline pipe;
+    PFN_vkCmdBindPipeline bind; PFN_vkCmdBindDescriptorSets sets; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdPipelineBarrier barrier; } p106_cs;   /* p106_cs_mu until made */
+static pthread_mutex_t p106_cs_mu = PTHREAD_MUTEX_INITIALIZER;
+static atomic_bool p106_cs_on;
+static uint64_t p106_light_at(VkDevice dev, uint32_t percent, uint32_t scene, unsigned *slot) {
+    uint64_t at = 0;
+    const char *e = getenv("MC7_FC_LIGHT_CS");
+    if ((e && !strcmp(e, "0")) || !atomic_load(&p106_can_light)) return 0;
+    pthread_mutex_lock(&p106_cs_mu);
+    if (!p106_cs.tried) {
+        p106_cs.tried = true; p106_cs.dev = dev;
+        PFN_vkCreateShaderModule sm = (PFN_vkCreateShaderModule)r56_cached_proc(dev, "vkCreateShaderModule");
+        PFN_vkDestroyShaderModule ds = (PFN_vkDestroyShaderModule)r56_cached_proc(dev, "vkDestroyShaderModule");
+        PFN_vkCreatePipelineLayout pl = (PFN_vkCreatePipelineLayout)r56_cached_proc(dev, "vkCreatePipelineLayout");
+        PFN_vkCreateComputePipelines cp = (PFN_vkCreateComputePipelines)r56_cached_proc(dev, "vkCreateComputePipelines");
+        PFN_vkCreateDescriptorSetLayout sl = atomic_load(&p106_n_dsl);   /* the host's way, so that both layouts are the same */
+        p106_cs.bind = (PFN_vkCmdBindPipeline)r56_cached_proc(dev, "vkCmdBindPipeline");
+        p106_cs.sets = (PFN_vkCmdBindDescriptorSets)r56_cached_proc(dev, "vkCmdBindDescriptorSets");
+        p106_cs.push = (PFN_vkCmdPushConstants)r56_cached_proc(dev, "vkCmdPushConstants");
+        p106_cs.dispatch = (PFN_vkCmdDispatch)r56_cached_proc(dev, "vkCmdDispatch");
+        p106_cs.barrier = (PFN_vkCmdPipelineBarrier)r56_cached_proc(dev, "vkCmdPipelineBarrier");
+        VkResult r = VK_ERROR_INITIALIZATION_FAILED; VkShaderModule m = VK_NULL_HANDLE; VkDescriptorSetLayout set = VK_NULL_HANDLE; size_t n = 0;
+        unsigned mine = P106_SLOTS; const uint64_t to = p106_state(dev, &mine);
+        uint32_t *w = to ? p106_light(percent, scene, to, &n) : NULL;
+        if (w && sm && ds && pl && cp && sl && p106_cs.bind && p106_cs.sets && p106_cs.push && p106_cs.dispatch && p106_cs.barrier) {
+            const VkShaderModuleCreateInfo mi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = n * 4, .pCode = w };
+            const VkDescriptorSetLayoutBinding b = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | P106_STAGES, NULL };
+            const VkDescriptorSetLayoutCreateInfo si = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b };
+            const VkPushConstantRange pc = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 4 };
+            const VkPipelineLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &set, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc };
+            r = sm(dev, &mi, NULL, &m);
+            if (!r) r = sl(dev, &si, NULL, &set);
+            if (!r) r = pl(dev, &li, NULL, &p106_cs.layout);
+            const VkComputePipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main" }, .layout = p106_cs.layout };
+            if (!r) r = cp(dev, VK_NULL_HANDLE, 1, &ci, NULL, &p106_cs.pipe);
+            if (m) ds(dev, m, NULL);
+        }
+        free(w);
+        if (!r && p106_cs.pipe) { p106_cs.at = to; p106_cs.slot = mine; atomic_store_explicit(&p106_cs_on, true, memory_order_release); }
+        LOGI("P106 the light measured by a compute shader of its own: result %d, %zu words%s (MC7_FC_LIGHT_CS=0: in the vertex stage)", r, n, p106_cs.at ? "" : "; in the vertex stage instead");
+    }
+    if (p106_cs.dev == dev) { at = p106_cs.at; *slot = p106_cs.slot; }
+    pthread_mutex_unlock(&p106_cs_mu);
+    return at;
+}
+/* The host's pass begun a little later: at its first set, which names the picture. Pipelines, sets and constants may be given before a pass. */
+static _Thread_local struct { VkCommandBuffer cb; PFN_vkCmdBeginRendering f; VkRenderingInfo ri; VkRenderingAttachmentInfo c; } p106_wait;
+static bool p106_later(VkCommandBuffer cb, const VkRenderingInfo *ri, PFN_vkCmdBeginRendering f) {
+    if (!f || p101_cb.cb != cb || !p101_cb.present || !atomic_load_explicit(&p106_cs_on, memory_order_acquire) || ri->pNext || ri->pColorAttachments->pNext) return false;
+    p106_wait.cb = cb; p106_wait.f = f; p106_wait.ri = *ri; p106_wait.c = ri->pColorAttachments[0]; p106_wait.ri.pColorAttachments = &p106_wait.c;
+    return true;
+}
+static void p106_begin_now(VkCommandBuffer cb) {
+    if (!p106_wait.cb || p106_wait.cb != cb) return;
+    p106_wait.cb = VK_NULL_HANDLE; p106_wait.f(cb, &p106_wait.ri);
+}
+static _Atomic(PFN_vkCmdBindDescriptorSets) p106_n_sets;
+static VKAPI_ATTR void VKAPI_CALL p106_sets(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t first, uint32_t n, const VkDescriptorSet *sets, uint32_t dn, const uint32_t *d) {
+    PFN_vkCmdBindDescriptorSets f = atomic_load_explicit(&p106_n_sets, memory_order_relaxed);
+    if (p106_wait.cb && p106_wait.cb == cb) {
+        if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && !first && n == 1 && !dn && sets) {
+            pthread_mutex_lock(&p103_mu); const uint32_t close = p103_scene == P101_SCENE_CLOSE; pthread_mutex_unlock(&p103_mu);
+            p106_cs.bind(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p106_cs.pipe);
+            p106_cs.sets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p106_cs.layout, 0, 1, sets, 0, NULL);
+            p106_cs.push(cb, p106_cs.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &close);
+            p106_cs.dispatch(cb, 1, 1, 1);
+            const VkMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT };
+            p106_cs.barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, NULL, 0, NULL);
+        }
+        p106_begin_now(cb);
+    }
+    if (f) f(cb, point, layout, first, n, sets, dn, d);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
     PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
-    const bool measured = p106_measured; const unsigned slot = p106_slot; p106_measured = false;
+    const bool measured = p106_measured, lit = p106_lit; const unsigned slot = p106_slot; p106_measured = p106_lit = false;
     const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
     if (!what && ci && ci->pCode && !(ci->codeSize % 4) && atomic_load_explicit(&p106_open, memory_order_relaxed) && p99_on()) {
         const uint32_t percent = p106_level(getenv("MC7_FC_LEVEL")), scene = p106_scene(getenv("MC7_FC_SCENE"));
         size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, 0, &vn);
-        unsigned mine = P106_SLOTS;
+        unsigned mine = P106_SLOTS; bool light = false;
         if (v) {   /* one of the host's two: its own place to keep the level, if the device can */
-            const uint64_t at = p106_state(dev, &mine);
-            size_t hn = 0; uint32_t *h = at ? p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, at, &hn) : NULL;
+            uint64_t at = p106_light_at(dev, percent, scene, &mine);
+            size_t hn = 0; uint32_t *h = at ? p106_vertex_seen(ci->pCode, ci->codeSize / 4, at, &hn) : NULL;
+            light = h != NULL;
+            if (!h && atomic_load(&p106_can)) { at = p106_state(dev, &mine); h = at ? p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, at, &hn) : NULL; }
             if (h) { free(v); v = h; vn = hn; } else mine = P106_SLOTS;
         }
         if (v) {
             VkShaderModuleCreateInfo m = *ci; m.pCode = v; m.codeSize = vn * 4;
             const VkResult r = f(dev, &m, a, out); free(v);
-            LOGI("P106 the finished picture is measured in the host's covering triangle: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off), replays and close shots %u %% of that (MC7_FC_SCENE); level %s", ci->codeSize / 4, vn, r, percent, scene, mine < P106_SLOTS ? "held from picture to picture" : "measured afresh");
-            if (r == VK_SUCCESS) { p106_measured = true; p106_slot = mine; return r; }
+            LOGI("P106 the finished picture is measured %s: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off), replays and close shots %u %% of that (MC7_FC_SCENE); level %s", light ? "just before the host's covering triangle" : "in the host's covering triangle", ci->codeSize / 4, vn, r, percent, scene, mine < P106_SLOTS ? "held from picture to picture" : "measured afresh");
+            if (r == VK_SUCCESS) { p106_measured = true; p106_slot = mine; p106_lit = light; return r; }
         }
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
@@ -3572,6 +3651,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_set_viewport(VkCommandBuffer cb, uint32_t
 static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) {
     PFN_vkCmdDraw f = atomic_load_explicit(&p101_n_draw, memory_order_relaxed);
     PFN_vkCmdSetViewport s = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
+    p106_begin_now(cb);
     if (!f) return;
     if (p101_cb.cb != cb || !p101_cb.vp || vc != 3 || ic != 1 || !s || !(p101_cb.show || p101_cb.present)) { f(cb, vc, ic, fv, fi); return; }
     const bool present = p101_cb.present;
@@ -3604,6 +3684,7 @@ static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name) return real;
     if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
     if (!strcmp(name, "vkCmdDraw")) { atomic_store(&p101_n_draw, (PFN_vkCmdDraw)real); return (PFN_vkVoidFunction)p101_draw; }
+    if (!strcmp(name, "vkCmdBindDescriptorSets")) { atomic_store(&p106_n_sets, (PFN_vkCmdBindDescriptorSets)real); return (PFN_vkVoidFunction)p106_sets; }
     if (!strcmp(name, "vkCreateDescriptorSetLayout")) { atomic_store(&p106_n_dsl, (PFN_vkCreateDescriptorSetLayout)real); return (PFN_vkVoidFunction)p106_layout; }
     if (!strcmp(name, "vkCreateShaderModule")) { atomic_store(&p103_n_sm, (PFN_vkCreateShaderModule)real); return (PFN_vkVoidFunction)p103_shader; }
     return real;
@@ -3629,12 +3710,14 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRen
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
+    if (p106_later(cb, ri, f)) return;
     if (f) f(cb, ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
+    if (p106_later(cb, ri, f)) return;
     if (f) f(cb, ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rp(VkCommandBuffer cb) {
@@ -3654,11 +3737,13 @@ static VKAPI_ATTR void VKAPI_CALL p68_end_rp2khr(VkCommandBuffer cb, const VkSub
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rend(VkCommandBuffer cb) {
     p68_cb_set(cb, false);
+    p106_begin_now(cb);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erend);
     if (f) f(cb);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
     p68_cb_set(cb, false);
+    p106_begin_now(cb);
     PFN_vkCmdEndRendering f = atomic_load(&p68_n_erendkhr);
     if (f) f(cb);
 }
@@ -5292,9 +5377,7 @@ static void p59_gpu_prof(const char *build){
     /* Profiling disables encoder overlap and adds full barriers. Default off
      * after the 143 capture; explicit MC7_GPU_PROF remains available. */
     const char *o=getenv("MC7_GPU_PROF");
-    /* 177: FC on 0.2.2.1, one frame in 1200 (about 25 s): which passes the GPU's
-     * time goes to is not known since the 143. Only that frame is slowed down. */
-    if(!o&&p1_host_0221(build)&&p1_title("/0100C49025D3E000"))o="1200";
+    /* 177 to 189 had one frame in 1200 profiled for FC on 0.2.2.1. Read (190), and that frame is held up: off again unless asked. */
     bool on=nx_compat_mode()&&o&&atoi(o)>0&&
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
