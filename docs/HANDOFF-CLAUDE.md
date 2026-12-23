@@ -904,3 +904,11 @@ Cache da 183 (P104): cerca de 20 % menos imagens criadas em partida, FPS igual (
 P105: quadros de 150 ms ou mais no log do driver, com páginas relidas e imagens criadas. `MC7_FC_LONG=0` desliga.
 Sparking! ZERO: usuário relata texturas faltando; nada mudou para o jogo entre 172 e 184 (tudo atrás do título do FC). Falta o log do DB; testar `MC7_DB_TEX114=1`.
 Não testado em aparelho.
+
+## 118.40.185 — FC: toda câmera na luz do jogo (P106), brancos mais fracos
+184 no aparelho: grama 103–109 na partida, 149 na câmera de transmissão, 161–167 no escanteio, ~154 no close; no vídeo fica em 149 e depois funde para 114, então é a câmera que assenta mais clara, não a adaptação. O P97 não alcança isso.
+P106 (`mc7_p103_present.h`, `test_p106/level.vert`, `mc7_p106_spv.h`): o vertex shader do último desenho do host (`fsr.vert` / `rot.vert`, reconhecidos pelas palavras) é trocado pelo nosso, que mede a imagem pronta em 576 pontos (grama; sem grama, a imagem toda) e passa o nível ao pixel shader do P103. Mesmo quadro, sem memória, nunca clareia, piso 0,6. O layout de descritores do host (1 imagem, só FRAGMENT) é aberto ao VERTEX em `p106_layout`; sem isso ou sem o vertex reconhecido, o pixel shader fica sem o nível. Menus intactos.
+Curva: joelho 30 % / topo 52 % em luz (58 % / 75 % da tela). Chaves: `MC7_FC_LEVEL` (60..160, 0 desliga), `MC7_FC_HILIGHT` (64 = 184).
+Sparking! ZERO: primeiro log do DB (184, 25 s): nenhum erro de textura no driver. Nada alterado. O usuário diz que uma build que mandou roda com as texturas certas; a única enviada é a 172 (a confirmar). Pela leitura do diff, 172 e 184 executam o mesmo código neste título. Para decidir: 172 contra 185 na mesma cena, com foto.
+Travadas em carregamento, início e cortes: não tratadas (o driver gasta ~74 ms em quadros de até 2,4 s).
+Não testado em aparelho.

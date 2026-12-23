@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.184-FC-LUZ-CORTE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.185-FC-NIVEL-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3432,19 +3432,46 @@ static void p105_picture(uint64_t now) {   /* the present thread only */
     last = now; faults = ru.ru_majflt; images = i; us = u;
 }
 static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
+/* P106 (118.40.185): see mc7_p103_present.h. The host's present sets hold one image at binding 0, for the pixel shader only: opened to
+ * the vertex stage as well, where the picture is measured. The host makes a pipeline's two modules one after the other on one thread. */
+static _Atomic(PFN_vkCreateDescriptorSetLayout) p106_n_dsl;
+static atomic_uint p106_open;
+static _Thread_local bool p106_measured;   /* the vertex module made last here gives the level */
+static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
+    PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
+    if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkDescriptorSetLayoutBinding *b = ci && !ci->pNext && !ci->flags && ci->bindingCount == 1 ? ci->pBindings : NULL;
+    if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p106_level(getenv("MC7_FC_LEVEL"))) return f(dev, ci, a, out);
+    VkDescriptorSetLayoutBinding w = *b; w.stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+    VkDescriptorSetLayoutCreateInfo c = *ci; c.pBindings = &w;
+    const VkResult r = f(dev, &c, a, out);
+    if (r == VK_SUCCESS) atomic_fetch_add(&p106_open, 1);
+    return r;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
     PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    const bool measured = p106_measured; p106_measured = false;
     const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
+    if (!what && ci && ci->pCode && !(ci->codeSize % 4) && atomic_load_explicit(&p106_open, memory_order_relaxed) && p99_on()) {
+        const uint32_t percent = p106_level(getenv("MC7_FC_LEVEL"));
+        size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, &vn);
+        if (v) {
+            VkShaderModuleCreateInfo m = *ci; m.pCode = v; m.codeSize = vn * 4;
+            const VkResult r = f(dev, &m, a, out); free(v);
+            LOGI("P106 the finished picture is measured in the host's covering triangle: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off)", ci->codeSize / 4, vn, r, percent);
+            if (r == VK_SUCCESS) { p106_measured = true; return r; }
+        }
+    }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve(ci->pCode, ci->codeSize / 4, top, replay, &n);
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
         const VkResult r = f(dev, &m, a, out); free(w);
-        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY)", what, ci->codeSize / 4, n, r,
-            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u);
+        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY); level %s", what, ci->codeSize / 4, n, r,
+            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u, measured ? "on (P106)" : "off");
         if (r == VK_SUCCESS) { atomic_store(&p103_top, top); atomic_store(&p103_replay, replay); atomic_fetch_add(&p103_made, 1); return r; }
         if (r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
     } else LOGI("P103 host's last step (%s): as the host has it, %s", what, !top && !replay ? "off" : *err ? err : "not this shape");
@@ -3490,6 +3517,7 @@ static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name) return real;
     if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
     if (!strcmp(name, "vkCmdDraw")) { atomic_store(&p101_n_draw, (PFN_vkCmdDraw)real); return (PFN_vkVoidFunction)p101_draw; }
+    if (!strcmp(name, "vkCreateDescriptorSetLayout")) { atomic_store(&p106_n_dsl, (PFN_vkCreateDescriptorSetLayout)real); return (PFN_vkVoidFunction)p106_layout; }
     if (!strcmp(name, "vkCreateShaderModule")) { atomic_store(&p103_n_sm, (PFN_vkCreateShaderModule)real); return (PFN_vkVoidFunction)p103_shader; }
     return real;
 }

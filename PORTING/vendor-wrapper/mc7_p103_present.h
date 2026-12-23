@@ -16,7 +16,7 @@
  * curves are in screen values: a colour whose luma l is above the knee k is scaled to luma
  * k + d/(1+A d), d = l-k, so that l = 1 comes out at `top`. The slope at the knee is 1,
  * the hue stays, everything below is as it was. From 70 % to 82 % (45 and 64 % of light, 209
- * of 255), and since 183 the same in play, replays, cutscenes and close shots: 182 ended
+ * of 255; 185: 58 to 75 %), and since 183 the same in play, replays, cutscenes and close shots: 182 ended
  * replays at 184 and play at 221, so one shirt was grey in one and white in the other (what
  * makes close shots too bright is the exposure, see mc7_p97_exposure.h).
  * MC7_FC_HILIGHT=<top in percent of light>, MC7_FC_REPLAY=<another top for replays and
@@ -31,6 +31,18 @@
  * 0 is loaded, scaled and stored again. Only plain operations, no new capability;
  * gl_FragCoord is added to the inputs, or taken if it is there.
  * Another shape than one 32-bit vec4 at location 0: no patch.
+ *
+ * P106 (118.40.185): every shot as bright as play, measured on the finished picture. The 184 photos have the pitch at a
+ * luma of 102 to 109 in play, 149 in the broadcast view and 167 at a corner, all of them settled: the video holds 149
+ * for half a second, then 114 in the next shot, with no drift. So it is no adaptation; some of the game's cameras end
+ * brighter than others whatever the exposure mean says (P97), and nothing before the last step sees them all alike.
+ * The host's covering triangle now measures the picture it shows (test_p106/level.vert, 576 reads a corner, with the
+ * layout's one image opened to the vertex stage) and hands one flat number s to the pixel shader, which scales a colour of
+ * luma l by s s/(1+(s-1) l) before the curve above: dark and middle tones by s s, white to s, so that scores and names,
+ * which are in the picture, lose less than the pitch. The pitch is brought to what play has, a picture without one to about
+ * the same mean; never brighter, never by more than s = 0.6. Same frame, no memory: nothing to adapt after a cut.
+ * White now ends at 75 % of the screen's scale (191 of 255) from a knee at 58 %: close shots still had shirts at 207.
+ * MC7_FC_LEVEL=<percent of that brightness, 60 to 160>, 0 off.
  */
 #ifndef MC7_P103_PRESENT_H
 #define MC7_P103_PRESENT_H
@@ -39,7 +51,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-enum{P101_KNEE=45,P101_TOP=64,P101_REPLAY=0};   /* percent: of light, of light, of the screen's scale (0: as in play) */
+#include "mc7_p106_spv.h"
+enum{P101_KNEE=30,P101_TOP=52,P101_REPLAY=0};   /* percent: of light, of light, of the screen's scale (0: as in play) */
 #define P101_Z_PLAY 0.6f
 #define P101_Z_SPAN 0.1f
 /* MC7_FC_HILIGHT: 50 to 99; 0 or 100 off (0 returned); anything else the default */
@@ -65,9 +78,12 @@ static inline p101_bend p101_play(uint32_t top){return p101_bend_of(p101_screen(
 static inline p101_bend p101_close(uint32_t top,uint32_t replay){return replay?p101_bend_of(0.555f*replay/100.0f,replay/100.0f):p101_play(top);}
 /* the curve itself, for the tests: luma in, luma out */
 static inline float p101_curve(float l,p101_bend b){const float d=l-b.k;return d>0?b.k+d/(1.0f+b.a*d):l;}
-/* The patched words (malloc'd), or NULL. */
-static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){
- if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
+/* P106: the tone for level s, for the tests: luma in, luma out */
+static inline float p106_tone(float l,float s){return l*s*s/(1.0f+(s-1.0f)*l);}
+enum{P106_LOCATION=7};
+/* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
+static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,size_t *on){
+ if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay&&!level)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
  uint32_t entry=0,flt=0,vec=0,boolean=0,ptr=0,iptr=0,var=0,coord=0,nloc=0,returns=0;size_t fn=0,ep=0,types=0;bool in=false;
  for(size_t i=5;i<n;){
@@ -96,18 +112,22 @@ static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint3
   if(zero){nloc++;if(odd)return NULL;var=w[i+2];}
  }
  if(nloc!=1)return NULL;
- const size_t cap=n+80+(size_t)returns*184;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return */
+ const size_t cap=n+100+(size_t)returns*260;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 55 more with a level */
  uint32_t id=bound;size_t k=0;
 #define COPY(a,b) do{memcpy(o+k,w+(a),((b)-(a))*4);k+=(b)-(a);}while(0)
 #define P(...) do{const uint32_t x_[]={__VA_ARGS__};memcpy(o+k,x_,sizeof x_);k+=sizeof x_/4;}while(0)
- if(coord)COPY(0,fn);
- else{                                        /* one input more: in the entry point's list, a decoration, a variable */
-  coord=id++;const size_t end=ep+(w[ep]>>16);
-  COPY(0,end);o[ep]+=1u<<16;P(coord);
-  COPY(end,types);P(4u<<16|71u,coord,11u,15u);
+ const uint32_t have=coord;uint32_t lev=0;if(!have)coord=id++;
+ if(level)lev=id++;
+ if(have&&!level)COPY(0,fn);
+ else{                                        /* inputs more: in the entry point's list, a decoration, a variable */
+  const size_t end=ep+(w[ep]>>16);
+  COPY(0,end);if(!have){o[ep]+=1u<<16;P(coord);}
+  if(level){o[ep]+=1u<<16;P(lev);}
+  COPY(end,types);if(!have)P(4u<<16|71u,coord,11u,15u);
+  if(level)P(4u<<16|71u,lev,30u,P106_LOCATION,3u<<16|71u,lev,14u);   /* Location, Flat */
   COPY(types,fn);
-  if(!iptr){iptr=id++;P(4u<<16|32u,iptr,1u,vec);}
-  P(4u<<16|59u,iptr,coord,1u);
+  if(!have){if(!iptr){iptr=id++;P(4u<<16|32u,iptr,1u,vec);}P(4u<<16|59u,iptr,coord,1u);}
+  if(level){const uint32_t fp=id++;P(4u<<16|32u,fp,1u,flt,4u<<16|59u,fp,lev,1u);}
  }
  if(!boolean){boolean=id++;P(2u<<16|20u,boolean);}
  const p101_bend bp=p101_play(top),bc=p101_close(top,replay);
@@ -120,7 +140,7 @@ static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint3
   if(op==54)in=w[i+2]==entry;
   else if(op==56)in=false;
   else if(op==253&&in){
-   const uint32_t z=id,t=id+13;id+=36;
+   const uint32_t z=id,t=id+13;id+=36;uint32_t l=t+9,f=c[5];
    P(4u<<16|61u,vec,z,coord);P(5u<<16|81u,flt,z+1,z,2u);                           /* which of the curves: h = 0 play, 1 replay; z+6: one of them */
    P(5u<<16|131u,flt,z+2,z+1,c[9]);P(5u<<16|133u,flt,z+3,z+2,c[10]);
    P(5u<<16|186u,boolean,z+4,z+3,c[11]);P(5u<<16|184u,boolean,z+5,z+3,c[12]);
@@ -131,13 +151,21 @@ static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint3
    for(uint32_t j=0;j<4;j++)P(5u<<16|81u,flt,t+1+j,t,j);
    for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+5+j,t+1+j,c[j]);
    P(5u<<16|129u,flt,t+8,t+5,t+6);P(5u<<16|129u,flt,t+9,t+8,t+7);                 /* l */
-   P(5u<<16|131u,flt,t+10,t+9,z+9);                                               /* d = l-k */
+   if(level){                                                                     /* P106: f = s s/(1+(s-1) l), l becomes l f */
+    const uint32_t q=id;id+=9;
+    P(4u<<16|61u,flt,q,lev);P(5u<<16|131u,flt,q+1,q,c[5]);P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
+    P(5u<<16|133u,flt,q+4,q,q);P(5u<<16|136u,flt,q+5,q+4,q+3);
+    P(5u<<16|190u,boolean,q+6,l,c[6]);P(5u<<16|167u,boolean,q+7,q+6,z+6);         /* l >= 0: false for not a number */
+    f=id++;P(6u<<16|169u,flt,f,q+7,q+5,c[5]);P(5u<<16|133u,flt,q+8,l,f);l=q+8;
+   }
+   P(5u<<16|131u,flt,t+10,l,z+9);                                               /* d = l-k */
    P(5u<<16|186u,boolean,t+11,t+10,c[6]);                                         /* d > 0: false for not a number */
    P(5u<<16|167u,boolean,t+22,t+11,z+6);                                          /* and a depth that names a curve */
    P(5u<<16|133u,flt,t+12,t+10,z+11);P(5u<<16|129u,flt,t+13,t+12,c[5]);           /* 1+A d */
    P(5u<<16|136u,flt,t+14,t+10,t+13);P(5u<<16|129u,flt,t+15,t+14,z+9);            /* k+d/(1+A d) */
-   P(5u<<16|136u,flt,t+16,t+15,t+9);P(6u<<16|169u,flt,t+17,t+22,t+16,c[5]);       /* over l, or 1 */
-   for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+18+j,t+1+j,t+17);
+   P(5u<<16|136u,flt,t+16,t+15,l);P(6u<<16|169u,flt,t+17,t+22,t+16,c[5]);         /* over l, or 1 */
+   uint32_t by=t+17;if(level){by=id++;P(5u<<16|133u,flt,by,t+17,f);}
+   for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+18+j,t+1+j,by);
    P(7u<<16|80u,vec,t+21,t+18,t+19,t+20,t+4);P(3u<<16|62u,var,t+21);
   }
   if(k+(n-i)>cap){free(o);return NULL;}
@@ -147,6 +175,7 @@ static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint3
 #undef COPY
  o[3]=id;*on=k;return o;
 }
+static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){return p103_curve_level(w,n,top,replay,false,on);}
 /* The host's present pixel shaders: how many words, FNV-1a over the words, the name. */
 static const struct{uint32_t n;uint64_t h;const char *what;}p103_known[]={
  {3340,UINT64_C(0xf5c94fe52d51f098),"SGSR 1"},
@@ -155,12 +184,33 @@ static const struct{uint32_t n;uint64_t h;const char *what;}p103_known[]={
  {1565,UINT64_C(0x9191f48952b28ff9),"CRT"},
  {119,UINT64_C(0x39a59491ed5e0f07),"turned copy"},
 };
+static inline uint64_t p103_hash(const uint32_t *w,size_t n){
+ uint64_t h=UINT64_C(14695981039346656037);
+ for(size_t j=0;j<n;j++){h^=w[j];h*=UINT64_C(1099511628211);}
+ return h;
+}
 static inline const char *p103_present(const uint32_t *w,size_t n){
- for(size_t i=0;i<sizeof p103_known/sizeof *p103_known;i++)if(n==p103_known[i].n){
-  uint64_t h=UINT64_C(14695981039346656037);
-  for(size_t j=0;j<n;j++){h^=w[j];h*=UINT64_C(1099511628211);}
-  if(h==p103_known[i].h)return p103_known[i].what;
- }
+ for(size_t i=0;i<sizeof p103_known/sizeof *p103_known;i++)if(n==p103_known[i].n&&p103_hash(w,n)==p103_known[i].h)return p103_known[i].what;
  return NULL;
+}
+/* MC7_FC_LEVEL: percent, 60 to 160; 0 off; anything else 100 */
+static inline uint32_t p106_level(const char *s){
+ if(!s||!*s)return 100;
+ char *end;const long v=strtol(s,&end,10);
+ if(*end||v<0)return 100;
+ return !v?0u:v<60?60u:v>160?160u:(uint32_t)v;
+}
+/* P106's shader (malloc'd) for the host's vertex shader w: fsr.vert or rot.vert, by their exact words; NULL for any other */
+static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,size_t *on){
+ const uint32_t *v=NULL;size_t m=0;
+ if(!percent)return NULL;
+ if(n==213&&p103_hash(w,n)==UINT64_C(0x7c6da16f8313935a)){v=p106_cover_spv;m=sizeof p106_cover_spv/4;}
+ else if(n==314&&p103_hash(w,n)==UINT64_C(0x2895c94dc2b9bb6e)){v=p106_turned_spv;m=sizeof p106_turned_spv/4;}
+ if(!v)return NULL;
+ uint32_t *o=malloc(m*4);if(!o)return NULL;
+ memcpy(o,v,m*4);unsigned set=0;const float t=(float)percent/100.0f;
+ for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16)if((o[i]&0xffffu)==50&&o[i]>>16==4){memcpy(&o[i+3],&t,4);set++;}   /* TONE, the only specialisation constant */
+ if(set!=1){free(o);return NULL;}
+ *on=m;return o;
 }
 #endif

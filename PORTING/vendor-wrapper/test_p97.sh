@@ -21,8 +21,10 @@ cc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-missing-field-initializers -I"$1" -
 host=()
 if [ -n "${MC7_HOST_SPV:-}" ]; then
   for i in sgsr_present fsr_rcas fsr_easu crt rot; do host+=("$MC7_HOST_SPV/vka_${i}_frag.spv"); done
-  host+=("$2")
+  host+=("$2" "$MC7_HOST_SPV/vka_fsr_vert.spv" "$MC7_HOST_SPV/vka_rot_vert.spv")
 fi
 VK_ICD_FILENAMES=${MC7_LVP_ICD:-$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)} timeout 120 "$2/p103" "$2/p101-v.spv" "$2/p101-f.spv" "$2/p101-two.spv" "$2/p103-curve.spv" "${host[@]}"
 spirv-val --target-env vulkan1.1 "$2/p103-curve.spv"
-if [ -n "${MC7_HOST_SPV:-}" ]; then for i in 0 1 2 3 4; do spirv-val --target-env vulkan1.1 "$2/p103-host-$i.spv"; done; fi
+if [ -n "${MC7_HOST_SPV:-}" ]; then for i in p103-host-{0,1,2,3,4} p106-{v,f}{0,1}; do spirv-val --target-env vulkan1.1 "$2/$i.spv"; done; fi
+# P106: the vertex shaders' source still compiles; the embedded words are what p103_lvp runs
+for m in "cover" "turned -DTURNED"; do set -- "$1" "$2" $m; glslangValidator -V --target-env vulkan1.1 ${4:-} "$here/test_p106/level.vert" -o "$2/p106-$3.spv" >/dev/null; spirv-val --target-env vulkan1.1 "$2/p106-$3.spv"; set -- "$1" "$2"; done

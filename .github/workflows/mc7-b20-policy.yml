@@ -1,7 +1,7 @@
-name: MC7 184 FC light across cuts policy
+name: MC7 185 FC level policy
 on:
   push:
-    branches: [mali/mc7-184-fc-luz-corte]
+    branches: [mali/mc7-185-fc-nivel]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

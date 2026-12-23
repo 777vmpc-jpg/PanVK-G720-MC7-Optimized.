@@ -14,7 +14,7 @@ static VkDevice dev;static VkPhysicalDevice pd;static VkQueue q;static VkRenderP
 static VkImage img;static VkBuffer rb;static float *px;static VkCommandPool cp;static VkDescriptorSet set;static VkBuffer tb;static VkImage tex;static float *texel;
 #define TW 40
 #define TH 24
-static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);static uint32_t b[9][65536];static int k;uint32_t *w=b[k++];*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
+static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);static uint32_t b[12][65536];static int k;uint32_t *w=b[k++];*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
 static uint32_t mem(uint32_t bits,VkMemoryPropertyFlags want){VkPhysicalDeviceMemoryProperties m;vkGetPhysicalDeviceMemoryProperties(pd,&m);
  for(uint32_t i=0;i<m.memoryTypeCount;i++)if((bits>>i&1)&&(m.memoryTypes[i].propertyFlags&want)==want)return i;
  abort();}
@@ -43,7 +43,7 @@ static void draw(VkPipeline p,int what,VkViewport v){
  VkClearValue cv={.color={{9,9,9,9}}};
  VkRenderPassBeginInfo r={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=rp,.framebuffer=fb,.renderArea={{0,0},{W,H}},.clearValueCount=1,.pClearValues=&cv};
  vkCmdBeginRenderPass(cb,&r,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p);vkCmdSetViewport(cb,0,1,&v);
- vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl,0,1,&set,0,NULL);vkCmdPushConstants(cb,pl,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof push,push);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
+ vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl,0,1,&set,0,NULL);vkCmdPushConstants(cb,pl,VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push,push);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
  VkBufferImageCopy bc={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={W,H,1}};
  vkCmdCopyImageToBuffer(cb,img,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,rb,1,&bc);CK(vkEndCommandBuffer(cb));
  VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};CK(vkQueueSubmit(q,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(q));vkFreeCommandBuffers(dev,cp,1,&cb);
@@ -68,11 +68,11 @@ static void device(void){
  VkBufferCreateInfo tc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=TW*TH*16,.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT};CK(vkCreateBuffer(dev,&tc,NULL,&tb));vkGetBufferMemoryRequirements(dev,tb,&r);
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,tb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&texel));
  VkSamplerCreateInfo sm={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,.magFilter=VK_FILTER_LINEAR,.minFilter=VK_FILTER_LINEAR,.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};VkSampler sa;CK(vkCreateSampler(dev,&sm,NULL,&sa));
- VkDescriptorSetLayoutBinding lb={0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,NULL};VkDescriptorSetLayoutCreateInfo slc={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&lb};VkDescriptorSetLayout sl;CK(vkCreateDescriptorSetLayout(dev,&slc,NULL,&sl));
+ VkDescriptorSetLayoutBinding lb={0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,NULL};VkDescriptorSetLayoutCreateInfo slc={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&lb};VkDescriptorSetLayout sl;CK(vkCreateDescriptorSetLayout(dev,&slc,NULL,&sl));
  VkDescriptorPoolSize ps={VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};VkDescriptorPoolCreateInfo dpc={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=1,.pPoolSizes=&ps};VkDescriptorPool dpl;CK(vkCreateDescriptorPool(dev,&dpc,NULL,&dpl));
  VkDescriptorSetAllocateInfo da={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=dpl,.descriptorSetCount=1,.pSetLayouts=&sl};CK(vkAllocateDescriptorSets(dev,&da,&set));
  VkDescriptorImageInfo di={sa,tv,VK_IMAGE_LAYOUT_GENERAL};VkWriteDescriptorSet ws={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.pImageInfo=&di};vkUpdateDescriptorSets(dev,1,&ws,0,NULL);
- VkPushConstantRange pr_={VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof push};VkPipelineLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl,.pushConstantRangeCount=1,.pPushConstantRanges=&pr_};CK(vkCreatePipelineLayout(dev,&lc,NULL,&pl));
+ VkPushConstantRange pr_={VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push};VkPipelineLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl,.pushConstantRangeCount=1,.pPushConstantRanges=&pr_};CK(vkCreatePipelineLayout(dev,&lc,NULL,&pl));
  VkBufferCreateInfo bc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=W*H*16,.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT};CK(vkCreateBuffer(dev,&bc,NULL,&rb));vkGetBufferMemoryRequirements(dev,rb,&r);
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,rb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&px));
  VkCommandPoolCreateInfo pc={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};CK(vkCreateCommandPool(dev,&pc,NULL,&cp));
@@ -99,14 +99,15 @@ static void passes(void){
  for(int i=0;i<7;i++)g=p101_weight(g,P101_SCENE_PLAY);
  assert(g==0&&p101_weight(1,P101_SCENE_MENU)==0);
  assert(p101_zoom_percent(NULL)==127&&p101_zoom_percent("0")==100&&p101_zoom_percent("115")==115&&p101_zoom_percent("900")==160&&p101_zoom_percent("x")==127);
- assert(p101_top(NULL)==64&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==64);
+ assert(p101_top(NULL)==52&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==52);
  /* the present: a curve for a match scene shown a moment ago, none for menus, videos and before any scene */
  assert(p103_depth(P101_SCENE_PLAY,0,1000,1010)==P101_Z_PLAY&&p103_depth(P101_SCENE_CLOSE,1,1000,1500)==P101_Z_PLAY+P101_Z_SPAN&&p103_depth(P101_SCENE_CLOSE,1,1000,1501)==0);
  assert(p103_depth(P101_SCENE_MENU,0,1000,1010)==0&&p103_depth(0,1,0,10)==0&&NEAR(p103_depth(P101_SCENE_PLAY,.5f,5,5),.65,1e-6));
  assert(NEAR(p101_screen(.72f),.865,.001)&&NEAR(p101_screen(1),1,1e-6));
  assert(!p101_replay(NULL)&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&!p101_replay("x"));
- /* the defaults: one curve for both, white at 209 of 255 */
- {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,209,.6)&&p101_curve(.42f,a)==.42f);}
+ /* the defaults: one curve for both, white at 191 of 255, the pitch below the knee */
+ {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,191,.6)&&p101_curve(.42f,a)==.42f);}
+ assert(p106_level(NULL)==100&&!p106_level("0")&&p106_level("5")==60&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==100);
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){
@@ -140,8 +141,45 @@ static int compare(const char *name,VkShaderModule vs,const uint32_t *fw,size_t 
  }
  return 0;
 }
+/* P106: what level.vert must find, in C */
+static double st(double a,double b,double x){double t=(x-a)/(b-a);t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
+static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return (T*M+sqrt(T*T*M*M+4*M*T*(1-M)))/(2*M);}
+static double level_of(double tone){
+ double all=0,pitch=0,w=0;
+ for(int y=0;y<18;y++)for(int x=0;x<32;x++){
+  const double fx=(x+.5)/32*TW-.5,fy=(y+.5)/18*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);double c[3];
+  for(int j=0;j<3;j++){double s=0;for(int k=0;k<4;k++){int px_=ix+(k&1),py=iy+(k>>1);px_=px_<0?0:px_>=TW?TW-1:px_;py=py<0?0:py>=TH?TH-1:py;
+    s+=((k&1)?fx-ix:1-fx+ix)*((k>>1)?fy-iy:1-fy+iy)*(double)texel[(py*TW+px_)*4+j];}
+   c[j]=s<=.04045?s/12.92:pow((s+.055)/1.055,2.4);}
+  const double l=.2126*c[0]+.7152*c[1]+.0722*c[2],gr=c[1]/fmax(c[0],1e-4),bg=c[2]/fmax(c[1],1e-4),
+   k=st(1.08,1.3,gr)*(1-st(2.2,3,gr))*(1-st(.36,.5,bg))*st(.004,.012,l)*(1-st(.55,.7,l));
+  all+=fmin(l,.6);pitch+=k*l;w+=k;
+ }
+ all/=576;pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/576),s=(1-sh)*hold(all,.15*tone)+sh*hold(pitch,.135*tone);return s<.6?.6:s>1?1:s;
+}
+/* A shot: grass of this green over the lower part (rows of 24), a stand above, white shirts in both */
+static void shot(int rows,float green,float stand){
+ for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const bool g=y>=TH-rows;const float s=stand*(x%3==y%2?1.4f:.7f);
+  t[0]=g?green*.83f:s;t[1]=g?green:s*.95f;t[2]=g?green*.45f:s*1.05f;t[3]=1;if(x%13==5&&y%7==3)t[0]=t[1]=t[2]=.97f;for(int j=0;j<3;j++)t[j]=t[j]>1?1:t[j];}
+ picture();
+}
+/* host pixel shader i with P106 in front, against the same picture without: the tone, then the curve, in C */
+static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,uint32_t percent,double *pitch){
+ size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,percent,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,&pn);assert(vv&&p);
+ static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};VkViewport at=full;
+ draw(pipe_(mod(hv,hvn),mod(hw,hn)),-1,full);memcpy(was,px,sizeof was);
+ VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));
+ draw(b,-1,full);for(int i=0;i<W*H*4;i++)if(!NEAR(px[i],was[i],2e-5)){printf("FAIL %s: a menu changed\n",name);return 1;}
+ at.minDepth=at.maxDepth=P101_Z_PLAY;draw(b,-1,at);
+ const double s=level_of(percent/100.0);const p101_bend bd=p101_play(p101_top(NULL));unsigned bad=0;double sum=0;int n=0;
+ for(int i=0;i<W*H;i++){const float *q=was+i*4,*g=px+i*4;const float l=.2126f*q[0]+.7152f*q[1]+.0722f*q[2],m=p101_curve(p106_tone(l,(float)s),bd),k=l>0?m/l:1;
+  for(int j=0;j<3;j++)bad+=!NEAR(g[j],q[j]*k,1.5e-3);
+  if(g[1]>1.1f*g[0]&&g[0]>1.2f*g[2]){sum+=.2126*g[0]+.7152*g[1]+.0722*g[2];n++;}}
+ *pitch=n?sum/n*255:0;printf("P106 %s, %u %%: level %.3f, %u wrong, pitch %.0f, white %.0f\n",name,percent,s,bad,*pitch,255*(double)p101_curve(p106_tone(1,(float)s),bd));
+ free(vv);free(p);return bad>W*H/500;
+}
 int main(int c,char **v){
- assert(c==5||c==11);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
+ assert(c==5||c==13);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
  passes();
  uint32_t *o=p103_curve(fw,fn,72,72,&on);assert(o&&on>fn);
  FILE *f=fopen(v[4],"wb");assert(f&&fwrite(o,4,on,f)==on);fclose(f);
@@ -166,7 +204,7 @@ int main(int c,char **v){
   if(!(l>.1025&&NEAR(l+r,1,.005)&&t>0&&d<1&&1-d<t&&NEAR((r-l)*W/(W-1),1/1.27,.002)&&NEAR((d-t)*H/(H-1),1/1.27,.002)))return 1;
  }
  free(o);
- if(c==11){
+ if(c==13){
   /* a small picture in screen values: a ramp to white, hard edges, a hue */
   for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const float k=y<8?(float)x/(TW-1):x/5%2?1:.1f;t[0]=k;t[1]=y<16?k:k*.6f;t[2]=y<16?k:k*.2f;t[3]=1;}
   picture();
@@ -178,6 +216,19 @@ int main(int c,char **v){
    const int32_t m[6]={1,0,0,1,0,0};memset(push,0,sizeof push);
    if(i==0){const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(compare("SGSR 1",vs,hw,hn,p,pn,-1))return 1;}
    free(p);
+  }
+  /* P106 with the host's own vertex shaders: SGSR 1 behind fsr.vert, the turned copy behind rot.vert */
+  size_t fvn,rvn,sn,cn;const uint32_t *fv=load(v[11],&fvn),*rv=load(v[12],&rvn),*sw=load(v[5],&sn),*cw=load(v[9],&cn);
+  size_t z2=0;assert(!p106_vertex(fv,fvn,0,&z2)&&!p106_vertex(sw,sn,100,&z2)&&!p106_vertex(fv,fvn-1,100,&z2));
+  for(int i=0;i<2;i++){size_t vn2=0;uint32_t *o2=p106_vertex(i?rv:fv,i?rvn:fvn,100,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
+   size_t pn2=0;uint32_t *p2=p103_curve_level(i?cw:sw,i?cn:sn,52,0,true,&pn2);assert(p2);snprintf(fnm,sizeof fnm,"%s/p106-f%d.spv",v[10],i);h=fopen(fnm,"wb");assert(h&&fwrite(p2,4,pn2,h)==pn2);fclose(h);free(p2);}
+  static const struct{const char *what;int rows;float green,stand;double lo,hi;}shots[]={{"play",22,.45f,.3f,98,107},{"broadcast view",21,.62f,.3f,92,107},{"corner",15,.70f,.45f,92,107},{"dark pitch",20,.30f,.2f,60,75},{"close, no grass",0,0,.55f,0,0}};
+  for(unsigned i=0;i<sizeof shots/sizeof *shots;i++){
+   shot(shots[i].rows,shots[i].green,shots[i].stand);double g;printf("%s: ",shots[i].what);
+   const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH},r_[6]={1,0,0,1,0,0};
+   memset(push,0,sizeof push);memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(level("SGSR 1",fv,fvn,sw,sn,100,&g))return 1;
+   if(shots[i].rows&&!(g>=shots[i].lo&&g<=shots[i].hi)){puts("FAIL pitch out of range");return 1;}
+   memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
  }
  puts("P103 PASS");return 0;
