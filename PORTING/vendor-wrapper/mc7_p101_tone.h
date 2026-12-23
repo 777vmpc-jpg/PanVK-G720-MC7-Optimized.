@@ -10,7 +10,8 @@
  * knee k is scaled to luma k + d/(1+A d), d = l-k, so that l = 1 comes out at `top`.
  * The curve starts with slope 1, keeps the hue, and leaves everything below the
  * knee, so the grass of the pitch view, exactly as it was. Written into the private
- * library (mc7_p95_dual_all.h). MC7_FC_HILIGHT=<top in percent>, 0 or 100 off.
+ * library (mc7_p95_dual_all.h). 118.40.180: 179 bent from 55 % and ended at 80 %,
+ * still too white for the user: now 45 % and 72 %. MC7_FC_HILIGHT=<top in percent>, 0 or 100 off.
  *
  * The patch: before each return of the entry function, the colour written to output
  * 0 is loaded, scaled and stored again. Only plain operations, no new capability.
@@ -23,20 +24,20 @@
 #include <stdlib.h>
 #include <string.h>
 #define P101_KEY_TONE UINT64_C(0xab2b6579dacf38a0)
-enum{P101_KNEE=55,P101_TOP=80};   /* percent */
-/* MC7_FC_HILIGHT: 60 to 99; 0 or 100 off (0 returned); anything else the default */
+enum{P101_KNEE=45,P101_TOP=72};   /* percent */
+/* MC7_FC_HILIGHT: 50 to 99; 0 or 100 off (0 returned); anything else the default */
 static inline uint32_t p101_top(const char *s){
  if(!s||!*s)return P101_TOP;
  char *end;const long v=strtol(s,&end,10);
  if(*end||v<0)return P101_TOP;
- return !v||v>=100?0u:v<60?60u:(uint32_t)v;
+ return !v||v>=100?0u:v<50?50u:(uint32_t)v;
 }
 /* the curve itself, for the tests: luma in, luma out */
 static inline float p101_a(uint32_t top){const float r=1.0f-P101_KNEE/100.0f;return (r/(top/100.0f-P101_KNEE/100.0f)-1.0f)/r;}
 static inline float p101_curve(float l,uint32_t top){const float d=l-P101_KNEE/100.0f;return d>0?P101_KNEE/100.0f+d/(1.0f+p101_a(top)*d):l;}
 /* The patched words (malloc'd), or NULL. */
 static inline uint32_t *p101_tone(const uint32_t *w,size_t n,uint32_t top,size_t *on){
- if(!w||n<6||w[0]!=0x07230203u||top<60||top>99)return NULL;
+ if(!w||n<6||w[0]!=0x07230203u||top<50||top>99)return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
  uint32_t entry=0,flt=0,vec=0,boolean=0,ptr=0,var=0,nloc=0,returns=0;size_t fn=0;bool in=false;
  for(size_t i=5;i<n;){

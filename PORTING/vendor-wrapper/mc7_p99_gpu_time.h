@@ -18,6 +18,7 @@
  * moves with the result (mc7_p101_scene.h). A factor that changes would tear the
  * differences between stamps apart, so it is a clock's speed instead: p99_map keeps
  * the clock continuous and never changes the value of a stamp it has already given.
+ * 118.40.180: steered by the scene's size, in replays also below 100.
  * The host's own statistics, ADPF reports and profiler use other pools.
  */
 #ifndef MC7_P99_GPU_TIME_H

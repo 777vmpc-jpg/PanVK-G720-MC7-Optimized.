@@ -1,7 +1,7 @@
-name: MC7 179 FC menu scene, highlights and resolution policy
+name: MC7 180 FC sharpness, highlights and resolution policy
 on:
   push:
-    branches: [mali/mc7-179-fc-nitidez-menu]
+    branches: [mali/mc7-180-fc-nitido-leve]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

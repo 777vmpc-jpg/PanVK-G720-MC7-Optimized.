@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.179-FC-NITIDEZ-MENU-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.180-FC-NITIDO-LEVE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3354,7 +3354,7 @@ static uint32_t p99_fixed(void) {   /* MC7_FC_GPU_SCALE, or P99_AUTO */
     if (p == 1) atomic_store_explicit(&v, p = p99_percent(getenv("MC7_FC_GPU_SCALE")), memory_order_relaxed);
     return p;
 }
-static _Atomic uint32_t p101_pct = 180;   /* the factor in use: p101_pace_init's for play until the first match frames */
+static _Atomic uint32_t p101_pct = 150;   /* the factor in use: p101_pace_init's for play until the first match frames */
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static VKAPI_ATTR VkResult VKAPI_CALL p99_create_pool(VkDevice dev, const VkQueryPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkQueryPool *out) {
     PFN_vkCreateQueryPool f = atomic_load(&p99_n_create);
@@ -3444,9 +3444,9 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
         const uint64_t now = p99_now_ms();
         const uint32_t pct = p101_frame(&p, w, k == P101_SCENE_CLOSE, now);
         atomic_store_explicit(&p101_pct, pct, memory_order_relaxed);
-        if (p.news && now - said >= 5000) {
+        if ((p.news && now - said >= 2000) || now - said >= 15000) {
             said = now; p.news = false;
-            LOGI("P101 resolution: %u.%u fps, scene %u wide on average; GPU time seen in play %u %%, in replays %u %%", p.fps10 / 10, p.fps10 % 10, p.avg, p.pct[0], p.pct[1]);
+            LOGI("P101 resolution: %u.%u fps, scene %u wide; play wants %u (GPU time seen %u %%), replays want %u (%u %%)", p.fps10 / 10, p.fps10 % 10, p.avg, p101_size[p.aim[0]], p.pct[0], p101_size[p.aim[1]], p.pct[1]);
         }
     }
     pthread_mutex_unlock(&mu);
@@ -5027,6 +5027,7 @@ static void p78_host_pool(const char *build){
         mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
 }
 #include "mc7_p95_dual_all.h"
+#include "mc7_p102_sharp.h"
 #include "mc7_p96_warp32.h"
 #include "mc7_p97_exposure.h"
 static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
@@ -5070,17 +5071,26 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     free(z);
 }
 /* P101 (mc7_p101_tone.h): the validator has the last word here too */
-static uint32_t p101_hilight;   /* percent, 0 off */
-static uint32_t *p101_fc_transform(const uint32_t *w,size_t n,size_t *on){
-    char err[160]="";uint32_t *d=p101_tone(w,n,p101_hilight,on);
-    if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){LOGI("P101 FC tone shader variant refused: %s",err);free(d);d=NULL;}
-    return d;
+static uint32_t p101_hilight,p102_percent;   /* percent, 0 off */
+/* the same shader: sharpened (mc7_p102_sharp.h), then its whites held (mc7_p101_tone.h); each part stands alone */
+static uint32_t *p101_fc_parts(const uint32_t *w,size_t n,size_t *on,bool *sharp,bool *tone){
+    char err[160]="";size_t sn=0,tn=0;*sharp=*tone=false;
+    uint32_t *s=p102_percent?p102_sharp(w,n,p102_percent,&sn):NULL,*t;
+    if(s&&mc7_spv_validate(s,sn,err,sizeof err)!=1){LOGI("P102 FC sharp shader variant refused: %s",err);free(s);s=NULL;}
+    t=p101_hilight?p101_tone(s?s:w,s?sn:n,p101_hilight,&tn):NULL;
+    if(t&&mc7_spv_validate(t,tn,err,sizeof err)!=1){LOGI("P101 FC tone shader variant refused: %s",err);free(t);t=NULL;}
+    *sharp=s!=NULL;*tone=t!=NULL;
+    if(t){free(s);*on=tn;return t;}
+    if(s)*on=sn;
+    return s;
 }
+static uint32_t *p101_fc_transform(const uint32_t *w,size_t n,size_t *on){bool a,b;return p101_fc_parts(w,n,on,&a,&b);}
 static void p101_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;uint32_t *d=p101_hilight?p101_fc_transform(w,n,&on):NULL;
+    size_t on=0;bool sharp,tone;uint32_t *d=p101_fc_parts(w,n,&on,&sharp,&tone);
     LOGI("P101 FC tone shader %016llx: whites above %d %% held to %u %%: %s, %zu -> %zu words (MC7_FC_HILIGHT=0 off)",(unsigned long long)e->key,P101_KNEE,p101_hilight,
-        d?"in place":p101_hilight?"not this shape, as the game has it":"off",n,on);
-    free(d);fc_module_dump("P101",e->key,w,n);
+        tone?"in place":p101_hilight?"not this shape, as the game has it":"off",n,on);
+    LOGI("P102 FC picture sharpened by %u %% where it is enlarged: %s (MC7_FC_SHARP=0 off)",p102_percent,sharp?"in place":p102_percent?"not this shape, as the game has it":"off");
+    free(d);
 }
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;uint32_t added=0;char why[160];bool known;
@@ -5125,9 +5135,9 @@ static void p95_fc_prepare(const char *build){
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
-    p101_hilight=p101_top(getenv("MC7_FC_HILIGHT"));
+    p101_hilight=p101_top(getenv("MC7_FC_HILIGHT"));p102_percent=p102_strength(getenv("MC7_FC_SHARP"));
     clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p101_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(p101_hilight?P101_MODE|p101_hilight<<16:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p101_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(p101_hilight||p102_percent?P101_MODE|p101_hilight<<16|p102_percent<<24:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){

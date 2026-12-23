@@ -17,12 +17,20 @@
  * come to stand beside the text again. A little of the top and bottom is cut, less at
  * the bottom (feet). MC7_FC_MENU_FILL3=0 off, MC7_FC_MENU_ZOOM=<percent>.
  *
- * Resolution. The game picks its own from GPU times (mc7_p99_gpu_time.h). A fixed
- * factor of 2.1 kept 1000x568, its smallest, through nearly the whole match of the
- * 178 run: 60 fps, with a blurred picture. So the factor now follows the result: in
- * play it goes down (sharper) while the frame rate holds and up when it does not;
- * replays have a factor of their own that accepts about 30 to 34 fps for a sharper
- * crowd. MC7_FC_GPU_SCALE=<percent> fixes it for both, 100 off. */
+ * Resolution. The game picks its own from GPU times (mc7_p99_gpu_time.h). 178's fixed
+ * factor of 2.1 kept 1000x568, its smallest, through nearly the whole match. 179 let
+ * the factor follow the frame rate, too timidly: its log shows 59.6 fps at 1000 wide
+ * and the factor still at 191 to 209 %, where the game does not go up again. The game
+ * holds its size over a wide range of times (it stays at 1920 at 22 ms and at 1000 at
+ * 26), so 118.40.180 steers by the size itself: there is a wanted width, the factor
+ * goes down while the scene is narrower and up while it is wider, and rests when they
+ * meet. The profiles say what width costs in play: 13 to 14 ms at 1000, 16.5 to 18 at
+ * 1920. Play wants 1472, not less than 1328; replays and close shots 1328, not less
+ * than 1176. The wanted width moves one size at a time with the frame rate.
+ * Replays need a factor under 100: the real time alone, 33 ms, sent the 177 run's to
+ * 1000 wide. What keeps their frame rate is the wanted width, one size down for each
+ * four seconds under 27 fps.
+ * MC7_FC_GPU_SCALE=<percent> fixes the factor for both, 100 off. */
 #ifndef MC7_P101_SCENE_H
 #define MC7_P101_SCENE_H
 #include <stdint.h>
@@ -70,34 +78,46 @@ static inline VkViewport p101_zoom(VkViewport v,uint32_t percent){
  return o;
 }
 /* The factor of the GPU times the game sees. */
-enum{P101_WINDOW_MS=2000};
+enum{P101_STEER_MS=500,P101_JUDGE=8,P101_SIZES=7};
+static const uint16_t p101_size[P101_SIZES]={1000,1176,1328,1472,1592,1712,1824};   /* what the game uses, besides 1920 */
 typedef struct{
- uint64_t start,hold[2];      /* the window's start; no lower factor before this time */
+ uint64_t start,hold[2];      /* the window's start; no larger size wanted before this time */
  uint32_t frames,close,run,wait[2];
  uint64_t width;              /* sum of the frames' scene widths */
  uint32_t pct[2];             /* [0] play, [1] replays and close shots */
+ uint32_t aim[2];             /* the wanted size, an index of p101_size */
+ struct{uint32_t n,there;uint64_t frames,ms;}judge[2];   /* windows since the last verdict on the wanted size */
  int mode;
  uint32_t fps10,avg;bool news;/* the last window, for the log */
 }p101_pace;
-static inline void p101_pace_init(p101_pace *p){memset(p,0,sizeof *p);p->pct[0]=180;p->pct[1]=130;p->wait[0]=p->wait[1]=10000;}
+static inline void p101_pace_init(p101_pace *p){memset(p,0,sizeof *p);p->pct[0]=150;p->pct[1]=130;p->aim[0]=3;p->aim[1]=2;p->wait[0]=p->wait[1]=10000;}
 /* One scene pass of the match; the factor from now on. Not thread safe. */
 static inline uint32_t p101_frame(p101_pace *p,uint32_t width,bool close,uint64_t now){
- static const struct{uint32_t low,high,width,min,max;}want[2]={{550,575,1700,120,215},{300,340,1470,100,215}};
- if(close!=(p->mode==1)){if(++p->run>=6){p->mode=close;p->run=0;}}else p->run=0;
- if(!p->start||now<p->start||now-p->start>3u*P101_WINDOW_MS){p->start=now;p->frames=p->close=0;p->width=0;return p->pct[p->mode];}
+ static const struct{uint32_t low,high,least,most;int floor;}want[2]={{530,580,2,5,100},{270,370,1,3,60}};
+ if(close!=(p->mode==1)){if(++p->run>=6){p->mode=close;p->run=0;p->start=0;}}else p->run=0;
+ if(!p->start||now<p->start||now-p->start>4u*P101_STEER_MS){p->start=now;p->frames=p->close=0;p->width=0;return p->pct[p->mode];}
  p->frames++;p->close+=close;p->width+=width;
  const uint64_t dt=now-p->start;
- if(dt<P101_WINDOW_MS)return p->pct[p->mode];
- const uint32_t fps=(uint32_t)((uint64_t)p->frames*10000u/dt),avg=(uint32_t)(p->width/p->frames),c=p->close*10u;
+ if(dt<P101_STEER_MS)return p->pct[p->mode];
+ const uint32_t fps=(uint32_t)((uint64_t)p->frames*10000u/dt),avg=(uint32_t)(p->width/p->frames),c=p->close*10u,frames=p->frames;
  const int m=c>=p->frames*9u?1:c<=p->frames?0:-1;      /* a mixed window teaches nothing */
  p->start=now;p->frames=p->close=0;p->width=0;p->fps10=fps;p->avg=avg;
- if(m<0||fps<200)return p->pct[p->mode];               /* loading is not the GPU's doing */
- const uint32_t was=p->pct[m];
- if(fps<want[m].low){
-  if(avg>1010){p->pct[m]=was+12>want[m].max?want[m].max:was+12;}
-  p->hold[m]=now+p->wait[m];if(p->wait[m]<40000)p->wait[m]*=2;   /* each time a sharper picture did not hold, the next try waits longer */
- }else if(fps>=want[m].high&&avg<want[m].width&&now>=p->hold[m])p->pct[m]=was<want[m].min+6?want[m].min:was-6;
- p->news=p->pct[m]!=was;
+ if(m<0||fps<180)return p->pct[p->mode];               /* loading is not the GPU's doing */
+ /* steer: a twelfth of the way or so in each half second */
+ const int off=(int)avg-(int)p101_size[p->aim[m]];
+ if(off<-70||off>70){
+  int step=off/24;step=step>16?16:step<-16?-16:step>0&&step<5?5:step<0&&step>-5?-5:step;
+  const int v=(int)p->pct[m]+step;p->pct[m]=(uint32_t)(v<want[m].floor?want[m].floor:v>230?230:v);
+ }
+ /* judge: with the scene at the wanted size, does the frame rate hold? */
+ p->judge[m].n++;p->judge[m].there+=off>=-100&&off<=100;p->judge[m].frames+=frames;p->judge[m].ms+=dt;
+ if(p->judge[m].n<P101_JUDGE)return p->pct[p->mode];
+ const uint32_t f=(uint32_t)(p->judge[m].frames*10000u/p->judge[m].ms);const bool there=p->judge[m].there*4>=P101_JUDGE*3;
+ memset(&p->judge[m],0,sizeof p->judge[m]);
+ if(f<want[m].low&&(there||off>0)){
+  if(p->aim[m]>want[m].least){p->aim[m]--;p->news=true;}
+  p->hold[m]=now+p->wait[m];if(p->wait[m]<80000)p->wait[m]*=2;   /* each time a size did not hold, the next try waits longer */
+ }else if(f>=want[m].high&&there&&p->aim[m]<want[m].most&&now>=p->hold[m]){p->aim[m]++;p->hold[m]=now+10000;p->news=true;}
  return p->pct[p->mode];
 }
 #endif
