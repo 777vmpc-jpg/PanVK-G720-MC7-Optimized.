@@ -71,9 +71,12 @@ static inline VkViewport p101_zoom(VkViewport v,uint32_t percent){
  return o;
 }
 /* The depth of the present's viewport: the curve of the scene shown last, or 0 (no curve) for a menu and when none was
- * shown for half a second (videos, loading screens). */
-static inline float p103_depth(int scene,float weight,uint64_t shown_ms,uint64_t now_ms){
- if((scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)||now_ms-shown_ms>500)return 0;
+ * shown for half a second and P103_PICTURES pictures (videos, loading screens). 186: the two times come from two threads, and the
+ * recording one may have written shown_ms after the present read its clock: the difference was then below zero, so huge, and one
+ * picture of the match went out bright, as the game made it. Without the count a stall of the game did the same to the picture after it. */
+#define P103_PICTURES 12u
+static inline float p103_depth(int scene,float weight,uint64_t shown_ms,uint64_t now_ms,unsigned pictures){
+ if((scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)||(now_ms>shown_ms&&now_ms-shown_ms>500&&pictures>P103_PICTURES))return 0;
  return P101_Z_PLAY+(weight<0?0:weight>1?1:weight)*P101_Z_SPAN;
 }
 /* How much of the replays' curve the shown scene gets, 0 to 1: all of it at once, gone over eight frames, so that a

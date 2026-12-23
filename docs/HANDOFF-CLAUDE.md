@@ -912,3 +912,8 @@ Curva: joelho 30 % / topo 52 % em luz (58 % / 75 % da tela). Chaves: `MC7_FC_LEV
 Sparking! ZERO: primeiro log do DB (184, 25 s): nenhum erro de textura no driver. Nada alterado. A build em que o jogo roda bem para o usuário é a `MC7-FC-Texturas-ID9` (20/12, texto 118.40.148, fonte 4e5f443 + perfil do host MaliPeanutGPT CP3 9e2840f), não a 172. Comparação binária com a 172, função por função: conversores idênticos e, no host b208, os mesmos ajustes para o título; só no host CP3 ela liga também `DM_VK_MALI_BC_DECODE=1`, `BC_ALIAS=1`, `TBUF_ATOMIC_SSBO=1`, e as builds desde a 167 não reconhecem esse host. Causa não encontrada no b208: falta o log do jogo rodando nela (mostra o host e os ajustes) e uma foto.
 Travadas em carregamento, início e cortes: não tratadas (o driver gasta ~74 ms em quadros de até 2,4 s).
 Não testado em aparelho.
+
+## 118.40.186 — FC: clarão de um quadro na partida corrigido
+185 no aparelho (o usuário usa `MC7_FC_LEVEL=60`): luz igual em todas as câmeras. Sobrou um quadro claro em cada vídeo (5 na partida pelo log). Defeito desde a 182: `p103_depth` subtraía sem sinal dois relógios de threads diferentes; quando a cena era anotada depois da leitura do relógio, a diferença ficava enorme e o quadro saía sem curva nem nível, como se fosse menu. Também acontecia no quadro após uma travada de mais de meio segundo. Agora só volta ao "como estava" depois de meio segundo e mais de 12 imagens sem cena.
+Embaçado na entrada em campo: o próprio jogo baixa a cena para 1000x568 (até 664x376) quando a GPU não acompanha (P99). Não alterado (decisão do usuário sobre resolução).
+Não testado em aparelho.

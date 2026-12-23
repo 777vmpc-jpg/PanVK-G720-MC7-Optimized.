@@ -1,7 +1,7 @@
-name: MC7 185 FC level policy
+name: MC7 186 FC flash policy
 on:
   push:
-    branches: [mali/mc7-185-fc-nivel]
+    branches: [mali/mc7-186-fc-piscada]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

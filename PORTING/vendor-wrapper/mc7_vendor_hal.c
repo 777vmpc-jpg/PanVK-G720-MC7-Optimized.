@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.185-FC-NIVEL-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.186-FC-PISCADA-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3385,7 +3385,7 @@ static uint32_t p101_menu_zoom(void) {
 }
 /* P103 (118.40.182): see mc7_p103_present.h. What was shown last, for the present on its own thread. */
 static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER;
-static float p103_weight; static int p103_scene; static uint64_t p103_ms;
+static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
 static atomic_uint p103_top, p103_replay, p103_made;   /* percent, 0 off; host shaders with the curve */
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
@@ -3399,7 +3399,7 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (k != P101_SHOW) return;
     const uint64_t now = p99_now_ms();
     pthread_mutex_lock(&p103_mu);
-    p103_weight = p101_weight(p103_weight, scene); p103_scene = scene; p103_ms = now;
+    p103_weight = p101_weight(p103_weight, scene); p103_scene = scene; p103_ms = now; p103_since = 0;
     pthread_mutex_unlock(&p103_mu);
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
     p101_cb.show = true; p101_cb.scene = scene; p101_cb.present = false;
@@ -3497,7 +3497,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
         const uint64_t now = p99_now_ms();
         p105_picture(now);
         pthread_mutex_lock(&p103_mu);
-        const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now);
+        const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now, p103_since < 1000000u ? ++p103_since : p103_since);
         pthread_mutex_unlock(&p103_mu);
         static atomic_uint shown[3], all;
         const unsigned as = d == 0 ? 0u : w > 0 ? 2u : 1u, k = atomic_fetch_add_explicit(&shown[as], 1, memory_order_relaxed) + 1, t = atomic_fetch_add_explicit(&all, 1, memory_order_relaxed) + 1;

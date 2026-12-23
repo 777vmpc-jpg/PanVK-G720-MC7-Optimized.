@@ -101,8 +101,10 @@ static void passes(void){
  assert(p101_zoom_percent(NULL)==127&&p101_zoom_percent("0")==100&&p101_zoom_percent("115")==115&&p101_zoom_percent("900")==160&&p101_zoom_percent("x")==127);
  assert(p101_top(NULL)==52&&!p101_top("0")&&!p101_top("100")&&p101_top("70")==70&&p101_top("5")==50&&p101_top("x")==52);
  /* the present: a curve for a match scene shown a moment ago, none for menus, videos and before any scene */
- assert(p103_depth(P101_SCENE_PLAY,0,1000,1010)==P101_Z_PLAY&&p103_depth(P101_SCENE_CLOSE,1,1000,1500)==P101_Z_PLAY+P101_Z_SPAN&&p103_depth(P101_SCENE_CLOSE,1,1000,1501)==0);
- assert(p103_depth(P101_SCENE_MENU,0,1000,1010)==0&&p103_depth(0,1,0,10)==0&&NEAR(p103_depth(P101_SCENE_PLAY,.5f,5,5),.65,1e-6));
+ assert(p103_depth(P101_SCENE_PLAY,0,1000,1010,1)==P101_Z_PLAY&&p103_depth(P101_SCENE_CLOSE,1,1000,1500,99)==P101_Z_PLAY+P101_Z_SPAN&&p103_depth(P101_SCENE_CLOSE,1,1000,1501,99)==0);
+ /* 186: a clock read before the scene was noted, and a stall of the game, keep the curve; a video or loading screen does not */
+ assert(p103_depth(P101_SCENE_PLAY,0,1001,1000,1)==P101_Z_PLAY&&p103_depth(P101_SCENE_PLAY,0,1000,3400,1)==P101_Z_PLAY&&p103_depth(P101_SCENE_PLAY,0,1000,3400,P103_PICTURES)==P101_Z_PLAY&&p103_depth(P101_SCENE_PLAY,0,1000,3400,P103_PICTURES+1)==0);
+ assert(p103_depth(P101_SCENE_MENU,0,1000,1010,1)==0&&p103_depth(0,1,0,10,1)==0&&NEAR(p103_depth(P101_SCENE_PLAY,.5f,5,5,1),.65,1e-6));
  assert(NEAR(p101_screen(.72f),.865,.001)&&NEAR(p101_screen(1),1,1e-6));
  assert(!p101_replay(NULL)&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&!p101_replay("x"));
  /* the defaults: one curve for both, white at 191 of 255, the pitch below the knee */
