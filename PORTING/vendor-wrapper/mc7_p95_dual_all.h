@@ -27,7 +27,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/statvfs.h>
-#define P95_MAGIC UINT64_C(0x3430353950434d37)
+#define P95_MAGIC UINT64_C(0x3530353950434d37)
 #define P95_THREADS 4
 /* FC 27's exposure: the 256-bin histogram of 16x16 tiles, and its reduction */
 #define P96_KEY_HIST UINT64_C(0xa1181f933d1a660e)
@@ -139,10 +139,11 @@ static inline int p95_rewrite(const char *src,const char *dst,p91_transform tran
  int rc=-1,fd=-1,out=-1;struct stat st,after;uint8_t *p=MAP_FAILED;size_t n=0;
  const p91_header *h=NULL;p91_entry *en=NULL;p91_mod *nm=NULL;p95_job *jobs=NULL;uint8_t *head=NULL;
  uint32_t cand=0;char tmp[4096]="";
+ const uint32_t stamp=mode;mode&=0xffu;   /* higher bits only tell libraries apart */
  *made=*refused=*warped=0;*fresh=false;
  fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
  if(fd<0||fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<128||st.st_size>P91_MAX)goto done;
- if(p95_reuse(dst,&st,mode,made,warped)){rc=1;goto done;}
+ if(p95_reuse(dst,&st,stamp,made,warped)){rc=1;goto done;}
  n=(size_t)st.st_size;p=mmap(NULL,n,PROT_READ,MAP_PRIVATE,fd,0);
  if(p==MAP_FAILED||!p91_valid_as(p,n,&h,false))goto done;
  const p91_entry *e=(const p91_entry *)(p+h->eo);const p91_mod *m=(const p91_mod *)(p+h->mo);
@@ -200,7 +201,7 @@ static inline int p95_rewrite(const char *src,const char *dst,p91_transform tran
     (!p91_fullwrite(out,jobs[i].data,jobs[i].stored)||
      !p91_fullwrite(out,zero,p91_align(jobs[i].stored)-jobs[i].stored)))goto done;
  p95_stamp s={.magic=P95_MAGIC,.src_size=(uint64_t)st.st_size,.src_ino=(uint64_t)st.st_ino,
-  .src_sec=st.st_mtim.tv_sec,.src_nsec=st.st_mtim.tv_nsec,.made=*made,.refused=*refused,.warped=*warped,.mode=mode,
+  .src_sec=st.st_mtim.tv_sec,.src_nsec=st.st_mtim.tv_nsec,.made=*made,.refused=*refused,.warped=*warped,.mode=stamp,
   .tables=p95_hash(head,(size_t)nh.off)};
  if(!p91_fullwrite(out,&s,sizeof s)||fstat(fd,&after)||after.st_size!=st.st_size||
     after.st_mtim.tv_sec!=st.st_mtim.tv_sec||after.st_mtim.tv_nsec!=st.st_mtim.tv_nsec||fsync(out))goto done;
@@ -210,7 +211,7 @@ static inline int p95_rewrite(const char *src,const char *dst,p91_transform tran
  tmp[0]=0;
  /* Read back through the same checks a later start uses. */
  uint32_t back=0,wback=0;
- if(!p95_reuse(dst,&st,mode,&back,&wback)||back!=*made||wback!=*warped){unlink(dst);goto done;}
+ if(!p95_reuse(dst,&st,stamp,&back,&wback)||back!=*made||wback!=*warped){unlink(dst);goto done;}
  *fresh=true;rc=1;
 done:
  if(out>=0)close(out);

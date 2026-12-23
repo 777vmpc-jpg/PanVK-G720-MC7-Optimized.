@@ -1,5 +1,11 @@
 #version 450
 // P97, mean of the tiles (stands for 595d7a47ad27b74b): one workgroup reduces up to 256 tiles to one texel.
+// DIM (118.40.177): a quarter stop darker than the game's own metering. rgb is the mean colour, w the mean natural log of luminance.
+#ifdef DIM
+#define DIMMED m=vec4(m.xyz*1.189207115,m.w+0.17328679514);
+#else
+#define DIMMED
+#endif
 layout(local_size_x=256) in;
 layout(set=0,binding=3,std140) uniform C3 { vec4 c3[4096]; };
 layout(set=0,binding=4,std140) uniform C0 { vec4 c0[4096]; };
@@ -19,5 +25,5 @@ void main(){
     barrier();
     if((i&(2u*k-1u))==0u){ precise vec4 s=sums[i]+sums[i+k]; sums[i]=s; count[i]=count[i]+count[i+k]; }
   }
-  if(i==0u){ precise float r=1.0/count[0]; precise vec4 m=r*sums[0]; imageStore(result,ivec2(0),m); }
+  if(i==0u){ precise float r=1.0/count[0]; precise vec4 m=r*sums[0]; DIMMED imageStore(result,ivec2(0),m); }
 }

@@ -1,0 +1,12 @@
+# FC 177 frame time and exposure
+Base 176. Not tested on a device.
+
+- **176 on the device**: P98 replaced the histogram module. White (luma 245 or more) in play fell from 10-28 % of the picture in the 175 video to 0-1 %; shots against bright cloud still have 11-33 %. The user reports a little white left, a crowd that sometimes blinks, and no FPS gain.
+- **176's pacing idea was wrong**: frames held for 2 or 4 or more refreshes and never 3 came back without the 60 Hz window vote. They start when the big cores' clocks fall (headroom about 0.46), so heat is the likely cause. `DM_VK_FRAME_RATE` is the host's default again.
+- **P99, GPU time seen by the game** (`mc7_p99_gpu_time.h`): scene images of 1824x1024 down to 1176x664 appear in the logs while the GPU stays at 17-18 ms in docked play. The game seems to have a dynamic resolution that fills the frame, so saved GPU time does not become FPS. The host gives the game GPU stamps from a query pool of its own; those are scaled by 1.25, so the game should settle at a lower resolution and leave room before the deadline. Expected cost: a softer picture when the GPU is loaded. That FC reads these stamps for its resolution is an inference. `MC7_FC_GPU_SCALE=100` turns it off (100 to 200).
+- **Console mode**: in the 176 run the user had Handheld for about 18 s (frames 4781 to 5616): GPU p50 about 13 ms and up to 54 fps, against 17-18 ms and 48-50 fps docked just before. A short sample, but Handheld does help; docked was chosen again after it. The driver does not change that setting.
+- **Exposure, a quarter stop lower** (`mean.comp` with `DIM`): the metered average handed to the game is raised by 0.25 EV. A matter of taste, not a repair; the picture is a little darker everywhere. `MC7_FC_DIM=0` meters as the game does.
+- **Diagnostics**: `P99 FC scene passes by size` (every 10 s, the resolutions used), `P99 FC GPU stamps read` (whether the game asks for them), and the host's GPU time by pass for one frame in 1200 (`MC7_GPU_PROF=0` off; only that frame is slower).
+- **Crowd blink**: not found in the 176 video, and the crowd's images were neither remade nor let go during it. In that run the mirror found them 3.6 to 6 s after they were made, so a blink at the start of a match can still happen. The crowd code is unchanged (build 114, byte for byte).
+- **Checks**: `test_p97.sh` runs the darker module on a software device and `test_p99_gpu_time.c`; `test_p95_dual_all.c` covers the separate library.
+- Unchanged: crowd mirror, menus, textures, camera, light sets, host memos.

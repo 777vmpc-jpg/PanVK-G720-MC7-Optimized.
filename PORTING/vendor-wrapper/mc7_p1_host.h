@@ -296,11 +296,7 @@ static inline void mc7_b23_fc022(const char *build){
     setenv("DM_VK_GAR_MEMO",memo,0);
     setenv("DM_VK_UBM_HASH",memo,0);
     setenv("DM_VK_GMEM_BYPASS","0",0);
-    /* 176: the exposure diagnostics of 172-175 are gone. No 60 Hz vote for
-     * the window: on a 120 Hz panel the vote showed frames for 2 or 4
-     * refreshes and never 3, so a frame a little late stayed 33 ms. An
-     * experiment; DM_VK_FRAME_RATE=1 restores the host's vote. */
-    if(p1_host_0221(build))setenv("DM_VK_FRAME_RATE","0",0);
+    /* 177: the host's 60 Hz window vote is back (176 turned it off: no gain). */
 }
 /* P85: preserve full texture mip chains in FC and Sparking on the exact
  * 0.2.2 family. P87 restores the 114 policy: the launcher's instance

@@ -54,12 +54,21 @@ static void dispatch(const uint32_t *spv,size_t n,VkDescriptorType t2,VkBuffer t
 static uint32_t rnd=4711;static float r01(void){rnd=rnd*1664525u+1013904223u;return (float)(rnd>>8)/16777216.0f;}
 static bool near_(double a,double b){return fabs(a-b)<=2e-5*(fabs(b)+1.0);}
 int main(int c,char **v){
+ if(c>1){char p[512];snprintf(p,sizeof p,"%s/p97-dim.spv",v[1]);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_dim_spv,1,sizeof p97_dim_spv,f)==sizeof p97_dim_spv);fclose(f);}
  if(c>1)for(int i=0;i<2;i++){char p[512];snprintf(p,sizeof p,"%s/p97-%d.spv",v[1],i);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_swaps[i].spv,4,p97_swaps[i].n,f)==p97_swaps[i].n);fclose(f);}
  /* the table: exact modules only, and the shared bytes come out right */
  size_t on=0;uint32_t add=0,*o=p97_exposure(p97_swaps[0].hash,p97_swaps[0].words,&on,1280,&add);
  assert(o&&on==p97_swaps[0].n&&!memcmp(o,p97_swaps[0].spv,on*4)&&1280+add==p97_swaps[0].shared);free(o);
  assert(!p97_exposure(p97_swaps[0].hash,p97_swaps[0].words+1,&on,1280,&add)&&!p97_exposure(p97_swaps[0].hash^1,p97_swaps[0].words,&on,1280,&add)&&
         !p97_exposure(p97_swaps[0].hash,p97_swaps[1].words,&on,1280,&add));
+ /* 177: only the mean module changes with the dim setting */
+ p97_dim=true;
+ for(unsigned i=0;i<3;i++){
+  o=p97_exposure(p97_swaps[i].hash,p97_swaps[i].words,&on,p97_swaps[i].shared,&add);assert(o&&!add);
+  if(i==1)assert(on==sizeof p97_dim_spv/4&&!memcmp(o,p97_dim_spv,on*4));else assert(on==p97_swaps[i].n&&!memcmp(o,p97_swaps[i].spv,on*4));
+  free(o);
+ }
+ p97_dim=false;
  VkApplicationInfo ai={VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};VkInstanceCreateInfo ici={VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&ai};VkInstance in;OK(vkCreateInstance(&ici,0,&in));
  uint32_t n=1;VkResult er=vkEnumeratePhysicalDevices(in,&n,&pd);assert(er>=0&&n);
  VkPhysicalDeviceFeatures fe={.shaderStorageImageWriteWithoutFormat=VK_TRUE};float q=1;VkDeviceQueueCreateInfo qi={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueCount=1,.pQueuePriorities=&q};
@@ -98,7 +107,9 @@ int main(int c,char **v){
   const uint32_t N=counts[i],use=N<32?N:N&~31u;memcpy(&f3[3],&N,4);
   dispatch(p97_mean_spv,sizeof p97_mean_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];mbad+=!near_(((float *)back.p)[k],s/use);}
+  dispatch(p97_dim_spv,sizeof p97_dim_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
+  for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];s/=use;mbad+=!near_(((float *)back.p)[k],k<3?s*pow(2,.25):s+.25*log(2));}
  }
- printf("P97 mean: %u wrong of %zu\n",mbad,sizeof counts);
+ printf("P97 mean: %u wrong of %zu (as metered, and a quarter stop darker)\n",mbad,sizeof counts*2);
  return bad||mbad;
 }

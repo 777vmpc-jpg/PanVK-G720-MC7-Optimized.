@@ -20,6 +20,10 @@
  * subgroups every shuffle returns the own value and each thread adds its count 32
  * times. test_p97/hist.comp adds it once. The other three FC compute shaders that
  * run as one-lane subgroups take per-thread paths when the ballot is not full.
+ *
+ * P97 dim (118.40.177): the mean module can hand on a scene a quarter stop brighter
+ * than metered, so exposure settles a quarter stop lower. A matter of taste (the
+ * user still found the picture a little white), not a repair.
  */
 #ifndef MC7_P97_EXPOSURE_H
 #define MC7_P97_EXPOSURE_H
@@ -36,12 +40,15 @@ static const p97_swap p97_swaps[]={
 };
 /* The replacement (malloc'd) for exactly these words, or NULL. hash: p95_hash of them.
  * added: workgroup bytes past what the original has (the table never shrinks). */
+static bool p97_dim;   /* set once, before the library is built */
 static inline uint32_t *p97_exposure(uint64_t hash,size_t n,size_t *on,uint32_t shared,uint32_t *added){
  for(unsigned i=0;i<sizeof p97_swaps/sizeof *p97_swaps;i++){
   const p97_swap *s=&p97_swaps[i];
   if(s->words!=n||s->hash!=hash)continue;
-  uint32_t *o=malloc(s->n*4);if(!o)return NULL;
-  memcpy(o,s->spv,s->n*4);*on=s->n;*added=s->shared>shared?s->shared-shared:0;
+  const bool dim=p97_dim&&s->spv==p97_mean_spv;
+  const uint32_t *spv=dim?p97_dim_spv:s->spv;const size_t sn=dim?sizeof p97_dim_spv/4:s->n;
+  uint32_t *o=malloc(sn*4);if(!o)return NULL;
+  memcpy(o,spv,sn*4);*on=sn;*added=s->shared>shared?s->shared-shared:0;
   return o;
  }
  return NULL;

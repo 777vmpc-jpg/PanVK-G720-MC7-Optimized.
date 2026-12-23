@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.176-FC-HIST-PACE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.177-FC-FPS-EXPO-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -516,6 +516,7 @@ static void p39_native_audit(VkPhysicalDevice pd,
 }
 
 static unsigned r47_astc_mask(void);
+#include "mc7_p99_gpu_time.h"
 #include "mc7_p1_host.h"
 #include "mc7_peanut_gpt.h"
 #include "mc7_dual_spv.h"
@@ -3339,8 +3340,79 @@ static VKAPI_ATTR VkResult VKAPI_CALL p68_reset_cb(VkCommandBuffer cb, VkCommand
     PFN_vkResetCommandBuffer f = atomic_load(&p68_n_reset);
     return f ? f(cb, fl) : VK_ERROR_INITIALIZATION_FAILED;
 }
+/* P99 (118.40.177): see mc7_p99_gpu_time.h. FC 27 on Native 0.2.2.1; MC7_FC_GPU_SCALE=100 off. */
+static _Atomic(PFN_vkCreateQueryPool) p99_n_create;
+static _Atomic(PFN_vkGetQueryPoolResults) p99_n_get;
+static _Atomic(VkQueryPool) p99_qp;
+static bool p99_on(void) {
+    const char *b = getenv("DM_BUILD_COMMIT");
+    return nx_compat_mode() && b && p1_host_0221(b) && p1_title("/0100C49025D3E000");
+}
+static uint32_t p99_pct(void) {
+    static _Atomic uint32_t v;
+    uint32_t p = atomic_load_explicit(&v, memory_order_relaxed);
+    if (!p) atomic_store_explicit(&v, p = p99_percent(getenv("MC7_FC_GPU_SCALE")), memory_order_relaxed);
+    return p;
+}
+static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
+static VKAPI_ATTR VkResult VKAPI_CALL p99_create_pool(VkDevice dev, const VkQueryPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkQueryPool *out) {
+    PFN_vkCreateQueryPool f = atomic_load(&p99_n_create);
+    if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = f(dev, ci, a, out);
+    if (r == VK_SUCCESS && p99_pool(ci)) {
+        atomic_store(&p99_qp, *out);
+        LOGI("P99 FC GPU time seen by the game: %u %% of the real one, for its own dynamic resolution (MC7_FC_GPU_SCALE=100 off)", p99_pct());
+    }
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL p99_get_results(VkDevice dev, VkQueryPool qp, uint32_t first, uint32_t n, size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags fl) {
+    PFN_vkGetQueryPoolResults f = atomic_load(&p99_n_get);
+    if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = f(dev, qp, first, n, size, data, stride, fl);
+    if (r != VK_SUCCESS || !qp || qp != atomic_load_explicit(&p99_qp, memory_order_relaxed)) return r;
+    const uint32_t pct = p99_pct();
+    if (p99_results(data, size, n, stride, fl, pct)) {
+        static atomic_uint reads; static _Atomic uint64_t last;
+        const unsigned k = atomic_fetch_add_explicit(&reads, 1, memory_order_relaxed) + 1;
+        if (k == 1 || !(k & 255u)) {   /* proof that the game asks for GPU times at all */
+            const uint64_t now = p99_now_ms(), was = atomic_load(&last);
+            if (now - was >= 30000) { atomic_store(&last, now); LOGI("P99 FC GPU stamps read for the game so far: %u", k); }
+        }
+    }
+    return r;
+}
+static void p99_area(VkRect2D a) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p99_size t[P99_SIZES]; static uint64_t last; static unsigned n;
+    if (!p99_scene(a.extent.width, a.extent.height) || pthread_mutex_trylock(&mu)) return;
+    p99_note(t, a.extent.width, a.extent.height);
+    if (!(++n & 63u)) {
+        const uint64_t now = p99_now_ms();
+        if (now - last >= 10000) {
+            char l[400]; size_t o = 0;
+            for (unsigned j = 0; j < 8; j++) {
+                unsigned b = 0;
+                for (unsigned i = 1; i < P99_SIZES; i++) if (t[i].n > t[b].n) b = i;
+                if (!t[b].n) break;
+                const int w = snprintf(l + o, sizeof l - o, " %ux%u x%u;", t[b].w, t[b].h, t[b].n);
+                if (w < 0 || (size_t)w >= sizeof l - o) break;
+                o += (size_t)w; t[b].n = 0;
+            }
+            if (last && o) LOGI("P99 FC scene passes by size, last %u s:%s", (unsigned)((now - last) / 1000), l);
+            memset(t, 0, sizeof t); last = now;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+}
+static PFN_vkVoidFunction mc7_p99_wrap(const char *name, PFN_vkVoidFunction real) {
+    if (!real || !name || !p99_on()) return real;
+    if (!strcmp(name, "vkCreateQueryPool")) { atomic_store(&p99_n_create, (PFN_vkCreateQueryPool)real); return (PFN_vkVoidFunction)p99_create_pool; }
+    if (!strcmp(name, "vkGetQueryPoolResults")) { atomic_store(&p99_n_get, (PFN_vkGetQueryPoolResults)real); return (PFN_vkVoidFunction)p99_get_results; }
+    return real;
+}
+
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    if (bi) p99_area(bi->renderArea);
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
 }
@@ -4209,7 +4281,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
-    return mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base)))))));
+    return mc7_p99_wrap(name,mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))))));
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
@@ -4963,8 +5035,9 @@ static void p95_fc_prepare(const char *build){
     struct timespec t0,t1;uint32_t made=0,refused=0,warped=0;bool fresh=false;
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
+    const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
     clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode,&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -4975,6 +5048,7 @@ static void p95_fc_prepare(const char *build){
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
     LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
+    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"a quarter stop darker than metered":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
 }
 static void p59_gpu_prof(const char *build){
@@ -4989,6 +5063,9 @@ static void p59_gpu_prof(const char *build){
     /* Profiling disables encoder overlap and adds full barriers. Default off
      * after the 143 capture; explicit MC7_GPU_PROF remains available. */
     const char *o=getenv("MC7_GPU_PROF");
+    /* 177: FC on 0.2.2.1, one frame in 1200 (about 25 s): which passes the GPU's
+     * time goes to is not known since the 143. Only that frame is slowed down. */
+    if(!o&&p1_host_0221(build)&&p1_title("/0100C49025D3E000"))o="1200";
     bool on=nx_compat_mode()&&o&&atoi(o)>0&&
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));

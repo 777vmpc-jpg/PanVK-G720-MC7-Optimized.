@@ -1,7 +1,7 @@
-name: MC7 176 FC histogram and pacing policy
+name: MC7 177 FC frame time and exposure policy
 on:
   push:
-    branches: [mali/mc7-176-fc-fps]
+    branches: [mali/mc7-177-fc-fps]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

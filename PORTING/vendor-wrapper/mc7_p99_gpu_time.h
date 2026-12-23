@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * P99 (118.40.177): FC 27's own dynamic resolution, given a little head room.
+ *
+ * Docked, the 173-176 logs show scene images of 1824x1024 down to 1176x664 and a
+ * GPU time that stays at 17-18 ms in play: the game seems to pick its resolution
+ * to fill a 60 Hz frame, so any time saved turns into resolution and nothing is
+ * left for the panel's deadline. The host gives the game GPU time stamps
+ * (DM_NVN_GPU_TS=segment) from a query pool of their own, 8 slots of 128. These
+ * read stamps are scaled, so the game sees longer GPU work and goes to a lower
+ * resolution sooner. Only differences matter to the host (completion time less
+ * the GPU time to the submission's last stamp), so a plain factor is enough.
+ * The host's own statistics, ADPF reports and profiler use other pools.
+ */
+#ifndef MC7_P99_GPU_TIME_H
+#define MC7_P99_GPU_TIME_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+enum{P99_SLOTS=8,P99_SLOT_QUERIES=128,P99_DEFAULT=125,P99_SIZES=16};
+/* MC7_FC_GPU_SCALE: percent the game sees, 100 (off) to 200. Anything else: the default. */
+static inline uint32_t p99_percent(const char *s){
+ if(!s||!*s)return P99_DEFAULT;
+ char *end;long v=strtol(s,&end,10);
+ if(*end||v<0)return P99_DEFAULT;
+ return v<=100?100u:v>200?200u:(uint32_t)v;
+}
+/* The pool the host keeps for the game's stamps: its size tells it from the others. */
+static inline bool p99_pool(const VkQueryPoolCreateInfo *ci){
+ return ci&&ci->queryType==VK_QUERY_TYPE_TIMESTAMP&&ci->queryCount==(uint32_t)P99_SLOTS*P99_SLOT_QUERIES;
+}
+/* ticks*pct/100 without overflow; 0 (no stamp, to the host) stays 0. */
+static inline uint64_t p99_scale(uint64_t t,uint32_t pct){return t/100u*pct+t%100u*pct/100u;}
+/* The results of one successful read: only the plain 64-bit form the host uses. */
+static inline bool p99_results(void *data,size_t size,uint32_t n,VkDeviceSize stride,VkQueryResultFlags f,uint32_t pct){
+ if(f!=VK_QUERY_RESULT_64_BIT||!data||!n||(n>1&&stride<8))return false;
+ for(uint32_t i=0;i<n;i++){
+  if((uint64_t)i*stride+8>size)return false;
+  uint64_t t;char *p=(char *)data+(size_t)(i*stride);memcpy(&t,p,8);t=p99_scale(t,pct);memcpy(p,&t,8);
+ }
+ return true;
+}
+/* Render area sizes, to see which resolution the game picks. Not thread safe. */
+typedef struct{uint32_t w,h,n;}p99_size;
+static inline void p99_note(p99_size *s,uint32_t w,uint32_t h){
+ unsigned low=0;
+ for(unsigned i=0;i<P99_SIZES;i++){
+  if(s[i].n&&s[i].w==w&&s[i].h==h){s[i].n++;return;}
+  if(s[i].n<s[low].n)low=i;
+ }
+ s[low]=(p99_size){w,h,1};
+}
+/* A picture of about the screen's shape, 640 pixels wide or more: a scene pass, not a shadow map. */
+static inline bool p99_scene(uint32_t w,uint32_t h){return w>=640&&w<=3840&&h>=360&&(uint64_t)w*10>=(uint64_t)h*16&&(uint64_t)w*10<=(uint64_t)h*23;}
+#endif

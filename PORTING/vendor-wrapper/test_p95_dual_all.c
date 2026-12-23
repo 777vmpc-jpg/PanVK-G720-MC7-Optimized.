@@ -93,6 +93,9 @@ int main(int argc,char **argv){
  assert(p95_rewrite(src,dst,patch,warp,0,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&warped==0);
  assert(p95_rewrite(src,dst,patch,warp,2,&made,&refused,&warped,&fresh)==1&&fresh&&warped==3);
  assert(p95_rewrite(src,dst,none,nowarp,2,&made,&refused,&warped,&fresh)==1&&!fresh&&made==want&&warped==3);
+ /* 177: a higher bit picks no other shaders, but is a library of its own */
+ assert(p95_rewrite(src,dst,patch,warp,1|0x100,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&warped==2);
+ assert(p95_rewrite(src,dst,none,nowarp,1|0x100,&made,&refused,&warped,&fresh)==1&&!fresh&&made==want&&warped==2);
  assert(p95_rewrite(src,dst,none,warp,1,&made,&refused,&warped,&fresh)==1&&fresh&&made==0&&warped==2);
  assert(p95_rewrite(src,dst,patch,nowarp,2,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&refused==1&&warped==0);
  /* damaged tables and a new source are both built again */
