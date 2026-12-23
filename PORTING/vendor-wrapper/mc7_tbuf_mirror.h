@@ -195,7 +195,7 @@ static int mc7_tm_probe_ok_d(const uint8_t *p,unsigned mind){
         unsigned j=0;for(;j<i;j++)if(w[j]==w[i])break;
         if(j==i)d++;
     }
-    return d>=mind&&memcmp(p,p+16,MC7_TM_PROBE-16)!=0;
+    return d>=mind&&memcmp(w,w+4,MC7_TM_PROBE-16)!=0;
 }
 static int mc7_tm_probe_ok(const uint8_t *p){return mc7_tm_probe_ok_d(p,6);}
 /* Up to `parts` 64-byte windows of [p, p + n) that can tell one place from another, near k/(parts+1) of it: their offsets and bytes. */
@@ -267,7 +267,7 @@ static void mc7_tm_range(struct mc7_tm_img *im,uint64_t dbuf,uint64_t doff,const
  * several frames ago, so the newest copies are not in it: all of them are looked at, not only a few.) */
 enum { MC7_TM_HT=1024, MC7_TM_ANC=2*MC7_TM_RECENT*MC7_TM_PROBES, MC7_TM_VOTES=64, MC7_TM_VERIFY=4096 };
 struct mc7_tm_anc { uint64_t w; uint16_t cs; uint8_t k, aoff, landed; int16_t next; };
-struct mc7_tm_cs { const struct mc7_tm_copy *c; unsigned lnp; uint32_t lpoff[MC7_TM_PROBES]; uint8_t lpr[MC7_TM_PROBES][MC7_TM_PROBE]; };
+struct mc7_tm_cs { const struct mc7_tm_copy *c; const uint8_t *dn; unsigned lnp; uint32_t lpoff[MC7_TM_PROBES]; uint8_t lpr[MC7_TM_PROBES][MC7_TM_PROBE]; };
 struct mc7_tm_vote { const uint8_t *base, *d; };
 static struct mc7_tm_anc mc7_tm_anc[MC7_TM_ANC];
 static struct mc7_tm_cs mc7_tm_cs[MC7_TM_RECENT];
@@ -307,7 +307,11 @@ static const uint8_t *mc7_tm_scan_copies(const uint8_t *scr,uint64_t hn,uint64_t
         if(!c->d)continue;
         struct mc7_tm_cs *s=&mc7_tm_cs[ncs];
         const uint8_t *dn=mc7_tm_ptr(c->dbuf,c->doff,c->n,NULL);          /* what landed there, as the CPU sees it now */
-        s->c=c;s->lnp=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,s->lpoff,s->lpr):0;
+        unsigned e=0;                                                    /* a slot written more than once is read once (182) */
+        while(e<ncs&&(mc7_tm_cs[e].dn!=dn||mc7_tm_cs[e].c->n!=c->n))e++;
+        if(e<ncs)*s=mc7_tm_cs[e];
+        else s->lnp=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,s->lpoff,s->lpr):0;
+        s->c=c;s->dn=dn;
         if(c->np>=2)for(unsigned k=0;k<c->np;k++)mc7_tm_anc_add(head,&nanc,ncs,k,0,c->probe[k]);
         if(s->lnp>=2)for(unsigned k=0;k<s->lnp;k++)mc7_tm_anc_add(head,&nanc,ncs,k,1,s->lpr[k]);
         ncs++;
@@ -543,6 +547,7 @@ static int mc7_tm_learn(struct mc7_tm_img *im,const uint8_t *scr,uint32_t row0,u
     const uint8_t *got=NULL,*pb=NULL;
     for(unsigned a=0;a<have;a++)if(mc7_tm_recent[a].d){tried=1;break;}
     if(mc7_tm_ndst)tried=1;
+    if(tried)scr=mc7_tm_cached182(scr,hn);            /* 182: read from uncached memory once, not word by word */
     if(tried){                                        /* the cheapest first: guest memory around the copies' destinations */
         pb=mc7_tm_from_pool(scr,hn,io0,total,&windows,&hits);
         if(pb&&mc7_tm_answer(im,pb))got=pb;

@@ -1,7 +1,7 @@
-name: MC7 181 FC replay light, resolution untouched policy
+name: MC7 182 FC light at the last step, faster crowd search policy
 on:
   push:
-    branches: [mali/mc7-181-fc-replay-luz]
+    branches: [mali/mc7-182-fc-luz-torcida]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

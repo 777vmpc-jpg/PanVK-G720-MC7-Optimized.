@@ -4,7 +4,20 @@ index 88fdcd6..35992b1 100644
 +++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
 @@ -45,0 +46 @@
 +#include "mc7_tm_scan178.h"
-@@ -397,21 +398,5 @@
+@@ -197 +198 @@
+-    return d>=mind&&memcmp(p,p+16,MC7_TM_PROBE-16)!=0;
++    return d>=mind&&memcmp(w,w+4,MC7_TM_PROBE-16)!=0;
+@@ -269 +270 @@
+-struct mc7_tm_cs { const struct mc7_tm_copy *c; unsigned lnp; uint32_t lpoff[MC7_TM_PROBES]; uint8_t lpr[MC7_TM_PROBES][MC7_TM_PROBE]; };
++struct mc7_tm_cs { const struct mc7_tm_copy *c; const uint8_t *dn; unsigned lnp; uint32_t lpoff[MC7_TM_PROBES]; uint8_t lpr[MC7_TM_PROBES][MC7_TM_PROBE]; };
+@@ -309 +310,5 @@
+-        s->c=c;s->lnp=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,s->lpoff,s->lpr):0;
++        unsigned e=0;                                                    /* a slot written more than once is read once (182) */
++        while(e<ncs&&(mc7_tm_cs[e].dn!=dn||mc7_tm_cs[e].c->n!=c->n))e++;
++        if(e<ncs)*s=mc7_tm_cs[e];
++        else s->lnp=dn?mc7_tm_probes(dn,c->n,MC7_TM_PROBES,s->lpoff,s->lpr):0;
++        s->c=c;s->dn=dn;
+@@ -397,21 +402,5 @@
 -        for(uintptr_t g=iv[w].lo;g<=iv[w].hi;g+=MC7_TM_ALIGN){
 -            unsigned m=0,q=0;
 -            for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
@@ -31,3 +44,5 @@ index 88fdcd6..35992b1 100644
 +        *hits+=n;
 +        if(n>1||(n&&found&&found!=(const uint8_t *)ga))return NULL;        /* two storages that fit: no answer */
 +        if(n)found=(const uint8_t *)ga;
+@@ -560,0 +550 @@
++    if(tried)scr=mc7_tm_cached182(scr,hn);            /* 182: read from uncached memory once, not word by word */

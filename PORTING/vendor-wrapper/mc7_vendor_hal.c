@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.181-FC-REPLAY-LUZ-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.182-FC-LUZ-TORCIDA-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3371,7 +3371,7 @@ static void p99_area(VkRect2D a) {
 /* P101 (118.40.179): see mc7_p101_scene.h. */
 static _Atomic(PFN_vkCmdSetViewport) p101_n_vp;
 static _Atomic(PFN_vkCmdDraw) p101_n_draw;
-static _Thread_local struct { VkCommandBuffer cb; bool vp, show; int scene; float depth; VkViewport v; } p101_cb;   /* a command buffer has one recorder at a time */
+static _Thread_local struct { VkCommandBuffer cb; bool vp, show, present; int scene; VkViewport v; } p101_cb;   /* a command buffer has one recorder at a time */
 static uint32_t p101_menu_zoom(void) {
     static atomic_uint v;
     unsigned z = atomic_load_explicit(&v, memory_order_relaxed);
@@ -3383,25 +3383,60 @@ static uint32_t p101_menu_zoom(void) {
     if (atomic_compare_exchange_strong(&v, &u, z)) LOGI("P101 FC 27 menu scene shown at %u %% over the 20:9 frame, players and room together (MC7_FC_MENU_FILL3=0 off)", z);
     return z;
 }
+/* P103 (118.40.182): see mc7_p103_present.h. What was shown last, for the present on its own thread. */
+static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER;
+static float p103_weight; static int p103_scene; static uint64_t p103_ms;
+static atomic_uint p103_top, p103_replay, p103_made;   /* percent, 0 off; host shaders with the curve */
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
-    if (p101_cb.cb == cb) p101_cb.show = false;
+    if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q; static float weight;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q;
     const uint32_t kind = mc7_nr_rp_kind(bi->renderPass);
     if (!kind) return;
     pthread_mutex_lock(&mu);
     const int k = p101_step(&q, kind, bi->renderArea.extent.width), scene = q.shown;
-    if (k == P101_SHOW) weight = p101_weight(weight, scene);
-    const float w = weight;
     pthread_mutex_unlock(&mu);
     if (k != P101_SHOW) return;
+    const uint64_t now = p99_now_ms();
+    pthread_mutex_lock(&p103_mu);
+    p103_weight = p101_weight(p103_weight, scene); p103_scene = scene; p103_ms = now;
+    pthread_mutex_unlock(&p103_mu);
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
-    p101_cb.show = true; p101_cb.scene = scene; p101_cb.depth = P101_Z_PLAY + w * P101_Z_SPAN;
+    p101_cb.show = true; p101_cb.scene = scene; p101_cb.present = false;
+}
+/* The host's picture on its way to the swapchain image: one colour target cleared to opaque black (the bars), nothing else. */
+static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
+    if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
+    if (!ri || !atomic_load_explicit(&p103_made, memory_order_relaxed) || ri->colorAttachmentCount != 1 || ri->pDepthAttachment || ri->pStencilAttachment || !ri->pColorAttachments) return;
+    const VkRenderingAttachmentInfo *c = ri->pColorAttachments;
+    const float *v = c->clearValue.color.float32;
+    if (c->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR || v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 1) return;
+    if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
+    p101_cb.show = false; p101_cb.present = true;
+}
+static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
+static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
+    PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
+    if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
+    if (!what || !p99_on()) return f(dev, ci, a, out);
+    const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve(ci->pCode, ci->codeSize / 4, top, replay, &n);
+    if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
+    if (w) {
+        VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
+        const VkResult r = f(dev, &m, a, out); free(w);
+        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY)", what, ci->codeSize / 4, n, r,
+            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u);
+        if (r == VK_SUCCESS) { atomic_store(&p103_top, top); atomic_store(&p103_replay, replay); atomic_fetch_add(&p103_made, 1); return r; }
+        if (r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
+    } else LOGI("P103 host's last step (%s): as the host has it, %s", what, !top && !replay ? "off" : *err ? err : "not this shape");
+    return f(dev, ci, a, out);
 }
 static VKAPI_ATTR void VKAPI_CALL p101_set_viewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v) {
     PFN_vkCmdSetViewport f = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
     if (v && !first && n) {
-        if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.show = false; }
+        if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.show = p101_cb.present = false; }
         p101_cb.v = *v; p101_cb.vp = true;
     }
     if (f) f(cb, first, n, v);
@@ -3410,21 +3445,26 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     PFN_vkCmdDraw f = atomic_load_explicit(&p101_n_draw, memory_order_relaxed);
     PFN_vkCmdSetViewport s = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
     if (!f) return;
-    if (!p101_cb.show || p101_cb.cb != cb || !p101_cb.vp || vc != 3 || ic != 1 || !s) { f(cb, vc, ic, fv, fi); return; }
-    p101_cb.show = false;
-    const bool menu = p101_cb.scene == P101_SCENE_MENU;
-    const VkViewport was = p101_cb.v;
-    VkViewport z = menu ? p101_zoom(was, p101_menu_zoom()) : was;
-    z.minDepth = z.maxDepth = p101_cb.depth;   /* which curve (mc7_p101_tone.h); this pass has no depth image */
-    s(cb, 0, 1, &z); f(cb, vc, ic, fv, fi); s(cb, 0, 1, &was);
-    if (!menu) {
-        static atomic_uint shown[2];
-        const bool close = p101_cb.scene == P101_SCENE_CLOSE;
-        const unsigned c = atomic_fetch_add_explicit(&shown[close], 1, memory_order_relaxed) + 1;
-        if (c == 1 || c == 300 || !(c % 3000)) LOGI("P101 frames shown so far: play %u, replays and close shots %u", atomic_load(&shown[0]), atomic_load(&shown[1]));
+    if (p101_cb.cb != cb || !p101_cb.vp || vc != 3 || ic != 1 || !s || !(p101_cb.show || p101_cb.present)) { f(cb, vc, ic, fv, fi); return; }
+    const bool present = p101_cb.present;
+    p101_cb.show = p101_cb.present = false;
+    const VkViewport was = p101_cb.v; VkViewport z = was;
+    if (present) {
+        const uint64_t now = p99_now_ms();
+        pthread_mutex_lock(&p103_mu);
+        const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now);
+        pthread_mutex_unlock(&p103_mu);
+        static atomic_uint shown[3], all;
+        const unsigned as = d == 0 ? 0u : w > 0 ? 2u : 1u, k = atomic_fetch_add_explicit(&shown[as], 1, memory_order_relaxed) + 1, t = atomic_fetch_add_explicit(&all, 1, memory_order_relaxed) + 1;
+        if (k == 1 || !(t % 3000)) LOGI("P103 pictures put on the screen so far: menus and videos as they were %u, play's curve %u, replays' and close shots' %u", atomic_load(&shown[0]), atomic_load(&shown[1]), atomic_load(&shown[2]));
+        if (d == 0) { f(cb, vc, ic, fv, fi); return; }
+        z.minDepth = z.maxDepth = d;   /* which curve; no depth image here */
+        s(cb, 0, 1, &z); f(cb, vc, ic, fv, fi); s(cb, 0, 1, &was);
         return;
     }
-    if (p101_menu_zoom() <= 100) return;
+    if (p101_cb.scene != P101_SCENE_MENU || p101_menu_zoom() <= 100) { f(cb, vc, ic, fv, fi); return; }
+    z = p101_zoom(was, p101_menu_zoom());
+    s(cb, 0, 1, &z); f(cb, vc, ic, fv, fi); s(cb, 0, 1, &was);
     static atomic_uint n; const unsigned k = atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) + 1;
     if (k == 1 || k == 1000 || k == 100000) LOGI("P101 menu scene: %u frames zoomed (viewport %.0f,%.0f %.0fx%.0f -> %.0f,%.0f %.0fx%.0f)", k, was.x, was.y, was.width, was.height, z.x, z.y, z.width, z.height);
 }
@@ -3432,6 +3472,7 @@ static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name) return real;
     if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
     if (!strcmp(name, "vkCmdDraw")) { atomic_store(&p101_n_draw, (PFN_vkCmdDraw)real); return (PFN_vkVoidFunction)p101_draw; }
+    if (!strcmp(name, "vkCreateShaderModule")) { atomic_store(&p103_n_sm, (PFN_vkCreateShaderModule)real); return (PFN_vkVoidFunction)p103_shader; }
     return real;
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
@@ -3453,11 +3494,13 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkR
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (f) f(cb, ri);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (f) f(cb, ri);
 }
@@ -4981,7 +5024,6 @@ static void p78_host_pool(const char *build){
         mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
 }
 #include "mc7_p95_dual_all.h"
-#include "mc7_p102_sharp.h"
 #include "mc7_p96_warp32.h"
 #include "mc7_p97_exposure.h"
 static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
@@ -5024,27 +5066,10 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     }
     free(z);
 }
-/* P101 (mc7_p101_tone.h): the validator has the last word here too */
-static uint32_t p101_hilight,p101_dark,p102_percent;   /* percent, 0 off */
-/* the same shader: sharpened (mc7_p102_sharp.h), then its whites held (mc7_p101_tone.h); each part stands alone */
-static uint32_t *p101_fc_parts(const uint32_t *w,size_t n,size_t *on,bool *sharp,bool *tone){
-    char err[160]="";size_t sn=0,tn=0;*sharp=*tone=false;
-    uint32_t *s=p102_percent?p102_sharp(w,n,p102_percent,&sn):NULL,*t;
-    if(s&&mc7_spv_validate(s,sn,err,sizeof err)!=1){LOGI("P102 FC sharp shader variant refused: %s",err);free(s);s=NULL;}
-    t=p101_hilight||p101_dark?p101_tone(s?s:w,s?sn:n,p101_hilight,p101_dark,&tn):NULL;
-    if(t&&mc7_spv_validate(t,tn,err,sizeof err)!=1){LOGI("P101 FC tone shader variant refused: %s",err);free(t);t=NULL;}
-    *sharp=s!=NULL;*tone=t!=NULL;
-    if(t){free(s);*on=tn;return t;}
-    if(s)*on=sn;
-    return s;
-}
-static uint32_t *p101_fc_transform(const uint32_t *w,size_t n,size_t *on){bool a,b;return p101_fc_parts(w,n,on,&a,&b);}
-static void p101_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;bool sharp,tone;uint32_t *d=p101_fc_parts(w,n,&on,&sharp,&tone);
-    LOGI("P101 FC tone shader %016llx: replays and close shots end at %u %% of the screen's white (MC7_FC_REPLAY=0 off), play at %u %% of its light (MC7_FC_HILIGHT=0 off): %s, %zu -> %zu words",(unsigned long long)e->key,
-        p101_dark?p101_dark:100u,p101_hilight?p101_hilight:100u,tone?"in place":p101_hilight||p101_dark?"not this shape, as the game has it":"off",n,on);
-    LOGI("P102 FC picture sharpened by %u %% where it is enlarged: %s (MC7_FC_SHARP=80 on)",p102_percent,sharp?"in place":p102_percent?"not this shape, as the game has it":"off");
-    free(d);
+/* The passes that follow the scene's own and make the picture the host shows (mc7_p103_present.h): their words once a run, to study them. */
+static void p103_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    LOGI("P103 FC picture shader %016llx: stage %u, %zu words",(unsigned long long)e->key,(unsigned)e->stage,n);
+    fc_module_dump("P103",e->key,w,n);
 }
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;uint32_t added=0;char why[160];bool known;
@@ -5089,9 +5114,8 @@ static void p95_fc_prepare(const char *build){
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
-    p101_hilight=p101_top(getenv("MC7_FC_HILIGHT"));p101_dark=p101_replay(getenv("MC7_FC_REPLAY"));p102_percent=p102_strength(getenv("MC7_FC_SHARP"));
-    clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p101_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(p101_hilight||p101_dark||p102_percent?P101_MODE|p101_dark<<9|p101_hilight<<16|p102_percent<<24:0u),&made,&refused,&warped,&fresh);
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5100,12 +5124,12 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced, the tone shader included (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
     LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"darker by up to 0.9 stops in high-contrast shots, the pitch as metered":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
-    static const uint64_t tone[]={P101_KEY_TONE};
-    if(p96_visit(src,tone,1,p101_fc_say)==0)LOGI("P101 FC tone shader: not in this pack");
+    static const uint64_t last[]={UINT64_C(0x6c1b070417bfd32e),UINT64_C(0x4818965724d6d261)};
+    if(p96_visit(src,last,2,p103_fc_say)<=0)LOGI("P103 FC picture shaders: not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);

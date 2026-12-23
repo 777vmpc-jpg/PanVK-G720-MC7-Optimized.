@@ -17,8 +17,8 @@
  * come to stand beside the text again. A little of the top and bottom is cut, less at
  * the bottom (feet). MC7_FC_MENU_FILL3=0 off, MC7_FC_MENU_ZOOM=<percent>.
  *
- * Replays and close shots. The triangle that shows their scene tells the pixel shader
- * so through the depth of its viewport (mc7_p101_tone.h).
+ * Replays and close shots. The kind of the scene shown last goes to the host's present,
+ * a frame or two later on another thread, which picks its curve by it (mc7_p103_present.h).
  *
  * Resolution: 178 to 180 scaled the GPU times the game reads to steer the size it
  * draws. The size then jumped between 1000 and 1824 wide all the time and the user
@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
-#include "mc7_p101_tone.h"   /* the depths that name a curve */
+#include "mc7_p103_present.h"   /* the depths that name a curve */
 /* bits of a render pass' first subpass, from mc7_narrow_rt.h */
 enum{P101_D32S8=1,P101_D32=2,P101_DEPTH_CLEAR=4,P101_NO_COLOR=8,P101_COLOR_CLEAR=16,P101_DEPTH=32,P101_HDR=64,P101_U8=128};
 static inline uint32_t p101_kind(VkFormat color,bool cclear,VkFormat depth,bool dclear){
@@ -69,6 +69,12 @@ static inline VkViewport p101_zoom(VkViewport v,uint32_t percent){
  o.x=v.x-(z-1.0f)*0.5f*v.width;o.width=v.width*z;
  o.y=v.y-(z-1.0f)*0.5f*v.height-0.05f*h;o.height=v.height*z;
  return o;
+}
+/* The depth of the present's viewport: the curve of the scene shown last, or 0 (no curve) for a menu and when none was
+ * shown for half a second (videos, loading screens). */
+static inline float p103_depth(int scene,float weight,uint64_t shown_ms,uint64_t now_ms){
+ if((scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)||now_ms-shown_ms>500)return 0;
+ return P101_Z_PLAY+(weight<0?0:weight>1?1:weight)*P101_Z_SPAN;
 }
 /* How much of the replays' curve the shown scene gets, 0 to 1: all of it at once, gone over eight frames, so that a
  * shot whose prepass comes and goes does not flicker. */

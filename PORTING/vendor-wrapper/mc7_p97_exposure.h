@@ -27,7 +27,7 @@
  * close shots still with 13 to 20 % of the picture at 235 or more (too bright). Now
  * it follows how mixed the picture is: nothing for the pitch, up to 0.65 stops for
  * shots with sky, white shirts or posts; 179: up to 0.9, as 178 was still too bright
- * there (see also mc7_p101_tone.h). A matter of taste, not a repair.
+ * there (see also mc7_p103_present.h). A matter of taste, not a repair.
  */
 #ifndef MC7_P97_EXPOSURE_H
 #define MC7_P97_EXPOSURE_H
