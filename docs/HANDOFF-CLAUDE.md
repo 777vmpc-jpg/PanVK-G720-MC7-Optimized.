@@ -942,3 +942,13 @@ Agora `level.vert -DLIGHT` (compute, 108 invocações x 12 pontos, mesmas somas 
 Testes: `test_p103_lvp` roda as duas formas lado a lado; `test_p106_order.c` confere a ordem dos comandos com as próprias linhas do driver. P59 (um quadro em 1200) desligado de fábrica no FC.
 Gargalos que ficam: GPU (17 a 18,5 ms em partida a 1080p, 25 a 44 em cenas); `mem_any` do host em imagens novas (188: 37 quadros com 80 ms ou mais de CPU no replay, 9 s no total, vários em cortes); memória livre de 420 a 770 MiB. O `mem_any` lê ~280 ns por 8 bytes sem cache: leituras de 64 bytes ou a pergunta `gpu_image_over` antes dele resolveriam no host.
 Não testado em aparelho.
+
+## 118.40.191 — travadas do Sparking! ZERO e do FC: a busca do host por dados em imagens novas
+Pedido: travadas do DB e ms mais baixo nos dois jogos. Log da 190: no DB, 16,3 s dos ~36 s de quadros longos são "new images with their first content" = `mem_any_mapped` do host (`vka_tex.c:828`), 8 bytes por leitura sem cache, repetida até três vezes por decisão (`storage_mode`); FC 2,6 s.
+P108 (`mc7_p108_host_scan.h`): a função é achada em `libnxhost*` pelas 96 palavras exatas (só o alvo dos BL fica livre; host b208b0cc8ca4 compilado com NDK 28.2.13676358, +0x54f348 no build de referência). Em +0x44 entra `ldr x16; br x16; .quad`; o desvio chama a busca nova com x19 e [x20,#0x30] e volta em +0xb8 com w0. `mprotect` sempre com PROT_EXEC (sem `execmod` no Android). Blocos de 1 KiB sem desvio interno, `ldp q`; a partir de 64 KiB usa os ajudantes de `mc7_tm_scan178.h` (campo `zero`). Resposta "vazia" vale uma vez, por 0,2 ms, na mesma thread.
+Não coincidiu no aparelho? A linha `P108 host scan:` traz o build ID e o motivo; nada é escrito.
+P109 (`mc7_p109_stall.h`): 90 ms sem `vkQueueSubmit` = uma linha com threads, estado, `wchan`, ms de CPU e páginas lidas. Para as travadas de 150 a 670 ms sem causa conhecida (GPU e CPU paradas).
+DB: `DM_VK_GPUPROF=2400` de fábrica nesta build, para saber que passes ocupam os 21 a 25 ms da GPU. Ler e desligar.
+Testes: `test_p108_host_scan.c` (também em ARM com qemu: a função do host, antes e depois da troca), `test_p109_stall.c`.
+Pista não tratada: `tbuf_view` do host copia 140 a 270 buffers pequenos (~0,31 MB) por quadro da mesma memória sem cache, até ~5 ms da thread de replay no DB; a linha `P108 guest memory` dá o custo por tamanho de leitura.
+Não testado em aparelho.

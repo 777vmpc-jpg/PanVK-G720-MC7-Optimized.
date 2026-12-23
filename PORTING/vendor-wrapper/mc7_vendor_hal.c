@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.190-FC-LAG-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.191-STALLS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -138,6 +138,8 @@ static void bridge_log(int priority,const char *fmt,...)
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
 #include "mc7_host_pool.h"
+#include "mc7_p109_stall.h"
+#include "mc7_p108_host_scan.h"
 #include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
@@ -5257,6 +5259,25 @@ static void p78_host_pool(const char *build){
     LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in %u slots, %u MiB at most",why[rc<6?rc:4],
         mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
 }
+/* P108 (118.40.191): the host's look for data in every new texture's storage, 8 uncached bytes at a time, held Sparking! ZERO's replay thread for 16.3 s of the 190 log
+ * and FC 27's for 2.6 s; mc7_p108_host_scan.h puts a faster one with the same answer in its place. Both titles, reviewed hosts; MC7_HOST_SCAN=0 leaves the host alone. */
+static void p108_line(const char *s){LOGI("%s",s);}
+static void p108_host_scan(const char *build){
+    static atomic_int once;
+    if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
+    mc7_sw_say=p108_line;   /* P109, for the same two titles (mc7_p81_slow_cmds.h) */
+    const char *e=getenv("MC7_HOST_SCAN");
+    const bool off=e&&!strcmp(e,"0");
+    if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
+    static const char *const why[]={"replaced","no library named libnxhost* is loaded","the host's function is not in the library as known: left alone","more than one place fits: left alone",
+        "the page did not become writable: left alone","not this processor"};
+    struct mc7_hs_lib l;int err;
+    mc7_hs_say=p108_line;
+    const uint64_t t0=mc7_hs_now();
+    const int r=mc7_hs_install(&l,&err);
+    LOGI("P108 host scan: %s (libraries %u, places %u, at %#llx, errno %d, build ID %s, %.1f ms; MC7_HOST_SCAN=0 off)",why[r],l.libs,l.hits,
+        l.fn?(unsigned long long)((uintptr_t)l.fn-l.base):0ull,err,l.id[0]?l.id:"none",(double)(mc7_hs_now()-t0)/1e6);
+}
 #include "mc7_p95_dual_all.h"
 #include "mc7_p96_warp32.h"
 #include "mc7_p97_exposure.h"
@@ -5367,6 +5388,7 @@ static void p95_fc_prepare(const char *build){
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
+    p108_host_scan(build);
     p95_fc_prepare(build);
     p91_fc_prepare(build);
     if(mc7_p92_db_defaults(build,r105_available_mib()))
@@ -5382,6 +5404,8 @@ static void p59_gpu_prof(const char *build){
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
     if(on)setenv("DM_VK_GPUPROF",o,0);
+    /* 191: Sparking! ZERO's fights are held by the GPU (21 to 25 ms a frame) and nothing says by which passes: one frame in 2400, about one a minute. */
+    if(!o&&nx_compat_mode()&&p1_host_0221(build)&&p1_title("/010035F022078000"))setenv("DM_VK_GPUPROF","2400",0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",getenv("DM_VK_GPUPROF")?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
 }

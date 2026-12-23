@@ -1,7 +1,7 @@
-name: MC7 190 FC lag policy
+name: MC7 191 stalls policy
 on:
   push:
-    branches: [mali/mc7-190-fc-lag]
+    branches: [mali/mc7-191-stalls]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

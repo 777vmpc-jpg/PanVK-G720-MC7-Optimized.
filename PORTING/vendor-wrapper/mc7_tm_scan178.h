@@ -14,29 +14,37 @@
  * five times over. They are read once into a table, by all threads and without a
  * branch between two reads; an address whose first look succeeds there is then
  * decided by the same function as before. Offsets that do not share the step, or a
- * window much smaller than the probes' spread: the loop of 178. */
+ * window much smaller than the probes' spread: the loop of 178.
+ *
+ * 191: the same helpers also answer "is this range all zero" (`zero`, mc7_p108_host_scan.h): n blocks of `step` bytes from lo. */
 #pragma once
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include "mc7_tm_search164.h"
-enum { MC7_TS_HELPERS=3, MC7_TS_CHUNK=128, MC7_TS_MIN=1024 };   /* candidates of a chunk; windows below MIN: the plain loop */
+enum { MC7_TS_HELPERS=3, MC7_TS_CHUNK=128, MC7_TS_MIN=1024, MC7_TS_ZCHUNK=16, MC7_TS_ZMIN=64 };   /* candidates of a chunk; windows below MIN: the plain loop */
 struct mc7_ts_job {
     uintptr_t mlo,mhi,lo;size_t n,step;uint64_t io;
     const uint32_t *off;const uint8_t (*ref)[64];unsigned np,need;
     atomic_size_t next;atomic_uint nhit;atomic_uintptr_t hit[2];
     uint32_t *word;          /* not NULL: fill it, word[i] at lo + i * step, instead of looking */
+    bool (*zero)(const uint8_t *,size_t);   /* not NULL: nhit = 2 as soon as one block is not all zero */
 };
 static struct {
     pthread_mutex_t mu;pthread_cond_t go,done;
     struct mc7_ts_job *job;unsigned gen,busy,threads;int state;   /* state: 0 not started, 1 ready, -1 off */
 } mc7_ts={.mu=PTHREAD_MUTEX_INITIALIZER,.go=PTHREAD_COND_INITIALIZER,.done=PTHREAD_COND_INITIALIZER};
 static void mc7_ts_run(struct mc7_ts_job *j){
+    const size_t chunk=j->zero?MC7_TS_ZCHUNK:MC7_TS_CHUNK;
     for(;;){
-        const size_t at=atomic_fetch_add_explicit(&j->next,MC7_TS_CHUNK,memory_order_relaxed);
+        const size_t at=atomic_fetch_add_explicit(&j->next,chunk,memory_order_relaxed);
         if(at>=j->n||atomic_load_explicit(&j->nhit,memory_order_relaxed)>1)return;   /* two addresses that fit: no answer, whatever the rest says */
-        const size_t end=j->n-at>MC7_TS_CHUNK?at+MC7_TS_CHUNK:j->n;
+        const size_t end=j->n-at>chunk?at+chunk:j->n;
+        if(j->zero){
+            if(!j->zero((const uint8_t *)j->lo+at*j->step,(end-at)*j->step))atomic_store_explicit(&j->nhit,2,memory_order_relaxed);
+            continue;
+        }
         if(j->word){
             const uint8_t *p=(const uint8_t *)j->lo;
             for(size_t i=at;i<end;i++)memcpy(&j->word[i],p+i*j->step,4);
@@ -72,7 +80,7 @@ static void *mc7_ts_helper(void *arg){
 /* The job done by the caller and, from MC7_TS_MIN steps on, the helpers. */
 static void mc7_ts_share(struct mc7_ts_job *j){
     bool shared=false;
-    if(j->n>=MC7_TS_MIN){
+    if(j->n>=(size_t)(j->zero?MC7_TS_ZMIN:MC7_TS_MIN)){
         pthread_mutex_lock(&mc7_ts.mu);
         if(!mc7_ts.state){
             const char *e=getenv("MC7_TM_SCAN_THREADS");

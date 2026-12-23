@@ -53,6 +53,7 @@ static void p81_summary(uint64_t now){
         n+=(size_t)w;
     }
     if(n)LOGI("P81 command-path call time since start: %s",line);
+    if(mc7_hs_format(line,sizeof line)>0)LOGI("%s",line);   /* P108 */
 }
 static void p81_end(int which,uint64_t t0,const char *fmt,...){
     uint64_t now=r101_now_us();
@@ -77,6 +78,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p81_submit(VkQueue q,uint32_t n,const VkSu
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     uint64_t t0=p81_start();
     VkResult r=fn(q,n,si,f);
+    mc7_sw_beat();   /* P109 */
     p81_end(P81_SUBMIT,t0,"%u submits, first with %u command buffers, result %d",n,n&&si?si[0].commandBufferCount:0u,(int)r);
     return r;
 }
@@ -85,6 +87,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p81_submit2(VkQueue q,uint32_t n,const VkS
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
     uint64_t t0=p81_start();
     VkResult r=fn(q,n,si,f);
+    mc7_sw_beat();   /* P109 */
     p81_end(P81_SUBMIT2,t0,"%u submits, first with %u command buffers, result %d",n,n&&si?si[0].commandBufferInfoCount:0u,(int)r);
     return r;
 }
