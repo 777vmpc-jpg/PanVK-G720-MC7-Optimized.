@@ -42,7 +42,15 @@
  * which are in the picture, lose less than the pitch. The pitch is brought to what play has, a picture without one to about
  * the same mean; never brighter, never by more than s = 0.6. Same frame, no memory: nothing to adapt after a cut.
  * White now ends at 75 % of the screen's scale (191 of 255) from a knee at 58 %: close shots still had shirts at 207.
- * MC7_FC_LEVEL=<percent of that brightness, 60 to 160>, 0 off.
+ * MC7_FC_LEVEL=<percent of that brightness, 40 to 160>, 0 off; 70 since 188 (the user's choice on the device).
+ *
+ * 188: the level is held from picture to picture. Its 576 points gave another mean each frame (stripes, players and lines passing them),
+ * 1.1 to 1.6 % of light apart: the pitch shimmered, and the score, which stands still, moved four to five times as much in the 185
+ * videos as before P106. The pixel shader now stores the level it was given, a vec4 at `state` (a buffer of the driver's, by address),
+ * and the vertex shader starts from it: see level.vert. In the user's videos that leaves 0.03 to 0.06 %. Without the two device features
+ * (bufferDeviceAddress, fragmentStoresAndAtomics) the level is measured afresh as before.
+ * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 80 unless set; 100 as play. The draw says which
+ * by its first instance.
  */
 #ifndef MC7_P103_PRESENT_H
 #define MC7_P103_PRESENT_H
@@ -82,15 +90,20 @@ static inline float p101_curve(float l,p101_bend b){const float d=l-b.k;return d
 static inline float p106_tone(float l,float s){return l*s*s/(1.0f+(s-1.0f)*l);}
 enum{P106_LOCATION=7};
 /* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
-static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,size_t *on){
+/* state: where the level is left for the next picture (16 bytes, by address), 0 nowhere */
+static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,size_t *on){
+ if(!level)state=0;
  if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay&&!level)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
- uint32_t entry=0,flt=0,vec=0,boolean=0,ptr=0,iptr=0,var=0,coord=0,nloc=0,returns=0;size_t fn=0,ep=0,types=0;bool in=false;
+ uint32_t entry=0,flt=0,vec=0,boolean=0,ptr=0,iptr=0,var=0,coord=0,nloc=0,returns=0,uint_=0,uvec2=0;size_t fn=0,ep=0,types=0,model=0;bool in=false;
  for(size_t i=5;i<n;){
   const uint32_t len=w[i]>>16,op=w[i]&0xffffu;if(!len||len>n-i)return NULL;
   if(op==15&&len>=4){if(w[i+1]!=4||entry)return NULL;entry=w[i+2];ep=i;}   /* one entry point, a pixel shader */
   else if(op==22&&len==3&&w[i+2]==32)flt=w[i+1];
   else if(op==20&&len==2)boolean=w[i+1];
+  else if(op==21&&len==4&&w[i+2]==32&&!w[i+3])uint_=w[i+1];
+  else if(op==23&&len==4&&uint_&&w[i+2]==uint_&&w[i+3]==2)uvec2=w[i+1];
+  else if(op==14&&len==3){if(model||w[i+1])return NULL;model=i;}   /* logical addressing, once */
   else if(op==23&&len==4&&flt&&w[i+2]==flt&&w[i+3]==4)vec=w[i+1];
   else if(op==32&&len==4&&w[i+2]==3&&vec&&w[i+3]==vec&&!ptr)ptr=w[i+1];
   else if(op==32&&len==4&&w[i+2]==1&&vec&&w[i+3]==vec&&!iptr)iptr=w[i+1];
@@ -111,36 +124,51 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
   }
   if(zero){nloc++;if(odd)return NULL;var=w[i+2];}
  }
- if(nloc!=1)return NULL;
- const size_t cap=n+100+(size_t)returns*260;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 55 more with a level */
+ if(nloc!=1||(state&&(!model||ep<model)))return NULL;
+ const size_t cap=n+160+(size_t)returns*320;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 55 more with a level */
  uint32_t id=bound;size_t k=0;
 #define COPY(a,b) do{memcpy(o+k,w+(a),((b)-(a))*4);k+=(b)-(a);}while(0)
 #define P(...) do{const uint32_t x_[]={__VA_ARGS__};memcpy(o+k,x_,sizeof x_);k+=sizeof x_/4;}while(0)
  const uint32_t have=coord;uint32_t lev=0;if(!have)coord=id++;
  if(level)lev=id++;
+ size_t from=0;
+ if(state){                                   /* PhysicalStorageBufferAddresses, its extension, the addressing model */
+  static const char ext[32]="SPV_KHR_physical_storage_buffer";uint32_t x[8];memcpy(x,ext,32);
+  size_t c=5;while(c<model&&(w[c]&0xffffu)==17)c+=w[c]>>16;
+  COPY(0,c);P(2u<<16|17u,5347u,9u<<16|10u);memcpy(o+k,x,32);k+=8;
+  COPY(c,model);P(3u<<16|14u,5348u,w[model+2]);from=model+3;
+ }
  if(have&&!level)COPY(0,fn);
  else{                                        /* inputs more: in the entry point's list, a decoration, a variable */
   const size_t end=ep+(w[ep]>>16);
-  COPY(0,end);if(!have){o[ep]+=1u<<16;P(coord);}
-  if(level){o[ep]+=1u<<16;P(lev);}
+  const size_t e=k+(ep-from);COPY(from,end);if(!have){o[e]+=1u<<16;P(coord);}
+  if(level){o[e]+=1u<<16;P(lev);}
   COPY(end,types);if(!have)P(4u<<16|71u,coord,11u,15u);
   if(level)P(4u<<16|71u,lev,30u,P106_LOCATION,3u<<16|71u,lev,14u);   /* Location, Flat */
   COPY(types,fn);
   if(!have){if(!iptr){iptr=id++;P(4u<<16|32u,iptr,1u,vec);}P(4u<<16|59u,iptr,coord,1u);}
-  if(level){const uint32_t fp=id++;P(4u<<16|32u,fp,1u,flt,4u<<16|59u,fp,lev,1u);}
+  if(level){if(!iptr){iptr=id++;P(4u<<16|32u,iptr,1u,vec);}P(4u<<16|59u,iptr,lev,1u);}
  }
  if(!boolean){boolean=id++;P(2u<<16|20u,boolean);}
  const p101_bend bp=p101_play(top),bc=p101_close(top,replay);
  const float val[12]={0.2126f,0.7152f,0.0722f,bp.k,bp.a,1.0f,0.0f,bc.k-bp.k,bc.a-bp.a,P101_Z_PLAY,1.0f/P101_Z_SPAN,-0.5f};uint32_t c[13];
  for(unsigned j=0;j<12;j++){uint32_t b;memcpy(&b,&val[j],4);c[j]=id++;P(4u<<16|43u,flt,c[j],b);}
  {const float v=1.5f;uint32_t b;memcpy(&b,&v,4);c[12]=id++;P(4u<<16|43u,flt,c[12],b);}
+ uint32_t sp=0,at=0,c255=0,c128=0;
+ if(state){
+  if(!uint_){uint_=id++;P(4u<<16|21u,uint_,32u,0u);}
+  if(!uvec2){uvec2=id++;P(4u<<16|23u,uvec2,uint_,2u);}
+  const uint32_t lo=id++,hi=id++;at=id++;c255=id++;c128=id++;sp=id++;
+  P(4u<<16|43u,uint_,lo,(uint32_t)state,4u<<16|43u,uint_,hi,(uint32_t)(state>>32),5u<<16|44u,uvec2,at,lo,hi);
+  P(4u<<16|43u,uint_,c255,255u,4u<<16|43u,uint_,c128,128u,4u<<16|32u,sp,5349u,vec);
+ }
  in=false;
  for(size_t i=fn;i<n;){
   const uint32_t len=w[i]>>16,op=w[i]&0xffffu;
   if(op==54)in=w[i+2]==entry;
   else if(op==56)in=false;
   else if(op==253&&in){
-   const uint32_t z=id,t=id+13;id+=36;uint32_t l=t+9,f=c[5];
+   const uint32_t z=id,t=id+13;id+=36;uint32_t l=t+9,f=c[5],lv=0;
    P(4u<<16|61u,vec,z,coord);P(5u<<16|81u,flt,z+1,z,2u);                           /* which of the curves: h = 0 play, 1 replay; z+6: one of them */
    P(5u<<16|131u,flt,z+2,z+1,c[9]);P(5u<<16|133u,flt,z+3,z+2,c[10]);
    P(5u<<16|186u,boolean,z+4,z+3,c[11]);P(5u<<16|184u,boolean,z+5,z+3,c[12]);
@@ -152,8 +180,8 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
    for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+5+j,t+1+j,c[j]);
    P(5u<<16|129u,flt,t+8,t+5,t+6);P(5u<<16|129u,flt,t+9,t+8,t+7);                 /* l */
    if(level){                                                                     /* P106: f = s s/(1+(s-1) l), l becomes l f */
-    const uint32_t q=id;id+=9;
-    P(4u<<16|61u,flt,q,lev);P(5u<<16|131u,flt,q+1,q,c[5]);P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
+    const uint32_t q=id;id+=9;lv=id++;
+    P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,0u);P(5u<<16|131u,flt,q+1,q,c[5]);P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
     P(5u<<16|133u,flt,q+4,q,q);P(5u<<16|136u,flt,q+5,q+4,q+3);
     P(5u<<16|190u,boolean,q+6,l,c[6]);P(5u<<16|167u,boolean,q+7,q+6,z+6);         /* l >= 0: false for not a number */
     f=id++;P(6u<<16|169u,flt,f,q+7,q+5,c[5]);P(5u<<16|133u,flt,q+8,l,f);l=q+8;
@@ -167,6 +195,13 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
    uint32_t by=t+17;if(level){by=id++;P(5u<<16|133u,flt,by,t+17,f);}
    for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+18+j,t+1+j,by);
    P(7u<<16|80u,vec,t+21,t+18,t+19,t+20,t+4);P(3u<<16|62u,var,t+21);
+   if(state){                                                                     /* one pixel of each 256 x 256 leaves the level */
+    const uint32_t u=id;id+=13;
+    P(5u<<16|81u,flt,u,z,0u);P(5u<<16|81u,flt,u+1,z,1u);P(4u<<16|109u,uint_,u+2,u);P(4u<<16|109u,uint_,u+3,u+1);
+    P(5u<<16|199u,uint_,u+4,u+2,c255);P(5u<<16|199u,uint_,u+5,u+3,c255);P(5u<<16|170u,boolean,u+6,u+4,c128);P(5u<<16|170u,boolean,u+7,u+5,c128);
+    P(5u<<16|167u,boolean,u+8,u+6,u+7);P(3u<<16|247u,u+10,0u);P(4u<<16|250u,u+8,u+9,u+10);
+    P(2u<<16|248u,u+9);P(4u<<16|124u,sp,u+11,at);P(5u<<16|62u,u+11,lv,2u,16u);P(2u<<16|249u,u+10);P(2u<<16|248u,u+10);
+   }
   }
   if(k+(n-i)>cap){free(o);return NULL;}
   COPY(i,i+len);i+=len;
@@ -175,7 +210,7 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
 #undef COPY
  o[3]=id;*on=k;return o;
 }
-static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){return p103_curve_level(w,n,top,replay,false,on);}
+static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){return p103_curve_level(w,n,top,replay,false,0,on);}
 /* The host's present pixel shaders: how many words, FNV-1a over the words, the name. */
 static const struct{uint32_t n;uint64_t h;const char *what;}p103_known[]={
  {3340,UINT64_C(0xf5c94fe52d51f098),"SGSR 1"},
@@ -193,24 +228,40 @@ static inline const char *p103_present(const uint32_t *w,size_t n){
  for(size_t i=0;i<sizeof p103_known/sizeof *p103_known;i++)if(n==p103_known[i].n&&p103_hash(w,n)==p103_known[i].h)return p103_known[i].what;
  return NULL;
 }
-/* MC7_FC_LEVEL: percent, 60 to 160; 0 off; anything else 100 */
+/* MC7_FC_LEVEL: percent, 40 to 160; 0 off; anything else the default */
+enum{P106_LEVEL=70,P106_SCENE=80};
 static inline uint32_t p106_level(const char *s){
- if(!s||!*s)return 100;
+ if(!s||!*s)return P106_LEVEL;
  char *end;const long v=strtol(s,&end,10);
- if(*end||v<0)return 100;
- return !v?0u:v<60?60u:v>160?160u:(uint32_t)v;
+ if(*end||v<0)return P106_LEVEL;
+ return !v?0u:v<40?40u:v>160?160u:(uint32_t)v;
+}
+/* MC7_FC_SCENE: percent of the level, 40 to 130; 0 as play (100); anything else the default */
+static inline uint32_t p106_scene(const char *s){
+ if(!s||!*s)return P106_SCENE;
+ char *end;const long v=strtol(s,&end,10);
+ if(*end||v<0)return P106_SCENE;
+ return !v?100u:v<40?40u:v>130?130u:(uint32_t)v;
 }
 /* P106's shader (malloc'd) for the host's vertex shader w: fsr.vert or rot.vert, by their exact words; NULL for any other */
-static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,size_t *on){
+static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
  const uint32_t *v=NULL;size_t m=0;
  if(!percent)return NULL;
- if(n==213&&p103_hash(w,n)==UINT64_C(0x7c6da16f8313935a)){v=p106_cover_spv;m=sizeof p106_cover_spv/4;}
- else if(n==314&&p103_hash(w,n)==UINT64_C(0x2895c94dc2b9bb6e)){v=p106_turned_spv;m=sizeof p106_turned_spv/4;}
+#define P106_USE(x) (v=state?p106_##x##_held_spv:p106_##x##_spv,m=(state?sizeof p106_##x##_held_spv:sizeof p106_##x##_spv)/4)
+ if(n==213&&p103_hash(w,n)==UINT64_C(0x7c6da16f8313935a))P106_USE(cover);
+ else if(n==314&&p103_hash(w,n)==UINT64_C(0x2895c94dc2b9bb6e))P106_USE(turned);
+#undef P106_USE
  if(!v)return NULL;
  uint32_t *o=malloc(m*4);if(!o)return NULL;
- memcpy(o,v,m*4);unsigned set=0;const float t=(float)percent/100.0f;
- for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16)if((o[i]&0xffffu)==50&&o[i]>>16==4){memcpy(&o[i+3],&t,4);set++;}   /* TONE, the only specialisation constant */
- if(set!=1){free(o);return NULL;}
+ memcpy(o,v,m*4);
+ /* the specialisation constants by their number: TONE, SCENE, the address */
+ const float t=(float)percent/100.0f,sc=(float)scene/100.0f;uint32_t val[4]={0,0,(uint32_t)state,(uint32_t)(state>>32)},id[4]={0};unsigned set=0;
+ memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);
+ for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16){
+  if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<4)id[o[i+3]]=o[i+1];
+  if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<4;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
+ }
+ if(set!=(state?15u:3u)){free(o);return NULL;}
  *on=m;return o;
 }
 #endif

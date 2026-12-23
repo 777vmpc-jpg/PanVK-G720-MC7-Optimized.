@@ -12,6 +12,7 @@
 #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
 static VkDevice dev;static VkPhysicalDevice pd;static VkQueue q;static VkRenderPass rp;static VkFramebuffer fb;static VkPipelineLayout pl;
 static VkImage img;static VkBuffer rb;static float *px;static VkCommandPool cp;static VkDescriptorSet set;static VkBuffer tb;static VkImage tex;static float *texel;
+static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: 4 levels held, by address */
 #define TW 40
 #define TH 24
 static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);static uint32_t b[12][65536];static int k;uint32_t *w=b[k++];*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
@@ -43,16 +44,17 @@ static void draw(VkPipeline p,int what,VkViewport v){
  VkClearValue cv={.color={{9,9,9,9}}};
  VkRenderPassBeginInfo r={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=rp,.framebuffer=fb,.renderArea={{0,0},{W,H}},.clearValueCount=1,.pClearValues=&cv};
  vkCmdBeginRenderPass(cb,&r,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p);vkCmdSetViewport(cb,0,1,&v);
- vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl,0,1,&set,0,NULL);vkCmdPushConstants(cb,pl,VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push,push);vkCmdDraw(cb,3,1,0,0);vkCmdEndRenderPass(cb);
+ vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl,0,1,&set,0,NULL);vkCmdPushConstants(cb,pl,VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push,push);vkCmdDraw(cb,3,1,0,first_instance);vkCmdEndRenderPass(cb);
  VkBufferImageCopy bc={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={W,H,1}};
  vkCmdCopyImageToBuffer(cb,img,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,rb,1,&bc);CK(vkEndCommandBuffer(cb));
  VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};CK(vkQueueSubmit(q,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(q));vkFreeCommandBuffers(dev,cp,1,&cb);
 }
 static void device(void){
- VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};VkInstanceCreateInfo ic={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app};
+ VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_2};VkInstanceCreateInfo ic={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app};
  VkInstance in;CK(vkCreateInstance(&ic,NULL,&in));uint32_t n=1;VkResult e=vkEnumeratePhysicalDevices(in,&n,&pd);assert((e==VK_SUCCESS||e==VK_INCOMPLETE)&&n);
  float pr=1;VkDeviceQueueCreateInfo qc={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueCount=1,.pQueuePriorities=&pr};
- VkDeviceCreateInfo dc={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&qc};CK(vkCreateDevice(pd,&dc,NULL,&dev));vkGetDeviceQueue(dev,0,0,&q);
+ VkPhysicalDeviceVulkan12Features f12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,.bufferDeviceAddress=VK_TRUE};const VkPhysicalDeviceFeatures f1={.fragmentStoresAndAtomics=VK_TRUE};
+ VkDeviceCreateInfo dc={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&f12,.pEnabledFeatures=&f1,.queueCreateInfoCount=1,.pQueueCreateInfos=&qc};CK(vkCreateDevice(pd,&dc,NULL,&dev));vkGetDeviceQueue(dev,0,0,&q);
  const VkFormat F=VK_FORMAT_R32G32B32A32_SFLOAT;
  VkImageCreateInfo ii={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=F,.extent={W,H,1},.mipLevels=1,.arrayLayers=1,.samples=1,.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
  CK(vkCreateImage(dev,&ii,NULL,&img));VkMemoryRequirements r;vkGetImageMemoryRequirements(dev,img,&r);
@@ -75,6 +77,10 @@ static void device(void){
  VkPushConstantRange pr_={VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push};VkPipelineLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl,.pushConstantRangeCount=1,.pPushConstantRanges=&pr_};CK(vkCreatePipelineLayout(dev,&lc,NULL,&pl));
  VkBufferCreateInfo bc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=W*H*16,.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT};CK(vkCreateBuffer(dev,&bc,NULL,&rb));vkGetBufferMemoryRequirements(dev,rb,&r);
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,rb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&px));
+ VkBufferCreateInfo kc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=64,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};VkBuffer kb;CK(vkCreateBuffer(dev,&kc,NULL,&kb));vkGetBufferMemoryRequirements(dev,kb,&r);
+ VkMemoryAllocateFlagsInfo kf={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};ma.pNext=&kf;
+ ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,kb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&kept));memset(kept,0,64);
+ const VkBufferDeviceAddressInfo ki={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=kb};kept_at=vkGetBufferDeviceAddress(dev,&ki);assert(kept_at&&!(kept_at&15));
  VkCommandPoolCreateInfo pc={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};CK(vkCreateCommandPool(dev,&pc,NULL,&cp));
 }
 #define NEAR(a,b,e) (fabs((double)(a)-(double)(b))<=(e))
@@ -109,7 +115,8 @@ static void passes(void){
  assert(!p101_replay(NULL)&&!p101_replay("0")&&!p101_replay("100")&&p101_replay("5")==40&&p101_replay("60")==60&&!p101_replay("x"));
  /* the defaults: one curve for both, white at 191 of 255, the pitch below the knee */
  {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,191,.6)&&p101_curve(.42f,a)==.42f);}
- assert(p106_level(NULL)==100&&!p106_level("0")&&p106_level("5")==60&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==100);
+ assert(p106_level(NULL)==70&&!p106_level("0")&&p106_level("5")==40&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==70);
+ assert(p106_scene(NULL)==80&&p106_scene("0")==100&&p106_scene("60")==60&&p106_scene("5")==40&&p106_scene("900")==130&&p106_scene("x")==80&&p106_scene("-3")==80);
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){
@@ -148,8 +155,8 @@ static double st(double a,double b,double x){double t=(x-a)/(b-a);t=t<0?0:t>1?1:
 static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return (T*M+sqrt(T*T*M*M+4*M*T*(1-M)))/(2*M);}
 static double level_of(double tone){
  double all=0,pitch=0,w=0;
- for(int y=0;y<18;y++)for(int x=0;x<32;x++){
-  const double fx=(x+.5)/32*TW-.5,fy=(y+.5)/18*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);double c[3];
+ for(int y=0;y<27;y++)for(int x=0;x<48;x++){
+  const double fx=(x+.5)/48*TW-.5,fy=(y+.5)/27*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);double c[3];
   for(int j=0;j<3;j++){double s=0;for(int k=0;k<4;k++){int px_=ix+(k&1),py=iy+(k>>1);px_=px_<0?0:px_>=TW?TW-1:px_;py=py<0?0:py>=TH?TH-1:py;
     s+=((k&1)?fx-ix:1-fx+ix)*((k>>1)?fy-iy:1-fy+iy)*(double)texel[(py*TW+px_)*4+j];}
    c[j]=s<=.04045?s/12.92:pow((s+.055)/1.055,2.4);}
@@ -157,7 +164,7 @@ static double level_of(double tone){
    k=st(1.08,1.3,gr)*(1-st(2.2,3,gr))*(1-st(.36,.5,bg))*st(.004,.012,l)*(1-st(.55,.7,l));
   all+=fmin(l,.6);pitch+=k*l;w+=k;
  }
- all/=576;pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/576),s=(1-sh)*hold(all,.15*tone)+sh*hold(pitch,.135*tone);return s<.6?.6:s>1?1:s;
+ all/=1296;pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/1296),s=(1-sh)*hold(all,.15*tone)+sh*hold(pitch,.135*tone);return s<.45?.45:s>1?1:s;
 }
 /* A shot: grass of this green over the lower part (rows of 24), a stand above, white shirts in both */
 static void shot(int rows,float green,float stand){
@@ -167,7 +174,7 @@ static void shot(int rows,float green,float stand){
 }
 /* host pixel shader i with P106 in front, against the same picture without: the tone, then the curve, in C */
 static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,uint32_t percent,double *pitch){
- size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,percent,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,&pn);assert(vv&&p);
+ size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,percent,80,0,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,0,&pn);assert(vv&&p);
  static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};VkViewport at=full;
  draw(pipe_(mod(hv,hvn),mod(hw,hn)),-1,full);memcpy(was,px,sizeof was);
  VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));
@@ -179,6 +186,30 @@ static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
   if(g[1]>1.1f*g[0]&&g[0]>1.2f*g[2]){sum+=.2126*g[0]+.7152*g[1]+.0722*g[2];n++;}}
  *pitch=n?sum/n*255:0;printf("P106 %s, %u %%: level %.3f, %u wrong, pitch %.0f, white %.0f\n",name,percent,s,bad,*pitch,255*(double)p101_curve(p106_tone(1,(float)s),bd));
  free(vv);free(p);return bad>W*H/500;
+}
+/* 188: the level held. A picture's own level at a cut, the same one while the picture trembles, a slow way to another, the scenes' share. */
+static double held_draw(VkPipeline p,uint32_t scene){VkViewport at={0,0,W,H,P101_Z_PLAY,P101_Z_PLAY};first_instance=scene;draw(p,-1,at);first_instance=0;return px[(20*W+7)*4+1];}
+static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,unsigned slot){
+ size_t vn=0,pn=0;const uint64_t at=kept_at+16*slot;const float *k=kept+4*slot;
+ uint32_t *vv=p106_vertex(hv,hvn,70,80,at,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,at,&pn);assert(vv&&p);
+ const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ const float other=kept[4*(slot^1)];
+#define WANT(x) do{if(!(x)){printf("FAIL %s held: %s (level %.4f, seen %.4f, age %.0f, measured %.4f)\n",name,#x,k[0],k[1],k[2],k[3]);return 1;}}while(0)
+ shot(20,.50f,.3f);const double a=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],a,2e-3)&&k[2]==0&&NEAR(k[3],a,2e-3));
+ double lo=9,hi=0,mlo=9,mhi=0;                                    /* a trembling picture: about 1.5 % of light each way */
+ for(int i=0;i<30;i++){shot(20,.50f+.004f*(float)((i*7)%5-2),.3f);held_draw(b,0);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,k[3]);mhi=fmax(mhi,k[3]);}
+ printf("P106 %s held: measured %.4f to %.4f, shown %.4f to %.4f\n",name,mlo,mhi,lo,hi);WANT(k[2]==30&&mhi-mlo>.008&&(hi-lo)<.2*(mhi-mlo));
+ shot(20,.62f,.3f);const double cut=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],cut,2e-3)&&k[2]==0&&cut<a-.03);       /* a cut: at once */
+ double was=k[0],most=0;for(int i=0;i<80;i++){shot(20,.62f-.0015f*(float)i,.3f);held_draw(b,0);most=fmax(most,fabs(k[0]-was));was=k[0];}
+ WANT(k[2]==80&&most<.0075&&fabs(k[0]-k[3])<.06);                  /* a slow change: followed, never in a step */
+ shot(0,0,.75f);held_draw(b,0);const double play=k[0];WANT(NEAR(play,level_of(.7),2e-3)&&k[2]==0);
+ held_draw(b,1);WANT(k[2]==1&&NEAR(k[0],level_of(.7*.8),2e-3)&&k[0]<play-.03);  /* a replay named one picture late */
+ for(int i=0;i<8;i++)held_draw(b,1);
+ const double sc=k[0];held_draw(b,0);WANT(fabs(k[0]-sc)<.0075);        /* the kind changing inside a shot: no jump */
+ for(int j=0;j<4;j++)kept[4*slot+j]=NAN;
+ held_draw(b,0);WANT(NEAR(k[0],play,2e-3)&&k[2]==0);
+ WANT(!memcmp(&other,&kept[4*(slot^1)],4));                                /* no other pair's place */
+ return 0;
 }
 int main(int c,char **v){
  assert(c==5||c==13);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
@@ -221,9 +252,9 @@ int main(int c,char **v){
   }
   /* P106 with the host's own vertex shaders: SGSR 1 behind fsr.vert, the turned copy behind rot.vert */
   size_t fvn,rvn,sn,cn;const uint32_t *fv=load(v[11],&fvn),*rv=load(v[12],&rvn),*sw=load(v[5],&sn),*cw=load(v[9],&cn);
-  size_t z2=0;assert(!p106_vertex(fv,fvn,0,&z2)&&!p106_vertex(sw,sn,100,&z2)&&!p106_vertex(fv,fvn-1,100,&z2));
-  for(int i=0;i<2;i++){size_t vn2=0;uint32_t *o2=p106_vertex(i?rv:fv,i?rvn:fvn,100,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
-   size_t pn2=0;uint32_t *p2=p103_curve_level(i?cw:sw,i?cn:sn,52,0,true,&pn2);assert(p2);snprintf(fnm,sizeof fnm,"%s/p106-f%d.spv",v[10],i);h=fopen(fnm,"wb");assert(h&&fwrite(p2,4,pn2,h)==pn2);fclose(h);free(p2);}
+  size_t z2=0;assert(!p106_vertex(fv,fvn,0,80,0,&z2)&&!p106_vertex(sw,sn,100,80,0,&z2)&&!p106_vertex(fv,fvn-1,100,80,0,&z2));
+  for(int i=0;i<4;i++){const uint64_t at=i>1?kept_at:0;size_t vn2=0;uint32_t *o2=p106_vertex(i&1?rv:fv,i&1?rvn:fvn,100,80,at,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
+   size_t pn2=0;uint32_t *p2=p103_curve_level(i&1?cw:sw,i&1?cn:sn,52,0,true,at,&pn2);assert(p2);snprintf(fnm,sizeof fnm,"%s/p106-f%d.spv",v[10],i);h=fopen(fnm,"wb");assert(h&&fwrite(p2,4,pn2,h)==pn2);fclose(h);free(p2);}
   static const struct{const char *what;int rows;float green,stand;double lo,hi;}shots[]={{"play",22,.45f,.3f,98,107},{"broadcast view",21,.62f,.3f,92,107},{"corner",15,.70f,.45f,92,107},{"dark pitch",20,.30f,.2f,60,75},{"close, no grass",0,0,.55f,0,0}};
   for(unsigned i=0;i<sizeof shots/sizeof *shots;i++){
    shot(shots[i].rows,shots[i].green,shots[i].stand);double g;printf("%s: ",shots[i].what);
@@ -232,6 +263,10 @@ int main(int c,char **v){
    if(shots[i].rows&&!(g>=shots[i].lo&&g<=shots[i].hi)){puts("FAIL pitch out of range");return 1;}
    memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
+  memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
+  if(held("SGSR 1",fv,fvn,sw,sn,0))return 1;
+  {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
+  if(held("turned copy",rv,rvn,cw,cn,1))return 1;
  }
  puts("P103 PASS");return 0;
 }

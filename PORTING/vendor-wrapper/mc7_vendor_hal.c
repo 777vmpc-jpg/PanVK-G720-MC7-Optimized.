@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.187-DB-TEXTURAS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.188-FC-FIRME-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -994,6 +994,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
     }
 }
 
+static void p106_features(const VkDeviceCreateInfo *ci);   /* what P106 may keep, below */
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -1004,6 +1005,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     /* Only NX needs the memory/export compatibility bridge. Other apps
      * must see the unmodified vendor device and feature chain. */
     if(!nx_compat_mode())return create(pd,info,alloc,out);
+    p106_features(info);
     /* P40: the emulated feedback-loop extensions stay off the vendor device. */
     VkDeviceCreateInfo fbl_info;const char *fbl_names[256];
     if(p40_fbl_emu()&&info->enabledExtensionCount<=256){
@@ -3437,6 +3439,77 @@ static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
 static _Atomic(PFN_vkCreateDescriptorSetLayout) p106_n_dsl;
 static atomic_uint p106_open;
 static _Thread_local bool p106_measured;   /* the vertex module made last here gives the level */
+/* 188: where the level is left between pictures. 16 bytes for each pair of modules, in one small buffer the pixel shader writes and the
+ * vertex shader reads, by address. Host visible, so the log can say how steady it was. Kept until the process ends. */
+enum { P106_SLOTS = 64 };
+static _Thread_local unsigned p106_slot;
+static atomic_bool p106_can;   /* the device was made with both features */
+static pthread_mutex_t p106_mu = PTHREAD_MUTEX_INITIALIZER;
+static VkDevice p106_dev; static uint64_t p106_at; static float *p106_seen; static unsigned p106_used;
+static void p106_features(const VkDeviceCreateInfo *ci) {
+    bool store = ci->pEnabledFeatures && ci->pEnabledFeatures->fragmentStoresAndAtomics, address = false;
+    for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext) {
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) store |= ((const VkPhysicalDeviceFeatures2 *)p)->features.fragmentStoresAndAtomics;
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) address |= ((const VkPhysicalDeviceVulkan12Features *)p)->bufferDeviceAddress;
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES) address |= ((const VkPhysicalDeviceBufferDeviceAddressFeatures *)p)->bufferDeviceAddress;
+    }
+    atomic_store(&p106_can, store && address);
+}
+static bool p106_memory(VkDevice dev) {   /* p106_mu held */
+    PFN_vkCreateBuffer cb = (PFN_vkCreateBuffer)r56_cached_proc(dev, "vkCreateBuffer");
+    PFN_vkGetBufferMemoryRequirements gr = (PFN_vkGetBufferMemoryRequirements)r56_cached_proc(dev, "vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory am = (PFN_vkAllocateMemory)r56_cached_proc(dev, "vkAllocateMemory");
+    PFN_vkBindBufferMemory bm = (PFN_vkBindBufferMemory)r56_cached_proc(dev, "vkBindBufferMemory");
+    PFN_vkMapMemory mm = (PFN_vkMapMemory)r56_cached_proc(dev, "vkMapMemory");
+    PFN_vkGetBufferDeviceAddress ga = (PFN_vkGetBufferDeviceAddress)r56_cached_proc(dev, "vkGetBufferDeviceAddress");
+    PFN_vkDestroyBuffer db = (PFN_vkDestroyBuffer)r56_cached_proc(dev, "vkDestroyBuffer");
+    PFN_vkFreeMemory fm = (PFN_vkFreeMemory)r56_cached_proc(dev, "vkFreeMemory");
+    PFN_vkGetPhysicalDeviceMemoryProperties mp = atomic_load(&native_memory_props);
+    VkPhysicalDevice pd = VK_NULL_HANDLE; (void)r32_etc_device(dev, &pd);
+    if (!cb || !gr || !am || !bm || !mm || !ga || !db || !fm || !mp || !pd) return false;
+    VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
+    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = P106_SLOTS * 16, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
+    if (cb(dev, &bi, NULL, &b) != VK_SUCCESS) return false;
+    VkMemoryRequirements r; gr(dev, b, &r);
+    VkPhysicalDeviceMemoryProperties t; mp(pd, &t);
+    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t k = 0; while (k < t.memoryTypeCount && !((r.memoryTypeBits >> k & 1u) && (t.memoryTypes[k].propertyFlags & want) == want)) k++;
+    VkMemoryAllocateFlagsInfo fi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT };
+    VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &fi, .allocationSize = r.size, .memoryTypeIndex = k };
+    uint64_t at = 0;
+    if (k < t.memoryTypeCount && am(dev, &ai, NULL, &m) == VK_SUCCESS && bm(dev, b, m, 0) == VK_SUCCESS && mm(dev, m, 0, VK_WHOLE_SIZE, 0, &p) == VK_SUCCESS) {
+        VkBufferDeviceAddressInfo di = { .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = b };
+        at = ga(dev, &di);
+    }
+    if (!at || at & 15u) { db(dev, b, NULL); if (m) fm(dev, m, NULL); return false; }
+    memset(p, 0, P106_SLOTS * 16);
+    p106_dev = dev; p106_at = at; p106_seen = p; p106_used = 0;
+    return true;
+}
+/* The next free 16 bytes, or 0: then the level is measured afresh for each picture. */
+static uint64_t p106_state(VkDevice dev, unsigned *slot) {
+    uint64_t at = 0;
+    if (!atomic_load(&p106_can)) return 0;
+    pthread_mutex_lock(&p106_mu);
+    if ((p106_dev == dev || p106_memory(dev)) && p106_used < P106_SLOTS) { *slot = p106_used++; at = p106_at + 16u * *slot; }
+    pthread_mutex_unlock(&p106_mu);
+    return at;
+}
+/* At each picture, the present thread: how often the level moved inside a shot by more than an eye may see (1.2 % of light). */
+static void p106_watch(unsigned total) {
+    static float last[P106_SLOTS], seen[P106_SLOTS]; static unsigned moved, cuts, slot;
+    pthread_mutex_lock(&p106_mu);
+    const float *all = p106_seen; const unsigned used = p106_used;
+    pthread_mutex_unlock(&p106_mu);
+    if (!all) return;
+    for (unsigned i = 0; i < used; i++) {   /* the pairs drawn since the last look: another mean was measured */
+        const float l = all[4 * i], now = all[4 * i + 1], age = all[4 * i + 2];
+        if (!(l > 0) || now == seen[i]) continue;
+        if (age < 1) cuts++; else if (age >= 5 && last[i] > 0 && fabsf(l - last[i]) > 0.006f * last[i]) moved++;
+        last[i] = l; seen[i] = now; slot = i;
+    }
+    if (!(total % 1500)) LOGI("P106 level held at %.3f, measured %.3f; since the start %u pictures moved inside a shot, about %u cuts", all[4 * slot], all[4 * slot + 3], moved, cuts);
+}
 static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
@@ -3451,21 +3524,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescript
 static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
     PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
-    const bool measured = p106_measured; p106_measured = false;
+    const bool measured = p106_measured; const unsigned slot = p106_slot; p106_measured = false;
     const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
     if (!what && ci && ci->pCode && !(ci->codeSize % 4) && atomic_load_explicit(&p106_open, memory_order_relaxed) && p99_on()) {
-        const uint32_t percent = p106_level(getenv("MC7_FC_LEVEL"));
-        size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, &vn);
+        const uint32_t percent = p106_level(getenv("MC7_FC_LEVEL")), scene = p106_scene(getenv("MC7_FC_SCENE"));
+        size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, 0, &vn);
+        unsigned mine = P106_SLOTS;
+        if (v) {   /* one of the host's two: its own place to keep the level, if the device can */
+            const uint64_t at = p106_state(dev, &mine);
+            size_t hn = 0; uint32_t *h = at ? p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, at, &hn) : NULL;
+            if (h) { free(v); v = h; vn = hn; } else mine = P106_SLOTS;
+        }
         if (v) {
             VkShaderModuleCreateInfo m = *ci; m.pCode = v; m.codeSize = vn * 4;
             const VkResult r = f(dev, &m, a, out); free(v);
-            LOGI("P106 the finished picture is measured in the host's covering triangle: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off)", ci->codeSize / 4, vn, r, percent);
-            if (r == VK_SUCCESS) { p106_measured = true; return r; }
+            LOGI("P106 the finished picture is measured in the host's covering triangle: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off), replays and close shots %u %% of that (MC7_FC_SCENE); level %s", ci->codeSize / 4, vn, r, percent, scene, mine < P106_SLOTS ? "held from picture to picture" : "measured afresh");
+            if (r == VK_SUCCESS) { p106_measured = true; p106_slot = mine; return r; }
         }
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, &n);
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
@@ -3497,14 +3576,17 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
         const uint64_t now = p99_now_ms();
         p105_picture(now);
         pthread_mutex_lock(&p103_mu);
+        const int scene = p103_scene;
         const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now, p103_since < 1000000u ? ++p103_since : p103_since);
         pthread_mutex_unlock(&p103_mu);
         static atomic_uint shown[3], all;
         const unsigned as = d == 0 ? 0u : w > 0 ? 2u : 1u, k = atomic_fetch_add_explicit(&shown[as], 1, memory_order_relaxed) + 1, t = atomic_fetch_add_explicit(&all, 1, memory_order_relaxed) + 1;
         if (k == 1 || !(t % 3000)) LOGI("P103 pictures put on the screen so far: menus and videos as they were %u, play's curve %u, replays' and close shots' %u", atomic_load(&shown[0]), atomic_load(&shown[1]), atomic_load(&shown[2]));
+        p106_watch(t);
         if (d == 0) { f(cb, vc, ic, fv, fi); return; }
         z.minDepth = z.maxDepth = d;   /* which curve; no depth image here */
-        s(cb, 0, 1, &z); f(cb, vc, ic, fv, fi); s(cb, 0, 1, &was);
+        /* the first instance, 0 in the host and not read by its shaders, says replay or close shot to P106's */
+        s(cb, 0, 1, &z); f(cb, vc, ic, fv, !fi && scene == P101_SCENE_CLOSE ? 1u : fi); s(cb, 0, 1, &was);
         return;
     }
     if (p101_cb.scene != P101_SCENE_MENU || p101_menu_zoom() <= 100) { f(cb, vc, ic, fv, fi); return; }

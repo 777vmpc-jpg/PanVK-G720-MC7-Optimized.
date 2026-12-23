@@ -922,3 +922,10 @@ Não testado em aparelho.
 O usuário mandou a build em que o DB rodou bem: `MC7-163-FC158-ID9`, código em `c7ebce4` (ramo `mali/mc7-151-cp31-id9`), com os logs. A linha 167 a 186 partiu da 148 e não tinha o commit `4eb83cd` (154): a vista sRGB das texturas BC7 (guardadas em RGBA8) era recusada em `bc_create_view`, sem linha no log. Portado como estava, com os testes (P107). Só no DB, igual à 163: lotes 256/4096, `MC7_TRUNC_OPT=0`, formato de tela do Peanuts em vez de 20:9 forçado, sem `DM_VK_MALI_*`. FC igual à 186.
 Referência do DB para comparar: a 163. Conferir no log `P107 BC7 twin ... result=0`.
 Não testado em aparelho.
+
+## 118.40.188 — FC: luz firme (gramado), nível 70, chave das cenas
+186 no aparelho (nível 75): o clarão sumiu; ficou uma piscada leve do gramado. O nível do P106 era medido do zero a cada quadro e tremia 1,1 a 1,6 % (p95) nos vídeos. Não é corrida de leitura: a barreira do host antes da apresentação é ALL_COMMANDS. Agora 48x27 pontos e o nível fica guardado: o pixel shader grava (nível, imagem medida, idade, nível medido) em 16 bytes de um buffer do driver, por endereço, e o vertex shader parte dali (a etapa de vértices não pode gravar na G720). Corte = a medida salta mais de 0,045 da escala da tela: nível novo na hora. Dentro da cena: zona morta de 0,04 e no máximo ~0,007 por quadro. Simulado nos vídeos: 0,03 a 0,06 %. Cada par de módulos do host tem o seu lugar (64). Sem os dois recursos do aparelho, mede a cada quadro como antes ("measured afresh" no log).
+`MC7_FC_LEVEL` 70 de fábrica (pedido do usuário). `MC7_FC_SCENE` (80, 40 a 130): replays, cenas e closes, em % do nível; o desenho avisa pelo firstInstance. Piso do nível 0,45.
+Log: `P106 ... level held from picture to picture` e, a cada 1500 imagens, `P106 level held at`, com quantas imagens mudaram a luz dentro de uma cena (deve ser pouco).
+Leva a correção do Sparking! ZERO da 187, ainda sem retorno do usuário.
+Não testado em aparelho.

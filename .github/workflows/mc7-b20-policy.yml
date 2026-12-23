@@ -1,7 +1,7 @@
-name: MC7 187 DB textures policy
+name: MC7 188 FC steady light policy
 on:
   push:
-    branches: [mali/mc7-187-db-texturas]
+    branches: [mali/mc7-188-fc-firme]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
