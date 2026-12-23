@@ -21,11 +21,35 @@ int main(void){
     assert(cv8_astc_chain_map(&list,VK_FORMAT_BC7_UNORM_BLOCK,sparking,cv12_compat_mode,&c,&out));
     assert(out==&c.list&&c.list.viewFormatCount==2&&c.list.pViewFormats==c.formats&&!c.list.pNext);
     assert(c.formats[0]==VK_FORMAT_R8G8B8A8_UNORM&&c.formats[1]==VK_FORMAT_R8G8B8A8_SRGB);
+    /* The 153 image path accepted this list, but view creation
+     * still refused VkFormat 146 when the base was 145. */
+    const VkImageCreateFlags mut=VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    VkFormat perm=mc7_bc7_twin_permission(twin[0],c.formats[0],mut,&c.list);
+    assert(perm==VK_FORMAT_R8G8B8A8_SRGB);
+    VkImageViewCreateInfo v={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=twin[1],
+        .components={VK_COMPONENT_SWIZZLE_B,VK_COMPONENT_SWIZZLE_G,VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_A},
+        .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}},mapped;
+    assert(mc7_bc7_twin_view(twin[0],perm,&v,&mapped)==VK_SUCCESS);
+    assert(mapped.format==perm&&mapped.components.r==VK_COMPONENT_SWIZZLE_B&&v.format==twin[1]);
+    assert(!mc7_bc7_twin_permission(twin[0],c.formats[0],0,&c.list));
+    assert(!mc7_bc7_twin_permission(twin[0],VK_FORMAT_ASTC_4x4_UNORM_BLOCK,mut,&c.list));
+    assert(mc7_bc7_twin_permission(twin[0],c.formats[0],mut,NULL)==perm);
+    c.list.viewFormatCount=1;
+    assert(!mc7_bc7_twin_permission(twin[0],c.formats[0],mut,&c.list));
+    assert(mc7_bc7_twin_view(twin[0],VK_FORMAT_UNDEFINED,&v,&mapped)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+    v.format=VK_FORMAT_BC3_SRGB_BLOCK;
+    assert(mc7_bc7_twin_view(twin[0],perm,&v,&mapped)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+    assert(!mc7_bc7_twin_permission(VK_FORMAT_BC6H_SFLOAT_BLOCK,VK_FORMAT_R16G16B16A16_SFLOAT,mut,NULL));
     /* an sRGB texture with its UNORM twin */
     const VkFormat rev[2]={VK_FORMAT_BC7_SRGB_BLOCK,VK_FORMAT_BC7_UNORM_BLOCK};
     list.pViewFormats=rev;
     assert(cv8_astc_chain_map(&list,VK_FORMAT_BC7_SRGB_BLOCK,sparking,cv12_compat_mode,&c,&out));
     assert(c.formats[0]==VK_FORMAT_R8G8B8A8_SRGB&&c.formats[1]==VK_FORMAT_R8G8B8A8_UNORM);
+    v.format=rev[1];
+    perm=mc7_bc7_twin_permission(rev[0],c.formats[0],mut,&c.list);
+    assert(perm==VK_FORMAT_R8G8B8A8_UNORM);
+    assert(mc7_bc7_twin_view(rev[0],perm,&v,&mapped)==VK_SUCCESS&&mapped.format==perm);
     /* still refused: another codec in the list, BC6H's signed encoding, a raw UNORM view of a signed BC4, a title without the BC7 decode */
     const VkFormat mixed[2]={VK_FORMAT_BC7_UNORM_BLOCK,VK_FORMAT_BC6H_UFLOAT_BLOCK};
     list.pViewFormats=mixed;

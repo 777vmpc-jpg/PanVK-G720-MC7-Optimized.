@@ -59,5 +59,12 @@ int main(void){
     unsetenv("MC7_AUTO_20_9");
     assert(mc7_display_prepare()==MC7_DISPLAY_SHADER);
     assert(mc7_display_20_9("2400:1080")&&!mc7_display_20_9("20:9x"));
+    /* 187: Sparking! ZERO keeps the launcher's shape; the switch still widens it */
+    unsetenv("DM_VK_PICTURE_ASPECT");setenv("DM_VK_STRETCH","1",1);
+    setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);setenv("DM_TEMP","/t/010035F022078000",1);
+    assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!getenv("DM_VK_PICTURE_ASPECT")&&!strcmp(getenv("DM_VK_STRETCH"),"1"));
+    setenv("MC7_AUTO_20_9","1",1);
+    assert(mc7_display_prepare()==MC7_DISPLAY_SHADER&&!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+    unsetenv("MC7_AUTO_20_9");
     puts("0.2.0 / 0.2.1 display, native FC27, shader fallback PASS");
 }

@@ -917,3 +917,8 @@ Não testado em aparelho.
 185 no aparelho (o usuário usa `MC7_FC_LEVEL=60`): luz igual em todas as câmeras. Sobrou um quadro claro em cada vídeo (5 na partida pelo log). Defeito desde a 182: `p103_depth` subtraía sem sinal dois relógios de threads diferentes; quando a cena era anotada depois da leitura do relógio, a diferença ficava enorme e o quadro saía sem curva nem nível, como se fosse menu. Também acontecia no quadro após uma travada de mais de meio segundo. Agora só volta ao "como estava" depois de meio segundo e mais de 12 imagens sem cena.
 Embaçado na entrada em campo: o próprio jogo baixa a cena para 1000x568 (até 664x376) quando a GPU não acompanha (P99). Não alterado (decisão do usuário sobre resolução).
 Não testado em aparelho.
+
+## 118.40.187 — Sparking! ZERO: texturas que faltavam
+O usuário mandou a build em que o DB rodou bem: `MC7-163-FC158-ID9`, código em `c7ebce4` (ramo `mali/mc7-151-cp31-id9`), com os logs. A linha 167 a 186 partiu da 148 e não tinha o commit `4eb83cd` (154): a vista sRGB das texturas BC7 (guardadas em RGBA8) era recusada em `bc_create_view`, sem linha no log. Portado como estava, com os testes (P107). Só no DB, igual à 163: lotes 256/4096, `MC7_TRUNC_OPT=0`, formato de tela do Peanuts em vez de 20:9 forçado, sem `DM_VK_MALI_*`. FC igual à 186.
+Referência do DB para comparar: a 163. Conferir no log `P107 BC7 twin ... result=0`.
+Não testado em aparelho.

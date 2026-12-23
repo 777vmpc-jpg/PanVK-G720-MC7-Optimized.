@@ -23,7 +23,9 @@ static inline bool mc7_display_plan(void){
 }
 static inline bool mc7_display_enabled(void){
     const char *opt=getenv("MC7_AUTO_20_9");
-    return !opt||strcmp(opt,"0");
+    /* 187: Sparking! ZERO keeps the launcher's picture shape, as in 163; MC7_AUTO_20_9=1 widens it. */
+    if(!opt)return !mc7_db114();
+    return strcmp(opt,"0")!=0;
 }
 static inline bool mc7_display_20_9(const char *s){
     unsigned w,h;char end;

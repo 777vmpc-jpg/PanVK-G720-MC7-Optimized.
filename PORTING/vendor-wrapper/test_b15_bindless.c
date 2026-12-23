@@ -95,6 +95,15 @@ int main(int argc,char **argv){
     assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
     w[0].descriptorCount=2;image[0].imageView=VK_NULL_HANDLE;
     run(3,w,0);assert(atomic_load(&p48_nulls)==null_count+2);
+    assert(!setenv("DM_TEMP","/t/010035F022078000",1));
+    assert(!setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1));
+    run(3,w,0);
+    assert(p48_slot[0][0]==0&&p48_slot[0][1]==201&&p48_slot[2][4]==0);
+    run(17,w,2);
+    image[0].imageView=H(VkImageView,311);
+    expect_original=true;run(17,w,0);expect_original=false;
+    assert(p48_slot[0][0]==311&&p48_slot[2][4]==311);
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));run(3,w,2);
     bypass=true;expect_original=true;run(1,w+2,0); /* non-bindless writes forwarded unchanged */
     free(p48_slot[0]);free(p48_slot[2]);
     puts("B16 P48 exact FC 0.2.2: original valid writes forwarded; null, small/large, other-title, registry and copy equivalence PASS");

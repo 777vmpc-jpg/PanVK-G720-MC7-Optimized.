@@ -159,3 +159,33 @@ static inline VkFormat cv12_title_compat_format(VkFormat f,bool sparking){
     if(sparking&&f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_R8G8B8A8_SRGB;
     return cv12_compat_format(f);
 }
+
+/* A BC7 image in the decoded path holds one set of RGBA8 bytes.
+ * Only its declared UNORM/sRGB twin can reinterpret the transfer curve.
+ * Save the permission by value at creation, never a guest pNext pointer. */
+static inline VkFormat mc7_bc7_other_format(VkFormat f){
+    if(f==VK_FORMAT_BC7_UNORM_BLOCK)return VK_FORMAT_BC7_SRGB_BLOCK;
+    if(f==VK_FORMAT_BC7_SRGB_BLOCK)return VK_FORMAT_BC7_UNORM_BLOCK;
+    return VK_FORMAT_UNDEFINED;
+}
+static inline VkFormat mc7_bc7_twin_permission(VkFormat base,VkFormat native,
+        VkImageCreateFlags flags,const VkImageFormatListCreateInfo *mapped){
+    VkFormat other=mc7_bc7_other_format(base);
+    if(!other||!(flags&VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)||
+       native!=cv12_title_compat_format(base,true))return VK_FORMAT_UNDEFINED;
+    VkFormat target=cv12_title_compat_format(other,true);
+    if(!mapped||!mapped->viewFormatCount)return target;
+    if(mapped->pViewFormats)for(uint32_t i=0;i<mapped->viewFormatCount;i++)
+        if(mapped->pViewFormats[i]==target)return target;
+    return VK_FORMAT_UNDEFINED;
+}
+static inline VkResult mc7_bc7_twin_view(VkFormat base,VkFormat permission,
+        const VkImageViewCreateInfo *guest,VkImageViewCreateInfo *native){
+    if(!permission||!guest||!native||!mc7_bc7_other_format(base)||
+       guest->format!=mc7_bc7_other_format(base)||
+       cv12_title_compat_format(guest->format,true)!=permission)
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    *native=*guest;
+    native->format=permission;
+    return VK_SUCCESS;
+}

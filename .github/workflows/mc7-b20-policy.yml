@@ -1,7 +1,7 @@
-name: MC7 186 FC flash policy
+name: MC7 187 DB textures policy
 on:
   push:
-    branches: [mali/mc7-186-fc-piscada]
+    branches: [mali/mc7-187-db-texturas]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

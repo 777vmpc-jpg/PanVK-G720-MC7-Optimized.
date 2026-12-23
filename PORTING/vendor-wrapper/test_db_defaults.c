@@ -68,7 +68,7 @@ int main(void){
     assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
     assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
-    assert(!strcmp(getenv("DM_VK_CHUNK"),"512")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"8192"));
+    assert(!strcmp(getenv("DM_VK_CHUNK"),"256")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"4096")&&!strcmp(getenv("MC7_TRUNC_OPT"),"0"));
     assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"4")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
     reset("/t/010035F022078000");
     assert(!setenv("MC7_TBUF_GW","0",1));
@@ -79,6 +79,35 @@ int main(void){
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
     assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
+    /* Reproduce a late defaults call after P92, the reverse order,
+     * and the title-readiness pass before the first Vulkan draw. */
+    assert(!setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1));
+    reset("/t/010035F022078000");
+    assert(!setenv("DM_VK_PSO_ASYNC","2",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    assert(!strcmp(getenv("DM_VK_PSO_ASYNC"),"0"));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_TBUF_GW","0",1));
+    assert(mc7_p92_db_defaults("b208b0cc8ca4",2300));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
+    reset("/t/010035F022078000");
+    assert(!setenv("MC7_DB_P92","0",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
+    assert(!unsetenv("MC7_DB_P92"));
+    /* 187: the fork's own memory switches are not set for Sparking on b208; FC keeps what it had */
+    assert(!unsetenv("DM_VK_MALI_BC_DECODE")&&!unsetenv("DM_VK_MALI_STAGING")&&!unsetenv("DM_DIRTY_CHUNK")&&!unsetenv("MC7_TRUNC_OPT"));
+    reset("/t/010035F022078000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!getenv("DM_VK_MALI_BC_DECODE")&&!getenv("DM_VK_MALI_STAGING")&&!getenv("DM_DIRTY_CHUNK"));
+    reset("/t/0100C49025D3E000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_MALI_BC_DECODE"),"1")&&!strcmp(getenv("DM_VK_MALI_STAGING"),"1")&&!getenv("MC7_TRUNC_OPT"));
     puts("118.40.145 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }
