@@ -49,6 +49,7 @@ struct bc_device;
 struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_seen,p13_compute_repeat,p13_compute_skipped; struct bc_device *decoder; VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
     struct bc_push *pushes; struct bc_set_bind *sets; uint32_t np,ns,pcap,scap; bool overflow,simultaneous;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next;
+    struct p110_group *p110;   /* P110 (mc7_p110_upload_group.h): uploads not recorded yet */
     bool r58_push_tracking; struct r58_journal r58_journal;
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
     struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
@@ -272,9 +273,11 @@ static VkFormat r32_image_etc(VkImage img){
     VkFormat fmt=VK_FORMAT_UNDEFINED;
     bc_find_image_pair(img,&fmt);return fmt;
 }
+static void p110_drop(struct bc_cmd *c);static void p110_free(struct bc_cmd *c);static void p110_device_gone(VkDevice dev);
 static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
     struct bc_temp *keep=NULL;
     p40_push_pools_reset(c);   /* the command buffer is recorded again or released */
+    p110_drop(c);
     /* A completed/reset command buffer may keep one scratch allocation.
      * Under 32 MiB aggregate scratch occupancy permit a 2 MiB candidate;
      * otherwise retain the old 1 MiB policy, and above 64 MiB retain none.
@@ -321,7 +324,7 @@ static void bc_reset_temps(struct bc_cmd *c,bool retain){
     bc_free_temps(c->dev,bc_detach_temps(c,retain));
 }
 static void bc_release_temps(struct bc_cmd *c){bc_reset_temps(c,false);}
-static void bc_free_tracking(struct bc_cmd *c){p40_push_pools_free(c);r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
+static void bc_free_tracking(struct bc_cmd *c){p110_free(c);p40_push_pools_free(c);r58_journal_clear(&c->r58_journal);free(c->pushes);free(c->sets);free(c);}
 /* Allocate compute restoration history only when a command buffer uses it. */
 static bool bc_grow_pushes(struct bc_cmd *c){
     if(c->np<c->pcap)return true;
@@ -369,6 +372,7 @@ static void bc_cleanup_cmds(VkDevice dev,VkCommandPool pool,bool all,bool remove
     while(list){struct bc_cmd *c=list;list=c->next;bc_release_temps(c);bc_free_tracking(c);}
 }
 static void bc_destroy_device(VkDevice dev){
+    p110_device_gone(dev);
     bc_cleanup_cmds(dev,VK_NULL_HANDLE,true,true,false);
     pthread_mutex_lock(&r47_image_mu);
     for(unsigned k=0;k<BC_IMAGE_BUCKETS;k++){
@@ -1393,6 +1397,19 @@ static void bc_record_error(struct bc_cmd *c,VkResult r,VkFormat fmt){
     unsigned n=atomic_fetch_add(&bc_errors,1)+1;
     if(n<=16)LOGE("R42 BC upload rejected fmt=%d result=%d",fmt,r);
 }
+/* The compute state the game had bound, after the driver's own conversion used the bind point (one upload, or a whole P110 group). */
+static bool bc_restore_compute(VkCommandBuffer cb,struct bc_cmd *c,struct bc_device *d,PFN_vkCmdPushDescriptorSetKHR host_push,VkFormat fmt){
+    c->p13_compute_known=false;
+    if(c->compute)d->bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,c->compute);
+    if(c->r58_push_tracking){
+        if(!r58_journal_replay(&c->r58_journal,cb,d->sets,host_push)){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return false;}
+        if(c->r58_journal.count){uint64_t k=atomic_fetch_add_explicit(&r58_compute_restores,1,memory_order_relaxed)+1;
+            if(k<=4||k%256==0)LOGI("R62 compute descriptor restores=%llu pushes=%llu journal_ops=%u bytes=%zu",(unsigned long long)k,(unsigned long long)atomic_load(&r58_compute_pushes),c->r58_journal.count,c->r58_journal.bytes);}
+    }else for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];d->sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
+    for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];d->push(cb,p->layout,p->stages,p->off,p->size,p->data);}
+    c->p13_compute_known=c->compute!=VK_NULL_HANDLE&&!c->overflow&&c->error==VK_SUCCESS;
+    return true;
+}
 /* P56: set by P42 (mc7_etc_copy_guard.h) around its own decodes: the
  * source buffer is P42's private stage, written only by its readback (a
  * transfer), so the source dependency needs no drain of all commands. */
@@ -1556,15 +1573,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
     reuse.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;reuse.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
     bar(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&reuse,0,NULL);
     fn(cb,t->buf,img,layout,n,decoded);
-    c->p13_compute_known=false;
-    if(c->compute)bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,c->compute);
-    if(c->r58_push_tracking){
-        if(!r58_journal_replay(&c->r58_journal,cb,sets,host_push)){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return;}
-        if(c->r58_journal.count){uint64_t k=atomic_fetch_add_explicit(&r58_compute_restores,1,memory_order_relaxed)+1;
-            if(k<=4||k%256==0)LOGI("R62 compute descriptor restores=%llu pushes=%llu journal_ops=%u bytes=%zu",(unsigned long long)k,(unsigned long long)atomic_load(&r58_compute_pushes),c->r58_journal.count,c->r58_journal.bytes);}
-    }else for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
-    for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];push(cb,p->layout,p->stages,p->off,p->size,p->data);}
-    c->p13_compute_known=c->compute!=VK_NULL_HANDLE&&!c->overflow&&c->error==VK_SUCCESS;
+    if(!bc_restore_compute(cb,c,d,host_push,fmt))return;
     if(astc){
         uint64_t a=atomic_fetch_add(&r44_astc_uploads,1)+1;
         unsigned m=r45_astc_codec(fmt);

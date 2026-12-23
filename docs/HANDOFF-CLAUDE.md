@@ -952,3 +952,13 @@ DB: `DM_VK_GPUPROF=2400` de fábrica nesta build, para saber que passes ocupam o
 Testes: `test_p108_host_scan.c` (também em ARM com qemu: a função do host, antes e depois da troca), `test_p109_stall.c`.
 Pista não tratada: `tbuf_view` do host copia 140 a 270 buffers pequenos (~0,31 MB) por quadro da mesma memória sem cache, até ~5 ms da thread de replay no DB; a linha `P108 guest memory` dá o custo por tamanho de leitura.
 Não testado em aparelho.
+
+## 118.40.192 — FC e Sparking! ZERO: envios e cópias de textura em grupo
+Pedido: resto das travadas e ms mais baixo, sem mexer na resolução ("Nada de 720"). O usuário achou a 191 melhor nos dois jogos.
+Log da 191: P108 funcionou (DB 16,3 s → 0,565 s; FC 0,367 s). O DB fechou sozinho aos ~79 s: `fence 15410 not reached in 6.0 s`, um submit com 1961 cópias; o custo segue a quantidade (~3 ms por envio), não os bytes (~3,7 MB). Cada envio BC = 3 barreiras do driver + 1 ALL→ALL do host.
+P110 (`mc7_p110_upload_group.h`): guarda envios e `vkCmdCopyImage` por command buffer e grava tudo no próximo outro comando: barreira, cópias ao scratch, barreira, conversões, barreira, cópias às imagens, barreira. Absorve barreiras de memória sem HOST e as de imagem UNDEFINED→GENERAL de imagens fora do grupo. `p110_conflict`: escrita/escrita, escrita/leitura e leitura/escrita dos mesmos texels gravam o grupo antes. Um `vkCmd*` de nome desconhecido desliga o P110 (log). Sem scratch: um a um por `bc_copy`. Imagens de 16384 de largura ficam fora (torcida).
+Perfis do FC (191), por local do host: `vka_exec.c:1591` = cópias textura→textura, 125 em 4,4 ms no quadro 3601; `:1506` = blits. Passe principal da cena 7 a 11 ms.
+`DM_VK_HANG_S=20` e, no DB, `DM_VK_GPUPROF=600`: padrões que o ambiente do usuário substitui.
+Teste: `test_p110_upload_group.c` (lavapipe, conversores substitutos em `test_p110_convert.comp`; sem os dois últimos argumentos usa os de verdade, lento): mesmos bytes com e sem grupo. Fora do CI: validação de sincronização sem mensagens, e oito versões estragadas de propósito, todas pegas.
+Pistas não tratadas: preparo de texturas 7,6 ms por quadro na thread de replay e 12 MB de envios em alguns quadros de cena; `tbuf_view` (ver 191).
+Não testado em aparelho.

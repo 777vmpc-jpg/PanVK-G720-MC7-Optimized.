@@ -1,0 +1,26 @@
+#version 450
+/* Stand-in for the driver's converters in test_p110_upload_group.c, which take lavapipe minutes to compile: the same buffer, constants and
+ * workgroups, and an output that depends on every source byte, on its place and on the constants. BLOCKS: BC to 16-byte blocks; else to texels. */
+layout(set=0,binding=0) buffer B{uint v[];};
+layout(push_constant) uniform P{uint src,srch,dst,dsth,srow,sslice,drow,dslice,a,b,c,d,e,f;} p;
+#ifdef BLOCKS
+layout(local_size_x=16,local_size_y=4) in;
+void main(){
+    uvec3 g=gl_GlobalInvocationID;
+    if(g.x>=p.c||g.y>=p.d)return;
+    uint w=(p.e==0||p.e==1||p.e==4||p.e==5)?2:4;
+    uint s=(p.src+g.z*p.sslice+g.y*p.srow)/4+g.x*w,o=(p.dst+g.z*p.dslice+g.y*p.drow)/4+g.x*4;
+    uvec4 t=uvec4(v[s],v[s+1],w==4?v[s+2]:7,w==4?v[s+3]:9);
+    for(uint k=0;k<4;k++)v[o+k]=(t[k]^(t[(k+1)&3]>>5))*2654435761u+p.e*977u+k+g.x*3u+g.y*5u+g.z*11u;
+}
+#else
+layout(local_size_x=8,local_size_y=8) in;
+void main(){
+    uvec3 g=gl_GlobalInvocationID;   /* a,b,c,d: width, height, depth, format */
+    if(g.x*4>=p.drow||g.y>=p.b)return;
+    uint w=(p.d==VK_BC4S)?2:4,per=p.drow/((p.a+3)/4*4)>=4?4:(p.d==VK_BC4S?16:8);   /* bytes of texels a block row covers */
+    uint x=min(g.x*4/per/((per==4)?4:1),(p.a+3)/4-1);
+    uint s=(p.src+g.z*p.sslice+(g.y/4)*p.srow)/4+x*w;
+    v[(p.dst+g.z*p.dslice+g.y*p.drow)/4+g.x]=(v[s+(g.x&(w-1))]^(v[s+((g.y)&(w-1))]>>3))*2654435761u+p.d*977u+g.x*3u+g.y*5u+g.z*11u;
+}
+#endif

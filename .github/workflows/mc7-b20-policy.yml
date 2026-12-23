@@ -1,7 +1,7 @@
-name: MC7 191 stalls policy
+name: MC7 192 uploads policy
 on:
   push:
-    branches: [mali/mc7-191-stalls]
+    branches: [mali/mc7-192-upload-group]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

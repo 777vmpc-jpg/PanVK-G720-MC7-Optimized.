@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.191-STALLS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.192-UPLOADS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2499,6 +2499,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
     return r;
 }
 #include "mc7_etc_copy_guard.h"
+#include "mc7_p110_upload_group.h"
 #include "mc7_etc_probe.h"
 #include "mc7_tex_probe_guard.h"
 #include "mc7_loop_guard.h"
@@ -4541,7 +4542,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))));
+    return p110_route(dev,name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name))))));   /* P110 (118.40.192) sees every command first */
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
@@ -5404,8 +5405,10 @@ static void p59_gpu_prof(const char *build){
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
     if(on)setenv("DM_VK_GPUPROF",o,0);
-    /* 191: Sparking! ZERO's fights are held by the GPU (21 to 25 ms a frame) and nothing says by which passes: one frame in 2400, about one a minute. */
-    if(!o&&nx_compat_mode()&&p1_host_0221(build)&&p1_title("/010035F022078000"))setenv("DM_VK_GPUPROF","2400",0);
+    /* 191: Sparking! ZERO's fights are held by the GPU (21 to 25 ms a frame) and nothing says by which passes. One frame in 600 (192; the run of 191 ended before its first at 2400). */
+    if(!o&&nx_compat_mode()&&p1_host_0221(build)&&p1_title("/010035F022078000"))setenv("DM_VK_GPUPROF","600",0);
+    /* 192: the host closes the game when one submission takes 6 s. The one that did (1961 uploads, P110) was slow, not stuck: 20 s before that. */
+    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))setenv("DM_VK_HANG_S","20",0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",getenv("DM_VK_GPUPROF")?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
 }
