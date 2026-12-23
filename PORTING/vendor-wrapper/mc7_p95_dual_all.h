@@ -26,8 +26,9 @@
 #include "mc7_p91_shlib.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include "mc7_p100_mark.h"
 #include <sys/statvfs.h>
-#define P95_MAGIC UINT64_C(0x3530353950434d37)
+#define P95_MAGIC UINT64_C(0x3830353950434d37)
 #define P95_THREADS 4
 /* FC 27's exposure: the 256-bin histogram of 16x16 tiles, and its reduction */
 #define P96_KEY_HIST UINT64_C(0xa1181f933d1a660e)
@@ -66,6 +67,17 @@ static inline const p91_mod *p96_base(const p91_entry *e,const p91_mod *m,uint32
  for(unsigned i=0;i<e->count;i++)if(m[e->mod+i].variant==0)return m[e->mod+i].size<=(4u<<20)?&m[e->mod+i]:NULL;
  return NULL;
 }
+/* P100 (mc7_p100_mark.h): the base module of a menu background's vertex shader, with P100_MODE in mode. */
+#define P100_MODE 0x10u
+static inline const p91_mod *p100_base(const p91_entry *e,const p91_mod *m,uint32_t mode){
+ if(!(mode&P100_MODE)||e->stage!=0||!p100_key_kind(e->key))return NULL;
+ for(unsigned i=0;i<e->count;i++)if(m[e->mod+i].variant==0)return m[e->mod+i].size<=(4u<<20)?&m[e->mod+i]:NULL;
+ return NULL;
+}
+/* The module that is replaced in place: P96's or P100's. */
+static inline const p91_mod *p95_swap(const p91_entry *e,const p91_mod *m,uint32_t mode){
+ const p91_mod *b=p96_base(e,m,mode&0xfu);return b?b:p100_base(e,m,mode);
+}
 /* A module's words (malloc'd), or NULL. */
 static inline uint32_t *p95_words(const uint8_t *blob,const p91_mod *b,bool *oom){
  const uint8_t *raw=blob+(((uint64_t)b->hi<<32)|b->off);uint32_t *w=malloc(b->size);
@@ -81,11 +93,11 @@ static void *p95_worker(void *arg){
   if(i>=w->n)return NULL;
   p95_job *j=&w->jobs[i];
   const p91_entry *e=&w->e[j->entry];
-  const p91_mod *b=j->variant?p95_base(e,w->m):p96_base(e,w->m,2);
+  const p91_mod *b=j->variant?p95_base(e,w->m):p95_swap(e,w->m,2|P100_MODE);
   if(!b)continue;
   bool oom=false;size_t dn=0;uint8_t *z=NULL;uint32_t *base=p95_words(w->blob,b,&oom),*dual;
   if(!base){if(oom)atomic_store(&w->oom,true);continue;}
-  dual=j->variant?w->transform(base,b->size/4,&dn):w->warp(base,b->size/4,&dn,e->shared,&j->added);free(base);
+  dual=j->variant?w->transform(base,b->size/4,&dn):e->stage==0?p100_mark(base,b->size/4,p100_key_kind(e->key),&dn):w->warp(base,b->size/4,&dn,e->shared,&j->added);free(base);
   if(!dual)continue;   /* not this shape after all, or refused by the validator: as before */
   if(dn<5||dn>(4u<<20)/4+16||dual[0]!=0x07230203u){free(dual);continue;}
   size_t cap=ZSTD_compressBound(dn*4);z=malloc(cap);
@@ -112,7 +124,7 @@ done:
  if(p!=MAP_FAILED)munmap(p,n);
  close(fd);return ok;
 }
-/* say(entry, words, n) for the base module of each of these compute shaders the pack has; how many, or -1. */
+/* say(entry, words, n) for the base module of each of these compute (or P100 vertex) shaders the pack has; how many, or -1. */
 static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,void (*say)(const p91_entry *,const uint32_t *,size_t)){
  int seen=0;struct stat st;const int fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return -1;
  uint8_t *p=MAP_FAILED;const p91_header *h=NULL;
@@ -123,7 +135,7 @@ static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,voi
   for(uint32_t i=0;i<h->ec;i++){
    unsigned k=0;while(k<nk&&keys[k]!=e[i].key)k++;
    if(k==nk)continue;
-   const p91_mod *b=p96_base(&e[i],m,2);bool oom=false;if(!b)continue;
+   const p91_mod *b=p95_swap(&e[i],m,2|P100_MODE);bool oom=false;if(!b)continue;
    uint32_t *w=p95_words(p+h->off,b,&oom);if(!w)continue;
    say(&e[i],w,b->size/4);free(w);seen++;
   }
@@ -148,12 +160,12 @@ static inline int p95_rewrite(const char *src,const char *dst,p91_transform tran
  if(p==MAP_FAILED||!p91_valid_as(p,n,&h,false))goto done;
  const p91_entry *e=(const p91_entry *)(p+h->eo);const p91_mod *m=(const p91_mod *)(p+h->mo);
  uint32_t extra=0;
- for(uint32_t i=0;i<h->ec;i++)if(p95_base(&e[i],m)||p96_base(&e[i],m,mode)){cand++;extra+=e[i].count+1u;}
+ for(uint32_t i=0;i<h->ec;i++)if(p95_base(&e[i],m)||p95_swap(&e[i],m,mode)){cand++;extra+=e[i].count+1u;}
  if(!cand){rc=0;goto done;}
  jobs=calloc(cand,sizeof *jobs);if(!jobs)goto done;
  for(uint32_t i=0,k=0;i<h->ec;i++){
   const bool dual=p95_base(&e[i],m)!=NULL;
-  if(dual||p96_base(&e[i],m,mode))jobs[k++]=(p95_job){.entry=i,.variant=dual?3:0};
+  if(dual||p95_swap(&e[i],m,mode))jobs[k++]=(p95_job){.entry=i,.variant=dual?3:0};
  }
  p95_work w={.blob=p+h->off,.e=e,.m=m,.jobs=jobs,.n=cand,.transform=transform,.warp=warp};
  pthread_t t[P95_THREADS];unsigned nt=0;
@@ -177,7 +189,7 @@ static inline int p95_rewrite(const char *src,const char *dst,p91_transform tran
   en[j->entry].mod=mc;
   memcpy(nm+mc,m+o->mod,(size_t)o->count*16);
   if(j->variant){mc+=o->count;nm[mc++]=add;en[j->entry].count++;}
-  else{nm[mc+(uint32_t)(p96_base(o,m,2)-(m+o->mod))]=add;mc+=o->count;en[j->entry].shared+=j->added;}
+  else{nm[mc+(uint32_t)(p95_swap(o,m,2|P100_MODE)-(m+o->mod))]=add;mc+=o->count;en[j->entry].shared+=j->added;}
   off=p91_align((size_t)off+j->stored);
   if(off>P91_MAX)goto done;
  }

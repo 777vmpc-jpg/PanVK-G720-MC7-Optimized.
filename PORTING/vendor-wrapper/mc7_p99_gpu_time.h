@@ -9,6 +9,10 @@
  * read stamps are scaled, so the game sees longer GPU work and goes to a lower
  * resolution sooner. Only differences matter to the host (completion time less
  * the GPU time to the submission's last stamp), so a plain factor is enough.
+ * 118.40.178: 210 instead of 125. The 177 log shows where the game's limit is: its
+ * scene stays at 1920x1080 while the stamps it reads say 22 ms (18 ms in play), and
+ * settles between 1328x752 and 1712x960 where they say 31 to 33: it fills a 33 ms
+ * frame, also in play. Seen 2.1 times longer, that budget is 16 ms of real time.
  * The host's own statistics, ADPF reports and profiler use other pools.
  */
 #ifndef MC7_P99_GPU_TIME_H
@@ -18,13 +22,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
-enum{P99_SLOTS=8,P99_SLOT_QUERIES=128,P99_DEFAULT=125,P99_SIZES=16};
-/* MC7_FC_GPU_SCALE: percent the game sees, 100 (off) to 200. Anything else: the default. */
+enum{P99_SLOTS=8,P99_SLOT_QUERIES=128,P99_DEFAULT=210,P99_SIZES=16};
+/* MC7_FC_GPU_SCALE: percent the game sees, 100 (off) to 300. Anything else: the default. */
 static inline uint32_t p99_percent(const char *s){
  if(!s||!*s)return P99_DEFAULT;
  char *end;long v=strtol(s,&end,10);
  if(*end||v<0)return P99_DEFAULT;
- return v<=100?100u:v>200?200u:(uint32_t)v;
+ return v<=100?100u:v>300?300u:(uint32_t)v;
 }
 /* The pool the host keeps for the game's stamps: its size tells it from the others. */
 static inline bool p99_pool(const VkQueryPoolCreateInfo *ci){

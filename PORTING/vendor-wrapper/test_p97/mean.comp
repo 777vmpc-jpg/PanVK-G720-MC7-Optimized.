@@ -1,8 +1,14 @@
 #version 450
 // P97, mean of the tiles (stands for 595d7a47ad27b74b): one workgroup reduces up to 256 tiles to one texel.
-// DIM (118.40.177): a quarter stop darker than the game's own metering. rgb is the mean colour, w the mean natural log of luminance.
+// DIM (118.40.178): the more the picture mixes very bright and dark parts (log of the mean over the mean of the logs), the darker
+// than metered it settles: nothing for a view of the pitch, up to 0.65 stops for close shots with sky, white shirts, posts and net.
+// rgb is the mean colour, w the mean natural log of luminance.
 #ifdef DIM
-#define DIMMED m=vec4(m.xyz*1.189207115,m.w+0.17328679514);
+float darker(vec4 m){
+  float mixed=log(max(dot(m.xyz,vec3(0.2126,0.7152,0.0722)),1.9073486328125e-06))-m.w;
+  return mixed>0.0?0.65*smoothstep(0.2,1.0,mixed):0.0;   // not a number: as metered
+}
+#define DIMMED float ev=darker(m); m=vec4(m.xyz*exp2(ev),m.w+ev*0.69314718056);
 #else
 #define DIMMED
 #endif

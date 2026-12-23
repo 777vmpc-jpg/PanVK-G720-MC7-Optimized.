@@ -1,7 +1,7 @@
-name: MC7 177 FC frame time and exposure policy
+name: MC7 178 FC menu background, light and frame time policy
 on:
   push:
-    branches: [mali/mc7-177-fc-fps]
+    branches: [mali/mc7-178-fc-menu-light]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

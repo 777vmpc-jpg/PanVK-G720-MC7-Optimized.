@@ -52,6 +52,10 @@ static void dispatch(const uint32_t *spv,size_t n,VkDescriptorType t2,VkBuffer t
  submit();
 }
 static uint32_t rnd=4711;static float r01(void){rnd=rnd*1664525u+1013904223u;return (float)(rnd>>8)/16777216.0f;}
+/* mean.comp's DIM, in stops */
+static double darker(const double m[4]){
+ double x=(log(fmax(m[0]*.2126+m[1]*.7152+m[2]*.0722,1.9073486328125e-06))-m[3]-.2)/.8;x=x<0?0:x>1?1:x;return .65*x*x*(3-2*x);
+}
 static bool near_(double a,double b){return fabs(a-b)<=2e-5*(fabs(b)+1.0);}
 int main(int c,char **v){
  if(c>1){char p[512];snprintf(p,sizeof p,"%s/p97-dim.spv",v[1]);FILE *f=fopen(p,"wb");assert(f&&fwrite(p97_dim_spv,1,sizeof p97_dim_spv,f)==sizeof p97_dim_spv);fclose(f);}
@@ -102,14 +106,20 @@ int main(int c,char **v){
  }
  printf("P97 tiles: %u wrong of %u\n",bad,TX*TY*4);
  static const uint32_t counts[]={192,128,144,64,33,32,20,256};float *tw=(float *)tiles.p;unsigned mbad=0;
- for(int i=0;i<4096;i++)tw[i]=r01()*8-1;
- for(unsigned i=0;i<sizeof counts/4;i++){
-  const uint32_t N=counts[i],use=N<32?N:N&~31u;memcpy(&f3[3],&N,4);
+ double most=0,least=9;
+ for(unsigned i=0;i<4*sizeof counts/4;i++){
+  /* tiles of a scene: an even picture, then more and more of it bright, and last a mean log above the mean's log */
+  const unsigned scene=i/(sizeof counts/4);
+  for(int j=0;j<256;j++){const float l=(j%8<(int)scene*2?6.0f+r01():0.2f+0.02f*r01())*(scene==3&&j%8<6?4.0f:1.0f);for(int k=0;k<3;k++)tw[(base&63)/4+j*4+k]=l;tw[(base&63)/4+j*4+3]=scene==2&&j<4?9.0f:logf(l);}
+  const uint32_t N=counts[i%(sizeof counts/4)],use=N<32?N:N&~31u;memcpy(&f3[3],&N,4);
   dispatch(p97_mean_spv,sizeof p97_mean_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];mbad+=!near_(((float *)back.p)[k],s/use);}
   dispatch(p97_dim_spv,sizeof p97_dim_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
-  for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];s/=use;mbad+=!near_(((float *)back.p)[k],k<3?s*pow(2,.25):s+.25*log(2));}
+  double a[4];for(int k=0;k<4;k++){a[k]=0;for(uint32_t j=0;j<use;j++)a[k]+=t[j*4+(uint32_t)k];a[k]/=use;}
+  const double e=darker(a);most=e>most?e:most;least=e<least?e:least;
+  for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],k<3?a[k]*exp2(e):a[k]+e*log(2));
  }
- printf("P97 mean: %u wrong of %zu (as metered, and a quarter stop darker)\n",mbad,sizeof counts*2);
+ printf("P97 mean: %u wrong of %zu (as metered, and %.2f to %.2f stops darker by scene)\n",mbad,sizeof counts*8,least,most);
+ if(least>0||most<.6)return 1;
  return bad||mbad;
 }

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.177-FC-FPS-EXPO-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.178-FC-MENU-LUZ-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -906,6 +906,7 @@ static unsigned long long p65_crowd_refreshes(void){
 }
 __attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd_count=p65_crowd_refreshes; }
 #include "mc7_fc_bg_fill.h"
+#include "mc7_p100_menu.h"
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 /* P80 (118.40.134, rewritten in 118.40.139): FC 27's lighting set. Three sets, one per piece of evidence:
@@ -2754,9 +2755,9 @@ static int p66_on(VkDevice dev){
 /* P69 (118.40.123): the module P62 took, made again with the P69 band
  * (mc7_fc_bg_fill.h), then the passes the module hook runs after P62: clip
  * emulation, the loop guard, DenormPreserve and P66. NULL: not taken. */
-static uint32_t *p69_chain(VkDevice dev,uint64_t h,const uint32_t *w,size_t nw,size_t *on){
+static uint32_t *p69_chain(VkDevice dev,const struct mc7_bg_band *band,const uint32_t *w,size_t nw,size_t *on){
     size_t n=0,tn=0;int cls=0;
-    uint32_t *cur=mc7_bg_vs_ex(w,nw,&n,&cls,&mc7_bg_band_p69),*t;
+    uint32_t *cur=mc7_bg_vs_ex(w,nw,&n,&cls,band),*t;
     if(!cur)return NULL;
     if(mc7_clip_emu_enabled()&&(t=mc7_clip_emu_apply(cur,n,&tn))){free(cur);cur=t;n=tn;}
     const unsigned cap=p64_loop_cap();
@@ -2765,7 +2766,7 @@ static uint32_t *p69_chain(VkDevice dev,uint64_t h,const uint32_t *w,size_t nw,s
         if(st.loops&&mc7_spv_validate(t,tn,msg,sizeof msg)==1){free(cur);cur=t;n=tn;}else free(t);}}
     if(mc7_dn_on()&&(t=mc7_dn_inject(cur,n,&tn))){free(cur);cur=t;n=tn;}
     if(p66_on(dev)){struct mc7_nk_stats ks;if((t=mc7_nk_apply(cur,n,&tn,&ks))){free(cur);cur=t;n=tn;}}
-    (void)h;*on=n;return cur;
+    *on=n;return cur;
 }
 /* Queried only when creating the two tiled reduction modules. */
 static bool mc7_w16_native16(VkDevice dev){
@@ -3028,8 +3029,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
     /* P69 (118.40.123): the stretch kept for the pipelines that draw into the 8-bit frame */
     if(bg&&!uw_back&&r==VK_SUCCESS&&out&&*out&&pre_uw&&pre_uw->pCode&&mc7_bg69_on()>0){
-        size_t pn=0;uint32_t *pw=p69_chain(dev,h,pre_uw->pCode,pre_uw->codeSize/4,&pn);
+        size_t pn=0;uint32_t *pw=p69_chain(dev,&mc7_bg_band_p69,pre_uw->pCode,pre_uw->codeSize/4,&pn);
         if(pw)mc7_bg69_put(*out,h,pw,pn);
+    }
+    /* P100 (118.40.178): the marked vertex shaders of FC 27's menu backgrounds (mc7_p100_menu.h) */
+    if(r==VK_SUCCESS&&out&&*out&&pre_uw&&pre_uw->pCode&&pre_uw->codeSize>=24&&!(pre_uw->codeSize%4)&&p100_on()>0){
+        const int kind=p100_kind(pre_uw->pCode,pre_uw->codeSize/4);
+        if(kind){
+            size_t pn=0;char msg[160]="";
+            uint32_t *pw=p69_chain(dev,kind==P100_QUAD?&mc7_p100_quad:&mc7_p100_mesh,pre_uw->pCode,pre_uw->codeSize/4,&pn);
+            if(pw&&mc7_spv_validate(pw,pn,msg,sizeof msg)!=1){free(pw);pw=NULL;}
+            LOGI("P100 menu %s: vertex module %016llx %s %s",kind==P100_QUAD?"photo":kind==P100_MESH?"room":"room depth",(unsigned long long)h,pw?"stretched copy kept":"not changed:",pw?"":msg[0]?msg:"another shape than expected");
+            if(pw)p100_mod_put(*out,kind,pw,pn);
+        }
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
     free(nb);
@@ -3039,7 +3051,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
     p84_forget(dev,m);
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
+    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);p100_mod_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -3524,7 +3536,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
     uint32_t made=0;
     for(uint32_t i=0;i<n&&mk&&rm;i++){
         if(ci[i].stageCount>6||!ci[i].pStages)continue;
-        uint32_t mask=0;int f32=0,u8=0;
+        uint32_t mask=0;int f32=0,u8=0,front=0;
         for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
             if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO){
                 const VkPipelineRenderingCreateInfo *r=(const VkPipelineRenderingCreateInfo *)b;
@@ -3532,14 +3544,19 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                     if(nr_on){mask=mc7_nr_mask(r->pColorAttachmentFormats,r->colorAttachmentCount);
                         f32=mc7_nr_f32(r->pColorAttachmentFormats,r->colorAttachmentCount);}
                     u8=mc7_nr_u8(r->pColorAttachmentFormats,r->colorAttachmentCount);}
+                front=r->depthAttachmentFormat==VK_FORMAT_D32_SFLOAT_S8_UINT;
             }
         if(!mask&&!f32&&!u8&&ci[i].renderPass){
             if(nr_on){mask=mc7_nr_rp_mask(ci[i].renderPass,ci[i].subpass);f32=mc7_nr_rp_f32(ci[i].renderPass,ci[i].subpass);}
             u8=mc7_nr_rp_u8(ci[i].renderPass,ci[i].subpass);
         }
+        if(ci[i].renderPass)front=mc7_nr_rp_ds(ci[i].renderPass,ci[i].subpass);
         /* P69 (118.40.123): every colour target 8-bit UNORM / sRGB: the vertex
          * module P62 took gets its P69 copy (mc7_fc_bg_fill.h) */
-        const bool fill=fill_on&&u8&&!mask&&!f32&&
+        bool photo=false;   /* P100: the front end's HDR frame (D32S8 depth) */
+        if(front&&fill_on&&!mask&&!f32)for(uint32_t k=0;k<ci[i].stageCount;k++)
+            if(ci[i].pStages[k].stage==VK_SHADER_STAGE_VERTEX_BIT&&p100_mod_get(ci[i].pStages[k].module,NULL,NULL)==P100_QUAD)photo=true;
+        const bool fill=fill_on&&(u8||photo||(front&&p100_on()>0))&&!mask&&!f32&&
             (!mc7_b19_menu_variant_only(getenv("DM_BUILD_COMMIT"))||mc7_b20_flat_fill(ci+i));
         bool hold16=false,want_twin=false;
         if((f32&2)&&hold_on&&p1_title("/0100C49025D3E000")){
@@ -3576,7 +3593,8 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(ci[i].pStages[k].stage!=(fill?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT))continue;
             size_t on=0;uint32_t *o=NULL;uint64_t vh=0;
             if(fill){
-                o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
+                if(photo){p100_mod_get(ci[i].pStages[k].module,&o,&on);vh=mc7_mod_hash(ci[i].pStages[k].module);}
+                else o=mc7_bg69_words(ci[i].pStages[k].module,&on,&vh);
                 if(o&&vh&&vh!=mc7_mod_hash(ci[i].pStages[k].module)){free(o);o=NULL;}   /* a handle made again without us: as drawn */
                 if(!o)break;
             }else{
@@ -3603,6 +3621,7 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
             if(p84_native_shader(mk,dev,&mi,NULL,&nm)==VK_SUCCESS){
                 memcpy(&st[(size_t)i*6],ci[i].pStages,ci[i].stageCount*sizeof(*st));
                 st[(size_t)i*6+k].module=nm;c[i].pStages=&st[(size_t)i*6];tmp[i]=nm;
+                if(photo){static atomic_uint pn;const unsigned q=atomic_fetch_add(&pn,1)+1;if(q<=8||!(q&31u))LOGI("P100 menu photo: %u pipelines with the stretched corners",q);}
                 if(fill){filled++;fill_last=vh;}else if(hold)held++;else made++;
             }
             free(o);break;
@@ -3618,6 +3637,36 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
         made=held=filled=0;
     }
     if(c){for(uint32_t i=0;i<n;i++)if(tmp[i]){p84_forget(dev,tmp[i]);rm(dev,tmp[i],NULL);}free(c);free(st);free(tmp);}
+    /* P100: a stretched twin for the menu room's pipelines, bound draw by draw (mc7_p100_menu.h) */
+    if(r==VK_SUCCESS&&mk&&rm&&p100_on()>0&&atomic_load(&p100_nmod))for(uint32_t i=0;i<n;i++){
+        if(!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
+        int front=ci[i].renderPass?mc7_nr_rp_ds(ci[i].renderPass,ci[i].subpass):0;
+        for(const VkBaseInStructure *b=(const VkBaseInStructure *)ci[i].pNext;b;b=b->pNext)
+            if(b->sType==VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)front|=((const VkPipelineRenderingCreateInfo *)b)->depthAttachmentFormat==VK_FORMAT_D32_SFLOAT_S8_UINT;
+        if(!front)continue;
+        for(uint32_t k=0;k<ci[i].stageCount;k++){
+            if(ci[i].pStages[k].stage!=VK_SHADER_STAGE_VERTEX_BIT)continue;
+            const int kind=p100_mod_get(ci[i].pStages[k].module,NULL,NULL);
+            if(kind!=P100_MESH&&kind!=P100_MESH_DEPTH)break;
+            size_t on=0;uint32_t *o=NULL;(void)p100_mod_get(ci[i].pStages[k].module,&o,&on);
+            if(!o)break;
+            VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,NULL,0,on*4,o};
+            VkShaderModule nm=VK_NULL_HANDLE;VkPipeline tp=VK_NULL_HANDLE;
+            VkResult tr=p84_native_shader(mk,dev,&mi,NULL,&nm);
+            free(o);
+            if(tr==VK_SUCCESS){
+                VkPipelineShaderStageCreateInfo tst[6];memcpy(tst,ci[i].pStages,ci[i].stageCount*sizeof(*tst));tst[k].module=nm;
+                VkGraphicsPipelineCreateInfo tci=ci[i];tci.pStages=tst;
+                tr=p40_dual_create2(next,dev,cache,1,&tci,a,&tp);
+                p84_forget(dev,nm);rm(dev,nm,NULL);
+            }
+            const bool kept=tr==VK_SUCCESS&&tp&&p100_twin_put(out[i],tp,kind);
+            if(tp&&!kept){PFN_vkDestroyPipeline dp=(PFN_vkDestroyPipeline)r56_cached_proc(dev,"vkDestroyPipeline");if(dp)dp(dev,tp,a);}
+            static atomic_uint pt;const unsigned q=atomic_fetch_add(&pt,1)+1;
+            if(q<=8||!(q&31u)||!kept)LOGI("P100 menu %s: pipeline %u %s (%d)",kind==P100_MESH?"room":"room depth",q,kept?"has a stretched twin":"stays as the game draws it",tr);
+            break;
+        }
+    }
     if(twin_cand&&r==VK_SUCCESS&&mk&&rm){
         for(uint32_t i=0;i<n;i++){
             if(!twin_cand[i]||!out[i]||ci[i].stageCount>6||!ci[i].pStages)continue;
@@ -4281,7 +4330,8 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
-    return mc7_p99_wrap(name,mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))))));
+    base=mc7_p99_wrap(name,mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))))));
+    return p1_title("/0100C49025D3E000")?p100_wrap(name,base):base;
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
@@ -4980,16 +5030,8 @@ static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t
  * adds the original modules that were not replaced to the log (zstd, base64), to study them. */
 static const uint64_t p96_fc_watch[]={P96_KEY_HIST,P96_KEY_REDUCE,UINT64_C(0x6aa3af31831910f6),UINT64_C(0xc22e98a6160841e8),
     UINT64_C(0xb0f8f9d1248d8af4),P98_KEY_BINS};
-static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;uint32_t added=0;char why[160];bool known;
-    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,&known,why,sizeof why);
-    const bool pair=e->key==P96_KEY_HIST||e->key==P96_KEY_REDUCE;
-    LOGI("%s FC compute shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",known?"P97":"P96",(unsigned long long)e->key,
-        e->local[0],e->local[1],e->local[2],e->shared,known&&d?(e->key==P98_KEY_BINS?"histogram counts each pixel once":"exposure averaged over the whole screen"):
-        !d?"left as it was: ":pair?"32-lane warps kept":"could keep its 32-lane warps (MC7_FC_WARP32=all)",why,n,on,added);
-    free(d);
-    if(known)return;
-    const char *dump=getenv("MC7_FC_WARP32_DUMP");if(!dump||strcmp(dump,"1"))return;
+/* a module's words in the log (zstd, base64), to study them */
+static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t n){
     size_t cap=ZSTD_compressBound(n*4);uint8_t *z=malloc(cap);size_t zn=z?ZSTD_compress(z,cap,w,n*4,19):0;
     if(z&&!ZSTD_isError(zn)&&zn&&zn<=96u*1024u){
         static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -5000,10 +5042,26 @@ static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
                 const uint32_t v=(uint32_t)z[i]<<16|(k>1?(uint32_t)z[i+1]<<8:0)|(k>2?z[i+2]:0);
                 line[o++]=b64[v>>18];line[o++]=b64[v>>12&63];line[o++]=k>1?b64[v>>6&63]:'=';line[o++]=k>2?b64[v&63]:'=';
             }
-            line[o]=0;LOGI("P96 %016llx.zst %zu/%zu %s",(unsigned long long)e->key,part+1,(zn+449)/450,line);
+            line[o]=0;LOGI("%s %016llx.zst %zu/%zu %s",tag,(unsigned long long)key,part+1,(zn+449)/450,line);
         }
     }
     free(z);
+}
+static void p100_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    LOGI("P100 FC vertex shader %016llx: kind %d, %zu words",(unsigned long long)e->key,p100_key_kind(e->key),n);
+    fc_module_dump("P100",e->key,w,n);
+}
+static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    size_t on=0;uint32_t added=0;char why[160];bool known;
+    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,&known,why,sizeof why);
+    const bool pair=e->key==P96_KEY_HIST||e->key==P96_KEY_REDUCE;
+    LOGI("%s FC compute shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",known?"P97":"P96",(unsigned long long)e->key,
+        e->local[0],e->local[1],e->local[2],e->shared,known&&d?(e->key==P98_KEY_BINS?"histogram counts each pixel once":"exposure averaged over the whole screen"):
+        !d?"left as it was: ":pair?"32-lane warps kept":"could keep its 32-lane warps (MC7_FC_WARP32=all)",why,n,on,added);
+    free(d);
+    if(known)return;
+    const char *dump=getenv("MC7_FC_WARP32_DUMP");if(!dump||strcmp(dump,"1"))return;
+    fc_module_dump("P96",e->key,w,n);
 }
 static void p91_fc_prepare(const char *build){
     static atomic_int once;
@@ -5036,8 +5094,9 @@ static void p95_fc_prepare(const char *build){
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_dim=!(dim&&!strcmp(dim,"0"));
+    const char *fill=getenv("MC7_FC_MENU_FILL3");const bool marks=!(fill&&!strcmp(fill,"0"));
     clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_dim?0x100u:0u)|(marks?P100_MODE:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5046,10 +5105,12 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced, menu background marks included (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
-    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"a quarter stop darker than metered":"as metered");
+    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_dim?"darker by up to 0.65 stops in high-contrast shots, the pitch as metered":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
+    static const uint64_t menu[]={P100_KEY_QUAD,P100_KEY_MESH,P100_KEY_MESH_DEPTH};
+    if(marks&&r==1)LOGI("P100 FC menu background shaders: %d of 3 in this pack, marked in the private library (MC7_FC_MENU_FILL3=0 off)",p96_visit(src,menu,3,p100_fc_say));
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);

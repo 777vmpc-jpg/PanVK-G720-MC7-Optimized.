@@ -20,6 +20,7 @@ static uint32_t *warp(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint
 }
 static uint32_t *nowarp(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){(void)w;(void)n;(void)on;(void)shared;(void)added;return NULL;}
 static int seen;static void say(const p91_entry *e,const uint32_t *w,size_t n){assert(e->stage==5&&w[0]==0x07230203u&&n>5);seen++;}
+static int marked;static void saym(const p91_entry *e,const uint32_t *w,size_t n){assert(e->stage==0);marked=p100_kind(w,n);}
 static void save(const char *f,const void *b,size_t n){int fd=open(f,O_CREAT|O_TRUNC|O_WRONLY,0600);assert(fd>=0&&p91_fullwrite(fd,b,n));close(fd);}
 int main(int argc,char **argv){
  assert(argc==4);size_t two,three;uint32_t *w2=load(argv[1],&two),*w3=load(argv[2],&three);
@@ -32,6 +33,7 @@ int main(int argc,char **argv){
   e[i]=(p91_entry){.key=100+i,.stage=4,.count=1,.mod=mi,.fout_mask=3,.binds=1};
   const uint32_t *w=w2;size_t n=two;uint8_t codec=i&1;
   if(i==3)e[i].stage=0;                    /* a vertex shader */
+  else if(i==E-1){e[i].stage=0;e[i].key=P100_KEY_QUAD;}   /* P100's */
   else if(i==4)e[i].fout_mask=7;           /* three colours */
   else if(i==5)e[i].fout_types=2u<<2;      /* an integer output */
   else if(i==6){w=w3;n=three;}             /* the table says two, the module writes three */
@@ -41,7 +43,7 @@ int main(int argc,char **argv){
   if(i==7){m[mi]=m[mi-1];m[mi++].variant=3;e[i].count=2;want--;} /* already dual */
  }
  /* compute shaders: the exposure pair, one more with subgroup operations, one without */
- static const uint64_t ck[4]={0x1000,P96_KEY_REDUCE,0x6000000000000000,P96_KEY_HIST};
+ static const uint64_t ck[4]={P100_KEY_QUAD+1,P96_KEY_REDUCE,0x6000000000000000,P96_KEY_HIST};
  for(unsigned i=E;i<E+4;i++){
   e[i]=(p91_entry){.key=ck[i-E],.stage=5,.count=1,.mod=mi,.flags=i==E?0:4,.binds=1,.shared=1280,.local={256,1,1}};
   memcpy(blob+at,w2,two);m[mi++]=(p91_mod){.off=(uint32_t)at,.size=(uint32_t)two,.stored=(uint32_t)two};at=p91_align(at+two);
@@ -64,7 +66,7 @@ int main(int argc,char **argv){
  assert(!memcmp(p+nh->off,blob,at)&&!memcmp(p+nh->bo,bind,24)&&!memcmp(nm,m,16u*mi));
  unsigned duals=0;
  for(unsigned i=0;i<E;i++){
-  if(i>=3&&i<=7){assert(!memcmp(&ne[i],&e[i],64));continue;}
+  if((i>=3&&i<=7)||i==E-1){assert(!memcmp(&ne[i],&e[i],64));continue;}   /* also P100's, without its mode */
   p91_entry c=ne[i];assert(c.count==2);c.count=e[i].count;c.mod=e[i].mod;assert(!memcmp(&c,&e[i],64));
   const p91_mod *b=&nm[ne[i].mod],*d=b+1;
   assert(!memcmp(b,&m[e[i].mod],16)&&d->variant==3&&d->size==pn*4&&!(d->off&15u));
@@ -97,6 +99,10 @@ int main(int argc,char **argv){
  assert(p95_rewrite(src,dst,patch,warp,1|0x100,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&warped==2);
  assert(p95_rewrite(src,dst,none,nowarp,1|0x100,&made,&refused,&warped,&fresh)==1&&!fresh&&made==want&&warped==2);
  assert(p95_rewrite(src,dst,none,warp,1,&made,&refused,&warped,&fresh)==1&&fresh&&made==0&&warped==2);
+ /* P100: one more module replaced, marked, and the pack still in order */
+ assert(p95_rewrite(src,dst,patch,warp,1|P100_MODE,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&warped==3);
+ marked=0;static const uint64_t mk[]={P100_KEY_QUAD};assert(p96_visit(dst,mk,1,saym)==1&&marked==P100_QUAD);
+ marked=0;assert(p96_visit(src,mk,1,saym)==1&&marked==0);
  assert(p95_rewrite(src,dst,patch,nowarp,2,&made,&refused,&warped,&fresh)==1&&fresh&&made==want&&refused==1&&warped==0);
  /* damaged tables and a new source are both built again */
  fd=open(dst,O_WRONLY);uint32_t bad=77;assert(pwrite(fd,&bad,4,128+64+40)==4);close(fd);

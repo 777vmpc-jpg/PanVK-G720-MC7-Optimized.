@@ -21,9 +21,12 @@
  * times. test_p97/hist.comp adds it once. The other three FC compute shaders that
  * run as one-lane subgroups take per-thread paths when the ballot is not full.
  *
- * P97 dim (118.40.177): the mean module can hand on a scene a quarter stop brighter
- * than metered, so exposure settles a quarter stop lower. A matter of taste (the
- * user still found the picture a little white), not a repair.
+ * P97 dim (118.40.178): the mean module can hand on a brighter scene than metered,
+ * so exposure settles lower. 177 did that by a quarter stop everywhere: its videos
+ * show the pitch view at a mean of 91 of 255 (105 in 176; the user: too dark) and
+ * close shots still with 13 to 20 % of the picture at 235 or more (too bright). Now
+ * it follows how mixed the picture is: nothing for the pitch, up to 0.65 stops for
+ * shots with sky, white shirts or posts. A matter of taste, not a repair.
  */
 #ifndef MC7_P97_EXPOSURE_H
 #define MC7_P97_EXPOSURE_H

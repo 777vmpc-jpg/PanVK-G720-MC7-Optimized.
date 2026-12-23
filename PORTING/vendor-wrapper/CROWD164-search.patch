@@ -1,10 +1,11 @@
 diff --git a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
-index 88fdcd6..056c564 100644
+index 88fdcd6..35992b1 100644
 --- a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
 +++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
 @@ -45,0 +46 @@
-+#include "mc7_tm_search164.h"
-@@ -398,16 +399 @@ static const uint8_t *mc7_tm_from_pool_m(const uint8_t *scr,uint64_t hn,uint64_t
++#include "mc7_tm_scan178.h"
+@@ -397,21 +398,5 @@
+-        for(uintptr_t g=iv[w].lo;g<=iv[w].hi;g+=MC7_TM_ALIGN){
 -            unsigned m=0,q=0;
 -            for(unsigned k=0;k<np&&k<5&&!q;k++){          /* a quick look at five probes before the full count */
 -                uintptr_t at=g+io0+soff[k];
@@ -21,4 +22,12 @@ index 88fdcd6..056c564 100644
 -                if(v==w0&&!memcmp((const void *)at,pr[k],MC7_TM_PROBE))m++;
 -            }
 -            if(m<need)continue;
-+            if(!mc7_tm_pool_match164(mlo,mhi,g,io0,soff,pr,np,need))continue;
+-            (*hits)++;
+-            if(found&&found!=(const uint8_t *)g)return NULL;               /* two storages that fit: no answer */
+-            found=(const uint8_t *)g;
+-        }
++        uintptr_t ga=0,gb=0;
++        const unsigned n=mc7_tm_scan178(mlo,mhi,iv[w].lo,iv[w].hi,MC7_TM_ALIGN,io0,soff,pr,np,need,&ga,&gb);
++        *hits+=n;
++        if(n>1||(n&&found&&found!=(const uint8_t *)ga))return NULL;        /* two storages that fit: no answer */
++        if(n)found=(const uint8_t *)ga;

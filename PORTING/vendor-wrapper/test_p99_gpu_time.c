@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include "mc7_p99_gpu_time.h"
 int main(void){
- assert(p99_percent(NULL)==125&&p99_percent("")==125&&p99_percent("x")==125&&p99_percent("110x")==125&&p99_percent("-5")==125);
- assert(p99_percent("0")==100&&p99_percent("100")==100&&p99_percent("140")==140&&p99_percent("900")==200);
+ assert(p99_percent(NULL)==210&&p99_percent("")==210&&p99_percent("x")==210&&p99_percent("110x")==210&&p99_percent("-5")==210);
+ assert(p99_percent("0")==100&&p99_percent("100")==100&&p99_percent("140")==140&&p99_percent("900")==300);
  VkQueryPoolCreateInfo c={VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=1024};
  assert(p99_pool(&c)&&!p99_pool(NULL));
  /* the host's other pools: frame time, profiler, barrier sites; and occlusion of the same size */
