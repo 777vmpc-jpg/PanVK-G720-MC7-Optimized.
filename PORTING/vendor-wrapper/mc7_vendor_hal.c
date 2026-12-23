@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.183-FC-GRAMADO-CACHE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.184-FC-LUZ-CORTE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3414,6 +3414,23 @@ static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
     p101_cb.show = false; p101_cb.present = true;
 }
+/* P105 (118.40.184): long gaps between two pictures of FC 27, with what the process did meanwhile: pages read back from storage or zram,
+ * images made. The display log alone then says where a stutter came from. MC7_FC_LONG=0 off. */
+static atomic_uint p105_images, p105_image_us;
+static void p105_picture(uint64_t now) {   /* the present thread only */
+    static int on = -1; static uint64_t last; static long faults; static unsigned images, us, logged, n, over[3]; static uint64_t sum;
+    if (on < 0) { const char *e = getenv("MC7_FC_LONG"); on = !(e && !strcmp(e, "0")); }
+    if (!on) return;
+    struct rusage ru; if (getrusage(RUSAGE_SELF, &ru)) return;
+    const unsigned i = atomic_load_explicit(&p105_images, memory_order_relaxed), u = atomic_load_explicit(&p105_image_us, memory_order_relaxed);
+    if (last) {
+        const uint64_t gap = now - last; n++; sum += gap;
+        over[0] += gap >= 50; over[1] += gap >= 100; over[2] += gap >= 250;
+        if (gap >= 150 && logged < 400) { logged++; LOGI("P105 long frame: %llu ms; %ld pages read back, %u images made (%.0f ms in the driver)", (unsigned long long)gap, ru.ru_majflt - faults, i - images, (u - us) / 1000.0); }
+        if (n == 1500) { LOGI("P105 last 1500 pictures: %.1f a second; %u took 50 ms or more, %u 100, %u 250", sum ? 1500000.0 / (double)sum : 0.0, over[0], over[1], over[2]); n = over[0] = over[1] = over[2] = 0; sum = 0; }
+    }
+    last = now; faults = ru.ru_majflt; images = i; us = u;
+}
 static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
 static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
     PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
@@ -3451,6 +3468,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     const VkViewport was = p101_cb.v; VkViewport z = was;
     if (present) {
         const uint64_t now = p99_now_ms();
+        p105_picture(now);
         pthread_mutex_lock(&p103_mu);
         const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now);
         pthread_mutex_unlock(&p103_mu);
@@ -5142,7 +5160,7 @@ static void p95_fc_prepare(const char *build){
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
     LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
-    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 0.9 stops in high-contrast shots":"as metered");
+    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
     static const uint64_t last[]={UINT64_C(0x6c1b070417bfd32e),UINT64_C(0x4818965724d6d261)};
     if(p96_visit(src,last,2,p103_fc_say)<=0)LOGI("P103 FC picture shaders: not in this pack");

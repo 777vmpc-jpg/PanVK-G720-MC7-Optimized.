@@ -63,6 +63,7 @@ static void p57_end(int which,uint64_t t0,const char *fmt,...){
     uint64_t dt=now-t0;
     atomic_fetch_add_explicit(&p57_calls[which],1,memory_order_relaxed);
     atomic_fetch_add_explicit(&p57_us[which],dt,memory_order_relaxed);
+    if(which==P57_CREATE_IMAGE){atomic_fetch_add_explicit(&p105_images,1,memory_order_relaxed);atomic_fetch_add_explicit(&p105_image_us,(unsigned)dt,memory_order_relaxed);}
     uint64_t m=atomic_load_explicit(&p57_max[which],memory_order_relaxed);
     while(dt>m&&!atomic_compare_exchange_weak_explicit(&p57_max[which],&m,dt,memory_order_relaxed,memory_order_relaxed)){}
     if(dt>=20000){

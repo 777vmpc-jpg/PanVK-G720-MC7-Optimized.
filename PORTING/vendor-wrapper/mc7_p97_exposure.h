@@ -34,7 +34,15 @@
  * the whole picture and grass is 90 % of it in one shot and 28 % in another. In play
  * the picture's mean is the grass's own (ratio 0.92 to 1.03 in three photos), so the
  * mean module now hands on the mean of the tiles that are grass, in every shot with
- * more than a few of them. Shots without grass keep the dim above.
+ * more than a few of them.
+ *
+ * 118.40.184: on the device that worked (grass at 75 to 94 in four shots), but not
+ * for shots without grass and for the second or two after a cut from one (207), as
+ * the eye still starts from there. The dim meant for those never did anything: a
+ * tile's rgb is already exposed, its log luminance is the scene's own (the buffers
+ * in the 174 and 175 host logs), and the dim compared them as they were, so it was
+ * always 0. The module now finds the exposure from the tiles and takes it out. The
+ * dim holds outdoors only, up to 1.2 stops; menus and rooms stay as metered.
  * MC7_FC_DIM=0: as metered.
  */
 #ifndef MC7_P97_EXPOSURE_H

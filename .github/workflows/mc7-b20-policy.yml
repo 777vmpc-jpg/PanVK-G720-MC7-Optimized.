@@ -1,7 +1,7 @@
-name: MC7 183 FC one light on the pitch, images kept policy
+name: MC7 184 FC light across cuts policy
 on:
   push:
-    branches: [mali/mc7-183-fc-gramado-cache]
+    branches: [mali/mc7-184-fc-luz-corte]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

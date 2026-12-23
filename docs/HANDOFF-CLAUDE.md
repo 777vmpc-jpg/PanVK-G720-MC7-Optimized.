@@ -897,3 +897,10 @@ Branco: uma curva só, topo 82 % (209/255), para jogo, replay, cena e close.
 Travadas (log do host da 180): imagens novas somam 11,7 s, 4,6 s em partida; uma imagem 1080p levou 667 ms porque o host lê toda a memória dela (sem cache, 8 bytes por vez, `mem_any` em `vka_tex.c`) para saber se está vazia. O laço é interno do host (símbolos ocultos, fora da GOT): só dá para corrigir lá. P104 liga `DM_VK_TEX_LINGER_FRESH=1` (padrão do host para perfis de época 2): a próxima textura no mesmo lugar e formato herda a imagem. `DM_VK_IMG_DEAD` continua 0: na B17 ligado não reduziu page faults e refaz imagens. O cache de pipelines do host já funciona (1 criado em quadro).
 Chaves: `MC7_FC_DIM=0`, `MC7_FC_HILIGHT` (64, em luz), `MC7_FC_REPLAY` (0 = igual ao jogo), `MC7_FC_KEEP=0`. No log: `P97 FC exposure`, `P103 host's last step`, `P104 FC images kept`.
 Não testado em aparelho.
+
+## 118.40.184 — FC: escurecimento sem grama corrigido (unidades), travadas no log
+183 no aparelho: grama em 75, 81, 88 e 94 em quatro cenas (medição no gramado funciona); 207 num replay 2 s depois de um corte escuro e 152 num close com só uma faixa de grama. Defeito desde a 178: nos blocos o rgb já vem exposto e o w (log) está em unidades absolutas da cena (host log 174/175: 0,26 contra 6,0), e o escurecimento por contraste comparava os dois direto: sempre 0. Agora a exposição sai do menor `log(Y)-w` dos blocos. Até 1,2 stop, só ao ar livre (w médio de 5 a 6; menus ficam). Mínimo de exposição do jogo observado: 0,00041. Grama conta a partir de 1 % dos blocos, inteira em 8 %; diante de arquibancada escura segue 85 %.
+Cache da 183 (P104): cerca de 20 % menos imagens criadas em partida, FPS igual (40–45 contra 44). Fica ligado.
+P105: quadros de 150 ms ou mais no log do driver, com páginas relidas e imagens criadas. `MC7_FC_LONG=0` desliga.
+Sparking! ZERO: usuário relata texturas faltando; nada mudou para o jogo entre 172 e 184 (tudo atrás do título do FC). Falta o log do DB; testar `MC7_DB_TEX114=1`.
+Não testado em aparelho.

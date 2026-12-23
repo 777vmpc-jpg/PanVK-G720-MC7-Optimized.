@@ -53,21 +53,21 @@ static void dispatch(const uint32_t *spv,size_t n,VkDescriptorType t2,VkBuffer t
 }
 static uint32_t rnd=4711;static float r01(void){rnd=rnd*1664525u+1013904223u;return (float)(rnd>>8)/16777216.0f;}
 /* mean.comp's GRASS: the dim without grass, in stops */
-static double darker(const double m[4]){
- double x=(log(fmax(m[0]*.2126+m[1]*.7152+m[2]*.0722,1.9073486328125e-06))-m[3]-.2)/.7;x=x<0?0:x>1?1:x;return .9*x*x*(3-2*x);
-}
 static double step_(double a,double b,double x){x=(x-a)/(b-a);x=x<0?0:x>1?1:x;return x*x*(3-2*x);}
 static double lum_(const double *m){return m[0]*.2126+m[1]*.7152+m[2]*.0722;}
+static double darker(const double m[4],double expo){return 1.2*step_(.2,1,log(fmax(lum_(m),1.9073486328125e-06))-m[3]-expo)*step_(5,6,m[3]);}
+/* log of the frame's exposure: the least of log luminance less w */
+static double expo_(const float *t,uint32_t n){double e=100;for(uint32_t j=0;j<n;j++){const double c[3]={t[j*4],t[j*4+1],t[j*4+2]},l=lum_(c);if(l>1e-4&&t[j*4+3]>-13&&log(l)-t[j*4+3]<e)e=log(l)-t[j*4+3];}return e;}
 /* how much of a tile is grass */
 static double green(const float *t){
- if(!(t[0]>0&&t[1]>1.02*t[0]&&t[2]>=0&&t[2]<.75*t[1]))return 0;
- return step_(1.02,1.14,t[1]/t[0])*(1-step_(.55,.75,t[2]/t[1]));
+ if(!(t[0]>0&&t[1]>1.02*t[0]&&t[2]>=0&&t[2]<.8*t[1]))return 0;
+ return step_(1.02,1.12,t[1]/t[0])*(1-step_(.6,.8,t[2]/t[1]));
 }
 /* what the module should hand on: m the plain means, t the tiles */
 static void metered(const float *t,uint32_t n,const double m[4],double o[4]){
  double g[3]={0};for(uint32_t j=0;j<n;j++){const double k=green(t+j*4),c[3]={t[j*4],t[j*4+1],t[j*4+2]};if(k>0){g[0]+=k*lum_(c);g[1]+=k*t[j*4+3];g[2]+=k;}}
- double ev=darker(m),el=ev;const double share=step_(.03,.15,g[2]/n);
- if(share>0){double a=log2(g[0]/g[2]/lum_(m)),b=(g[1]/g[2]-m[3])/log(2);a=a>3?3:a<-3?-3:a;b=b>3?3:b<-3?-3:b;ev+=share*(a-ev);el+=share*(b-el);}
+ double ev=darker(m,expo_(t,n)),el=ev;const double share=step_(.01,.08,g[2]/n);
+ if(share>0){double a=log2(g[0]/g[2]/lum_(m)),b=(g[1]/g[2]-m[3])/log(2);a=a>0?.85*a:a;b=b>0?.85*b:b;a=a>3?3:a<-3?-3:a;b=b>3?3:b<-3?-3:b;ev+=share*(a-ev);el+=share*(b-el);}
  for(int k=0;k<3;k++)o[k]=m[k]*exp2(ev);
  o[3]=m[3]+el*log(2);
 }
@@ -125,31 +125,37 @@ int main(int c,char **v){
  for(unsigned i=0;i<4*sizeof counts/4;i++){
   /* tiles of a scene: an even picture, then more and more of it bright, and last a mean log above the mean's log */
   const unsigned scene=i/(sizeof counts/4);
-  for(int j=0;j<256;j++){const float l=(j%8<(int)scene*2?6.0f+r01():0.2f+0.02f*r01())*(scene==3&&j%8<6?4.0f:1.0f);for(int k=0;k<3;k++)tw[(base&63)/4+j*4+k]=l;tw[(base&63)/4+j*4+3]=scene==2&&j<4?9.0f:logf(l);}
+  for(int j=0;j<256;j++){const float l=(j%8<(int)scene*2?6.0f+r01():0.2f+0.02f*r01())*(scene==3&&j%8<6?4.0f:1.0f);for(int k=0;k<3;k++)tw[(base&63)/4+j*4+k]=l;tw[(base&63)/4+j*4+3]=8+(scene==2&&j<4?9.0f:logf(l));}
   const uint32_t N=counts[i%(sizeof counts/4)],use=N<32?N:N&~31u;memcpy(&f3[3],&N,4);
   dispatch(p97_mean_spv,sizeof p97_mean_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   for(int k=0;k<4;k++){double s=0;for(uint32_t j=0;j<use;j++)s+=t[j*4+(uint32_t)k];mbad+=!near_(((float *)back.p)[k],s/use);}
   dispatch(p97_grass_spv,sizeof p97_grass_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   double a[4];for(int k=0;k<4;k++){a[k]=0;for(uint32_t j=0;j<use;j++)a[k]+=t[j*4+(uint32_t)k];a[k]/=use;}
-  const double e=darker(a);most=e>most?e:most;least=e<least?e:least;
+  const double e=darker(a,expo_(t,use));most=e>most?e:most;least=e<least?e:least;
   for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],k<3?a[k]*exp2(e):a[k]+e*log(2));
  }
  printf("P97 mean: %u wrong of %zu (as metered, and %.2f to %.2f stops darker by scene)\n",mbad,sizeof counts*8,least,most);
- if(least>0||most<.8)return 1;
- /* one pitch in the shots of the 182 photos: the share of grass, and how bright the rest is. The reading is the pitch's own in each */
- static const struct{unsigned of8;float rest;const char *what;}shots[]={{8,.16f,"play"},{6,.05f,"corner"},{2,.02f,"goal, dark stand"},{2,1.6f,"goal, white net and sky"},{0,.05f,"no grass"}};
+ if(least>0||most<1.1)return 1;
+ /* one pitch in the shots of the 182 and 183 photos: tiles of 256 that are grass, how bright the rest is. The frame holds the colours exposed and the
+  * logs as the scene has them (host logs 174, 175), so each shot is read at two exposures. The reading is the pitch's own in each, 15 % short of it before a dark stand */
+ static const struct{unsigned of256;float rest;const char *what;double lo,hi;}shots[]={{256,.16f,"play",1,1},{192,.05f,"corner",.93,1.03},{64,.005f,"replay, black stand",.55,.75},
+  {24,.05f,"goal, a strip of grass",.8,.95},{64,1.6f,"behind the goal, sky",.97,1.03},{0,.05f,"even stand, no grass",0,9},{0,-1,"stand and sky, no grass",0,9},{0,-2,"the same in a room",0,9}};
  double first=0;
- for(unsigned s=0;s<5;s++){
-  for(int j=0;j<256;j++){const bool g=(unsigned)j%8<shots[s].of8;const float l=(g?.16f:shots[s].rest)*(1+.1f*r01());float *o=tw+(base&63)/4+j*4;
-   o[0]=g?l*.74f:l;o[1]=g?l*1.12f:l;o[2]=g?l*.3f:l;o[3]=logf(o[0]*.2126f+o[1]*.7152f+o[2]*.0722f)-(g?.05f:.3f);}
-  const uint32_t N=128;memcpy(&f3[3],&N,4);
+ for(unsigned s=0;s<8;s++){double seen=0;for(int e=0;e<2;e++){
+  const double scene=shots[s].rest==-2?5.0:9.2,expo=-scene;const float held=e?2.5f:1.0f;rnd=99;   /* the same scene, held 2.5 times as bright in the frame */
+  for(int j=0;j<256;j++){const bool g=(unsigned)(j*37&255)<shots[s].of256;const float rest=shots[s].rest>0?shots[s].rest:j&1?.02f:2.0f,l=(g?.16f:rest)*(1+.1f*r01());float *o=tw+(base&63)/4+j*4;
+   o[0]=g?l*.74f:l;o[1]=g?l*1.12f:l;o[2]=g?l*.3f:l;o[3]=(float)(log(o[0]*.2126+o[1]*.7152+o[2]*.0722)-(j%8==1?0:.05)-expo);for(int k=0;k<3;k++)o[k]*=held;}
+  const uint32_t N=256;memcpy(&f3[3],&N,4);
   dispatch(p97_grass_spv,sizeof p97_grass_spv/4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,tiles.b,mc,(VkDescriptorImageInfo){0,rv,VK_IMAGE_LAYOUT_GENERAL},1,1,true,back.b,res);
   double a[4],w[4];for(int k=0;k<4;k++){a[k]=0;for(uint32_t j=0;j<N;j++)a[k]+=t[j*4+(uint32_t)k];a[k]/=N;}
   metered(t,N,a,w);for(int k=0;k<4;k++)mbad+=!near_(((float *)back.p)[k],w[k]);
-  const float *b=back.p;const double got[3]={b[0],b[1],b[2]};if(!s)first=exp(b[3]);
-  printf("P97 %s: metered %.3f, log %.3f; plain %.3f, log %.3f\n",shots[s].what,lum_(got),exp(b[3]),lum_(a),exp(a[3]));
-  if(shots[s].of8&&(fabs(exp(b[3])/first-1)>.03||fabs(lum_(got)/.16-1)>.12))return 1;
- }
+  const float *b=back.p;const double log_=exp(b[3]+expo),dim=(b[3]-a[3])/log(2);if(!s)first=log_;
+  if(e&&fabs(log_/seen-1)>1e-3){printf("P97 %s: %.4f, %.4f at another exposure\n",shots[s].what,seen,log_);return 1;}
+  seen=log_;if(e)continue;
+  printf("P97 %s: log %.3f (%.2f of play), plain %.3f, %.2f stops darker\n",shots[s].what,log_,log_/first,exp(a[3]+expo),dim);
+  if(log_/first<shots[s].lo||log_/first>shots[s].hi)return 1;
+  if(!shots[s].of256&&(shots[s].rest==-1?dim<1.1:fabs(dim)>1e-3))return 1;
+ }}
  /* tiles that are not numbers are not grass and do not spread */
  {float *o=tw+(base&63)/4;o[0]=NAN;o[5]=NAN;assert(!green(o)&&!green(o+4));}
  return bad||mbad;
