@@ -623,7 +623,7 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_p89_bc7_twin.c -o /tmp/test-p89-bc7-twin
           /tmp/test-p89-bc7-twin
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_db_bc7_vk.c -lvulkan -o /tmp/test-db-bc7-vk
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_db_bc7_vk.c -o /tmp/test-db-bc7-vk -l:libvulkan.so.1
           VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" /tmp/test-db-bc7-vk
       - name: Test P88 uploads into small textures skip the crowd mirror's lock
         if: github.ref_name == 'mali/mc7-188-fc-firme'
