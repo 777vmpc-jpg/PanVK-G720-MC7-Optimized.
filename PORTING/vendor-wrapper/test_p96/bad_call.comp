@@ -1,0 +1,8 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+#extension GL_GOOGLE_include_directive : enable
+layout(local_size_x=64) in; layout(set=0,binding=0) buffer In{uint h[256];}; layout(set=0,binding=1) buffer Out{uint o[];};
+uint f(uint v){ return subgroupShuffle(v,3u); }
+void main(){ uint i=gl_LocalInvocationIndex; o[i]=f(h[i]); if((h[i]&1u)!=0u) o[i]+=f(i); }

@@ -8,18 +8,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Keep historical choices. New mode 3 is only the docked FC 0.2.2.1
- * single-colour-attachment FP32 Inf-hold candidate. No B10G11R11,
- * feedback-loop emulation or global NaN rewrite. */
+/* Keep historical choices. Mode 3 (148-172 docked default, now opt-in) is the
+ * single-colour-attachment FP32 Inf hold. 173: docked FC 0.2.2.1 uses the
+ * handheld set 1. No B10G11R11, feedback-loop emulation or global NaN rewrite. */
 static inline int p94_light_mode(bool fc,bool exact,const char *opmode,const char *opt){
     if(!fc)return 0;
     if(opt&&*opt){
         if(!strcmp(opt,"0"))return 0;
         if(!strcmp(opt,"130")||!strcmp(opt,"2"))return 2;
+        if(!strcmp(opt,"3"))return 3;
         return 1; /* preserve previous explicit choice semantics */
     }
     if(!opmode||!*opmode||!strcmp(opmode,"0"))return 1;
-    return exact&&!strcmp(opmode,"1")?3:0;
+    return exact&&!strcmp(opmode,"1")?1:0; /* 173: was 3 */
 }
 static inline int p94_target_mode(int mode){
     return mode==2?1:mode==1?2:mode==3?3:0;

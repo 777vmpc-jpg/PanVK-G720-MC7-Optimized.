@@ -1,0 +1,23 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+#extension GL_GOOGLE_include_directive : enable
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0) buffer In{uint h[256];}; layout(set=0,binding=1) buffer Out{uint o[];};
+layout(push_constant) uniform P{uint n;};
+#include "lib.glsl"
+void main(){
+  uint i=gl_LocalInvocationIndex,b=gl_WorkGroupID.x*2048u; bool v;
+  uint acc=0u;
+  for(uint k=0u;k<n;k++){ acc=acc*7u+BALLOT((h[(i+k)&255u]&1u)!=0u); if(k==3u) break; }
+  uint m=(gl_SubgroupInvocationID&32u)!=0u?gl_SubgroupEqMask.y:gl_SubgroupEqMask.x;
+  uint lt=(gl_SubgroupInvocationID&32u)!=0u?gl_SubgroupLtMask.y:gl_SubgroupLtMask.x;
+  uint le=(gl_SubgroupInvocationID&32u)!=0u?gl_SubgroupLeMask.y:gl_SubgroupLeMask.x;
+  uint ge=(gl_SubgroupInvocationID&32u)!=0u?gl_SubgroupGeMask.y:gl_SubgroupGeMask.x;
+  uint gt=(gl_SubgroupInvocationID&32u)!=0u?gl_SubgroupGtMask.y:gl_SubgroupGtMask.x;
+  if((h[i]&2u)!=0u) acc+=5u;                      // threads differ here and meet again
+  o[b+i]=acc; o[b+256u+i]=m; o[b+512u+i]=lt; o[b+768u+i]=le; o[b+1024u+i]=ge; o[b+1280u+i]=gt;
+  o[b+1536u+i]=floatBitsToUint(Shuffle(uintBitsToFloat(h[i]),7u,0x1fu,v));
+  o[b+1792u+i]=floatBitsToUint(ShuffleXor(uintBitsToFloat(h[i]),24u,0x1fu,v));
+}

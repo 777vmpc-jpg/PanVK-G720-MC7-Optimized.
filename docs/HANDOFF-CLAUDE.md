@@ -845,3 +845,11 @@ Não testado em aparelho.
 ## 118.40.146 — FC de volta à 142; DB da 144/145 mantido
 Usuário na 144: "não resolveu o FC, só piorou". A 144 não mexeu no FC; as mudanças de FC entre 142 e 144 são da 143 do Builder (P90: mapa de exposição P68 e SRC1 transacional) e a 145 acrescentou o P91 (pacote de shaders privado com variante SRC1). 146 reverte a 143 inteira (código e testes) e deixa o P91 só com `MC7_FC_DUAL_LIB=1`. DB: P90 texturas CV2 (144) e P92 (145) mantidos. Torcida 114 intocada.
 Não testado em aparelho.
+
+## 118.40.173 — FC: SRC1 em todos os shaders (P95), exposição original, conjunto de luz 1 também no docked
+Pedido sobre a 172: iluminação do céu, torcida, jogadores, replays, estádios e grama; menus e FPS ok. Causa provável achada no código do host: sem módulo dual-source ele lê SRC1 como zero (log da 143: 16 linhas, que é o limite do log); o perfil do jogo `010008301AA96000` do Peanuts registra o mesmo como "washed out to white", resolvido listando todos os shaders que escrevem exatamente as cores 0 e 1. Detalhes e chaves em `PORTING/vendor-wrapper/MC7-173-FC-LIGHT.md`.
+Não testado em aparelho.
+
+## 118.40.174 — FC: exposição automática (P96), warps de 32 em compute
+Vídeo da 173: no corte para a câmera aberta o brilho médio vai de 137 a 237 e volta em 2 s = adaptação de exposição partindo de valor errado. P95 confirmado no log. Candidatos: `a1181f933d1a660e` (histograma, pela forma) e `595d7a47ad27b74b` (redução); o host os roda na Mali com 1 lane por subgrupo. P96 mantém os warps via memória de workgroup, só com fluxo provado uniforme; senão fica como estava. O log mc7_display leva os dois módulos (base64): não publicar nem commitar. Detalhes em `PORTING/vendor-wrapper/MC7-174-FC-EXPOSURE.md`.
+Não testado em aparelho.

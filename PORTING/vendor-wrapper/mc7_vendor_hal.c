@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.172-FC-HALF-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.174-FC-EXPOSURE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -920,6 +920,8 @@ static bool p40_fbl_name(const char *e);
  * Inf hold for a single multi-channel FP32 attachment. The latest user
  * reports wrong lighting at 1080p; do not change mixed MRTs, shadows,
  * the crowd mirror, render dimensions or the full 130 profile.
+ * 173: docked takes set 1, the one under which the handheld white-out went
+ * away; MC7_LIGHT_SET=3 brings the 148-172 docked set back.
  * Original explicit MC7_LIGHT_SET choices remain authoritative. */
 #include "mc7_p94_malisx2.h"
 static atomic_int p80_state=-1;
@@ -939,8 +941,8 @@ static int p80_mode(void){
         atomic_store_explicit(&mc7_nr_expand,p94_target_mode(v),memory_order_release);
         atomic_store_explicit(&p80_state,v,memory_order_release);
         if(fc)LOGI("P94 FC lighting set %d: %s (DM_OPMODE=%s, override=%s)",
-            v,v==3?"docked single FP32 target Inf hold; MRT and 130 unchanged":
-            v==2?"full 130 opt-in":v==1?"handheld hybrid":"baa800a original",
+            v,v==3?"148-172 docked: single FP32 target Inf hold":
+            v==2?"full 130 opt-in":v==1?"hybrid (Inf hold on every multi-channel FP32 target)":"baa800a original",
             om?om:"unset",e?e:"default");
     }
     pthread_mutex_unlock(&p80_mu);
@@ -3553,14 +3555,16 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
                 if(!w)break;
                 const bool exact_half=twin_cand[i]>1&&p1_title("/0100C49025D3E000")&&
                     p1_host_0221(getenv("DM_BUILD_COMMIT"))&&fc169_target(w,bytes/4)==twin_cand[i];
-                /* 172: half of the 171 reciprocal factors on the exact traced
-                 * RGBA16F pass. Fall back to 171, 169, then original P68.
+                /* 173: the game's own factors again. 171 (1.0) and 172 (0.5)
+                 * are opt-in: MC7_FC_FIXED_EXPOSURE=1 / MC7_FC_HALF_EXPOSURE=1.
+                 * The 169 finite FP16 guard stays, then original P68.
                  * Never retry device loss or exhaustion. */
                 const char *fixed_env=getenv("MC7_FC_FIXED_EXPOSURE");
-                const bool fixed=exact_half&&twin_cand[i]==4&&fc171_target(w,bytes/4)&&
-                    (!fixed_env||strcmp(fixed_env,"0"));
                 const char *half_env=getenv("MC7_FC_HALF_EXPOSURE");
-                const bool half=fixed&&(!half_env||strcmp(half_env,"0"));
+                const bool half_want=half_env&&!strcmp(half_env,"1");
+                const bool fixed=exact_half&&twin_cand[i]==4&&fc171_target(w,bytes/4)&&
+                    (half_want||(fixed_env&&!strcmp(fixed_env,"1")));
+                const bool half=fixed&&half_want;
                 for(unsigned attempt=0;attempt<(exact_half?2u+(unsigned)fixed+(unsigned)half:1u);attempt++){
                     size_t on=0;unsigned hv=0,hs=0;
                     bool half_try=half&&attempt==0;
@@ -3619,7 +3623,10 @@ static VkResult p40_dual_create(PFN_vkCreateGraphicsPipelines next,VkDevice dev,
  * MaliPeanutGPT). A pipeline with one colour target blending colour ONE, ZERO (ADD) and alpha ONE, ONE_MINUS_SRC_ALPHA (ADD) whose pixel
  * module writes exactly colours 0 and 1 (P45 keeps those) gets SRC1_COLOR back; P45 then makes output 1 its second source. FC 27 only;
  * MC7_FC_SRC1_RESTORE=0 off. */
+/* 173: with P95's library the host passes the real SRC1 factors, so ONE, ZERO is what the game asked for: P54 must not guess. */
+static atomic_bool p95_ready;
 static bool p54_src1_on(void){
+    if(atomic_load_explicit(&p95_ready,memory_order_acquire))return false;
     static atomic_int st=-1;int v=atomic_load(&st);
     if(v<0){const char *e=getenv("MC7_FC_SRC1_RESTORE");v=!(e&&!strcmp(e,"0"))&&p1_title("/0100C49025D3E000")&&mc7_ds_on()>0;atomic_store(&st,v);
         LOGI("P54 FC SRC1 blends zeroed by the host put back (dual-source): %s (MC7_FC_SRC1_RESTORE=0 off)",v?"on":"off");}
@@ -4875,12 +4882,48 @@ static void p78_host_pool(const char *build){
     LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in %u slots, %u MiB at most",why[rc<6?rc:4],
         mc7_hp_nlibs,mc7_hp_nm,mc7_hp_nf,(unsigned)(MC7_HP_MIN>>20),(unsigned)(MC7_HP_MAX>>20),MC7_HP_SLOTS,(unsigned)(MC7_HP_CAP>>20));
 }
-#include "mc7_p91_shlib.h"
+#include "mc7_p95_dual_all.h"
+#include "mc7_p96_warp32.h"
 static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
     uint32_t *d=mc7_ds_patch(w,n,on);
     if(d){char err[160]="";if(mc7_spv_validate(d,*on,err,sizeof err)!=1){
         LOGI("P91 FC shader variant refused: %s",err);free(d);return NULL;}}
     return d;
+}
+/* P96 (118.40.174): mc7_p96_warp32.h; the validator has the last word, as for P91. */
+static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,char *why,size_t wn){
+    const char *e=NULL;char err[160]="";
+    uint32_t *d=p96_warp(w,n,on,shared,added,&e);
+    if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){free(d);d=NULL;e=err;}
+    snprintf(why,wn,"%s",e?e:"");
+    return d;
+}
+static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){
+    char why[160];return p96_fc_why(w,n,on,shared,added,why,sizeof why);
+}
+/* One line per exposure shader with what became of it, then its original module (zstd, base64): if it is refused, or exposure is still
+ * wrong, the next build can be exact. MC7_FC_WARP32_DUMP=0 leaves the module out of the log. */
+static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    size_t on=0;uint32_t added=0;char why[160];
+    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,why,sizeof why);
+    LOGI("P96 FC exposure shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",(unsigned long long)e->key,
+        e->local[0],e->local[1],e->local[2],e->shared,d?"32-lane warps kept":"left as it was: ",why,n,on,added);
+    free(d);
+    const char *off=getenv("MC7_FC_WARP32_DUMP");if(off&&!strcmp(off,"0"))return;
+    size_t cap=ZSTD_compressBound(n*4);uint8_t *z=malloc(cap);size_t zn=z?ZSTD_compress(z,cap,w,n*4,19):0;
+    if(z&&!ZSTD_isError(zn)&&zn&&zn<=96u*1024u){
+        static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for(size_t at=0,part=0;at<zn;at+=450,part++){
+            char line[604];size_t o=0;const size_t end=at+450<zn?at+450:zn;
+            for(size_t i=at;i<end;i+=3){
+                const unsigned k=(unsigned)(end-i>3?3:end-i);
+                const uint32_t v=(uint32_t)z[i]<<16|(k>1?(uint32_t)z[i+1]<<8:0)|(k>2?z[i+2]:0);
+                line[o++]=b64[v>>18];line[o++]=b64[v>>12&63];line[o++]=k>1?b64[v>>6&63]:'=';line[o++]=k>2?b64[v&63]:'=';
+            }
+            line[o]=0;LOGI("P96 %016llx.zst %zu/%zu %s",(unsigned long long)e->key,part+1,(zn+449)/450,line);
+        }
+    }
+    free(z);
 }
 static void p91_fc_prepare(const char *build){
     static atomic_int once;
@@ -4897,8 +4940,38 @@ static void p91_fc_prepare(const char *build){
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0)LOGI("P91 FC exact missing SRC1 variant bb5a9abd45b6e603 supplied in private library");
     else LOGI("P91 FC SRC1 original pack retained, status=%d",r);
 }
+/* P95 (118.40.173): see mc7_p95_dual_all.h. FC 27 on Native 0.2.2.1 by default;
+ * MC7_FC_DUAL_ALL=0 keeps the pack's own library. An explicit DM_VK_SHLIB wins. */
+static void p95_fc_prepare(const char *build){
+    static atomic_int once;
+    const char *temp=getenv("DM_TEMP"),*e=getenv("MC7_FC_DUAL_ALL");
+    if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/0100C49025D3E000")||
+       !temp||temp[0]!='/'||getenv("DM_VK_SHLIB")||(e&&!strcmp(e,"0"))||atomic_exchange(&once,1))return;
+    char src[4096],dst[4096],old[4096];
+    int a=snprintf(src,sizeof src,"%s/../../packs/0100C49025D3E000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
+    int b=snprintf(dst,sizeof dst,"%s/mc7-fc-p95-dual.lib",temp);
+    int c=snprintf(old,sizeof old,"%s/mc7-fc-p91-dual.lib",temp);
+    if(a<0||b<0||c<0||(size_t)a>=sizeof src||(size_t)b>=sizeof dst||(size_t)c>=sizeof old)return;
+    struct timespec t0,t1;uint32_t made=0,refused=0,warped=0;bool fresh=false;
+    const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
+    const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode,&made,&refused,&warped,&fresh);
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
+    if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
+        unlink(old);   /* P91's one-shader copy of the same library (145), about 118 MB */
+        if(made)atomic_store_explicit(&p95_ready,true,memory_order_release);
+        LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
+            made,refused,fresh?"built":"reused",ms);
+    }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
+    LOGI("P96 FC 32-lane warps in compute: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
+        mode==0?"off":mode==2?"all":"exposure pair",r==1?warped:0u);
+    if(mode&&p96_visit(src,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
+}
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
+    p95_fc_prepare(build);
     p91_fc_prepare(build);
     if(mc7_p92_db_defaults(build,r105_available_mib()))
         LOGI("P92 DB: texel GPU visibility=%s SSBO=%s fileback=%s chunk=%s encoder=%s/%s",

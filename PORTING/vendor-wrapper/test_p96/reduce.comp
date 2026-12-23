@@ -1,0 +1,24 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+#extension GL_GOOGLE_include_directive : enable
+layout(local_size_x=256) in;
+layout(set=0,binding=0) buffer In{uint h[256];}; layout(set=0,binding=1) buffer Out{uint o[1024];};
+shared uint g[320];
+#include "lib.glsl"
+void main(){
+  uint i=gl_LocalInvocationID.x; uint x=h[i]*i; float s=uintBitsToFloat(x); bool v;
+  if(BALLOT(true)==0xffffffffu){
+    for(uint k=1u;k<32u;k<<=1) s=uintBitsToFloat(floatBitsToUint(s)+floatBitsToUint(ShuffleXor(s,k,0x1fu,v)));
+  }else{
+    uint left=BALLOT(true),acc=0u;            // the slow path: barriers here would hang
+    while(left!=0u){ uint l=findLSB(left); left&=left-1u; acc+=floatBitsToUint(Shuffle(uintBitsToFloat(x),l,0x1fu,v)); }
+    s=uintBitsToFloat(acc);
+  }
+  uint warp=i>>5;
+  if(lane32()==0u) g[256u+warp]=floatBitsToUint(s);
+  barrier();
+  uint before=0u,total=0u; for(uint k=0u;k<8u;k++){ if(k<warp) before+=g[256u+k]; total+=g[256u+k]; }
+  o[i]=before; o[256u+i]=total; o[512u+i]=floatBitsToUint(s); o[768u+i]=lane32();
+}
