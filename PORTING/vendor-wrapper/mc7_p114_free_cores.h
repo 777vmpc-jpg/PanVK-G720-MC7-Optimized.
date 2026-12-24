@@ -36,14 +36,15 @@ static void p114_ask(void) {
     if (p114.asked) return;
     p114.asked = true;
     const int me = (int)gettid(); char set[96], s[400]; const char *e = getenv("MC7_FREE_CORES");
-    p114.had = p114_mask(getpid()); const unsigned long long mine = p114_mask(me);
+    const unsigned long long top = p114_mask(getpid()), mine = p114_mask(me);
     (void)p114_set(me, ~0ull); p114.all = p114_mask(me);
+    p114.had = mine != p114.all ? mine : top;   /* 195: the cores this thread came with, as the game's threads did. 194 took the main thread's, which had them all, and stayed off */
     { const int f = open("/proc/self/cpuset", O_RDONLY | O_CLOEXEC); const ssize_t n = f < 0 ? -1 : read(f, set, sizeof set - 1);
       if (f >= 0) close(f);
       set[n > 0 ? n : 0] = 0; set[strcspn(set, "\r\n")] = 0; }
     const bool more = p114.had && p114.all != p114.had && (p114.all & p114.had) == p114.had;
     p114.on = more && !(e && !strcmp(e, "0"));
-    snprintf(s, sizeof s, "P114 cores: the main thread has %llx, this one had %llx and got %llx when it asked for all; cpuset '%s': %s", p114.had, mine, p114.all, set,
+    snprintf(s, sizeof s, "P114 cores: the main thread has %llx, this one had %llx and got %llx when it asked for all; cpuset '%s': %s", top, mine, p114.all, set,
              p114.on ? "the light threads get the wider mask (MC7_FREE_CORES=0 off)" : more ? "MC7_FREE_CORES=0, left as they are" : "Android keeps the process there, nothing to change from inside");
     if (p113_say) p113_say(s);
 }

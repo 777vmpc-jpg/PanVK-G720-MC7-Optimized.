@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.194-CORES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.195-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3394,6 +3394,11 @@ static bool p99_on(void) {
     const char *b = getenv("DM_BUILD_COMMIT");
     return nx_compat_mode() && b && p1_host_0221(b) && p1_title("/0100C49025D3E000");
 }
+/* 118.40.195: the light of FC 27 is the game's own. What the driver did to it since 178 (P97's metering on the pitch, P103's curve, P106's level, 194's dark tones) is off:
+ * beside a recording of the same match in the same host on another phone, which the user named as the target, close shots here had a mean of 65 of 255 and light
+ * tones at 151, there 90 and 219; build 176, with the exposure repaired (P97's mean, P98) and nothing else, had 94 and 229. The repairs stay. MC7_FC_LIGHT=1: as in 193,
+ * with MC7_FC_LEVEL, MC7_FC_SCENE, MC7_FC_HILIGHT, MC7_FC_REPLAY and MC7_FC_DIM, which do nothing without it. */
+static bool p195_light(void) { const char *e = getenv("MC7_FC_LIGHT"); return e && !strcmp(e, "1"); }
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static void p99_area(VkRect2D a) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p99_size t[P99_SIZES]; static uint64_t last; static unsigned n;
@@ -3436,7 +3441,7 @@ static uint32_t p101_menu_zoom(void) {
 static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint p106_kinds;   /* play to replay or close shot, or back */
 static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
-static atomic_uint p103_top, p103_replay, p103_made;   /* percent, 0 off; host shaders with the curve */
+static atomic_uint p103_top, p103_replay, p103_made, p103_plain;   /* percent, 0 off; host shaders with the curve; those left as they are (195) */
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
@@ -3458,7 +3463,7 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
 /* The host's picture on its way to the swapchain image: one colour target cleared to opaque black (the bars), nothing else. */
 static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
-    if (!ri || !atomic_load_explicit(&p103_made, memory_order_relaxed) || ri->colorAttachmentCount != 1 || ri->pDepthAttachment || ri->pStencilAttachment || !ri->pColorAttachments) return;
+    if (!ri || !(atomic_load_explicit(&p103_made, memory_order_relaxed) || atomic_load_explicit(&p103_plain, memory_order_relaxed)) || ri->colorAttachmentCount != 1 || ri->pDepthAttachment || ri->pStencilAttachment || !ri->pColorAttachments) return;
     const VkRenderingAttachmentInfo *c = ri->pColorAttachments;
     const float *v = c->clearValue.color.float32;
     if (c->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR || v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 1) return;
@@ -3568,7 +3573,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescript
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
     const VkDescriptorSetLayoutBinding *b = ci && !ci->pNext && !ci->flags && ci->bindingCount == 1 ? ci->pBindings : NULL;
-    if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p106_level(getenv("MC7_FC_LEVEL"))) return f(dev, ci, a, out);
+    if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p195_light() || !p106_level(getenv("MC7_FC_LEVEL"))) return f(dev, ci, a, out);
     VkDescriptorSetLayoutBinding w = *b; w.stageFlags |= P106_STAGES;
     VkDescriptorSetLayoutCreateInfo c = *ci; c.pBindings = &w;
     const VkResult r = f(dev, &c, a, out);
@@ -3674,15 +3679,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         }
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
+    if (!p195_light()) {
+        if (!atomic_fetch_add(&p103_plain, 1)) LOGI("P103 FC light: the game's own, the host's last step (%s) as the host has it (MC7_FC_LIGHT=1: the driver's curves of 193)", what);
+        return f(dev, ci, a, out);
+    }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; const uint32_t shadow = p103_shadow(getenv("MC7_FC_SHADOW"));
-    uint32_t *w = p103_curve_shadow(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, shadow, &n);
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
         const VkResult r = f(dev, &m, a, out); free(w);
-        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY), their dark tones deeper since 194: %u %% of it (MC7_FC_SHADOW, 0 off); level %s", what, ci->codeSize / 4, n, r,
-            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u, measured ? shadow : 0u, measured ? "on (P106)" : "off");
+        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY); level %s", what, ci->codeSize / 4, n, r,
+            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u, measured ? "on (P106)" : "off");
         if (r == VK_SUCCESS) { atomic_store(&p103_top, top); atomic_store(&p103_replay, replay); atomic_fetch_add(&p103_made, 1); return r; }
         if (r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
     } else LOGI("P103 host's last step (%s): as the host has it, %s", what, !top && !replay ? "off" : *err ? err : "not this shape");
@@ -3708,6 +3716,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     if (present) {
         const uint64_t now = p99_now_ms();
         p105_picture(now);
+        if (!atomic_load_explicit(&p103_made, memory_order_relaxed)) { f(cb, vc, ic, fv, fi); return; }
         pthread_mutex_lock(&p103_mu);
         const int scene = p103_scene;
         const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now, p103_since < 1000000u ? ++p103_since : p103_since);
@@ -5332,9 +5341,9 @@ static void p194_tick(void){
     ran=run;at=now;
     const bool busy=pct>=(db?55.0:38.0);   /* 193: DB fights 58-81 % of a core, FC 27's match 45-50 */
     p114_ask();
-    p115_tick(tids,busy);
+    if(db)p115_tick(tids,busy);   /* 195: FC 27's samples and draws are in the 194 log; a match there has no measuring hitches any more */
     const bool idle=p117_tick(busy);   /* its trial first: the other measurements would disturb it */
-    p116_tick(busy&&idle,db?1u:2u,db);
+    if(db)p116_tick(busy&&idle,1u,true);
 }
 static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();}
 static void p115_log(uint64_t key,const uint32_t *w,size_t n);
@@ -5456,7 +5465,7 @@ static void p95_fc_prepare(const char *build){
     struct timespec t0,t1;uint32_t made=0,refused=0,warped=0;bool fresh=false;
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
-    const char *dim=getenv("MC7_FC_DIM");p97_grass=!(dim&&!strcmp(dim,"0"));
+    const char *dim=getenv("MC7_FC_DIM");p97_grass=p195_light()&&!(dim&&!strcmp(dim,"0"));
     const char *pic=getenv("MC7_FC_PIC");p112_on=!(pic&&!strcmp(pic,"0"));
         clock_gettime(CLOCK_MONOTONIC,&t0);
     int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p112_on?4u:0u)|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
@@ -5470,7 +5479,7 @@ static void p95_fc_prepare(const char *build){
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
     LOGI("P97 FC shaders without one-lane subgroups: %s, %u modules replaced, those of P112 with them (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
-    LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
+    LOGI("P97 FC exposure: %s (MC7_FC_LIGHT=1 with MC7_FC_DIM=1 changes it)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
     LOGI("P112 FC picture shaders: %s (MC7_FC_PIC=0 off)",p112_on?"without the contrast and colour filter steps while both are off":"as the game has them");
     static const uint64_t last[]={P112_KEY_PLAY,P112_KEY_OTHER};

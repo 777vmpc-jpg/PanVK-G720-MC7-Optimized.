@@ -6,6 +6,7 @@ static char said[4000];
 static void say(const char *s) { strncat(said, s, sizeof said - strlen(said) - 2); strcat(said, "\n"); }
 static atomic_bool stop;
 static void *idle(void *a) { pthread_setname_np(pthread_self(), a); while (!atomic_load(&stop)) usleep(2000); return a; }
+static void *ask(void *a) { p114_ask(); return a; }
 int main(void) { setvbuf(stdout, NULL, _IONBF, 0);
     const unsigned long long f0 = 0xf0, ff = 0xff;
     assert(p114_choice("AudioTrack", f0, f0, ff, 3) == ff && p114_choice("AudioTrack", f0, f0, ff, 19.9) == ff);
@@ -29,5 +30,12 @@ int main(void) { setvbuf(stdout, NULL, _IONBF, 0);
         assert(p114_window(b, nb, 200) >= 1);
         atomic_store(&stop, true); pthread_join(t[0], NULL); pthread_join(t[1], NULL);
     } else puts("(one core here: only the choice)");
+    if (me & (me - 1)) {   /* 195: the phone's own case, the main thread wide and everyone else on some cores: the question comes from another thread */
+        const unsigned long long one = me & -me; assert(p114_set((int)gettid(), me)); memset(&p114, 0, sizeof p114); said[0] = 0;
+        pthread_t t; pthread_attr_t a; cpu_set_t c; CPU_ZERO(&c); for (unsigned i = 0; i < 64; i++) if (one >> i & 1) CPU_SET(i, &c);
+        pthread_attr_init(&a); pthread_attr_setaffinity_np(&a, sizeof c, &c); assert(!pthread_create(&t, &a, ask, NULL)); pthread_join(t, NULL);
+        assert(p114.on && p114.had == one && p114.all != one && strstr(said, "the light threads get the wider mask"));
+        memset(&p114, 0, sizeof p114); p114_ask(); assert(!p114.on && p114.had == p114.all);   /* nobody held back: nothing to do */
+    }
     puts(said); puts("P114 ok"); return 0;
 }

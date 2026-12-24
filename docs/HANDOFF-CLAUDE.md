@@ -985,3 +985,12 @@ Erros da 193: a lista de shaders do Sparking! ZERO não saiu (`p91_valid` exigia
 Ler no próximo log: `P117` (filas, atraso, resultado), `P114` (máscara permitida), `P115` (funções), `P116` (resultado) e os shaders do Sparking! ZERO.
 Testes: `test_p114_free_cores.c`, `test_p115_sampler.c`, `test_p116_try.c`, `test_p117_present_queue.c` (chamadas gravadas e 300 quadros no lavapipe; fora do CI, camada de validação sem erros), `test_p103_lvp` com os tons escuros (com os shaders do host, fora do CI), caso do segundo título em `test_p95_dual_all.c`.
 Não testado em aparelho.
+
+## 118.40.195 — FC: a luz do próprio jogo; núcleos de verdade
+194 no aparelho: "partes muito escuro e piscando e as sombras também, e desde quando entra no jogo já começa a iluminação errada". O usuário indicou como alvo um vídeo público (W0yuldTh2DI): Peanuts Native 0.1.11, Barcelona x Real, mesmo estádio, outro aparelho, sem ajuste de luz. **Alvo da luz daqui em diante: esse vídeo, ou seja, a imagem original do jogo.**
+Medido (0 a 255; três quadros do modelo x oito da 176 x seis da 192/193): média 90 x 94 x 65; p95 219 x 229 x 151; >= 235: 2,3 x 4,0 x 0 %. Grama em jogo 108 x 118 (176). Azul da camisa 49 no modelo e 30 a 42 na 176: varia com a cena, e o "véu" da 194 (dois quadros de outro vídeo) não existia. **Erro da 194; não repetir ajustes por amostra pequena.**
+`p195_light()`: sem `MC7_FC_LIGHT=1`, P97 fica na média da tela (175), P98 fica, e P103/P106 deixam os shaders do host como são (`p103_plain`); sem o compute do P106 por quadro. O código das curvas continua para quem ligar.
+P114: `had` era a máscara da thread principal (ff no aparelho); agora a da thread que pergunta (f0, como as ~100 do jogo; pediu tudo e recebeu ff). O cpuset `/top-app` não prende.
+P115 e P116 só no Sparking! ZERO.
+P117 na 194: a família tem 2 filas; cópia pronta 8 a 10 ms depois de entregue na fila própria, 22 a 46 na do jogo. O teste não terminou (170 s de log); FPS por janela não decide, a cena muda junto.
+Não testado em aparelho.

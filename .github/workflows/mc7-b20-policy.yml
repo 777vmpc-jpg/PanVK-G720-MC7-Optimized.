@@ -1,7 +1,7 @@
-name: MC7 194 cores policy
+name: MC7 195 game light policy
 on:
   push:
-    branches: [mali/mc7-194-cores]
+    branches: [mali/mc7-195-game-light]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
