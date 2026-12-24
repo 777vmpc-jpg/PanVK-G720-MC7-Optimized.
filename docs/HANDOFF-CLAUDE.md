@@ -1105,3 +1105,16 @@ P133 (em `mc7_p111_overlap.h`, `MC7_MERGE_QUERY`): passe continuado não é mais
 Medição nova: `P121 measured in turns` alterna com e sem a cada 16 quadros (2400 quadros) e dá ms de GPU por quadro. Uma medição por versão: `p121_ab_start`.
 Testes: `test_p134_keep.c`, `test_p111_overlap.c` com `T_CALM=1` e `-DP133_FREE=2`, `test_p130_rows.c` em pedaços.
 Não testado em aparelho.
+
+## 118.40.205 — volta atrás na memória, sem medição no meio da luta, piso de CPU medido
+204 no aparelho (FC de noite, DB). Usuário: FC de noite com luz estranha, fps péssimo, muita travada, RAM; DB com picos de ms. Quer 1080p sempre.
+Erros da 204, medidos: P134 fez o swap girar: 17 mil a 43 mil faltas de página por segundo (190 a 203: 1 a 3 mil), mais de 10 GB lidos adiantado, RAM do processo 3041 MB (203 e antes: 2335 a 2625), FC na partida 44,5 -> 28,2 fps, travadas até 1656 ms. P135 soltou imagens desenhadas pela GPU em 62 varreduras, até 240 MB cada, e elas voltam vazias. É a causa provável da luz de noite (nada mais de luz mudou da 203 para a 204), não provada. Os dois foram removidos. Não repetir: `DM_VK_IMG_DEAD` no FC, leitura adiantada de swap.
+O que ficou da 204: P133 (21,93 -> 21,56 ms de GPU por quadro no DB, 1050 quadros de cada lado, nenhum desenho atrasado) e P130 por linha.
+DB na 204: 39,6 fps na luta (203: 38,1), GPU 21,7 ms no meio. GPU parada 12 a 14 % da luta esperando a gravação (20,2 ms por quadro no `vk-replay`, 15,4 de CPU; núcleos lidos a 1,1 a 2,0 GHz). Passes já enxutos.
+P136 (`mc7_p136_floor.h`, `MC7_SCHED_FLOOR`): `sched_setattr` com util_min 768 em `vk-replay` e `vk-enc`. A chamada está em SYSCALLS.TXT da bionic 16 e na lista comum da 15: o app não morre por ela. Só fica se o tempo entre imagens cair 1,5 %. Solta com o aparelho quente (status 2+). A linha do início diz também o util_min que o sistema (ADPF) já dá.
+P121 agora faz vários testes em fila e decide: P130 (FC, por GPU), P136 (os dois, por tempo entre imagens), P123 (DB, idem). Turnos de 10 s não prestam: o P123 no DB deu 7 % numa sessão e zero na outra. Novo teste: uma entrada em `p121_t` e `p121_way(...)`.
+P115 (amostras), P116 (quadro cronometrado por desenho, espera do codificador) e o teste antigo do P117 não rodam mais sozinhos no DB: `MC7_SAMPLE=1`, `MC7_TRY=1`.
+P137 (`mc7_p137_ram.h`, `MC7_RAM_LOG`): uma vez, depois de um minuto de partida, soma `/proc/self/smaps` por nome. Ler antes de tentar cortar RAM de novo.
+Ler no próximo log: `P136`, `P121 measured`, `P137`. FC em cena custa 29 a 41 ms de GPU em 1080p: 60 ali não sai sem baixar qualidade.
+Testes: `test_p136_floor.c`.
+Não testado em aparelho.

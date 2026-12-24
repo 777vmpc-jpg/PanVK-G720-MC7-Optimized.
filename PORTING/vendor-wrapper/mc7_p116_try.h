@@ -7,7 +7,8 @@
  *    longer: a short hitch. It says which pixel shaders the scene's 10 ms go to, which no other figure does on this tiler;
  *  - in Sparking! ZERO, DM_VK_ENC_SPIN=1000 against the default 200 (how long the encoder thread looks for more work before it sleeps), in turns of 10 s, four each.
  *    The value with the shorter time between frames stays, 1000 only if it is 2 % shorter or more.
- * Nothing in the picture depends on either. A switch the player set is left alone. MC7_TRY=0 off. */
+ * Nothing in the picture depends on either. A switch the player set is left alone. 205: only with MC7_TRY=1; the answers are in the logs of 194 to
+ * 204, and the frame timed draw by draw is a hitch in a fight. */
 #pragma once
 #include "mc7_p113_cores.h"
 

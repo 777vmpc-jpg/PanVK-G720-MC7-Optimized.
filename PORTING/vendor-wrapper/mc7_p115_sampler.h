@@ -6,7 +6,7 @@
  * and puts batches of 3000 in the log, compressed. The library offsets are turned into names on a computer.
  *
  * It runs only while the thread is busy, for four batches of 'vk-replay' and one of 'vk-enc' (about 12 s of their time each), then the timers are deleted. The handler
- * writes to memory made before and reads the thread's own stack within its bounds; nothing else. MC7_SAMPLE=0 off. */
+ * writes to memory made before and reads the thread's own stack within its bounds; nothing else. 205: only with MC7_SAMPLE=1. */
 #pragma once
 #include <errno.h>
 #include <link.h>

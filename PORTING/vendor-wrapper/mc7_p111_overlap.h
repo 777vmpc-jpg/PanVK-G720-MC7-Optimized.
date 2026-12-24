@@ -36,8 +36,8 @@
  * P133 (118.40.204): nor is it ended for a query. The host counts the samples of every part, first draw to end, and a pass cannot be ended inside a query, so until
  * 203 a pass that had gone on was ended in front of each: 298,685 times in the 203 run (14 a frame), and in 98 % of them no draw after it needed that. A pass (its
  * targets and area) in which P133_FREE parts in a row did not is no longer ended there. If a draw in it ever does need it, that draw goes without (for one frame, "late")
- * and that pass is ended as before for the rest of the run. MC7_MERGE_QUERY=0: ended in front of every query. In turns of 16 frames it is done and not done for
- * 2400 frames of the first fight; the log then has the GPU's time a frame both ways, by P121's clock. */
+ * and that pass is ended as before for the rest of the run. MC7_MERGE_QUERY=0: ended in front of every query. Measured in the 204 run in turns of 16 frames
+ * (P121): 21.93 ms of GPU a frame without, 21.56 with. */
 #pragma once
 #include <pthread.h>
 #include <stdatomic.h>
@@ -793,7 +793,7 @@ static bool p133_on(void){
     static atomic_int on=-1;
     int v=atomic_load_explicit(&on,memory_order_relaxed);
     if(v<0){const char *e=getenv("MC7_MERGE_QUERY");v=p120_on()&&!(e&&!strcmp(e,"0"));atomic_store(&on,v);}
-    return v&&p121_way_now();
+    return v!=0;
 }
 static PFN_vkVoidFunction p111_front(const char *name,void (*first)(VkCommandBuffer),PFN_vkVoidFunction next){
     PFN_vkVoidFunction f=mc7_any_cmd(first,next);if(f)return f;

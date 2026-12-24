@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.204-FPS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.205-FPS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -139,7 +139,8 @@ static void bridge_log(int priority,const char *fmt,...)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
 #include "mc7_host_pool.h"
 #include "mc7_p109_stall.h"
-#include "mc7_p134_keep.h"
+#include "mc7_p136_floor.h"
+#include "mc7_p137_ram.h"
 #include "mc7_p108_host_scan.h"
 #include "mc7_p118_host_paths.h"
 #include "mc7_thermal_log.h"
@@ -1015,10 +1016,10 @@ static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDevice
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     VkQueueFamilyProperties fam[8];uint32_t n=8;memset(fam,0,sizeof fam);
     if(qp)qp(pd,&n,fam);else n=0;
-    p117.off=!e||strcmp(e,"1");p117.asked=p1_title("/0100C49025D3E000");
+    p117.off=!e||strcmp(e,"1");p117.asked=p1_title("/0100C49025D3E000")||p1_title("/010035F022078000");
     const bool can=p117_two(info,fam,n,q,prio);
     const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
-    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?p117.asked?"as the host does it, which was faster in the 195 run; the wait before the lock (P123) off, slower in the 198 run":"as the host does it, which was faster in the 195 run (P123 tries the wait before the lock)":"asked for";
+    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?p1_title("/0100C49025D3E000")?"as the host does it, which was faster in the 195 run; the wait before the lock (P123) off, slower in the 198 run":"as the host does it, which was faster in the 195 run (P121 tries P123, the wait before the lock)":"asked for";
     if(use&&p117_try.dir<0){
         p117_try.dir=p63_app_cache_dir();
         if(!p117_mark(p117_try.dir)){use=false;why="two runs ended early with it: this one without";}
@@ -5232,18 +5233,9 @@ static void mc7_fc_cache_limit(void){
  * game gives its texture up, and hand it to the next texture of that storage and shape,
  * without the read. For images made but not drawn yet it does so by default only in games
  * whose profile has epoch 2, and FC 27's has none. DM_VK_TEX_LINGER_FRESH=0 or MC7_FC_KEEP=0:
- * as the profile has it. The sweep of superseded images stayed off
- * until 204: it makes images anew. */
-/* P135 (118.40.204): FC 27's superseded images are let go. A picture size the game draws at for a while (1472x824, 1592x896, ...) makes a set of images, and the host
- * keeps the old sets over the same storage: 41 to 43 images, 226 to 244 MiB, the same ones at every look through the 203 run's match, so none was used again, while
- * 540 MiB were free and the game's own pages went to swap (P134). The host's sweep lets one go after 120 frames without use when a newer image of its storage was
- * drawn since; it is on for games whose profile has epoch 2, and FC 27's has none. MC7_FC_DEAD=0 or DM_VK_IMG_DEAD=0: kept. */
-static void mc7_fc_image_dead(const char *build){
-    const char *e=getenv("MC7_FC_DEAD");
-    if(!p1_host_0221(build)||!p1_title("/0100C49025D3E000"))return;
-    if(!e||strcmp(e,"0"))setenv("DM_VK_IMG_DEAD","1",0);
-    LOGI("P135 FC superseded images let go: %s (MC7_FC_DEAD=0 off)",getenv("DM_VK_IMG_DEAD")?getenv("DM_VK_IMG_DEAD"):"host");
-}
+ * as the profile has it. The sweep of superseded images stays off:
+ * it makes images anew. (204 turned it on, DM_VK_IMG_DEAD=1: it let go up to 240 MiB again and again, 62 times in one run, images the GPU had drawn and that come
+ * back empty.) */
 static void mc7_fc_image_keep(const char *build){
     const char *e=getenv("MC7_FC_KEEP");
     if(!p1_host_0221(build)||!p1_title("/0100C49025D3E000"))return;
@@ -5261,7 +5253,6 @@ static void p38_fc_defaults(const char *build,bool reviewed){
     const bool exact=(reviewed||p1_host_portable(build))&&p1_is_0111(build);
     if(p1_host_portable(build))mc7_fc_cache_limit();
     mc7_fc_image_keep(build);
-    mc7_fc_image_dead(build);
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
@@ -5425,12 +5416,19 @@ static void p194_tick(void){
     ran=run;at=now;
     const bool busy=pct>=(db?55.0:38.0);   /* 193: DB fights 58-81 % of a core, FC 27's match 45-50 */
     p114_ask();
-    if(db)p115_tick(tids,busy);   /* 195: FC 27's samples and draws are in the 194 log; a match there has no measuring hitches any more */
-    const bool idle=p117_tick(busy);   /* its trial first: the other measurements would disturb it */
-    if(db)p116_tick(busy&&idle,1u,true);
-    /* 204: what this build's own change is worth, in GPU time a frame, over the first minutes of a match or a fight */
-    if(busy&&db&&atomic_load(&p133_kept))p121_ab_start("P133, passes that go on through a query");
-    if(busy&&!db&&p130_all>256)p121_ab_start("P130, crowd uploads of the changed rows only");
+    /* 195: a match of FC 27 has no measuring hitches any more; 205: nor has a fight. The samples (a signal every 4 ms to 'vk-replay'), the frame timed draw by draw and the
+     * encoder's wait tried for 80 s are asked for: MC7_SAMPLE=1, MC7_TRY=1. */
+    { static int more=-1;if(more<0){const char *a=getenv("MC7_SAMPLE"),*b=getenv("MC7_TRY");more=(a&&!strcmp(a,"1")?1:0)|(b&&!strcmp(b,"1")?2:0);}
+      if(db&&more&1)p115_tick(tids,busy);
+      if(db&&more&2)p116_tick(busy,1u,true); }
+    (void)p117_tick(busy);
+    p137_tick(busy);
+    const bool floor=p136_tick(tids[0],tids[1],atomic_load_explicit(&r115_hot,memory_order_relaxed))&&!getenv("MC7_SCHED_FLOOR");
+    /* What a change is worth here, one after the other over the first minutes of a match or a fight; each keeps the better way */
+    if(!busy)return;
+    if(!db&&p130_all>256)p121_ab_start(P121_ROWS);
+    if(floor){p121_t[P121_FLOOR].set=p136_set;p121_ab_start(P121_FLOOR);}
+    {const char *t=getenv("MC7_PRESENT_TRY");if(db&&p117.off&&!getenv("MC7_PRESENT_EARLY")&&!(t&&!strcmp(t,"0"))){p121_t[P121_EARLY].set=p117_early_set;p121_ab_start(P121_EARLY);}}
 }
 static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();char s[640];if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);}
 static void p115_log(uint64_t key,const uint32_t *w,size_t n);
@@ -5445,7 +5443,7 @@ static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
     mc7_sw_say=p108_line;   /* P109, for the same two titles (mc7_p81_slow_cmds.h) */
-    p113_say=p108_line;p113_tick=p194_tick;p116_on_frame=p121_frame;p134_say=p108_line;p134_start();p113_window=p194_window;p115_out=p115_log;p113_log_start();
+    p113_say=p108_line;p113_tick=p194_tick;p116_on_frame=p121_frame;p113_window=p194_window;p115_out=p115_log;p113_log_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}

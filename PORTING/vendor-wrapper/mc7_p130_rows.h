@@ -98,7 +98,7 @@ static int p130_pick(uint64_t buf,uint64_t img,uint32_t n,const VkBufferImageCop
     for(uint32_t k=0;k<n;k++)mine|=p130_mask((uint32_t)r[k].imageOffset.y,r[k].imageExtent.height);
     for(uint32_t y=0;y<im->rows;y++)if(mine>>y&1&&(g->sent[y]<P130_SETTLE||now-g->sent_ms[y]>=P130_WHOLE_MS))due|=1ull<<y;
     if(mine>>(im->rows-1)&1)g->phase=(g->phase+1)%P130_STEP;             /* (its last piece) */
-    if(due||im->nsp||now<g->hold_ms||!p121_way_now()){
+    if(due||im->nsp||now<g->hold_ms||!p121_way(P121_ROWS)){
         for(uint32_t y=0;y<im->rows;y++)if(mine>>y&1){g->sent_ms[y]=now;if(g->sent[y]<P130_SETTLE)g->sent[y]++;}
         g->wrote&=~mine;
         p130_rows_now+=rows;return -1;

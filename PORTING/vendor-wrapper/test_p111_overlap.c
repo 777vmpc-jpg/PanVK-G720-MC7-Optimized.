@@ -396,18 +396,6 @@ int main(int argc,char **argv){
     for(uint32_t i=0;i<p121.nrec;i++){passes+=p121.rec[i].passes;CHECK(p121.rec[i].t1>=p121.rec[i].t0);}
     CHECK(p111_on()?atomic_load(&p121_ready)&&cbs&&passes:!cbs);
     if(p121.nrec){p121.said=1;p121_work(UINT64_MAX,p121_now()+31000000000ull);CHECK(!p121.nrec&&!p121.count[0]);}
-    /* 204: two ways in turns: 10 ms a frame without, 8 with, on a load that doubles half way */
-    if(p111_on()){
-        CHECK(p121_way_now()&&!p121_ab.what);p121_ab_start("test");CHECK(atomic_load(&p121_ab.run));p121.end=p121.span0=0;p121.said=1;
-        uint64_t t=1000000000ull;uint32_t ways[3]={0};
-        for(uint32_t i=0;atomic_load(&p121_ab.run);i++){
-            const uint32_t fr=atomic_load(&p121_ab.frame);const uint8_t w=p121_way_of(fr);CHECK(!w||p121_way_now()==(w==2));ways[w]++;
-            const uint64_t d=(p121_way_now()?8000000ull:10000000ull)*(i<P121_AB_FRAMES/2?1:2);
-            p121.rec[p121.nrec++]=(struct p121_rec){.t0=t,.t1=t+d,.passes=1,.way=w};t+=d+1000000;p121_work(UINT64_MAX,2);p121_frame();}
-        const double a=(double)p121_ab.ns[0]/1e6/atomic_load(&p121_ab.n[0]),b=(double)p121_ab.ns[1]/1e6/atomic_load(&p121_ab.n[1]);
-        p121_work(UINT64_MAX,2);CHECK(p121_ab.said&&p121_way_now()&&ways[1]>900&&ways[2]>900&&a>14.8&&a<15.2&&b>11.8&&b<12.2);
-        p121_ab_start("again");CHECK(!atomic_load(&p121_ab.run));
-    }
     p121_stop(dev);
     CHECK(!p111_off);if(p111_on()){CHECK(p111_narrowed);if(queries!=2)CHECK(!p111_late);}else CHECK(!p111_narrowed);
     return 0;

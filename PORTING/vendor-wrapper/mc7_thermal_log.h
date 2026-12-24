@@ -12,6 +12,7 @@ static pthread_cond_t r115_cv=PTHREAD_COND_INITIALIZER;
 static pthread_t r115_thread;
 static unsigned r115_users;
 static bool r115_running,r115_stop;
+static atomic_int r115_hot=-1;                                           /* the last thermal status (P136) */
 static bool r115_text(const char *path,char *buf,size_t cap){
     int fd=open(path,O_RDONLY|O_CLOEXEC);
     if(fd<0)return false;
@@ -100,6 +101,7 @@ static void *r115_monitor(void *arg){
         pthread_mutex_unlock(&r115_wait);
         if(stop)break;
         int st=mgr&&status?(int)status(mgr):-1;
+        atomic_store_explicit(&r115_hot,st,memory_order_relaxed);
         if(st>=0&&st<=6&&st>peak)peak=st;
         /* Host may also poll headroom. Respect API cadence, preserve NaN
          * as unavailable rather than claiming a cool device. */

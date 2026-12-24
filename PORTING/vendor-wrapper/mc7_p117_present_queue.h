@@ -22,7 +22,9 @@
  * faster is asked on the device, in the first match or fight: turns of 10 s, and it stays only if a frame takes 2 % less; clearly worse after its first turn, it is
  * dropped at once. MC7_PRESENT_EARLY=1: always, 0: never (either way no trial).
  * 199: FC 27's answer from the 198 run, twice: 25.5 ms between frames with it beside 22.7 without, and 39.9 beside 30.7. There it is off and no longer tried
- * (which took a minute of every first match). */
+ * (which took a minute of every first match).
+ * 205: nor in Sparking! ZERO by this trial: 27.18 ms beside 25.40 in the 203 run, 25.45 beside 25.59 in the 204 run, so turns of 10 s say little. There P121 asks,
+ * in turns of 16 frames, and P123 goes on only if it is better. */
 #pragma once
 #include <errno.h>
 #include <fcntl.h>
@@ -49,7 +51,7 @@ struct p117_frame { uint64_t sub; int acq, rel; bool own; };
 struct p117_sum { unsigned long long n, done, done_max, held, held_n, call, call_max; };   /* us */
 static struct {
     pthread_mutex_t mu;
-    VkDevice dev; uint32_t family; bool two, off, asked;   /* asked: 199, P123 was tried for this game and is worse */
+    VkDevice dev; uint32_t family; bool two, off, asked;   /* asked: no trial here (FC 27: P123 is worse; Sparking! ZERO: P121 asks) */
     VkQueue game, own; VkSemaphore tl;
     uint64_t copies, waited;            /* the last value a copy signals, the last one the host's queue was told to wait for */
     VkSemaphore acq[P117_ACQ]; unsigned nacq;   /* what acquired window images signal, no submission has waited for yet */
@@ -310,6 +312,8 @@ static bool p117_mark(int dir) {
     if (fd >= 0) { const ssize_t w = write(fd, &c, 1); (void)w; close(fd); }
     return true;
 }
+
+static void p117_early_set(bool on) { atomic_store_explicit(&p117_early, on, memory_order_relaxed); }
 
 /* ---- the trial ---- */
 static struct { bool ready, off; int dir; struct p116_trial t; } p117_try = { .dir = -1 };
