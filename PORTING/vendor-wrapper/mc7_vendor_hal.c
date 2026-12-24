@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.198-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.199-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1013,10 +1013,10 @@ static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDevice
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     VkQueueFamilyProperties fam[8];uint32_t n=8;memset(fam,0,sizeof fam);
     if(qp)qp(pd,&n,fam);else n=0;
-    p117.off=!e||strcmp(e,"1");
+    p117.off=!e||strcmp(e,"1");p117.asked=p1_title("/0100C49025D3E000");
     const bool can=p117_two(info,fam,n,q,prio);
     const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
-    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"as the host does it, which was faster in the 195 run (P123 tries the wait before the lock)":"asked for";
+    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?p117.asked?"as the host does it, which was faster in the 195 run; the wait before the lock (P123) off, slower in the 198 run":"as the host does it, which was faster in the 195 run (P123 tries the wait before the lock)":"asked for";
     if(use&&p117_try.dir<0){
         p117_try.dir=p63_app_cache_dir();
         if(!p117_mark(p117_try.dir)){use=false;why="two runs ended early with it: this one without";}
@@ -3409,8 +3409,12 @@ static bool p99_on(void) {
 static bool p195_light(void) { const char *e = getenv("MC7_FC_LIGHT"); return e && !strcmp(e, "1"); }
 /* 118.40.197: but no shot brighter than play. The game's own light has the pitch at 118 of 255 in play and at 138 and more in others (corners, goals: the user of 196 saw
  * a goal "very bright"). P106's measurement holds those at play's level, the same for every kind of shot; play and darker shots stay as the game has them, and no
- * bend for the whites. MC7_FC_EVEN=<percent, 40 to 160>, 120 unless set, 0 off. With MC7_FC_LIGHT=1: MC7_FC_LEVEL and MC7_FC_SCENE as in 193. */
-static uint32_t p197_level(void) { return p195_light() ? p106_level(getenv("MC7_FC_LEVEL")) : p119_even(getenv("MC7_FC_EVEN")); }
+ * bend for the whites. MC7_FC_EVEN=<percent, 40 to 160>, 115 unless set (120 to 198), 0 off. With MC7_FC_LIGHT=1: MC7_FC_LEVEL and MC7_FC_SCENE as in 193. */
+static uint32_t p197_level(void) {   /* 199: with what a dark pitch is brought up to (P124) in the upper half */
+    if (p195_light()) return p106_level(getenv("MC7_FC_LEVEL"));
+    const uint32_t even = p119_even(getenv("MC7_FC_EVEN"));
+    return even ? even | P106_LIFT(p124_raise(getenv("MC7_FC_RAISE"))) : 0;
+}
 static uint32_t p197_scene(void) { return p195_light() ? p106_scene(getenv("MC7_FC_SCENE")) : 100u; }
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static void p99_area(VkRect2D a) {
@@ -3687,7 +3691,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (v) {
             VkShaderModuleCreateInfo m = *ci; m.pCode = v; m.codeSize = vn * 4;
             const VkResult r = f(dev, &m, a, out); free(v);
-            LOGI("P106 the finished picture is measured %s: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_LEVEL, 0 off), replays and close shots %u %% of that (MC7_FC_SCENE); level %s", light ? "just before the host's covering triangle" : "in the host's covering triangle", ci->codeSize / 4, vn, r, percent, scene, mine < P106_SLOTS ? "held from picture to picture" : "measured afresh");
+            LOGI("P106 the finished picture is measured %s: %zu -> %zu words, result %d; every shot at most as bright as play, %u %% (MC7_FC_EVEN; MC7_FC_LEVEL with MC7_FC_LIGHT=1), replays and close shots %u %% of that (MC7_FC_SCENE); P124 a darker pitch brought up to %u %% of play's light (MC7_FC_RAISE, 0 off); level %s", light ? "just before the host's covering triangle" : "in the host's covering triangle", ci->codeSize / 4, vn, r, percent & 0xffffu, scene, percent >> 16, mine < P106_SLOTS ? "held from picture to picture" : "measured afresh");
             if (r == VK_SUCCESS) { p106_measured = true; p106_slot = mine; p106_lit = light; return r; }
         }
     }
@@ -3706,7 +3710,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (r == VK_SUCCESS && even) atomic_fetch_add(&p103_made, 1);
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
-        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version: %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
+        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));

@@ -1,7 +1,7 @@
-name: MC7 198 switch2 light policy
+name: MC7 199 night day policy
 on:
   push:
-    branches: [mali/mc7-198-switch2-light]
+    branches: [mali/mc7-199-night-day]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

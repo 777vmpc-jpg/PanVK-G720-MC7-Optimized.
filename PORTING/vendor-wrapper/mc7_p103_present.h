@@ -91,7 +91,8 @@ static inline p101_bend p101_close(uint32_t top,uint32_t replay){return replay?p
 /* the curve itself, for the tests: luma in, luma out */
 static inline float p101_curve(float l,p101_bend b){const float d=l-b.k;return d>0?b.k+d/(1.0f+b.a*d):l;}
 /* P106: the tone for level s, for the tests: luma in, luma out */
-static inline float p106_tone(float l,float s){return l*s*s/(1.0f+(s-1.0f)*l);}
+/* 199: above 1 with s*s below, so that white stays white */
+static inline float p106_tone(float l,float s){return l*s*s/(1.0f+((s>1.0f?s*s:s)-1.0f)*l);}
 enum{P106_LOCATION=7};
 /* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
 /* state: where the level is left for the next picture (16 bytes, by address), 0 nowhere */
@@ -129,7 +130,7 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
   if(zero){nloc++;if(odd)return NULL;var=w[i+2];}
  }
  if(nloc!=1||(state&&(!model||ep<model)))return NULL;
- const size_t cap=n+160+(size_t)returns*320;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 55 more with a level */
+ const size_t cap=n+160+(size_t)returns*320;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 66 more with a level */
  uint32_t id=bound;size_t k=0;
 #define COPY(a,b) do{memcpy(o+k,w+(a),((b)-(a))*4);k+=(b)-(a);}while(0)
 #define P(...) do{const uint32_t x_[]={__VA_ARGS__};memcpy(o+k,x_,sizeof x_);k+=sizeof x_/4;}while(0)
@@ -183,10 +184,12 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
    for(uint32_t j=0;j<4;j++)P(5u<<16|81u,flt,t+1+j,t,j);
    for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+5+j,t+1+j,c[j]);
    P(5u<<16|129u,flt,t+8,t+5,t+6);P(5u<<16|129u,flt,t+9,t+8,t+7);                 /* l */
-   if(level){                                                                     /* P106: f = s s/(1+(s-1) l), l becomes l f */
-    const uint32_t q=id;id+=9;lv=id++;
-    P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,0u);P(5u<<16|131u,flt,q+1,q,c[5]);P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
-    P(5u<<16|133u,flt,q+4,q,q);P(5u<<16|136u,flt,q+5,q+4,q+3);
+   if(level){                                                                     /* P106: f = s s/(1+(s-1) l) up to 1, l becomes l f */
+    const uint32_t q=id;id+=11;lv=id++;
+    P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,0u);P(5u<<16|133u,flt,q+4,q,q);
+    P(5u<<16|186u,boolean,q+9,q,c[5]);P(6u<<16|169u,flt,q+10,q+9,q+4,q);P(5u<<16|131u,flt,q+1,q+10,c[5]);   /* s > 1: s s in its place */
+    P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
+    P(5u<<16|136u,flt,q+5,q+4,q+3);
     P(5u<<16|190u,boolean,q+6,l,c[6]);P(5u<<16|167u,boolean,q+7,q+6,z+6);         /* l >= 0: false for not a number */
     f=id++;P(6u<<16|169u,flt,f,q+7,q+5,c[5]);P(5u<<16|133u,flt,q+8,l,f);l=q+8;
    }
@@ -247,15 +250,17 @@ static inline uint32_t p106_scene(const char *s){
  if(*end||v<0)return P106_SCENE;
  return !v?100u:v<40?40u:v>130?130u:(uint32_t)v;
 }
+/* 199: percent may carry in its upper half what a darker pitch is brought up to (LIFT), 0 nothing */
+#define P106_LIFT(low) ((uint32_t)(low)<<16)
 /* m words of a P106 shader (malloc'd) with the specialisation constants written in by their number: TONE, SCENE, the address; need: which it must have */
 static inline uint32_t *p106_fill(const uint32_t *v,size_t m,uint32_t percent,uint32_t scene,uint64_t state,uint32_t need,size_t *on){
  uint32_t *o=malloc(m*4);if(!o)return NULL;
  memcpy(o,v,m*4);
- const float t=(float)percent/100.0f,sc=(float)scene/100.0f;uint32_t val[4]={0,0,(uint32_t)state,(uint32_t)(state>>32)},id[4]={0};unsigned set=0;
- memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);
+ const float t=(float)(percent&0xffffu)/100.0f,sc=(float)scene/100.0f,up=(float)(percent>>16)/100.0f;uint32_t val[5]={0,0,(uint32_t)state,(uint32_t)(state>>32),0},id[5]={0};unsigned set=0;
+ memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);memcpy(&val[4],&up,4);
  for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16){
-  if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<4)id[o[i+3]]=o[i+1];
-  if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<4;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
+  if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<5)id[o[i+3]]=o[i+1];
+  if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<5;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
  }
  if(set!=need){free(o);return NULL;}
  *on=m;return o;
@@ -266,15 +271,15 @@ static inline int p106_host_vertex(const uint32_t *w,size_t n){
 }
 /* P106's shader for the host's vertex shader w, NULL for any other */
 static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
- const int k=percent?p106_host_vertex(w,n):0;
+ const int k=percent&0xffffu?p106_host_vertex(w,n):0;
  if(!k)return NULL;
-#define P106_USE(x) p106_fill(p106_##x##_spv,sizeof p106_##x##_spv/4,percent,scene,state,state?15u:3u,on)
+#define P106_USE(x) p106_fill(p106_##x##_spv,sizeof p106_##x##_spv/4,percent,scene,state,state?31u:19u,on)
  return state?k==1?P106_USE(cover_held):P106_USE(turned_held):k==1?P106_USE(cover):P106_USE(turned);
 #undef P106_USE
 }
 /* 190: the same measuring as a compute shader of 108 invocations, which leaves the level at `state`, and the vertex shader that hands it on */
 static inline uint32_t *p106_light(uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
- return percent&&state?p106_fill(p106_light_spv,sizeof p106_light_spv/4,percent,scene,state,15u,on):NULL;
+ return percent&0xffffu&&state?p106_fill(p106_light_spv,sizeof p106_light_spv/4,percent,scene,state,31u,on):NULL;
 }
 static inline uint32_t *p106_vertex_seen(const uint32_t *w,size_t n,uint64_t state,size_t *on){
  const int k=state?p106_host_vertex(w,n):0;

@@ -153,8 +153,10 @@ static void trial(void) {
             const bool b = p116_way(p117_try.t.turn); assert(atomic_load(&p117_early) == b); atomic_store(&p116_iv_from, 0); t += 900000; p116_frame(t); for (unsigned i = 0; i < 50; i++) p116_frame(t += us[b]); }
         assert(p117_try.t.over && atomic_load(&p117_early) == !way && strstr(said, "P123") && strstr(said, way ? "the first stays" : "the second stays") && p117_try.t.n[1] == (way < 2 ? 200u : 50u)); assert(p117_tick(true));
     }
+    /* 199: asked and answered for this game: no trial, off */
+    p117.asked = true; p117_try = (typeof(p117_try)){.dir = -1}; atomic_store(&p117_early, 0); for (unsigned i = 0; i < 30; i++) assert(p117_tick(true) && !atomic_load(&p117_early)); assert(p117_try.off && !p117_try.t.n[1]);
     for (unsigned k = 0; k < 2; k++) { setenv("MC7_PRESENT_EARLY", k ? "1" : "0", 1); atomic_store(&p117_early, !k); p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off && atomic_load(&p117_early) == (int)k); }
-    unsetenv("MC7_PRESENT_EARLY"); atomic_store(&p117_early, 0); p117.off = false;
+    unsetenv("MC7_PRESENT_EARLY"); atomic_store(&p117_early, 0); p117.off = p117.asked = false;
     setenv("DM_VK_PRESENT_PREWAIT", "1", 1); p117.own = VK_NULL_HANDLE; p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off);   /* the player's own choice */
     unsetenv("DM_VK_PRESENT_PREWAIT"); p117.own = OWN; setenv("MC7_PRESENT_TRY", "0", 1); p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off); unsetenv("MC7_PRESENT_TRY");
     unlink(f); rmdir(d); p117.game = p117.own = VK_NULL_HANDLE;

@@ -1032,3 +1032,16 @@ Travadão na apresentação dos personagens (DB): 22 pipelines, 2,26 s na primei
 malisx2 0.8.0: nada sobre a luz do FC; driver próprio, sem partes para portar além do P93.
 Testes: `test_p103_lvp` (`even()` com 0, 50 e 100), `test_p111_overlap.c` em pedaços com modelo de sincronização (4 de 4 proteções retiradas são pegas; validação de sincronização sem mensagens), `test_p110_upload_group.c`, `test_p117_present_queue.c` (`early()`).
 Não testado em aparelho.
+
+## 118.40.199 — FC: replay escuro sobe até a partida; tons escuros abertos; P123 fora do FC
+198 no aparelho, uma partida à noite e uma de dia. Usuário: à noite, um replay mais claro está "desse nível", que é o que quer (só à noite); de dia "ainda tem umas partes clara e meio escura… como se não desse pra olhar direito". Mantém o alvo Switch 2.
+Medido nos 546 quadros: noite, grama 52/86/46 na partida e 39/65/34 na câmera aberta do replay; dia, 65/87/31 e 47/62/20 atrás do gol. De dia, 10 % da tela abaixo de 20 (15 a 38 % nas cenas de abertura). Branco em 235 (Switch 2: 219 a 226).
+P124 (`rise()` em `test_p106/level.vert`, `MC7_FC_RAISE`, 108): o nível do P106 agora vai de 0,45 a 1,3; acima de 1 a curva é s²l/(1+(s²-1)l), branco continua branco. Só pela grama (peso `share`), desliga quando ela some no escuro. `P106_LIFT(x)` vai na metade alta de `percent`; constante de especialização 4.
+P122: b 1,8 (preto), a 0,75, t 0,88. `MC7_FC_EVEN` 115. Simulado: grama (verde) 92 a 94 em todas as câmeras da noite, 88 a 96 de dia.
+Chuva e neve: sem quadros nas gravações nem em capturas públicas do Switch 2. Pedir gravação se o usuário reclamar.
+P123 no aparelho, duas vezes pior (25,5 x 22,7 ms; 39,9 x 30,7): desligado no FC (`p117.asked`), sem teste. No Sparking! ZERO o teste continua.
+A gravação foi com bateria a 9 a 10 % e 44 a 46 °C, 4 W: os 23 ms de GPU na partida não servem de comparação com as anteriores.
+Na partida de dia a cartela "Titulares" ficou presa na tela até o fim do vídeo; causa desconhecida, ver se repete.
+Carregamento: conversão de texturas com 0,87 s de GPU num só command buffer (1305 uploads, 23 MB, linha `P121`): candidato para a próxima.
+Testes: `test_p103_lvp` (`even()` com a grama erguida, `raised()`: firme com a medida tremendo, nunca mais clara enquanto a tela escurece), `test_p117_present_queue.c`.
+Não testado em aparelho.

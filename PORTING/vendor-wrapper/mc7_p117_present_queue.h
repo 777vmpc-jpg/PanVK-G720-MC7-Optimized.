@@ -20,7 +20,9 @@
  * 2.4 to 2.9 and 3.7 to 4.1 ms, about what the GPU has nothing to do. vkAcquireImageANDROID is called on the same thread just before, without the lock: waiting there for
  * the fence of the copy before leaves queueBuffer nothing to wait for. The price: the copy goes to the queue later, perhaps behind more of the next frame. So which is
  * faster is asked on the device, in the first match or fight: turns of 10 s, and it stays only if a frame takes 2 % less; clearly worse after its first turn, it is
- * dropped at once. MC7_PRESENT_EARLY=1: always, 0: never (either way no trial). */
+ * dropped at once. MC7_PRESENT_EARLY=1: always, 0: never (either way no trial).
+ * 199: FC 27's answer from the 198 run, twice: 25.5 ms between frames with it beside 22.7 without, and 39.9 beside 30.7. There it is off and no longer tried
+ * (which took a minute of every first match). */
 #pragma once
 #include <errno.h>
 #include <fcntl.h>
@@ -47,7 +49,7 @@ struct p117_frame { uint64_t sub; int acq, rel; bool own; };
 struct p117_sum { unsigned long long n, done, done_max, held, held_n, call, call_max; };   /* us */
 static struct {
     pthread_mutex_t mu;
-    VkDevice dev; uint32_t family; bool two, off;
+    VkDevice dev; uint32_t family; bool two, off, asked;   /* asked: 199, P123 was tried for this game and is worse */
     VkQueue game, own; VkSemaphore tl;
     uint64_t copies, waited;            /* the last value a copy signals, the last one the host's queue was told to wait for */
     VkSemaphore acq[P117_ACQ]; unsigned nacq;   /* what acquired window images signal, no submission has waited for yet */
@@ -325,6 +327,7 @@ static bool p117_tick(bool busy) {
         p117_try.ready = true;
         p117_try.off = (e && !strcmp(e, "0")) || (!p117.off && !p117.own && (!getenv("DM_CTL") || getenv("DM_VK_PRESENT_PREWAIT")));
         const char *p = getenv("MC7_PRESENT_EARLY");
+        if (p117.off && p117.asked) p117_try.off = true;
         if (p117.off && p && (!strcmp(p, "0") || !strcmp(p, "1"))) { p117_try.off = true; (void)p117_set(*p == '1'); p117_note(*p == '1' ? "P123 the wait for the last window copy before the queue's lock: always" : "P123 off"); }
     }
     if (p117_try.off || p117_try.t.over) return true;

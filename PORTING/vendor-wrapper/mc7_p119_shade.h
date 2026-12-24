@@ -15,12 +15,16 @@
  * have 47/61/13 to 67/105/43, a middle tone of 30 to 80 where ours is 80 to 120, and white shirts at 219 to 226 where ours end at 255. A colour whose largest part is m
  * is scaled by a + (1-a)(1-m)^5 + (t-a) m^3, a = 0.74, t = 0.92: black as the game has it (no lift, no crush), middle tones a quarter lower, white at 235 of 255; and
  * green that is neither yellow nor cyan loses up to a tenth of its red. In play, replays and scenes only (the depth P101 gives the draw); menus as in 197.
+ * 199: by the 198 run, one match at night and one by day. By day a tenth of the picture was below 20 of 255 (the stand in the shade, black kits, the tunnel; the captures: about
+ * a twentieth) and white still above them: a + (b-a)(1-m)^5 + (t-a) m^3 with b = 1.8, a = 0.75, t = 0.88. A grey of 13 becomes 20, 26 becomes 35, 51 becomes 56, 112 becomes 92
+ * (198: 86), white ends at 224. The shade of players and stands on the grass is a quarter lighter than in 198, darker still than in 197.
  * By the pixel alone, like the above. MC7_FC_LOOK=<0 to 100>, 100 unless set; 0 as in 197, between them a mix. Needs P106's level (MC7_FC_EVEN not 0). */
 #pragma once
 #include "mc7_p103_present.h"
-enum { P119_SHADE = 60, P119_EVEN = 120, P122_LOOK = 100 };
-#define P122_MID 0.74f
-#define P122_TOP 0.92f
+enum { P119_SHADE = 60, P119_EVEN = 115, P122_LOOK = 100, P124_RAISE = 108 };
+#define P122_DARK 1.8f     /* at black */
+#define P122_MID 0.75f
+#define P122_TOP 0.88f
 #define P122_RED 0.10f
 #define P122_GREEN 0.18f   /* how far green must lead for all of it */
 /* MC7_FC_EVEN: percent of P106's level, 40 to 160; 0 off; anything else the default */
@@ -34,6 +38,15 @@ static inline uint32_t p119_percent(const char *s) {
     char *end; const long v = strtol(s, &end, 10);
     return *end || v < 0 ? P119_SHADE : v > 100 ? 100u : (uint32_t)v;
 }
+/* P124 (118.40.199): P106's level goes up too. At night the replays' wide camera had the pitch at 39/65/34 beside play's 52/86/46 a second before, by day the camera behind the goal at
+ * 47/62/20 beside 65/87/31. A picture whose pitch is darker than this part of play's light is brought up to it, at most 1.3 of the level: the screen value v becomes
+ * s s v/(1+(s s-1) v), black and white stay. Only as far as grass fills the picture, not where it fades in or out; held from picture to picture like the rest of the level.
+ * MC7_FC_RAISE=<percent, 40 to 150>, 108 unless set; 0 off. */
+static inline uint32_t p124_raise(const char *s) {
+    if (!s || !*s) return P124_RAISE;
+    char *end; const long v = strtol(s, &end, 10);
+    return *end || v < 0 ? P124_RAISE : !v ? 0u : v < 40 ? 40u : v > 150 ? 150u : (uint32_t)v;
+}
 /* MC7_FC_LOOK: 0 to 100; anything else the default */
 static inline uint32_t p122_percent(const char *s) {
     if (!s || !*s) return P122_LOOK;
@@ -43,7 +56,7 @@ static inline uint32_t p122_percent(const char *s) {
 /* P122 for the tests: the factor for a colour whose largest part is m, and what red is scaled by besides */
 static inline float p122_factor(float m) {
     const float c = m < 1.0f ? m : 1.0f, d = 1.0f - c;
-    return (P122_MID + (1.0f - P122_MID) * d * d * d * d * d + (P122_TOP - P122_MID) * c * c * c) / (m > 1.0f ? m : 1.0f);
+    return (P122_MID + (P122_DARK - P122_MID) * d * d * d * d * d + (P122_TOP - P122_MID) * c * c * c) / (m > 1.0f ? m : 1.0f);
 }
 static inline float p122_red(float r, float g, float b, uint32_t look) {
     const float e = g - (r > b ? r : b), w = e > 0.0f && g > 0.0f ? e / (g * P122_GREEN) : 0.0f;
@@ -88,8 +101,8 @@ static inline uint32_t *p122_tone(const uint32_t *w, size_t n, uint32_t percent,
     if (!boolean) { boolean = id++; P(2u << 16 | 20u, boolean); }
     const float val[3] = {0.0f, 1.0f, (float)percent / 100.0f}; uint32_t c[3];
     for (unsigned j = 0; j < 3; j++) { uint32_t b; memcpy(&b, &val[j], 4); c[j] = id++; P(4u << 16 | 43u, flt, c[j], b); }
-    /* P122's: 0 a, 1 1-a, 2 t-a, 3 its share, 4 one less it, 5 how far green leads, 6 red's part, 7 and 8 the depths of play and replays, a little wider */
-    const float lval[9] = {P122_MID, 1.0f - P122_MID, P122_TOP - P122_MID, (float)look / 100.0f, 1.0f - (float)look / 100.0f, P122_GREEN, P122_RED * (float)look / 100.0f,
+    /* P122's: 0 a, 1 b-a, 2 t-a, 3 its share, 4 one less it, 5 how far green leads, 6 red's part, 7 and 8 the depths of play and replays, a little wider */
+    const float lval[9] = {P122_MID, P122_DARK - P122_MID, P122_TOP - P122_MID, (float)look / 100.0f, 1.0f - (float)look / 100.0f, P122_GREEN, P122_RED * (float)look / 100.0f,
                            P101_Z_PLAY - 0.5f * P101_Z_SPAN, P101_Z_PLAY + 1.5f * P101_Z_SPAN}; uint32_t lc[9] = {0};
     if (look) for (unsigned j = 0; j < 9; j++) { uint32_t b; memcpy(&b, &lval[j], 4); lc[j] = id++; P(4u << 16 | 43u, flt, lc[j], b); }
     in = false;
