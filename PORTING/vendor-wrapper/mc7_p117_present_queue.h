@@ -13,7 +13,14 @@
  *
  * During the first match or fight both ways are timed in turns of 10 s, and the faster one stays. Where the family has one queue only, the same trial is made with the
  * host's DM_VK_PRESENT_PREWAIT (0: the copy goes in right behind its frame, not after the wait), which stays only if it is faster.
- * MC7_PRESENT_QUEUE=0: as the host does it. MC7_PRESENT_TRY=0: no trial. */
+ * MC7_PRESENT_QUEUE=0: as the host does it. MC7_PRESENT_TRY=0: no trial.
+ *
+ * P123 (118.40.198), without the second queue (which was slower, see p117_ask): the same wait, made before the host takes its lock. In the 197 run queueBuffer waited
+ * 9.7 ms a frame for the copy before in FC 27 and 4.5 to 5 ms in Sparking! ZERO, always with the queue's lock held, and the next frame's submission stood behind it for
+ * 2.4 to 2.9 and 3.7 to 4.1 ms, about what the GPU has nothing to do. vkAcquireImageANDROID is called on the same thread just before, without the lock: waiting there for
+ * the fence of the copy before leaves queueBuffer nothing to wait for. The price: the copy goes to the queue later, perhaps behind more of the next frame. So which is
+ * faster is asked on the device, in the first match or fight: turns of 10 s, and it stays only if a frame takes 2 % less; clearly worse after its first turn, it is
+ * dropped at once. MC7_PRESENT_EARLY=1: always, 0: never (either way no trial). */
 #pragma once
 #include <errno.h>
 #include <fcntl.h>
@@ -50,6 +57,9 @@ static struct {
     struct p117_sum sum[2];             /* [0] on the host's queue, [1] on the own one */
 } p117 = { .mu = PTHREAD_MUTEX_INITIALIZER, .pend = -1 };
 static atomic_int p117_use = 1;         /* copies go to the own queue */
+static atomic_int p117_early;            /* P123: wait for the copy before while no lock is held */
+static atomic_ullong p117_early_n, p117_early_us, p117_early_long;
+enum { P123_MS = 60 };                  /* never longer: queueBuffer then waits for the rest, as without it */
 static atomic_ullong p117_total;        /* window copies since the start */
 static _Atomic(PFN_vkQueueSubmit) p117_n_submit;
 static _Atomic(PFN_vkQueueSubmit2) p117_n_submit2;
@@ -187,7 +197,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL p117_acquire(VkDevice dev, VkImage img, in
         unsigned i = 0; while (i < p117.nacq && p117.acq[i] != sem) i++;
         if (i == p117.nacq) { if (i == P117_ACQ) { memmove(p117.acq, p117.acq + 1, sizeof p117.acq - sizeof p117.acq[0]); i--; } p117.acq[i] = sem; p117.nacq = i + 1; }
     }
+    int last = -1;
+    if (r == VK_SUCCESS && atomic_load_explicit(&p117_early, memory_order_relaxed) && !p117.own && p117.nring) last = fcntl(p117.ring[p117.nring - 1].rel, F_DUPFD_CLOEXEC, 0);
     pthread_mutex_unlock(&p117.mu);
+    if (last >= 0) {   /* P123: on this thread, with neither lock */
+        struct pollfd pf = { .fd = last, .events = POLLIN }; const uint64_t t0 = p116_us(); int left = P123_MS;
+        while (poll(&pf, 1, left) < 0 && errno == EINTR) { const uint64_t gone = (p116_us() - t0) / 1000; if (gone >= P123_MS) break; left = P123_MS - (int)gone; }
+        close(last); const uint64_t us = p116_us() - t0;
+        atomic_fetch_add_explicit(&p117_early_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&p117_early_us, us, memory_order_relaxed);
+        if (us > atomic_load_explicit(&p117_early_long, memory_order_relaxed)) atomic_store_explicit(&p117_early_long, us, memory_order_relaxed);
+    }
     return r;
 }
 static bool p117_is_copy(const VkSubmitInfo *si) {   /* p117.mu held: does it wait for an acquired window image? */
@@ -293,6 +312,7 @@ static bool p117_mark(int dir) {
 /* ---- the trial ---- */
 static struct { bool ready, off; int dir; struct p116_trial t; } p117_try = { .dir = -1 };
 static bool p117_set(bool on) {   /* on: the new way */
+    if (p117.off) { atomic_store_explicit(&p117_early, on, memory_order_relaxed); return true; }
     if (p117.own) { atomic_store_explicit(&p117_use, on, memory_order_relaxed); return true; }
     return p116_send(on ? "env DM_VK_PRESENT_PREWAIT=0\n" : "env DM_VK_PRESENT_PREWAIT=1\n");
 }
@@ -303,16 +323,24 @@ static bool p117_tick(bool busy) {
     if (!p117_try.ready) {
         const char *e = getenv("MC7_PRESENT_TRY");
         p117_try.ready = true;
-        p117_try.off = (e && !strcmp(e, "0")) || p117.off || (!p117.own && (!getenv("DM_CTL") || getenv("DM_VK_PRESENT_PREWAIT")));
+        p117_try.off = (e && !strcmp(e, "0")) || (!p117.off && !p117.own && (!getenv("DM_CTL") || getenv("DM_VK_PRESENT_PREWAIT")));
+        const char *p = getenv("MC7_PRESENT_EARLY");
+        if (p117.off && p && (!strcmp(p, "0") || !strcmp(p, "1"))) { p117_try.off = true; (void)p117_set(*p == '1'); p117_note(*p == '1' ? "P123 the wait for the last window copy before the queue's lock: always" : "P123 off"); }
     }
     if (p117_try.off || p117_try.t.over) return true;
     const bool own = p117.own != VK_NULL_HANDLE;
-    if (!p116_step(&p117_try.t, busy, own, p117_set)) return !busy;
+    const unsigned turn = p117_try.t.turn;
+    if (!p116_step(&p117_try.t, busy, own, p117_set)) {
+        if (!p117.off || p117_try.t.turn == turn || p117_try.t.turn < 2) return !busy;   /* P123: once both were timed, not to go on with one that is clearly worse */
+        const double a = p116_ms(&p117_try.t, false), b = p116_ms(&p117_try.t, true);
+        if (!(a > 0 && b > a * 1.08)) return !busy;
+        p117_try.t.run = false; p117_try.t.over = true;
+    }
     const double was = p116_ms(&p117_try.t, false), is = p116_ms(&p117_try.t, true);
     const bool keep = was > 0 && is > 0 && is <= was * (own ? 1.02 : 0.98);
     (void)p117_set(keep);
-    char s[260]; snprintf(s, sizeof s, "P117 window copy: ms between frames %.2f as the host does it (%llu frames), %.2f %s (%llu frames): %s stays (MC7_PRESENT_TRY=0: no trial)",
-        was, p117_try.t.n[0], is, own ? "with its own queue" : "right behind its frame", p117_try.t.n[1], keep ? "the second" : "the first");
+    char s[320]; snprintf(s, sizeof s, "P117 window copy: ms between frames %.2f as the host does it (%llu frames), %.2f %s (%llu frames): %s stays (MC7_PRESENT_TRY=0: no trial)",
+        was, p117_try.t.n[0], is, own ? "with its own queue" : p117.off ? "waiting for the last copy before the queue's lock (P123)" : "right behind its frame", p117_try.t.n[1], keep ? "the second" : "the first");
     p117_note(s);
     return true;
 }
@@ -333,4 +361,6 @@ static void p117_log(void) {
     }
     if (failed && n && n < sizeof d) snprintf(d + n, sizeof d - n, "; %u not taken by it", failed);
     if (n) p117_note(d);
+    const unsigned long long en = atomic_exchange(&p117_early_n, 0), eu = atomic_exchange(&p117_early_us, 0), el = atomic_exchange(&p117_early_long, 0);
+    if (en) { snprintf(d, sizeof d, "P123 waited for the last window copy before the queue's lock: %llu times, %.2f ms on average (longest %.1f)", en, (double)eu / (double)en / 1000, (double)el / 1000); p117_note(d); }
 }

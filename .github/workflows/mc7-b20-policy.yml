@@ -1,7 +1,7 @@
-name: MC7 197 even light policy
+name: MC7 198 switch2 light policy
 on:
   push:
-    branches: [mali/mc7-197-even-light]
+    branches: [mali/mc7-198-switch2-light]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

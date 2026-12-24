@@ -125,6 +125,7 @@ static PFN_vkVoidFunction get(VkDevice dev,const char *n){
     CHECK(f);
 #define REC(name,mine,slot) if(!strcmp(n,#name)){atomic_store(&slot,(PFN_##name)f);f=(PFN_vkVoidFunction)mine;}
     REC(vkCmdBindPipeline,bc_bind,bc_native_bind) REC(vkCmdBindDescriptorSets,bc_sets,bc_native_sets) REC(vkCmdPushConstants,bc_push,bc_native_push)
+    if(!strcmp(n,"vkBeginCommandBuffer"))f=(PFN_vkVoidFunction)bc_begin;
     REC(vkEndCommandBuffer,bc_end,bc_native_end) REC(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
     REC(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)
 #undef REC
@@ -171,7 +172,10 @@ int main(int argc,char **argv){
     PFN_vkCmdBindDescriptorSets sets=(PFN_vkCmdBindDescriptorSets)get(dev,"vkCmdBindDescriptorSets");
     PFN_vkCmdPushConstants push=(PFN_vkCmdPushConstants)get(dev,"vkCmdPushConstants");
     PFN_vkCmdDispatch disp=(PFN_vkCmdDispatch)get(dev,"vkCmdDispatch");
-    PFN_vkEndCommandBuffer end=(PFN_vkEndCommandBuffer)get(dev,"vkEndCommandBuffer");
+    PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)get(dev,"vkBeginCommandBuffer");PFN_vkEndCommandBuffer end=(PFN_vkEndCommandBuffer)get(dev,"vkEndCommandBuffer");
+    /* P121: the GPU's times of the groups, which change nothing */
+    VkPhysicalDeviceProperties lim;vkGetPhysicalDeviceProperties(pd,&lim);
+    p121_start(dev,lim.limits.timestampPeriod,vkCreateQueryPool,vkDestroyQueryPool,vkGetQueryPoolResults,vkCmdResetQueryPool,vkCmdWriteTimestamp);CHECK(atomic_load(&p121_ready));
     CHECK(get(dev,"vkCmdDraw")&&get(dev,"vkCmdSetViewport")&&!atomic_load(&p110_off));
     /* T_NAMES: every vkCmd* there is, one a line. The phone's Vulkan loader asks for all of them (192 turned itself off at the first one it did not know). */
     const char *nf=getenv("T_NAMES");
@@ -224,11 +228,11 @@ int main(int argc,char **argv){
     t_fail=fail;
     for(int part=0;part<4;part++){
         /* a recording given up half way must leave nothing behind */
-        if(part==2){CK(bc_begin(cb,&bi));VkBufferImageCopy z={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={im[0].w,im[0].h,1}};
+        if(part==2){CK(begin(cb,&bi));VkBufferImageCopy z={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={im[0].w,im[0].h,1}};
             VkImageMemoryBarrier b0={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.dstAccessMask=VK_ACCESS_MEMORY_WRITE_BIT,.oldLayout=VK_IMAGE_LAYOUT_GENERAL,.newLayout=VK_IMAGE_LAYOUT_GENERAL,.image=im[0].i,.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,VK_REMAINING_MIP_LEVELS,0,VK_REMAINING_ARRAY_LAYERS}};
             bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,NULL,0,NULL,1,&b0);
             up(cb,src,im[0].i,VK_IMAGE_LAYOUT_GENERAL,1,&z);CK(bc_reset(cb,0));CHECK(!atomic_load(&p110_open));}
-        CK(bc_begin(cb,&bi));
+        CK(begin(cb,&bi));
         bind(cb,VK_PIPELINE_BIND_POINT_COMPUTE,pipe);sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&ds,0,NULL);
         uint32_t k=rnd(1000);push(cb,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&k);
         BAR();
@@ -307,6 +311,8 @@ int main(int argc,char **argv){
     CHECK(fwrite(game_p,1,4096,out)==4096);fclose(out);
     printf("%s seed %s %s%s: %lu uploads into %u images, %lu copies between them, %u game dispatches; device barriers %lu, dispatches %lu, uploads %lu, copies %lu; groups %llu, largest %llu, alone %llu\n",
         getenv("MC7_UP_GROUP"),argv[2],t_db?"DB":"FC",fail?" without group scratch":"",uploads,shown,copies,game_n,n_bar,n_disp,n_b2i,n_i2i,(unsigned long long)atomic_load(&p110_groups),(unsigned long long)atomic_load(&p110_largest),(unsigned long long)atomic_load(&p110_alone));
+    uint64_t timed=0,spent=0;for(uint32_t i=0;i<p121.nrec;i++){timed+=p121.rec[i].uploads;spent+=p121.rec[i].g[0]+p121.rec[i].g[1]+p121.rec[i].g[2];CHECK(p121.rec[i].t1>=p121.rec[i].t0);}
+    timed+=p121.uploads;spent+=p121.g[0]+p121.g[1]+p121.g[2];CHECK(p110_on()?timed&&spent:!timed);p121_stop(dev);CHECK(!atomic_load(&p121_ready));
     if(atomic_load(&bc_errors)){printf("FAIL %u rejected\n",atomic_load(&bc_errors));return 1;}
     bc_free_cmd(dev,pool,1,&cb);CHECK(!atomic_load(&bc_bytes));
     return 0;

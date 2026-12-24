@@ -1019,3 +1019,16 @@ Leituras diretas no FC: 5,9 MB em 2 ms, ~1,3 ms por quadro.
 Próximo no Sparking! ZERO, se o `exec` ligar: GPU, 18 a 19 ms (TAA 721151ec1561911e 3,3 ms).
 Testes: `test_p118_host_paths.c <libnxhost.so>` com 104 endereços trocados, um registrador e a tabela; `test_p103_lvp` com `even()` (grama 106, 146 e 165 vira 117, 121 e 121).
 Não testado em aparelho.
+
+## 118.40.198 — FC com a luz da versão de Switch 2; passes do Sparking! ZERO juntados; espera da tela fora da trava
+Pedido (com dois vídeos do FC 27 no Switch 2 e o link do malisx2): "o personagem está muito branco, a iluminação, torcida, tudo". **Alvo da luz agora: a versão de Switch 2** (substitui o vídeo do 195).
+A cópia do usuário é a de Switch 1 (log do host: NVN1), clara por natureza; capturas públicas dela têm a grama em 85/110/54 a 116/146/82. Switch 2: 47/61/13 a 67/105/43, mediana da imagem 30 a 80 (nossa 80 a 120), camisa branca 219 a 226 (nossa 255).
+P122 (`p122_tone` em `mc7_p119_shade.h`): maior componente m vezes a + (1-a)(1-m)^5 + (t-a)m^3, a 0,74, t 0,92, e até 10 % menos vermelho no verde da grama; só na profundidade da partida e das cenas (P101); depois do nível da 197; no lugar do P119 ali. Só pelo pixel: não pisca. `MC7_FC_LOOK` 0 a 100. Se o usuário achar escuro: 60 a 80.
+P120 (`mc7_p111_overlap.h`, só Sparking! ZERO): o host corta o mesmo passe em ~15 pedaços por quadro; o fim do passe fica guardado e o passe continua se o próximo é igual com LOAD. `p120_cut` antes de um desenho que lê o que os pedaços anteriores escreveram. `MC7_MERGE`.
+P123 (`mc7_p117_present_queue.h`): espera a cópia anterior em `vkAcquireImageANDROID`, sem a trava da fila; teste em partida, fica se for 2 % mais rápido, sai após o primeiro turno se for 8 % pior. `MC7_PRESENT_EARLY`.
+P121 (`mc7_p121_gpu_clock.h`): relógio da GPU por command buffer. Ler no próximo log: `P120`, `P121`, `P122`, `P123`/`P117` (resultado do teste).
+178/179 davam 58 a 60 fps porque desenhavam a cena em 1000x568 (a imagem borrada que o usuário recusou).
+Travadão na apresentação dos personagens (DB): 22 pipelines, 2,26 s na primeira vez de cada personagem; ficam salvos.
+malisx2 0.8.0: nada sobre a luz do FC; driver próprio, sem partes para portar além do P93.
+Testes: `test_p103_lvp` (`even()` com 0, 50 e 100), `test_p111_overlap.c` em pedaços com modelo de sincronização (4 de 4 proteções retiradas são pegas; validação de sincronização sem mensagens), `test_p110_upload_group.c`, `test_p117_present_queue.c` (`early()`).
+Não testado em aparelho.

@@ -25,7 +25,7 @@ if [ -n "${MC7_HOST_SPV:-}" ]; then
 fi
 VK_ICD_FILENAMES=${MC7_LVP_ICD:-$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)} timeout 120 "$2/p103" "$2/p101-v.spv" "$2/p101-f.spv" "$2/p101-two.spv" "$2/p103-curve.spv" "${host[@]}"
 spirv-val --target-env vulkan1.1 "$2/p103-curve.spv"
-if [ -n "${MC7_HOST_SPV:-}" ]; then for i in p103-host-{0,1,2,3,4} p119-host-{0,1,2,3,4} p119-last-{0,1,2,3,4}{0,1,2,3} p106-{v,f}{0,1,2,3} p106-v{4,5,6}; do spirv-val --target-env vulkan1.1 "$2/$i.spv"; done; fi
+if [ -n "${MC7_HOST_SPV:-}" ]; then for i in p103-host-{0,1,2,3,4} p119-host-{0,1,2,3,4} p119-last-{0,1,2,3,4}{0,1,2,3,4,5} p106-{v,f}{0,1,2,3} p106-v{4,5,6}; do spirv-val --target-env vulkan1.1 "$2/$i.spv"; done; fi
 # P106: the vertex shaders' source still compiles; the embedded words are what p103_lvp runs
 for m in "cover" "turned -DTURNED" "cover-held -DHELD" "turned-held -DTURNED -DHELD" "cover-seen -DSEEN" "turned-seen -DTURNED -DSEEN" "light -DLIGHT -Scomp"; do set -- "$1" "$2" $m; glslangValidator -V --target-env vulkan1.1 ${4:-} ${5:+${5/-Scomp/-S comp}} "$here/test_p106/level.vert" -o "$2/p106-$3.spv" >/dev/null; spirv-val --target-env vulkan1.1 "$2/p106-$3.spv"; set -- "$1" "$2"; done
 # P106: the commands' order around the host's last pass, with the driver's own lines

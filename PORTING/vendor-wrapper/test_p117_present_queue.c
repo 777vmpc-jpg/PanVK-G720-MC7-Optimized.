@@ -114,6 +114,20 @@ static void recorded(void) {
     memset(stamp, 0, sizeof stamp); for (unsigned i = 0; i < 30; i++) { assert(!copy(i & 3, true)); memset(stamp, 0, sizeof stamp); assert(p117.nring < P117_RING); }   /* files that never say when: closed all the same */
     assert(atomic_load(&p117_total) > 60); p117_forget(H(VkDevice, 2)); assert(p117.game); p117_forget(DEV); assert(!p117.game && sem2 == 102 && fds() == open0); p117_forget(DEV); assert(sem2 == 102);
 }
+/* P123: the wait before the lock */
+static void *later(void *p) { usleep(20000); const uint64_t one = 1; assert(write(*(int *)p, &one, 8) == 8); return NULL; }
+static void early(void) {
+    p117_device(DEV, 1, false); p117_queue(DEV, 1, GAME, f_queue); p117.off = true; assert(p117.game == GAME && !p117.own); const unsigned open0 = fds(); memset(stamp, 0, sizeof stamp);
+    const VkSemaphore acq = H(VkSemaphore, 0x700); int a = eventfd(0, EFD_CLOEXEC), b = eventfd(0, EFD_CLOEXEC); pthread_t th;
+#define RING(fd) do { p117.ring[p117.nring++] = (struct p117_frame){.sub = p116_us(), .acq = -1, .rel = fcntl(fd, F_DUPFD_CLOEXEC, 0)}; } while (0)
+    uint64_t t = p116_us(); RING(a); assert(!p117_acquire(DEV, 0, -1, acq, 0) && p116_us() - t < 45000 && !atomic_load(&p117_early_n));   /* off: not a wait */
+    (void)p117_set(true); assert(atomic_load(&p117_early)); RING(b); t = p116_us(); assert(!pthread_create(&th, NULL, later, &b));
+    assert(!p117_acquire(DEV, 0, -1, acq, 0)); t = p116_us() - t; assert(t >= 19000 && t < 200000 && atomic_load(&p117_early_n) == 1); pthread_join(th, NULL);   /* for the last one, though the one before is not done */
+    t = p116_us(); assert(!p117_acquire(DEV, 0, -1, acq, 0) && p116_us() - t < 45000);   /* done: at once */
+    int c = eventfd(0, EFD_CLOEXEC); RING(c); t = p116_us(); assert(!p117_acquire(DEV, 0, -1, acq, 0)); t = p116_us() - t; assert(t >= 59000 && t < 200000);   /* never: not for ever */
+    said[0] = 0; p117_log(); assert(strstr(said, "P123 waited") && !atomic_load(&p117_early_n));
+    (void)p117_set(false); assert(!atomic_load(&p117_early)); close(a); close(b); close(c); p117_forget(DEV); assert(fds() == open0 - 0); p117.off = false;
+}
 static void trial(void) {
     char d[] = "/tmp/p117-XXXXXX", f[64], s[400]; assert(mkdtemp(d)); snprintf(f, sizeof f, "%s/ctl", d); setenv("DM_CTL", f, 1); const int dir = open(d, O_RDONLY | O_DIRECTORY); assert(dir >= 0);
     assert(p117_mark(-1) && p117_mark(dir) && p117_mark(dir) && !p117_mark(dir) && p117_mark(dir) && !faccessat(dir, P117_MARK, F_OK, 0));   /* two runs that ended early, one without, then again */
@@ -131,6 +145,16 @@ static void trial(void) {
         if (!own) { const char *last = keep ? "env DM_VK_PRESENT_PREWAIT=0\n" : "env DM_VK_PRESENT_PREWAIT=1\n"; const size_t l = strlen(last); assert(lseek(h, -(off_t)l, SEEK_END) > 0 && read(h, s, l) == (ssize_t)l && !memcmp(s, last, l)); close(h); }
         if (!way) assert(p117_try.dir == -1 && faccessat(AT_FDCWD, f, F_OK, 0));   /* 600 copies made it: the mark is gone */
     }
+    /* P123: faster: kept; hardly faster: not; much slower: dropped after its first turn; the player's choice */
+    p117.game = GAME; p117.own = VK_NULL_HANDLE; p117.off = true;
+    for (unsigned way = 0; way < 3; way++) {
+        p117_try = (typeof(p117_try)){.dir = -1}; atomic_store(&p117_early, 0); uint64_t t = 1000000; const unsigned us[2] = {20000, way == 0 ? 18500 : way == 1 ? 19800 : 23000}; unsigned ticks = 0;
+        for (; !p117_try.t.over && ticks < 60; ticks++) if (!p117_tick(true) && !p117_try.t.over && !p117_try.t.tick) {
+            const bool b = p116_way(p117_try.t.turn); assert(atomic_load(&p117_early) == b); atomic_store(&p116_iv_from, 0); t += 900000; p116_frame(t); for (unsigned i = 0; i < 50; i++) p116_frame(t += us[b]); }
+        assert(p117_try.t.over && atomic_load(&p117_early) == !way && strstr(said, "P123") && strstr(said, way ? "the first stays" : "the second stays") && p117_try.t.n[1] == (way < 2 ? 200u : 50u)); assert(p117_tick(true));
+    }
+    for (unsigned k = 0; k < 2; k++) { setenv("MC7_PRESENT_EARLY", k ? "1" : "0", 1); atomic_store(&p117_early, !k); p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off && atomic_load(&p117_early) == (int)k); }
+    unsetenv("MC7_PRESENT_EARLY"); atomic_store(&p117_early, 0); p117.off = false;
     setenv("DM_VK_PRESENT_PREWAIT", "1", 1); p117.own = VK_NULL_HANDLE; p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off);   /* the player's own choice */
     unsetenv("DM_VK_PRESENT_PREWAIT"); p117.own = OWN; setenv("MC7_PRESENT_TRY", "0", 1); p117_try = (typeof(p117_try)){.dir = -1}; assert(p117_tick(true) && p117_try.off); unsetenv("MC7_PRESENT_TRY");
     unlink(f); rmdir(d); p117.game = p117.own = VK_NULL_HANDLE;
@@ -179,4 +203,4 @@ static int real(void) {
     vkDestroySemaphore(rd, tl, NULL); vkDestroyBuffer(rd, out, NULL); vkFreeMemory(rd, mem, NULL); vkDestroyCommandPool(rd, cp, NULL); vkDestroyDevice(rd, NULL);
     printf("%d frames on a real driver, validation layer %s, %u errors\n", FRAMES, layer ? "on" : "not installed", errors); return errors != 0;
 }
-int main(void) { setvbuf(stdout, NULL, _IONBF, 0); p113_say = say; recorded(); trial(); if (real()) return 1; puts("P117 ok"); return 0; }
+int main(void) { setvbuf(stdout, NULL, _IONBF, 0); p113_say = say; recorded(); early(); trial(); if (real()) return 1; puts("P117 ok"); return 0; }

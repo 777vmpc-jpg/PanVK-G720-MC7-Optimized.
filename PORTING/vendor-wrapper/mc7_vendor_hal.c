@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.197-EVEN-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.198-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -589,6 +589,7 @@ static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *litera
 }
 #include "mc7_p93_malisx2.h"
 #include "mc7_p76_pipeline_cache.h"
+#include "mc7_p121_gpu_clock.h"
 /* Only known NXNative application directories, private owner-checked.
  * Never use arbitrary game paths or storage permissions. */
 static int p76_open_dir(void){
@@ -621,6 +622,9 @@ static void p76_start_device(struct tracked_device *d){
     if(!temp||temp[0]!='/'||!build||!*build||!props)return;
     VkPhysicalDeviceProperties real={0};props(d->physical,&real);
     if(real.vendorID!=0x13b5u||!strstr(real.deviceName,"G720"))return;
+#define P121_F(n) (PFN_##n)vendor_device_proc(d->device,#n)
+    p121_start(d->device,real.limits.timestampPeriod,P121_F(vkCreateQueryPool),P121_F(vkDestroyQueryPool),P121_F(vkGetQueryPoolResults),P121_F(vkCmdResetQueryPool),P121_F(vkCmdWriteTimestamp));
+#undef P121_F
     if(!p76_memory_ok()){LOGI("P76 pipeline cache skipped under memory pressure");return;}
     int dir=p76_open_dir();
     if(dir<0){LOGI("P76 private pipeline cache unavailable (original calls preserved)");return;}
@@ -1012,7 +1016,7 @@ static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDevice
     p117.off=!e||strcmp(e,"1");
     const bool can=p117_two(info,fam,n,q,prio);
     const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
-    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"as the host does it, which was faster in the 195 run":"asked for";
+    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"as the host does it, which was faster in the 195 run (P123 tries the wait before the lock)":"asked for";
     if(use&&p117_try.dir<0){
         p117_try.dir=p63_app_cache_dir();
         if(!p117_mark(p117_try.dir)){use=false;why="two runs ended early with it: this one without";}
@@ -1483,6 +1487,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
     p117_forget(dev);
+    p121_stop(dev);
     bc_destroy_device(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
@@ -3689,9 +3694,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     if (!what || !p99_on()) return f(dev, ci, a, out);
     if (!p195_light()) {
         /* 197: no shot brighter than play (P106), then P119 (118.40.196): dark tones a little lighter, by the pixel alone */
-        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
+        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")), look = p122_percent(getenv("MC7_FC_LOOK")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
         size_t n = 0; char err[160] = ""; bool even = false;
-        uint32_t *w = measured ? p119_last(ci->pCode, ci->codeSize / 4, !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, first ? 0 : shade, &n) : NULL;
+        uint32_t *w = measured ? p119_last(ci->pCode, ci->codeSize / 4, !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, first ? 0 : shade, first ? 0 : look, &n) : NULL;
         if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
         even = w != NULL;
         if (!w && !first) w = p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
@@ -3701,6 +3706,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (r == VK_SUCCESS && even) atomic_fetch_add(&p103_made, 1);
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
+        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version: %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));

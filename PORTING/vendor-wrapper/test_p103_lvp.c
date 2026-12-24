@@ -212,18 +212,18 @@ static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  *pitch=n?sum/n*255:0;printf("P106 %s, %u %%: level %.3f, %u wrong, pitch %.0f, white %.0f\n",name,percent,s,bad,*pitch,255*(double)p101_curve(p106_tone(1,(float)s),bd));
  free(vv);free(p);return bad>W*H/500;
 }
-/* 197: what the driver has now: the level alone, no bend for the whites, then the lighter dark tones; menus with those only */
-static int even(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,double *before,double *after){
- size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,P119_EVEN,100,0,&vn),*p=p119_last(hw,hn,0,P119_SHADE,&pn);assert(vv&&p);
+/* 197: the level alone, no bend for the whites, then the lighter dark tones; menus with those only. 198: P122's light mixed with them */
+static int even(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,uint32_t look,double *before,double *after){
+ size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,P119_EVEN,100,0,&vn),*p=p119_last(hw,hn,0,P119_SHADE,look,&pn);assert(vv&&p);
  static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};draw(pipe_(mod(hv,hvn),mod(hw,hn)),-1,full);memcpy(was,px,sizeof was);
- const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);const double s=level_of(P119_EVEN/100.0);unsigned bad=0,n=0;double x=0,y=0,white=0;
- for(int menu=1;menu>=0;menu--){VkViewport at=full;if(!menu)at.minDepth=at.maxDepth=P101_Z_PLAY;draw(b,-1,at);
-  for(int i=0;i<W*H;i++){const float *q=was+i*4,*g=px+i*4;const float l=.2126f*q[0]+.7152f*q[1]+.0722f*q[2],k=menu||!(l>0)?1:p106_tone(l,(float)s)/l,m=k*fmaxf(q[0],fmaxf(q[1],q[2])),f=k*p119_factor(m,P119_SHADE);
-   for(int j=0;j<3;j++)bad+=!NEAR(g[j],q[j]*f,1.5e-3);
-   if(!menu&&l>white)white=l;
+ const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);const double s=level_of(P119_EVEN/100.0);unsigned bad=0,n=0,reds=0;double x=0,y=0,white=0;
+ for(int menu=2;menu>=0;menu--){VkViewport at=full;if(menu<2)at.minDepth=at.maxDepth=menu?P101_Z_PLAY+P101_Z_SPAN:P101_Z_PLAY;draw(b,-1,at);
+  for(int i=0;i<W*H;i++){const float *q=was+i*4,*g=px+i*4;const float l=.2126f*q[0]+.7152f*q[1]+.0722f*q[2],k=menu>1||!(l>0)?1:p106_tone(l,(float)s)/l,m=k*fmaxf(q[0],fmaxf(q[1],q[2])),mix=menu>1?0:(float)look/100,f=k*(p122_factor(m)*mix+p119_factor(m,P119_SHADE)*(1-mix)),red=menu>1?1:p122_red(q[0],q[1],q[2],look);
+   for(int j=0;j<3;j++)bad+=!NEAR(g[j],q[j]*f*(j?1:red),1.5e-3);
+   reds+=red<.95f;if(!menu&&g[0]>white)white=g[0];
    if(!menu&&g[1]>1.1f*g[0]&&g[0]>1.2f*g[2]){x+=(double)l;y+=.2126*g[0]+.7152*g[1]+.0722*g[2];n++;}}}
- *before=n?x/n*255:0;*after=n?y/n*255:0;printf("P119 %s: level %.3f, %u wrong, pitch %.0f -> %.0f, white %.0f -> %.0f\n",name,s,bad,*before,*after,255*white,255*(double)p106_tone((float)white,(float)s));
- return bad>W*H/250;
+ *before=n?x/n*255:0;*after=n?y/n*255:0;printf("P119 %s, look %u: level %.3f, %u wrong, pitch %.0f -> %.0f, white %.0f, %u greens with less red\n",name,look,s,bad,*before,*after,255*white,reds);
+ return bad>W*H/250||(look==100&&(white>.925||(n>W*H/4&&!reds)))||(!look&&reds);
 }
 /* 188, 189: the level held. A picture's own level at a cut, the same one while the picture trembles, close behind when the game's own light
  * moves; the scenes' share at a cut and slowly inside a shot. */
@@ -334,7 +334,7 @@ int main(int c,char **v){
   }
   /* P106 with the host's own vertex shaders: SGSR 1 behind fsr.vert, the turned copy behind rot.vert */
   /* 197: the level and the lighter dark tones in one shader, for each of the host's */
-  for(int i=0;i<5;i++)for(int m=0;m<4;m++){size_t hn,on2=0;const uint32_t *hw=load(v[5+i],&hn);uint32_t *o2=p119_last(hw,hn,m&1?kept_at:0,m&2?60:0,&on2);assert(o2&&on2>hn);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p119-last-%d%d.spv",v[10],i,m);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,on2,h)==on2);fclose(h);free(o2);}
+  for(int i=0;i<5;i++)for(int m=0;m<6;m++){size_t hn,on2=0;const uint32_t *hw=load(v[5+i],&hn);uint32_t *o2=p119_last(hw,hn,m&1?kept_at:0,m&2?60:0,m>3?100:0,&on2);assert(o2&&on2>hn);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p119-last-%d%d.spv",v[10],i,m);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,on2,h)==on2);fclose(h);free(o2);}
   size_t fvn,rvn,sn,cn;const uint32_t *fv=load(v[11],&fvn),*rv=load(v[12],&rvn),*sw=load(v[5],&sn),*cw=load(v[9],&cn);
   size_t z2=0;assert(!p106_vertex(fv,fvn,0,80,0,&z2)&&!p106_vertex(sw,sn,100,80,0,&z2)&&!p106_vertex(fv,fvn-1,100,80,0,&z2));
   for(int i=0;i<4;i++){const uint64_t at=i>1?kept_at:0;size_t vn2=0;uint32_t *o2=p106_vertex(i&1?rv:fv,i&1?rvn:fvn,100,80,at,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
@@ -347,8 +347,8 @@ int main(int c,char **v){
    const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH},r_[6]={1,0,0,1,0,0};
    memset(push,0,sizeof push);memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(level("SGSR 1",fv,fvn,sw,sn,100,&g))return 1;
    if(shots[i].rows&&!(g>=shots[i].lo&&g<=shots[i].hi)){puts("FAIL pitch out of range");return 1;}
-   {double b4,now;if(even("SGSR 1",fv,fvn,sw,sn,&b4,&now))return 1;if(shots[i].rows&&(now>127||(b4<112&&now<b4))){puts("FAIL a pitch brighter than play, or a dark one darker");return 1;}}
-   memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);{double b4,now;if(even("turned copy",rv,rvn,cw,cn,&b4,&now))return 1;}
+   {double b4,now;for(uint32_t l=50;l<=100;l+=50){if(even("SGSR 1",fv,fvn,sw,sn,l,&b4,&now))return 1;if(l==100&&shots[i].rows&&(now>95||now>b4||now<.68*fmin(b4,118))){puts("FAIL P122's pitch");return 1;}}if(even("SGSR 1",fv,fvn,sw,sn,0,&b4,&now))return 1;if(shots[i].rows&&(now>127||(b4<112&&now<b4))){puts("FAIL a pitch brighter than play, or a dark one darker");return 1;}}
+   memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);{double b4,now;if(even("turned copy",rv,rvn,cw,cn,100,&b4,&now)||even("turned copy",rv,rvn,cw,cn,0,&b4,&now))return 1;}
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
@@ -363,6 +363,11 @@ int main(int c,char **v){
   for(uint32_t k=1;k<=100;k++){float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*p119_factor(y,k);assert(g>last&&g>=y&&g<=1);last=g;}}
   size_t z=0;assert(!p119_shade(fw,fn,0,&z)&&!p119_shade(fw,fn,101,&z)&&!p119_shade(fw,4,60,&z)&&!p119_shade(vw,vn,60,&z));uint32_t *t2=p119_shade(tw,tn,60,&z);assert(!t2==!two);free(t2);
   if(shade("the test's shader, ramp and hue",vs,fw,fn,60,0,NULL)||shade("the test's shader, ramp and hue",vs,fw,fn,100,0,NULL)||shade("the test's shader, two ways out",vs,fw,fn,25,1,NULL))return 1;
+  /* P122: the setting, the values, that they rise with the input at every share, and that it asks for gl_FragCoord */
+  assert(p122_percent(NULL)==100&&!p122_percent("0")&&p122_percent("35")==35&&p122_percent("900")==100&&p122_percent("x")==100&&p122_percent("-4")==100);
+  static const int i2[6]={10,30,119,200,255,0},o2[6]={9,26,91,165,235,0};for(int i=0;i<6;i++)assert(NEAR((float)i2[i]*p122_factor((float)i2[i]/255),o2[i],1));
+  for(uint32_t l=0;l<=100;l+=5)for(uint32_t k=0;k<=100;k+=20){const float a=(float)l/100;float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*(p122_factor(y)*a+p119_factor(y,k)*(1-a));assert(g>last&&g<=1);last=g;}}
+  assert(p122_red(.4f,.5f,.2f,100)<.901f&&p122_red(.5f,.4f,.2f,100)==1&&p122_red(.1f,.4f,.4f,100)==1&&p122_red(.4f,.5f,.2f,0)==1&&p122_red(.7f,.7f,.7f,100)==1);
   puts("P119 PASS");
  }
  puts("P103 PASS");return 0;

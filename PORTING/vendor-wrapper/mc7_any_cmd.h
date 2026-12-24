@@ -11,14 +11,14 @@
 #include <stdint.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
-enum { MC7_ANY_MAX=512 };
+enum { MC7_ANY_MAX=1024 };
 struct mc7_any { void (*first)(VkCommandBuffer);PFN_vkVoidFunction next; };
 __attribute__((used,visibility("hidden"))) struct mc7_any mc7_any_slot[MC7_ANY_MAX] __asm__("mc7_any_slot");
 extern const char mc7_any_code[] __asm__("mc7_any_code") __attribute__((visibility("hidden")));
 #if defined(__aarch64__)
 enum { MC7_ANY_STEP=8 };
 __asm__(".text\n.p2align 4\n.hidden mc7_any_code\n.globl mc7_any_code\nmc7_any_code:\n"
-    ".set mc7_any_i,0\n.rept 512\n\tmov w17,#mc7_any_i\n\tb mc7_any_go\n.set mc7_any_i,mc7_any_i+1\n.endr\n"
+    ".set mc7_any_i,0\n.rept 1024\n\tmov w17,#mc7_any_i\n\tb mc7_any_go\n.set mc7_any_i,mc7_any_i+1\n.endr\n"
     ".type mc7_any_go,%function\nmc7_any_go:\n"
     "\tstp x29,x30,[sp,#-240]!\n\tmov x29,sp\n"
     "\tstp x0,x1,[sp,#16]\n\tstp x2,x3,[sp,#32]\n\tstp x4,x5,[sp,#48]\n\tstp x6,x7,[sp,#64]\n"
@@ -32,7 +32,7 @@ __asm__(".text\n.p2align 4\n.hidden mc7_any_code\n.globl mc7_any_code\nmc7_any_c
 #elif defined(__x86_64__)
 enum { MC7_ANY_STEP=16 };
 __asm__(".text\n.p2align 4\n.hidden mc7_any_code\n.globl mc7_any_code\nmc7_any_code:\n"
-    ".set mc7_any_i,0\n.rept 512\n\t.p2align 4\n\tmovl $mc7_any_i,%r11d\n\tjmp mc7_any_go\n.set mc7_any_i,mc7_any_i+1\n.endr\n\t.p2align 4\n"
+    ".set mc7_any_i,0\n.rept 1024\n\t.p2align 4\n\tmovl $mc7_any_i,%r11d\n\tjmp mc7_any_go\n.set mc7_any_i,mc7_any_i+1\n.endr\n\t.p2align 4\n"
     ".type mc7_any_go,@function\nmc7_any_go:\n"
     "\tshlq $4,%r11\n\tleaq mc7_any_slot(%rip),%r10\n\taddq %r10,%r11\n"
     "\tsubq $200,%rsp\n\tmovq %rdi,(%rsp)\n\tmovq %rsi,8(%rsp)\n\tmovq %rdx,16(%rsp)\n\tmovq %rcx,24(%rsp)\n\tmovq %r8,32(%rsp)\n\tmovq %r9,40(%rsp)\n\tmovq %r11,48(%rsp)\n"

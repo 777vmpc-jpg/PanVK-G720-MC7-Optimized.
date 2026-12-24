@@ -124,11 +124,14 @@ static void p110_copies(const struct bc_device *d,VkCommandBuffer cb,VkBuffer fr
     if(n)d->copy(cb,from,to,mc7_coalesce_copies(v,n),v);
 }
 static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
+    p120_flush(cb);                                                     /* a pass end that was kept goes before the uploads after it */
     struct p110_group *g=c->p110;
     struct bc_device *d=c->decoder;
     PFN_vkCmdCopyBufferToImage up=atomic_load(&bc_native_copy);
     PFN_vkCmdCopyImage copy=atomic_load(&r32_native_copy_image);
     const uint32_t n=g->n;uint32_t copied=0;
+    struct p111_cb *own=p111_on()?p111_of(cb):NULL;struct p121_cb *k121=own&&p121_room(&own->clock)?&own->clock:NULL;   /* P121 */
+    if(own){own->clock.uploads+=n;own->clock.groups++;for(uint32_t i=0;i<n;i++)own->clock.bytes+=g->it[i].kind==P110_COPY?0:g->it[i].in_size;}
     struct bc_temp *t=NULL;
     const bool alone=g->bytes&&bc_temp_alloc(c,d,g->bytes,&t)!=VK_SUCCESS;
     const VkAccessFlags all=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
@@ -136,6 +139,7 @@ static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
     VkMemoryBarrier mb={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_HOST_WRITE_BIT,.dstAccessMask=all};
     d->bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,
         g->ni?VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&mb,0,NULL,g->ni,g->ni?g->im:NULL);
+    if(k121)p121_mark(cb,k121,P121_G0);
     if(alone){
         /* No scratch of the group's size: each upload on its own (a smaller one). They write different texels, so nothing else orders them. */
         for(uint32_t i=0;i<n;i++){
@@ -159,6 +163,7 @@ static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
                 .dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.buffer=t->buf,.offset=0,.size=g->bytes};
             d->bar(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,NULL,1,&s,0,NULL);
+            if(k121)p121_mark(cb,k121,P121_G1);
             d->sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,d->layout,0,1,&t->descriptor_set,0,NULL);
             uint32_t pipes=0;
             for(uint32_t i=0;i<n;i++)if(p110_converts(&g->it[i]))pipes|=1u<<g->it[i].pipe;
@@ -174,6 +179,7 @@ static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
             }
             s.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;s.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
             d->bar(cb,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,1,&s,0,NULL);
+            if(k121)p121_mark(cb,k121,P121_G2);
         }
         for(uint32_t i=0;i<n;){
             const struct p110_item *q=&g->it[i];
@@ -208,6 +214,7 @@ static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
             }else if(q->kind==P110_TEXELS)atomic_fetch_add_explicit(&bc_uploads,1,memory_order_relaxed);
         }
     }
+    if(k121)p121_mark(cb,k121,P121_G3);
     /* After it: the barriers the host asked for between and after the uploads. */
     if(g->barrier){
         mb.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;
