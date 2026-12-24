@@ -1,7 +1,7 @@
-name: MC7 195 game light policy
+name: MC7 196 host paths policy
 on:
   push:
-    branches: [mali/mc7-195-game-light]
+    branches: [mali/mc7-196-host-paths]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

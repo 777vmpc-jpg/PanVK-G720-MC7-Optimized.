@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.195-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.196-HOST-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -140,6 +140,7 @@ static void bridge_log(int priority,const char *fmt,...)
 #include "mc7_host_pool.h"
 #include "mc7_p109_stall.h"
 #include "mc7_p108_host_scan.h"
+#include "mc7_p118_host_paths.h"
 #include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
 /* R118: preserve vendor dispatch and sample already intercepted allocations. */
@@ -888,6 +889,7 @@ static bool p68_hold_on(void){
 #include "mc7_cv2_light.h"
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
+#include "mc7_p119_shade.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -1000,22 +1002,23 @@ static void p106_features(const VkDeviceCreateInfo *ci);   /* what P106 may keep
 #include "mc7_p117_present_queue.h"
 #include "mc7_tex_probe_guard.h"
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;   /* mc7_etc_probe.h */
-/* P117 (118.40.194): the second queue asked for, for the two titles. Returns whether q (two queues of the host's family) is to be used. */
+/* P117 (118.40.194): the second queue asked for, for the two titles. 196: only with MC7_PRESENT_QUEUE=1; the 195 run measured 25.2 ms between frames with it and 22.3
+ * as the host does it. Returns whether q (two queues of the host's family) is to be used. */
 static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDeviceQueueCreateInfo *q,float prio[2]){
     const char *e=getenv("MC7_PRESENT_QUEUE");
     PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
     VkQueueFamilyProperties fam[8];uint32_t n=8;memset(fam,0,sizeof fam);
     if(qp)qp(pd,&n,fam);else n=0;
-    p117.off=e&&!strcmp(e,"0");
+    p117.off=!e||strcmp(e,"1");
     const bool can=p117_two(info,fam,n,q,prio);
     const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
-    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"MC7_PRESENT_QUEUE=0":"asked for";
+    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"as the host does it, which was faster in the 195 run":"asked for";
     if(use&&p117_try.dir<0){
         p117_try.dir=p63_app_cache_dir();
-        if(!p117_mark(p117_try.dir)&&!(e&&!strcmp(e,"1"))){use=false;why="two runs ended early with it: this one without";}
+        if(!p117_mark(p117_try.dir)){use=false;why="two runs ended early with it: this one without";}
         if(!use&&p117_try.dir>=0){close(p117_try.dir);p117_try.dir=-1;}
     }
-    LOGI("P117 a queue of its own for the copy to the window: %s (family %u of %u has %u queues, flags %#x; MC7_PRESENT_QUEUE=0 off)",why,f,n,f<n?fam[f].queueCount:0u,f<n?fam[f].queueFlags:0u);
+    LOGI("P117 a queue of its own for the copy to the window: %s (family %u of %u has %u queues, flags %#x; MC7_PRESENT_QUEUE=1 on)",why,f,n,f<n?fam[f].queueCount:0u,f<n?fam[f].queueFlags:0u);
     return use;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
@@ -2230,6 +2233,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     atomic_store(&placed_stage, 10);
     m->alias = alias;
     m->alias_size = len;
+    mc7_hr_add(alias, len);   /* P118 */
     *out = alias;
     uint64_t count=atomic_fetch_add(&placed_success_count,1)+1;
     if(count<=4||count%128==0){
@@ -2256,14 +2260,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
         struct timespec t0={0},t1={0},t2={0};
         clock_gettime(CLOCK_MONOTONIC,&t0);
         size_t released=m->alias_size;
-        if (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
-            if (mmap(m->alias, m->alias_size, PROT_NONE,
-                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
-                return VK_ERROR_MEMORY_MAP_FAILED;
-            p18_note_reservation((uintptr_t)m->alias,m->alias_size);
-        } else if (munmap(m->alias, m->alias_size)) {
-            return VK_ERROR_MEMORY_MAP_FAILED;
-        }
+        const bool keep_room = (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) != 0;
+        mc7_hr_close_begin();   /* P118: not under a direct copy of it */
+        const bool closed = keep_room ? mmap(m->alias, m->alias_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED
+                                      : !munmap(m->alias, m->alias_size);
+        mc7_hr_close_end(m->alias, m->alias_size, true);
+        if (!closed) return VK_ERROR_MEMORY_MAP_FAILED;
+        if (keep_room) p18_note_reservation((uintptr_t)m->alias,m->alias_size);
         clock_gettime(CLOCK_MONOTONIC,&t1);
         m->alias = NULL; m->alias_size = 0;
         fn(dev, info->memory);
@@ -3680,8 +3683,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     if (!p195_light()) {
-        if (!atomic_fetch_add(&p103_plain, 1)) LOGI("P103 FC light: the game's own, the host's last step (%s) as the host has it (MC7_FC_LIGHT=1: the driver's curves of 193)", what);
-        return f(dev, ci, a, out);
+        /* P119 (118.40.196): dark tones a little lighter, by the pixel alone */
+        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
+        size_t n = 0; char err[160] = ""; uint32_t *w = first ? NULL : p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
+        if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
+        VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+        if (w) { VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4; r = f(dev, &m, a, out); free(w); }
+        if (!said) LOGI("P119 FC light: the game's own; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", what,
+            r == VK_SUCCESS ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
+        return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
     size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
@@ -5345,8 +5355,15 @@ static void p194_tick(void){
     const bool idle=p117_tick(busy);   /* its trial first: the other measurements would disturb it */
     if(db)p116_tick(busy&&idle,1u,true);
 }
-static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();}
+static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();char s[640];if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);}
 static void p115_log(uint64_t key,const uint32_t *w,size_t n);
+/* P118 (118.40.196): see mc7_p118_host_paths.h. The question and the walk are Sparking! ZERO's: FC 27's records are in memory the CPU caches, and it has few stores. */
+static void p118_host_paths(void){
+    static const struct{const char *env;unsigned bit;bool db;}k[]={{"MC7_HOST_READ",MC7_HX_WANT_READ,false},{"MC7_HOST_PENDING",MC7_HX_WANT_PENDING,true},{"MC7_HOST_WALK",MC7_HX_WANT_WALK,true},{"MC7_HOST_HASH",MC7_HX_WANT_HASH,false}};
+    const bool db=p1_title("/010035F022078000");unsigned want=0;
+    for(unsigned i=0;i<4;i++){const char *e=getenv(k[i].env);if((db||!k[i].db)&&!(e&&!strcmp(e,"0")))want|=k[i].bit;else LOGI("P118 host paths: %s left as the host has it",k[i].env);}
+    if(want)mc7_hx_install(want,p108_line);
+}
 static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
@@ -5357,6 +5374,7 @@ static void p108_host_scan(const char *build){
     if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
     static const char *const why[]={"replaced","no library named libnxhost* is loaded","the host's function is not in the library as known: left alone","more than one place fits: left alone",
         "the page did not become writable: left alone","not this processor"};
+    p118_host_paths();
     struct mc7_hs_lib l;int err;
     mc7_hs_say=p108_line;
     const uint64_t t0=mc7_hs_now();

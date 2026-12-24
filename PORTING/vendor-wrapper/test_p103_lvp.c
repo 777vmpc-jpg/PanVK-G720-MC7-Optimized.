@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "mc7_p101_scene.h"
+#include "mc7_p119_shade.h"
 #define W 320
 #define H 180
 #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
@@ -157,6 +158,23 @@ static int compare(const char *name,VkShaderModule vs,const uint32_t *fw,size_t 
  }
  return 0;
 }
+/* P119 (118.40.196): a shader as it was, then with the lighter dark tones, against the same in C. 1 = wrong */
+static int shade(const char *name,VkShaderModule vs,const uint32_t *fw,size_t fn,uint32_t percent,int what,const char *file){
+ static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};size_t on=0;uint32_t *o=p119_shade(fw,fn,percent,&on);assert(o);
+ if(file){FILE *h=fopen(file,"wb");assert(h&&fwrite(o,4,on,h)==on);fclose(h);}
+ if(!vs){printf("P119 %s: %zu -> %zu words\n",name,fn,on);free(o);return 0;}
+ draw(pipe_(vs,mod(fw,fn)),what,full);memcpy(was,px,sizeof was);draw(pipe_(vs,mod(o,on)),what,full);free(o);
+ unsigned bad=0,more=0,white=0,nan=0;
+ for(int i=0;i<W*H;i++){
+  const float *p=was+i*4,*g=px+i*4;
+  if(p[0]!=p[0]){const float a=p119_factor(fmaxf(p[1],p[2]),percent);nan++;bad+=!((g[1]==p[1]&&g[2]==p[2])||(NEAR(g[1],p[1]*a,3e-5)&&NEAR(g[2],p[2]*a,3e-5)));continue;}
+  const float m=fmaxf(p[0],fmaxf(p[1],p[2])),f=p119_factor(m,percent);
+  for(int j=0;j<3;j++)bad+=!NEAR(g[j],p[j]*f,3e-5)||g[j]<p[j]-1e-6f||(p[j]<=1&&g[j]>1.00001f);
+  bad+=g[3]!=p[3];more+=f>1.02f;white+=m>=1&&g[0]==p[0]&&g[1]==p[1];
+ }
+ printf("P119 %s, %u %%: %u wrong, %u pixels lighter, %u whites as they were, %u not a number\n",name,percent,bad,more,white,nan);
+ return bad||!more;
+}
 /* P106: what level.vert must find, in C */
 static double st(double a,double b,double x){double t=(x-a)/(b-a);t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
 static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return (T*M+sqrt(T*T*M*M+4*M*T*(1-M)))/(2*M);}
@@ -266,7 +284,7 @@ int main(int c,char **v){
  uint32_t *o=p103_curve(fw,fn,72,72,&on);assert(o&&on>fn);
  FILE *f=fopen(v[4],"wb");assert(f&&fwrite(o,4,on,f)==on);fclose(f);
  size_t z=0;assert(!p103_curve(fw,fn,100,72,&z)&&!p103_curve(fw,fn,0,0,&z)&&!p103_curve(fw,fn,0,30,&z)&&!p103_curve(vw,vn,80,72,&z)&&!p103_curve(fw,4,80,72,&z));
- uint32_t *two=p103_curve(tw,tn,80,72,&z);if(two){printf("the two-colour shader: output 0 alone patched, %zu words\n",z);free(two);}
+ uint32_t *two=p103_curve(tw,tn,80,72,&z);if(two){printf("the two-colour shader: output 0 alone patched, %zu words\n",z);free(two);}   /* (P119 asks below whether there was one) */
  assert(!p103_present(fw,fn)&&!p103_present(tw,tn)&&!p103_present(vw,vn));
  device();VkShaderModule vs=mod(vw,vn);
  if(compare("curve",vs,fw,fn,o,on,0))return 1;
@@ -295,8 +313,10 @@ int main(int c,char **v){
    uint32_t *p=p103_curve(hw,hn,72,72,&pn);assert(p);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p103-host-%d.spv",v[10],i);
    FILE *h=fopen(fnm,"wb");assert(h&&fwrite(p,4,pn,h)==pn);fclose(h);
    printf("P103 host shader %s: %zu -> %zu words\n",w,hn,pn);
+   snprintf(fnm,sizeof fnm,"%s/p119-host-%d.spv",v[10],i);
    const int32_t m[6]={1,0,0,1,0,0};memset(push,0,sizeof push);
-   if(i==0){const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(compare("SGSR 1",vs,hw,hn,p,pn,-1))return 1;}
+   if(i==0){const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(compare("SGSR 1",vs,hw,hn,p,pn,-1)||shade("SGSR 1",vs,hw,hn,P119_SHADE,-1,fnm))return 1;}
+   else if(shade(w,VK_NULL_HANDLE,hw,hn,P119_SHADE,-1,fnm))return 1;
    free(p);
   }
   /* P106 with the host's own vertex shaders: SGSR 1 behind fsr.vert, the turned copy behind rot.vert */
@@ -318,6 +338,14 @@ int main(int c,char **v){
   if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
   if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn))return 1;
+ }
+ {/* P119: the values, that they rise with the input at every strength, and refusals */
+  assert(p119_percent(NULL)==60&&!p119_percent("0")&&p119_percent("35")==35&&p119_percent("900")==100&&p119_percent("x")==60&&p119_percent("-4")==60);
+  static const int in[6]={10,80,118,200,255,0},out[6]={15,96,129,201,255,0};for(int i=0;i<6;i++)assert(NEAR((float)in[i]*p119_factor((float)in[i]/255,60),out[i],.6));
+  for(uint32_t k=1;k<=100;k++){float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*p119_factor(y,k);assert(g>last&&g>=y&&g<=1);last=g;}}
+  size_t z=0;assert(!p119_shade(fw,fn,0,&z)&&!p119_shade(fw,fn,101,&z)&&!p119_shade(fw,4,60,&z)&&!p119_shade(vw,vn,60,&z));uint32_t *t2=p119_shade(tw,tn,60,&z);assert(!t2==!two);free(t2);
+  if(shade("the test's shader, ramp and hue",vs,fw,fn,60,0,NULL)||shade("the test's shader, ramp and hue",vs,fw,fn,100,0,NULL)||shade("the test's shader, two ways out",vs,fw,fn,25,1,NULL))return 1;
+  puts("P119 PASS");
  }
  puts("P103 PASS");return 0;
 }

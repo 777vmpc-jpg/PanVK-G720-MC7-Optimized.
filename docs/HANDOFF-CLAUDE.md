@@ -994,3 +994,19 @@ P114: `had` era a máscara da thread principal (ff no aparelho); agora a da thre
 P115 e P116 só no Sparking! ZERO.
 P117 na 194: a família tem 2 filas; cópia pronta 8 a 10 ms depois de entregue na fila própria, 22 a 46 na do jogo. O teste não terminou (170 s de log); FPS por janela não decide, a cena muda junto.
 Não testado em aparelho.
+
+## 118.40.196 — caminhos do host na thread de replay; tons escuros do FC
+Pedido: "tem umas partes escuras, como no gramado, como na cena"; mais FPS e menos ms nos dois jogos. Resolução nunca.
+Log da 195 (amostras do P115). Sparking! ZERO em luta, 25 a 28 ms por quadro na `vk-replay`: 24,6 % em `vka_tex_gw_tbuf_pending(0, tudo)`, duas vezes por desenho, e ~33 % esperando registros de comando em memória sem cache (`exec` e `vka_state_op`). FC: 28 % em `dm_guest_read_mapped`.
+**Achado:** `process_vm_readv` do próprio processo sobre memória da Mali dá EFAULT (o kernel não consegue fixar as páginas); o host lê isso como "não mapeado" e segue com **zeros**: tabelas da torcida do FC (16384x34, 16384x14) subiam zeradas. Atinge também a sombra dos uniform buffers, handles de textura adiados e `mem_any_mapped`.
+P118 (`mc7_p118_host_paths.h`), funções achadas pelo código de máquina inteiro (hash com os endereços mascarados), como no P108:
+- leituras: o slot de importação de `process_vm_readv` do host passa por `mc7_hr_readv`; `process_vm_writev` com os papéis trocados (e um buffer de 8 KiB quando o destino também é da GPU); de 256 KiB para cima, só dentro de alocações colocadas, cópia direta com as threads auxiliares. O host não importa mmap/mprotect/munmap (tem os seus, sobre `syscall`): o slot de `syscall` é que espera a cópia.
+- pergunta dos texel buffers: o "sim" vale até `g_gw_done` andar; o "não" é sempre perguntado de novo.
+- `exec`: cabeçalho e conteúdo de ligações de estado, desenhos e dispatches lidos de janelas de 1 KiB copiadas para memória com cache; esquecidas em JUMP, CALL, END e esperas. Só no Sparking! ZERO.
+- `ft_hash` e os dois laços de `img_edges_take`: mesmos valores, 64 bytes por vez.
+P119 (`mc7_p119_shade.h`): cor de maior componente m vezes 1 + 0,6 (1-m)³ no último desenho do host. Depende só do pixel; nada pisca. Não na EASU (a RCAS vem depois). `MC7_FC_SHADE`.
+P117 medido no aparelho: 25,16 ms na fila própria contra 22,33 como o host faz. Desligado; `MC7_PRESENT_QUEUE=1` liga.
+Sobra no Sparking! ZERO: a GPU, 21 a 25 ms por quadro. O shader 721151ec1561911e (3,3 ms) é o TAA do UE4 em 1280x720.
+Testes: `test_p118_host_paths.c` (x86, thread sanitizer, qemu); **`test_p118_host_lib.c <libnxhost.so>`** (fora do CI: carrega a biblioteca do host sob qemu-aarch64 e compara toda a memória dela com o código original e com o trocado; pegou x1/x2 vivos depois dos laços de `img_edges_take`); `test_p103_lvp` com o P119.
+Ler no próximo log: linhas `P118` (lugares, contagens) e `P119`; `vk-replay` por quadro nos dois jogos.
+Não testado em aparelho.
