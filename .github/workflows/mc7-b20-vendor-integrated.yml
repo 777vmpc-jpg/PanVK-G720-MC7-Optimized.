@@ -827,7 +827,7 @@ jobs:
         run: |
           set -euo pipefail
           p=PORTING/vendor-wrapper; inc="-I$p -Iheaders/include -Ibc-upstream/src/compat"
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation $p/test_any_cmd.c -o /tmp/test-any-cmd
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation $inc $p/test_any_cmd.c -o /tmp/test-any-cmd
           /tmp/test-any-cmd
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread $p/test_p113_cores.c -o /tmp/test-p113
           /tmp/test-p113
