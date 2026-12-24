@@ -31,7 +31,13 @@
  * targets and area, everything loaded), end, barrier and begin are left out. Any other command records them first. What the barrier ordered is looked after in
  * the pass that goes on: before a draw that samples one of its targets, or may (the texture pool), or writes memory from any stage, the pass is ended and begun
  * again as the host had it. A depth target nothing has written since the pass began may be sampled (the base pass after a full depth pass).
- * MC7_MERGE=0: every pass as the host records it. */
+ * MC7_MERGE=0: every pass as the host records it.
+ *
+ * P133 (118.40.204): nor is it ended for a query. The host counts the samples of every part, first draw to end, and a pass cannot be ended inside a query, so until
+ * 203 a pass that had gone on was ended in front of each: 298,685 times in the 203 run (14 a frame), and in 98 % of them no draw after it needed that. A pass (its
+ * targets and area) in which P133_FREE parts in a row did not is no longer ended there. If a draw in it ever does need it, that draw goes without (for one frame, "late")
+ * and that pass is ended as before for the rest of the run. MC7_MERGE_QUERY=0: ended in front of every query. In turns of 16 frames it is done and not done for
+ * 2400 frames of the first fight; the log then has the GPU's time a frame both ways, by P121's clock. */
 #pragma once
 #include <pthread.h>
 #include <stdatomic.h>
@@ -254,7 +260,7 @@ struct p111_rp { bool again,loads;uint32_t z;uint64_t sig;VkRenderPass load; }; 
 enum { P120_NONE=0,P120_DEPTH=1,P120_MORE=2 };                         /* the depth target through a view of its depth alone; anything else, or not known */
 struct p111_cb {
     VkImage owed[P111_OWED],ended[P111_ATT];uint32_t nowed,nended;bool owed_any,ended_any,wide;   /* wide: this command buffer keeps the host's barriers */
-    bool in,known,asked;uint32_t queries;bool cond,hinted;                                        /* in a pass; its targets are known; a barrier was needed */
+    bool in,known,asked;uint32_t queries;uint64_t qkey;bool cond,hinted;                                        /* in a pass; its targets are known; a barrier was needed */
     VkDescriptorSet set;VkPipeline pipe;uint32_t flags;bool pushed,sure,late;struct p111_pushed push;   /* sure: the bound state needs nothing owed */
     bool dw,zwrote,zold,merged,qwas,qzold,qtold;uint32_t held;VkImage zimg;                                       /* P120: depth writes are on; written since the pass began, and before it went on; 1 its end is kept, 2 and its barrier */
     uint32_t tread,told;                                                                           /* P120_*: sampled since the pass began, and before it went on */
@@ -275,6 +281,26 @@ static _Atomic(PFN_vkCmdBeginRendering) p111_n_br;static _Atomic(PFN_vkCmdEndRen
 static pthread_mutex_t p111_hint_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct { uint64_t key;uint32_t idle; } p111_hint[P111_HINTS];static uint32_t p111_hint_next;static atomic_uint p111_hints;
 
+/* P133: by pass, the parts in a row whose end in front of the query no draw needed; need: one did. */
+#ifndef P133_FREE
+enum { P133_FREE=120 };
+#endif
+enum { P133_KEYS=256 };
+static struct { _Atomic uint64_t key;atomic_uint free;atomic_bool need; } p133_t[P133_KEYS];
+static atomic_uint_fast64_t p133_kept,p133_late;
+static int p133_at(uint64_t key,bool make){
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;static uint32_t n;
+    for(uint32_t i=0;i<P133_KEYS;i++){const uint64_t k=atomic_load_explicit(&p133_t[i].key,memory_order_acquire);if(k==key)return (int)i;if(!k)break;}
+    if(!make)return -1;
+    pthread_mutex_lock(&mu);int f=-1;
+    for(uint32_t i=0;i<n&&f<0;i++)if(atomic_load(&p133_t[i].key)==key)f=(int)i;
+    if(f<0&&n<P133_KEYS){f=(int)n++;atomic_store_explicit(&p133_t[f].key,key,memory_order_release);}    /* (full: the passes after these are ended as before) */
+    pthread_mutex_unlock(&mu);return f;
+}
+static void p133_free(uint64_t key){const int i=p133_at(key,true);if(i>=0&&atomic_load_explicit(&p133_t[i].free,memory_order_relaxed)<P133_FREE)atomic_fetch_add_explicit(&p133_t[i].free,1,memory_order_relaxed);}
+static void p133_need(uint64_t key){const int i=p133_at(key,true);if(i>=0)atomic_store(&p133_t[i].need,true);}
+static bool p133_known(uint64_t key){const int i=p133_at(key,false);return i>=0&&!atomic_load_explicit(&p133_t[i].need,memory_order_relaxed)&&atomic_load_explicit(&p133_t[i].free,memory_order_relaxed)>=P133_FREE;}
+static bool p133_on(void);
 static void p111_say(void){
     static _Atomic uint64_t next;struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
     const uint64_t now=(uint64_t)t.tv_sec;uint64_t was=atomic_load_explicit(&next,memory_order_relaxed);
@@ -285,6 +311,9 @@ static void p111_say(void){
     if(atomic_load(&p120_held))P111_LOG("P120 pass ends kept %llu: the pass went on %llu times (ended after all before a draw that needs what was drawn: %llu, of them for a query %llu, %llu of these with no draw after it that needed it), "
         "something else came %llu times; not kept because the pass sampled its own targets or the texture pool %llu",(unsigned long long)atomic_load(&p120_held),(unsigned long long)atomic_load(&p120_merged),(unsigned long long)atomic_load(&p120_split),
         (unsigned long long)atomic_load(&p120_query),(unsigned long long)atomic_load(&p120_qfree),(unsigned long long)atomic_load(&p120_other),(unsigned long long)atomic_load(&p120_read));
+    if(atomic_load(&p133_kept)){
+        unsigned k=0,q=0;for(uint32_t i=0;i<P133_KEYS;i++){k+=p133_known(atomic_load(&p133_t[i].key));q+=atomic_load(&p133_t[i].need);}
+        P111_LOG("P133 parts that went on through a query: %llu, in %u passes; %u passes are ended in front of it, %llu draws found out too late",(unsigned long long)atomic_load(&p133_kept),k,q,(unsigned long long)atomic_load(&p133_late));}
 }
 static inline void p111_count(atomic_uint_fast64_t *c){atomic_fetch_add_explicit(c,1,memory_order_relaxed);}
 /* Everything it follows goes through it: asked for once by the host, so found once. */
@@ -385,7 +414,7 @@ static void p111_target(struct p111_cb *r,VkImageView v){
 static void p111_enter(VkCommandBuffer cb,struct p111_cb *r,const VkRect2D *area){
     r->key=(r->key^((uint64_t)area->extent.width<<32|area->extent.height))*1099511628211ull;if(!r->key)r->key=1;
     r->clock.passes++;if((uint64_t)area->extent.width*area->extent.height>(uint64_t)r->clock.w*r->clock.h){r->clock.w=area->extent.width;r->clock.h=area->extent.height;}
-    r->in=true;r->zold=r->merged=false;r->tread=r->told=P120_NONE;r->asked=r->late=false;r->hinted=false;r->queries=0;r->cond=false;r->sure=false;
+    r->in=true;r->zold=r->merged=false;r->tread=r->told=P120_NONE;r->asked=r->late=false;r->hinted=r->qzold=r->qtold=false;r->queries=0;r->cond=false;r->sure=false;
     if(p111_owes(r)&&(!r->known||p111_hint_has(r->key))){p111_count(&p111_first);r->hinted=true;p111_full(cb,r);}
 }
 static void p111_leave(struct p111_cb *r){
@@ -397,7 +426,7 @@ static void p111_leave(struct p111_cb *r){
         if(r->nended==P111_ATT){r->ended_any=true;break;}
         r->ended[r->nended++]=r->att[i];
     }
-    if(r->qwas){r->qwas=false;p111_count(&p120_qfree);}
+    if(r->qwas){r->qwas=false;p111_count(&p120_qfree);p133_free(r->qkey);}
     r->in=false;
 }
 static VkRenderPass p111_load_pass(VkRenderPass rp){
@@ -546,6 +575,7 @@ static void p120_afresh(struct p111_cb *r){r->merged=r->zold=r->zwrote=false;r->
 /* The pass is ended here after all, as the host had it, with a barrier for everything it drew. */
 static void p120_cut(VkCommandBuffer cb,struct p111_cb *r){
     const bool asked=r->asked;
+    if(r->queries){p133_need(r->key);p111_count(&p133_late);}
     p111_need(cb,r);r->asked=asked;atomic_fetch_sub_explicit(&p111_again,1,memory_order_relaxed);
     p120_afresh(r);p111_count(&p120_split);
 }
@@ -558,8 +588,8 @@ static void p111_draw(VkCommandBuffer cb){                             /* in fro
     if(r->sure||r->late||!(p120_on()||p111_owes(r))){r->zwrote|=z;return;}
     const uint32_t reads=p120_on()?p120_reads(r):P120_NONE;
     /* In a pass that went on: a draw that samples what the parts before it drew, or draws the depth they sampled. */
-    if(r->qwas&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->qzold)||(z&&r->qtold)))r->qwas=false;
-    if(r->merged&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->zold)||(z&&r->told)))p120_cut(cb,r);
+    if(r->qwas&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->qzold)||(z&&r->qtold))){r->qwas=false;p133_need(r->qkey);}
+    if(r->merged&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->zold)||(z&&r->told))){p133_need(r->key);p120_cut(cb,r);}          /* (a pass like this one is not one to go on through a query) */
     else if(p111_owes(r)&&p111_reads(r)){p111_need(cb,r);if(!r->late)p120_afresh(r);}
     r->zwrote|=z;r->tread|=reads;r->sure=true;
 }
@@ -588,10 +618,13 @@ static VKAPI_ATTR void VKAPI_CALL p111_bind_pipe(VkCommandBuffer cb,VkPipelineBi
 static VKAPI_ATTR void VKAPI_CALL p111_begin_query(VkCommandBuffer cb,VkQueryPool q,uint32_t i,VkQueryControlFlags f){
     struct p111_cb *r=p111_of(cb);p120_flush(cb);
     if(r&&r->in&&r->merged){                                           /* (inside a query it could not be ended any more) */
-        /* 201: the host counts Sparking! ZERO's samples from a pass's first draw to its end, so in the 199 run this was every pass that went on, 93506. Counted: how many of them would have had to be cut. */
-        const bool zold=r->zold,told=r->told!=P120_NONE;
-        p111_count(&p120_query);if(r->qwas){r->qwas=false;p111_count(&p120_qfree);}
-        p120_cut(cb,r);r->qwas=true;r->qzold=zold;r->qtold=told;r->sure=false;
+        if(p133_on()&&p133_known(r->key)&&!r->late)p111_count(&p133_kept);
+        else{
+            /* Would a draw of the parts from here on need the end? Asked as if the pass had gone on through all of them. */
+            r->qzold|=r->zold;r->qtold|=r->told!=P120_NONE;
+            p111_count(&p120_query);if(r->qwas){r->qwas=false;p111_count(&p120_qfree);p133_free(r->qkey);}
+            p120_cut(cb,r);r->qwas=true;r->qkey=r->key;r->sure=false;
+        }
     }
     if(r&&r->in)r->queries++;
     atomic_load_explicit(&p111_n_bq,memory_order_relaxed)(cb,q,i,f);
@@ -755,6 +788,12 @@ static bool p120_on(void){                                             /* (asked
             P111_LOG("P120 a pass ended and begun again goes on: %s (MC7_MERGE=0 off)",v?"on":"off");
     }
     return v!=0;
+}
+static bool p133_on(void){
+    static atomic_int on=-1;
+    int v=atomic_load_explicit(&on,memory_order_relaxed);
+    if(v<0){const char *e=getenv("MC7_MERGE_QUERY");v=p120_on()&&!(e&&!strcmp(e,"0"));atomic_store(&on,v);}
+    return v&&p121_way_now();
 }
 static PFN_vkVoidFunction p111_front(const char *name,void (*first)(VkCommandBuffer),PFN_vkVoidFunction next){
     PFN_vkVoidFunction f=mc7_any_cmd(first,next);if(f)return f;

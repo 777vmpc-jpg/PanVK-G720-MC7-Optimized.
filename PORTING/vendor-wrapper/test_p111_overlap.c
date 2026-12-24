@@ -5,6 +5,8 @@
  * synchronization validation, a vertex shader that reads what no barrier has made ready is a message.
  * P120 (118.40.198, MC7_MERGE=1): passes come in parts as Sparking! ZERO's do, ended and begun again over the same targets, with state, or other commands, in between,
  * and parts that sample a target or the depth the parts before drew, and the parts after draw over.
+ * P133 (118.40.204, T_CALM=1, built with P133_FREE=2): the first three shapes sample nothing they drew and hold their samples' counts in queries, as Sparking! ZERO's do:
+ * their parts go on through the queries, and every picture and count is the same. The next two sample it, in every part or in the third only, and are ended as before.
  * argv: out-file seed classic(0/1) push(0/1) queries(0/1/2) and the SPIR-V of test_p111_draw.glsl: V 0..3, F 0..1, C. queries 2: also around draws that read what is owed. */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -187,12 +189,14 @@ static void draw(VkCommandBuffer cb){
 static int pick(uint32_t not,int n){int i;do i=(int)rnd((uint32_t)n);while(not>>i&1);return i;}
 /* A few passes the run repeats, as a frame does: targets, depth, what the vertex shader reads. */
 static struct { int a,b,d,v; } shape[6];
-static uint32_t nq;
+static uint32_t nq;static bool calm;
 static void other(VkCommandBuffer cb);
 /* One part of a pass. own: 0 draws everything; 1 draws only target 0 and samples target 1 or the depth, which the parts before it drew; 2 draws only target 0. */
-static void part(VkCommandBuffer cb,int q,bool clear){
+static void part(VkCommandBuffer cb,int q,bool clear,uint32_t no){
     static int none=-1;if(none<0)none=getenv("T_NO_OWN")!=NULL;          /* (a target sampled where it is one is a message of the validation whatever is recorded) */
-    const int own=rnd(2)?0:none?2:clear||(shape[q].b<0&&shape[q].d<0)?2:1+(int)rnd(2);
+    const bool still=calm&&q<3;              /* T_CALM: the first three shapes never sample what they drew (P133) */
+    const bool wants=calm&&(q==3||q==4);                               /* these do: every part after the first, or only the third, what the first drew */
+    const int own=still?rnd(2)?0:2:wants?!no?0:q==4&&no==1?2:1:rnd(2)?0:none?2:clear||(shape[q].b<0&&shape[q].d<0)?2:1+(int)rnd(2);
     const int mark=shape[q].b>=0&&(shape[q].d<0||rnd(3)==0)?shape[q].b:NC+(shape[q].d>0?shape[q].d:0);     /* what it samples */
     const int a=shape[q].a,b=shape[q].b,d=shape[q].d;const uint32_t n=b>=0?2:1;
     const uint32_t mine=1u<<a|(b>=0?1u<<b:0),draws=own?1u<<a:mine|(d>=0?1u<<(NC+d):0);part_begins();
@@ -216,8 +220,10 @@ static void part(VkCommandBuffer cb,int q,bool clear){
     const uint32_t nd=1+rnd(4);bool open=false;if(early)draw(cb);
     for(uint32_t i=0;i<nd;i++){
         int v=rnd(3)?0:shape[q].v,f=(int)rnd(2);
+        if(still)v=v==1?1:0;
+        if(wants)v=0;
         if(v==3&&(mine&1)&&!(own==1&&b==0))v=0;                        /* (the pool holds image 0) */
-        if(queries&&!open&&rnd(3)==0&&nq<1024&&(queries==2||v==0||v==1)){
+        if(queries&&!open&&(still||wants?!i:!calm&&rnd(3)==0)&&nq<1024&&(queries==2||v==0||v==1)){
             /* the host's queries hold draws of all kinds; those of queries 1 none that has to wait, so nothing is late */
             if(queries==2||v==0){f_vkCmdBeginQuery(cb,qp,nq,0);open=true;}
         }
@@ -226,7 +232,7 @@ static void part(VkCommandBuffer cb,int q,bool clear){
         if(v==2){do vs=(int)rnd(SLOTS);while(written>>vs&1);written|=1ull<<vs;wrote=true;}
         if(f==1)do fs=(int)rnd(SLOTS);while(written>>fs&1);
         if(v==1||v==3)asked=true;
-        {const int vi=own==1&&rnd(2)?mark:pick(mine,NC),fi=own==1&&rnd(4)?mark:pick(mine,NC);draw_state(cb,v,f,n,d>=0,own,vi,fi,vs,fs,&again);d_draws=draws;d_vs=v==1?1u<<vi:v==3;d_fs=1u<<fi;}
+        {const int vi=own==1&&rnd(2)?mark:pick(mine,NC),fi=own==1&&(wants||rnd(4))?mark:pick(mine,NC);draw_state(cb,v,f,n,d>=0,own,vi,fi,vs,fs,&again);d_draws=draws;d_vs=v==1?1u<<vi:v==3;d_fs=1u<<fi;}
         draw(cb);
         if(!push&&v!=2&&rnd(4)==0)draw(cb);
         if(open&&rnd(2)){f_vkCmdEndQuery(cb,qp,nq++);open=false;}
@@ -242,8 +248,8 @@ static void part(VkCommandBuffer cb,int q,bool clear){
         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|(d>=0?VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT:0)|(wrote?VK_ACCESS_SHADER_WRITE_BIT:0));
 }
 static void pass(VkCommandBuffer cb){
-    const int q=(int)rnd(6);const uint32_t parts=rnd(3)?1+rnd(4):1;
-    for(uint32_t i=0;i<parts;i++){part(cb,q,!i&&rnd(3)==0);if(i+1<parts&&rnd(6)==0)other(cb);}
+    const int q=(int)rnd(6);const uint32_t parts=calm&&(q==3||q==4)?3:rnd(3)?1+rnd(4):1;
+    for(uint32_t i=0;i<parts;i++){part(cb,q,!i&&rnd(3)==0,i);if(i+1<parts&&!(calm&&(q==3||q==4))&&rnd(6)==0)other(cb);}
 }
 static void dispatch(VkCommandBuffer cb){
     const int s=(int)rnd(NC),t=pick(1u<<s,NC);const uint32_t uo=(ubn++%4096)*256;struct uni u={.col={.1f,.2f,(float)rnd(256)/255,.4f}};memcpy(ubp+uo,&u,sizeof u);
@@ -332,9 +338,10 @@ static void setup(char **files_){
 }
 int main(int argc,char **argv){
     CHECK(argc==13);rng=strtoull(argv[2],NULL,0)*0x9e3779b97f4a7c15ull+1;classic=atoi(argv[3]);push=atoi(argv[4]);queries=atoi(argv[5]);
-    setenv("DM_TEMP","/tmp",1);setvbuf(stdout,NULL,_IOLBF,0);
+    calm=getenv("T_CALM")!=NULL;setenv("DM_TEMP","/tmp",1);setvbuf(stdout,NULL,_IOLBF,0);
     setup(argv+6);
-    for(int i=0;i<6;i++){shape[i].a=(int)rnd(NC);shape[i].b=rnd(2)?-1:pick(1u<<shape[i].a,NC);shape[i].d=(int)rnd(3)-1;shape[i].v=(int)rnd(4);}
+    for(int i=0;i<6;i++){shape[i].a=(int)rnd(NC);shape[i].b=rnd(2)?-1:pick(1u<<shape[i].a,NC);shape[i].d=(int)rnd(3)-1;shape[i].v=(int)rnd(4);if(calm&&(i==3||i==4)&&shape[i].d<0)shape[i].d=(int)rnd(2);
+        if(calm)for(int k=0;k<i;k++)if(shape[k].a==shape[i].a&&shape[k].b==shape[i].b&&shape[k].d==shape[i].d){i--;break;}}   /* (a pass is known by its targets) */
     VkQueue queue;vkGetDeviceQueue(dev,0,0,&queue);
     VkCommandPoolCreateInfo pi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};VkCommandPool cp;CK(vkCreateCommandPool(dev,&pi,NULL,&cp));
     VkCommandBuffer cb[4];VkCommandBufferAllocateInfo ca={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=cp,.commandBufferCount=4};CK(vkAllocateCommandBuffers(dev,&ca,cb));
@@ -367,18 +374,40 @@ int main(int argc,char **argv){
         VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=ncb,.pCommandBuffers=cb};CK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(queue));
         CK(vkResetDescriptorPool(dev,pool,0));
     }
-    FILE *f=fopen(argv[1],"wb");CHECK(f&&fwrite(out,1,each*(NC+ND),f)==each*(NC+ND)&&fwrite(sbp,1,SLOTS*SLOT,f)==SLOTS*SLOT&&!fclose(f));
+    FILE *f=fopen(argv[1],"wb");CHECK(f&&fwrite(out,1,each*(NC+ND),f)==each*(NC+ND)&&fwrite(sbp,1,SLOTS*SLOT,f)==SLOTS*SLOT);
+    if(calm){                                                          /* (how many samples passed, for each query) */
+        static uint64_t v[1024];CHECK(nq);CK(vkGetQueryPoolResults(dev,qp,0,nq,sizeof v,v,sizeof *v,VK_QUERY_RESULT_64_BIT));CHECK(fwrite(v,sizeof *v,nq,f)==nq);
+        uint64_t sum=0;for(uint32_t i=0;i<nq;i++)sum+=v[i];
+        printf("calm: %u queries, %llu samples; %llu parts went on through one, %llu too late\n",nq,(unsigned long long)sum,(unsigned long long)p133_kept,(unsigned long long)p133_late);
+        CHECK(sum&&!p133_late);if(p133_on())CHECK(p133_kept);else CHECK(!p133_kept);
+        /* a pass that needed it once is ended from then on */
+        for(int i=0;i<P133_FREE;i++){CHECK(!p133_known(77));p133_free(77);}
+        CHECK(p133_known(77));p133_need(77);CHECK(!p133_known(77));p133_free(77);CHECK(!p133_known(77)&&!p133_known(78));
+    }
+    CHECK(!fclose(f));
     printf("overlap %d: barriers %lu, to every stage %lu; passes begun %lu; narrowed %llu, at the end %llu, before a pass %llu, again %llu, late %llu\n",p111_on(),n_all,n_wide,n_begin,
         (unsigned long long)p111_narrowed,(unsigned long long)p111_ended,(unsigned long long)p111_first,(unsigned long long)p111_again,(unsigned long long)p111_late);
     printf("merge %d: ends kept %llu, went on %llu, split %llu (query %llu, %llu not needed by a draw), other %llu, own read %llu\n",p120_on(),(unsigned long long)p120_held,(unsigned long long)p120_merged,(unsigned long long)p120_split,
         (unsigned long long)p120_query,(unsigned long long)p120_qfree,(unsigned long long)p120_other,(unsigned long long)p120_read);
     CHECK(p120_qfree<=p120_query);
-    if(p120_on())CHECK(p120_merged&&p120_other&&(getenv("T_NO_OWN")||(p120_split&&p120_read)));else CHECK(!p120_held);
+    if(p120_on())CHECK(p120_merged&&p120_other&&(calm||getenv("T_NO_OWN")||(p120_split&&p120_read)));else CHECK(!p120_held);
     /* P121: every command buffer but those recorded last was timed, with its passes */
     uint64_t cbs=p121.nrec,passes=0;for(int k=0;k<4;k++)cbs+=p121.count[k];
     for(uint32_t i=0;i<p121.nrec;i++){passes+=p121.rec[i].passes;CHECK(p121.rec[i].t1>=p121.rec[i].t0);}
     CHECK(p111_on()?atomic_load(&p121_ready)&&cbs&&passes:!cbs);
     if(p121.nrec){p121.said=1;p121_work(UINT64_MAX,p121_now()+31000000000ull);CHECK(!p121.nrec&&!p121.count[0]);}
+    /* 204: two ways in turns: 10 ms a frame without, 8 with, on a load that doubles half way */
+    if(p111_on()){
+        CHECK(p121_way_now()&&!p121_ab.what);p121_ab_start("test");CHECK(atomic_load(&p121_ab.run));p121.end=p121.span0=0;p121.said=1;
+        uint64_t t=1000000000ull;uint32_t ways[3]={0};
+        for(uint32_t i=0;atomic_load(&p121_ab.run);i++){
+            const uint32_t fr=atomic_load(&p121_ab.frame);const uint8_t w=p121_way_of(fr);CHECK(!w||p121_way_now()==(w==2));ways[w]++;
+            const uint64_t d=(p121_way_now()?8000000ull:10000000ull)*(i<P121_AB_FRAMES/2?1:2);
+            p121.rec[p121.nrec++]=(struct p121_rec){.t0=t,.t1=t+d,.passes=1,.way=w};t+=d+1000000;p121_work(UINT64_MAX,2);p121_frame();}
+        const double a=(double)p121_ab.ns[0]/1e6/atomic_load(&p121_ab.n[0]),b=(double)p121_ab.ns[1]/1e6/atomic_load(&p121_ab.n[1]);
+        p121_work(UINT64_MAX,2);CHECK(p121_ab.said&&p121_way_now()&&ways[1]>900&&ways[2]>900&&a>14.8&&a<15.2&&b>11.8&&b<12.2);
+        p121_ab_start("again");CHECK(!atomic_load(&p121_ab.run));
+    }
     p121_stop(dev);
     CHECK(!p111_off);if(p111_on()){CHECK(p111_narrowed);if(queries!=2)CHECK(!p111_late);}else CHECK(!p111_narrowed);
     return 0;

@@ -23,7 +23,7 @@ static PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *lit){(void)de
 #include "mc7_p130_rows.h"
 #include "mc7_p132_aniso.h"
 #define CHECK(c) do{if(!(c)){printf("FAIL %s:%d: %s\n",__FILE__,__LINE__,#c);exit(1);}}while(0)
-enum{ROWS=16,BPT=16,PITCH=16384*BPT,SIZE=ROWS*PITCH,POOL=0x71,STAGE=0x72,IMG=0x73};
+enum{ROWS=32,BPT=16,PITCH=16384*BPT,SIZE=ROWS*PITCH,POOL=0x71,STAGE=0x72,IMG=0x73};
 static uint8_t *pool,*stage,*image;static uint64_t sent;
 static const uint8_t *at(uint64_t b){return b==POOL?pool:b==STAGE?stage:NULL;}
 static VKAPI_ATTR void VKAPI_CALL gpu_up(VkCommandBuffer c,VkBuffer b,VkImage i,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){
@@ -39,7 +39,10 @@ static VKAPI_ATTR void VKAPI_CALL gpu_copy(VkCommandBuffer c,VkBuffer s,VkBuffer
 static const VkCommandBuffer cb=(VkCommandBuffer)(uintptr_t)0x100;
 static void gpu_write(uint64_t off,uint64_t n){for(uint64_t i=0;i<n;i+=4){const uint32_t v=rnd+=0x9e3779b9u;memcpy(pool+off+i,&v,4);}
     const VkBufferCopy r={0,off,n};PFN_vkCmdCopyBuffer c=(PFN_vkCmdCopyBuffer)p130_wrap("vkCmdCopyBuffer",(PFN_vkVoidFunction)mc7_tm_cbuf);c(cb,(VkBuffer)(uintptr_t)STAGE,(VkBuffer)(uintptr_t)POOL,1,&r);}
-static void host_up(void){const VkBufferImageCopy r={0,16384,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{16384,ROWS,1}};p130_up(cb,(VkBuffer)(uintptr_t)STAGE,(VkImage)(uintptr_t)IMG,VK_IMAGE_LAYOUT_GENERAL,1,&r);}
+/* 204: in pieces of 14 rows, a call each, as the host sends an image of more than 4 MiB */
+static bool weak;
+static void host_up(void){for(uint32_t y=0;y<ROWS;y+=14){if(weak)mc7_tm_imgs[0].weak=1;const VkBufferImageCopy r={(uint64_t)y*PITCH,16384,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,(int32_t)y,0},{16384,ROWS-y<14?ROWS-y:14,1}};
+    p130_up(cb,(VkBuffer)(uintptr_t)STAGE,(VkImage)(uintptr_t)IMG,VK_IMAGE_LAYOUT_GENERAL,1,&r);}}
 static VkSamplerCreateInfo got;static VKAPI_ATTR VkResult VKAPI_CALL f_samp(VkDevice d,const VkSamplerCreateInfo *c,const VkAllocationCallbacks *a,VkSampler *o){(void)d;(void)a;(void)o;got=*c;return VK_SUCCESS;}
 int main(void){
     pool=aligned_alloc(4096,SIZE);stage=aligned_alloc(4096,SIZE);image=aligned_alloc(4096,SIZE);CHECK(pool&&stage&&image);
@@ -59,7 +62,7 @@ int main(void){
         if(f&1)memcpy(stage,pool,SIZE);                          /* what the CPU sees comes later, as in the game */
         if(rn(3)==0){mc7_tm_replay(cb);CHECK(!memcmp(image,pool,SIZE));}
     }
-    CHECK(p130_all==400&&p130_cut+p130_none>200&&p130_none&&p130_rows_now*10<p130_rows_was*6&&!p130_odd);
+    CHECK(p130_all==1200&&p130_cut+p130_none>600&&p130_none&&p130_rows_now*10<p130_rows_was*6&&!p130_odd);
     printf("P130: %llu uploads, %llu cut, %llu left out, %llu of %llu rows\n",(unsigned long long)p130_all,(unsigned long long)p130_cut,(unsigned long long)p130_none,(unsigned long long)p130_rows_now,(unsigned long long)p130_rows_was);
     /* the CPU writes a stretch itself: seen within the four quarters, and then every upload is whole for a while */
     mc7_tm_replay(cb);memcpy(stage,pool,SIZE);for(int i=0;i<8;i++)host_up();
@@ -71,8 +74,8 @@ int main(void){
     const uint64_t was=p130_cut+p130_none;for(int i=0;i<20;i++)host_up();
     CHECK(p130_cut+p130_none==was);
     /* not proven, or no storage: the host's own */
-    struct p130_img *g=&p130_imgs[0];g->hold_ms=0;host_up();CHECK(p130_cut+p130_none==was+1);
-    mc7_tm_imgs[0].weak=1;const uint64_t before=sent;memcpy(stage,pool,SIZE);host_up();CHECK(sent-before>=(uint64_t)SIZE&&p130_cut+p130_none==was+1&&!g->h);mc7_tm_imgs[0].weak=0;
+    struct p130_img *g=&p130_imgs[0];g->hold_ms=0;host_up();CHECK(p130_cut+p130_none==was+3);
+    weak=true;const uint64_t before=sent;memcpy(stage,pool,SIZE);host_up();CHECK(sent-before>=(uint64_t)SIZE&&p130_cut+p130_none==was+3&&!g->h);weak=false;mc7_tm_imgs[0].weak=0;
     /* P132 */
     VkSamplerCreateInfo s={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,.anisotropyEnable=VK_TRUE,.maxAnisotropy=16,.mipLodBias=-.5f,.magFilter=VK_FILTER_LINEAR};
     CHECK(p132_limit(NULL)==4&&p132_limit("0")==0&&p132_limit("1")==2&&p132_limit("8")==8&&p132_limit("99")==16&&p132_limit("x")==4);

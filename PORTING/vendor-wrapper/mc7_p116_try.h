@@ -13,8 +13,10 @@
 
 /* The time between the frames shown (mc7_p117_present_queue.h counts them, at the present), for a trial's turns. */
 static atomic_ullong p116_iv_n, p116_iv_us, p116_iv_from, p116_iv_last;
+static void (*p116_on_frame)(void);                                     /* 204: told of every picture */
 static uint64_t p116_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u; }
 static void p116_frame(uint64_t now) {
+    if (p116_on_frame) p116_on_frame();
     const uint64_t last = atomic_exchange_explicit(&p116_iv_last, now, memory_order_relaxed);
     if (!last || now <= last || now - last >= 100000u || last < atomic_load_explicit(&p116_iv_from, memory_order_relaxed)) return;   /* loadings and stops are no measure */
     atomic_fetch_add_explicit(&p116_iv_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&p116_iv_us, now - last, memory_order_relaxed);

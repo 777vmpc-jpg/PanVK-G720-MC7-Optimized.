@@ -13,7 +13,7 @@
 #define MC7_P130_ROWS_H
 enum { P130_IMGS=4,P130_ROWS=64,P130_AT=4096,P130_STEP=4,P130_SETTLE=4,P130_WHOLE_MS=250,P130_HOLD_MS=10000,P130_LATELY_MS=5000,P130_OUT=16 };
 static PFN_vkCmdCopyBufferToImage p130_n_up;
-struct p130_img { uint64_t h,base,sbuf,soff,whole_ms,hold_ms;uint64_t wrote,lately[2],turn_ms;uint32_t *seen,whole,phase;uint64_t have[P130_STEP]; };
+struct p130_img { uint64_t h,base,sbuf,soff,hold_ms;uint64_t wrote,lately[2],turn_ms;uint32_t *seen,phase;uint64_t have[P130_STEP];uint64_t sent_ms[P130_ROWS];uint8_t sent[P130_ROWS]; };   /* sent: whole uploads of a row since its place is known (P130_SETTLE at most) */
 static struct p130_img p130_imgs[P130_IMGS];                                                    /* under mc7_tm_mu */
 static uint64_t p130_all,p130_cut,p130_none,p130_rows_was,p130_rows_now,p130_odd;
 static inline uint64_t p130_mask(uint32_t y,uint32_t n){return y>=64||!n?0:(n>=64?~0ull:(1ull<<n)-1)<<y;}
@@ -85,24 +85,28 @@ static int p130_pick(uint64_t buf,uint64_t img,uint32_t n,const VkBufferImageCop
         uint32_t *s=g->seen;if(!s&&!(s=malloc(P130_ROWS*64*sizeof *s)))return -1;
         *g=(struct p130_img){.h=img,.seen=s};}
     if(g->base!=(uint64_t)(uintptr_t)im->base||g->sbuf!=im->sbuf||g->soff!=im->soff){
-        g->base=(uint64_t)(uintptr_t)im->base;g->sbuf=im->sbuf;g->soff=im->soff;g->whole=0;g->hold_ms=0;memset(g->have,0,sizeof g->have);}
+        g->base=(uint64_t)(uintptr_t)im->base;g->sbuf=im->sbuf;g->soff=im->soff;g->hold_ms=0;memset(g->have,0,sizeof g->have);memset(g->sent,0,sizeof g->sent);}
     p130_all++;p130_rows_was+=rows;
     if(now-g->turn_ms>=P130_LATELY_MS){g->turn_ms=now;g->lately[1]=g->lately[0];g->lately[0]=0;}
     for(uint32_t k=0;k<n;k++){
         const uint8_t *scr=NULL;uint32_t y=0,h=0;
-        if(!mc7_tm_scratch(buf,&r[k],im,&scr,&y,&h)||!scr||y+(uint64_t)h>im->rows){g->whole=0;p130_rows_now+=rows;return -1;}      /* not to be looked at: whole */
+        if(!mc7_tm_scratch(buf,&r[k],im,&scr,&y,&h)||!scr||y+(uint64_t)h>im->rows){memset(g->sent,0,sizeof g->sent);p130_rows_now+=rows;return -1;}      /* not to be looked at: whole */
         if(p130_moved(g,im,scr,y,h)){g->hold_ms=now+P130_HOLD_MS;p130_odd++;}
     }
-    g->phase=(g->phase+1)%P130_STEP;
-    const bool all=rows==im->rows;
-    if(!all||im->nsp||now<g->hold_ms||g->whole<P130_SETTLE||now-g->whole_ms>=P130_WHOLE_MS){
-        if(all){g->whole++;g->whole_ms=now;g->wrote=0;}
+    /* 204: by row. The host sends the taller image in pieces of 4 MiB, a call each, and 203 cut only calls with a whole image: 19 % of them. */
+    uint64_t mine=0,due=0;
+    for(uint32_t k=0;k<n;k++)mine|=p130_mask((uint32_t)r[k].imageOffset.y,r[k].imageExtent.height);
+    for(uint32_t y=0;y<im->rows;y++)if(mine>>y&1&&(g->sent[y]<P130_SETTLE||now-g->sent_ms[y]>=P130_WHOLE_MS))due|=1ull<<y;
+    if(mine>>(im->rows-1)&1)g->phase=(g->phase+1)%P130_STEP;             /* (its last piece) */
+    if(due||im->nsp||now<g->hold_ms||!p121_way_now()){
+        for(uint32_t y=0;y<im->rows;y++)if(mine>>y&1){g->sent_ms[y]=now;if(g->sent[y]<P130_SETTLE)g->sent[y]++;}
+        g->wrote&=~mine;
         p130_rows_now+=rows;return -1;
     }
-    const uint64_t m=(p130_waiting(im)|g->wrote)&p130_mask(0,im->rows);unsigned c=0;
+    const uint64_t m=(p130_waiting(im)|g->wrote)&mine;unsigned c=0;
     for(uint32_t k=0;k<n;k++){const int a=p130_runs(&r[k],pitch,m,o+c,P130_OUT-c);if(a<0){p130_rows_now+=rows;return -1;}c+=(unsigned)a;}
     for(unsigned k=0;k<c;k++)p130_rows_now+=o[k].imageExtent.height;
-    g->wrote=0;if(c)p130_cut++;else p130_none++;
+    g->wrote&=~mine;if(c)p130_cut++;else p130_none++;
     return (int)c;
 }
 static VKAPI_ATTR void VKAPI_CALL p130_up(VkCommandBuffer cb,VkBuffer buf,VkImage img,VkImageLayout l,uint32_t n,const VkBufferImageCopy *r){

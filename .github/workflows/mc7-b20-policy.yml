@@ -1,7 +1,7 @@
-name: MC7 203 less GPU work policy
+name: MC7 204 memory and passes policy
 on:
   push:
-    branches: [mali/mc7-203-less-gpu]
+    branches: [mali/mc7-204-memory-merge]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1093,3 +1093,15 @@ Descartado: precisão reduzida no código de tom da saída (umas 50 contas por p
 Comparar com a 202: DB perfil a cada 600 quadros, linha 320x180 `721151ec` (3,3 ms); FC passo `vka_exec.c:647` (1,1 a 1,5 ms).
 Testes: `test_p130_rows.c`, `test_p131_run.c`.
 Não testado em aparelho.
+
+## 118.40.204 — travada no replay (memória) e passes do DB
+203 no aparelho (FC 190 s, DB 10 min). Usuário: travada na vinheta vermelha que entra no replay, foco total em ms e gargalo, quer números.
+Medido na 203: `721151ec` do DB 4,42 -> 1,74 ms por vez. DB na luta 38,1 fps (36,9 a 37,4 na 198/200; a 202 estava quente, 30,2), GPU p50 23,7 ms. FC na partida 44 a 47. P132: o FC pede no máximo 2x e o DB só um 8x, ou seja, quase nada a ganhar.
+Travada: 716/330/232 ms na entrada do replay; GPU 2 ms; três threads do jogo leram 5024 páginas de volta. MemAvailable 536 a 604 MiB. É swap.
+P134 (`mc7_p134_keep.h`, `MC7_KEEP`): `mincore` no bloco do jogo (0x4000000000) a cada 1 s; `pagemap` é fechado. Página que saiu e voltou: tocada a cada 2 s com `MADV_POPULATE_READ` (até 384 MiB, só com 300 MiB livres). Rajada de faltas (32 em 10 ms): lê o resto do bloco de 256 KiB e o seguinte, em três threads. O primeiro replay ainda pode travar: é nele que aprende. Linha `P134 game memory` a cada 30 s. Se "came back" passar muito de 384 MiB, o limite pega só os endereços mais baixos: rever.
+P135 (`MC7_FC_DEAD`): `DM_VK_IMG_DEAD=1`. As mesmas 41 imagens (226 MiB) em toda varredura da partida. Se um quadro sair preto ao voltar para um menu, desligar primeiro este.
+P130: o host manda a imagem de 34 linhas em 3 chamadas; a 203 só cortava chamada com a imagem inteira. Agora por linha.
+P133 (em `mc7_p111_overlap.h`, `MC7_MERGE_QUERY`): passe continuado não é mais encerrado antes da contagem de amostras depois de 120 partes seguidas sem precisar; um desenho que precise marca o passe para sempre (e fica um quadro sem o corte, contado em "too late"). Sombra ou luz piscando uma vez no DB: olhar essa contagem.
+Medição nova: `P121 measured in turns` alterna com e sem a cada 16 quadros (2400 quadros) e dá ms de GPU por quadro. Uma medição por versão: `p121_ab_start`.
+Testes: `test_p134_keep.c`, `test_p111_overlap.c` com `T_CALM=1` e `-DP133_FREE=2`, `test_p130_rows.c` em pedaços.
+Não testado em aparelho.
