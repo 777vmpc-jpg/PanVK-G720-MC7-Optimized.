@@ -161,12 +161,28 @@ finder:;
     { uint32_t t[3] = {0x94000001u, 0xb0000003u, 5}, u[3] = {0x97000001u, 0xf0123463u, 5}; assert(mc7_hx_code_hash(t, 3) == mc7_hx_code_hash(u, 3)); u[2] ^= 1; assert(mc7_hx_code_hash(t, 3) != mc7_hx_code_hash(u, 3)); }
     if (argc > 1) {
         FILE *fl = fopen(argv[1], "rb"); assert(fl && !fseek(fl, 0, SEEK_END)); const long sz = ftell(fl); rewind(fl);
-        uint32_t *lib = malloc((size_t)sz); assert(lib && fread(lib, 1, (size_t)sz, fl) == (size_t)sz); fclose(fl);
-        memset(&l, 0, sizeof l); const uint64_t t0 = mc7_hs_now(); mc7_hx_find(&l, lib, (size_t)sz / 4);
+        uint8_t *raw = malloc((size_t)sz); assert(raw && fread(raw, 1, (size_t)sz, fl) == (size_t)sz); fclose(fl);
+        /* its segments at their places, as when it is loaded */
+        const ElfW(Ehdr) *eh = (const void *)raw; const ElfW(Phdr) *ph = (const void *)(raw + eh->e_phoff); uint32_t *lib = mmap(NULL, 64u << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0), *text = NULL; size_t words = 0;
+        assert(lib != MAP_FAILED); memset(&l, 0, sizeof l); l.base = (uintptr_t)lib;
+        for (unsigned i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_LOAD) {
+            assert(ph[i].p_vaddr + ph[i].p_filesz < 64u << 20); uint8_t *to = (uint8_t *)lib + ph[i].p_vaddr; memcpy(to, raw + ph[i].p_offset, ph[i].p_filesz);
+            if (ph[i].p_flags & PF_X) { text = (uint32_t *)to; words = ph[i].p_filesz / 4; } else if (!l.ro_hi) { l.ro_lo = (uintptr_t)to; l.ro_hi = l.ro_lo + ph[i].p_filesz; }
+        }
+        free(raw); assert(text);
+        const uint64_t t0 = mc7_hs_now(); mc7_hx_find(&l, text, words);
         for (unsigned f = 0; f < MC7_HX_FNS; f++) { printf("P118: %s %u place(s), first at %#zx\n", mc7_hx_sig[f].name, l.hits[f], l.fn[f] ? (size_t)(l.fn[f] - lib) * 4 : 0); assert(l.hits[f] == 1); }
         printf("P118: looked through in %.1f ms\n", (double)(mc7_hs_now() - t0) / 1e6);
-        for (unsigned f = 0; f < MC7_HX_FNS; f++) { uint32_t *x = l.fn[f] + mc7_hx_sig[f].words / 2; struct mc7_hx_lib m; memset(&m, 0, sizeof m); *x ^= 1u << 7; mc7_hx_find(&m, lib, (size_t)sz / 4); assert(!m.hits[f]); *x ^= 1u << 7; }
-        free(lib);
+        /* exec in a build whose strings lie elsewhere in their pages (196's on the device): the same; with a register or its table another: not */
+        { uint32_t *x = l.fn[MC7_HX_EXEC], at = 0, adds = 0; const size_t n = mc7_hx_sig[MC7_HX_EXEC].words; uint32_t *was = malloc(n * 4); memcpy(was, x, n * 4); struct mc7_hx_lib m;
+          for (size_t i = 0; i + 1 < n; i++) if ((x[i] & 0x9f000000u) == 0x90000000u && (x[i + 1] & 0xffc00000u) == 0x91000000u && i != MC7_HX_TABLE && mc7_hx_adrp(x + i) < l.ro_hi) { x[i + 1] ^= 0x155u << 10; adds++; at = (uint32_t)i + 1; }
+          assert(adds > 20 && mc7_hx_code_hash(x, n) != mc7_hx_code_hash(was, n));
+#define AGAIN (memset(&m, 0, sizeof m), m.ro_lo = l.ro_lo, m.ro_hi = l.ro_hi, m.base = (uintptr_t)lib, mc7_hx_find(&m, x, n), m.hits[MC7_HX_EXEC])
+          assert(AGAIN == 1); x[at] ^= 1; assert(!AGAIN && m.odd == x); mc7_hx_tell(&m, say); x[at] ^= 1; x[0xa8 / 4] ^= 1u << 12; assert(!AGAIN); x[0xa8 / 4] ^= 1u << 12;
+          uint16_t *t = (uint16_t *)(mc7_hx_adrp(x + MC7_HX_TABLE) + ((x[MC7_HX_TABLE + 1] >> 10) & 0xfff)); t[20] ^= 1; assert(!AGAIN); t[20] ^= 1; assert(AGAIN == 1);
+          memcpy(x, was, n * 4); free(was); printf("P118: exec found with %u addresses moved, not with a register or its table changed\n", adds); }
+        for (unsigned f = 0; f < MC7_HX_FNS; f++) { uint32_t *x = l.fn[f] + mc7_hx_sig[f].words / 2; struct mc7_hx_lib m; memset(&m, 0, sizeof m); m.ro_lo = l.ro_lo; m.ro_hi = l.ro_hi; *x ^= 1u; mc7_hx_find(&m, text, words); assert(!m.hits[f]); *x ^= 1u; }
+        munmap(lib, 64u << 20);
     }
     mc7_hx_install(15, say); char s[600]; assert(!mc7_hx_format(s, sizeof s)); mc7_hx_on = 1; assert(mc7_hx_format(s, sizeof s) > 0); puts(s);
     (void)mc7_tm_scan178; (void)mc7_tm_cached182; (void)mc7_hs_install; (void)mc7_hs_format;

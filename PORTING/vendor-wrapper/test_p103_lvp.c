@@ -16,7 +16,7 @@ static VkImage img;static VkBuffer rb;static float *px;static VkCommandPool cp;s
 static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: 4 levels held, by address */
 #define TW 40
 #define TH 24
-static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);static uint32_t b[12][65536];static int k;uint32_t *w=b[k++];*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
+static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);uint32_t *w=calloc(65536,4);assert(w);*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
 static uint32_t mem(uint32_t bits,VkMemoryPropertyFlags want){VkPhysicalDeviceMemoryProperties m;vkGetPhysicalDeviceMemoryProperties(pd,&m);
  for(uint32_t i=0;i<m.memoryTypeCount;i++)if((bits>>i&1)&&(m.memoryTypes[i].propertyFlags&want)==want)return i;
  abort();}
@@ -212,6 +212,19 @@ static int level(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  *pitch=n?sum/n*255:0;printf("P106 %s, %u %%: level %.3f, %u wrong, pitch %.0f, white %.0f\n",name,percent,s,bad,*pitch,255*(double)p101_curve(p106_tone(1,(float)s),bd));
  free(vv);free(p);return bad>W*H/500;
 }
+/* 197: what the driver has now: the level alone, no bend for the whites, then the lighter dark tones; menus with those only */
+static int even(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,double *before,double *after){
+ size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,P119_EVEN,100,0,&vn),*p=p119_last(hw,hn,0,P119_SHADE,&pn);assert(vv&&p);
+ static float was[W*H*4];const VkViewport full={0,0,W,H,0,1};draw(pipe_(mod(hv,hvn),mod(hw,hn)),-1,full);memcpy(was,px,sizeof was);
+ const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);const double s=level_of(P119_EVEN/100.0);unsigned bad=0,n=0;double x=0,y=0,white=0;
+ for(int menu=1;menu>=0;menu--){VkViewport at=full;if(!menu)at.minDepth=at.maxDepth=P101_Z_PLAY;draw(b,-1,at);
+  for(int i=0;i<W*H;i++){const float *q=was+i*4,*g=px+i*4;const float l=.2126f*q[0]+.7152f*q[1]+.0722f*q[2],k=menu||!(l>0)?1:p106_tone(l,(float)s)/l,m=k*fmaxf(q[0],fmaxf(q[1],q[2])),f=k*p119_factor(m,P119_SHADE);
+   for(int j=0;j<3;j++)bad+=!NEAR(g[j],q[j]*f,1.5e-3);
+   if(!menu&&l>white)white=l;
+   if(!menu&&g[1]>1.1f*g[0]&&g[0]>1.2f*g[2]){x+=(double)l;y+=.2126*g[0]+.7152*g[1]+.0722*g[2];n++;}}}
+ *before=n?x/n*255:0;*after=n?y/n*255:0;printf("P119 %s: level %.3f, %u wrong, pitch %.0f -> %.0f, white %.0f -> %.0f\n",name,s,bad,*before,*after,255*white,255*(double)p106_tone((float)white,(float)s));
+ return bad>W*H/250;
+}
 /* 188, 189: the level held. A picture's own level at a cut, the same one while the picture trembles, close behind when the game's own light
  * moves; the scenes' share at a cut and slowly inside a shot. */
 static double held_draw(VkPipeline p,uint32_t scene){VkViewport at={0,0,W,H,P101_Z_PLAY,P101_Z_PLAY};first_instance=scene;draw(p,-1,at);first_instance=0;return px[(20*W+7)*4+1];}
@@ -320,6 +333,8 @@ int main(int c,char **v){
    free(p);
   }
   /* P106 with the host's own vertex shaders: SGSR 1 behind fsr.vert, the turned copy behind rot.vert */
+  /* 197: the level and the lighter dark tones in one shader, for each of the host's */
+  for(int i=0;i<5;i++)for(int m=0;m<4;m++){size_t hn,on2=0;const uint32_t *hw=load(v[5+i],&hn);uint32_t *o2=p119_last(hw,hn,m&1?kept_at:0,m&2?60:0,&on2);assert(o2&&on2>hn);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p119-last-%d%d.spv",v[10],i,m);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,on2,h)==on2);fclose(h);free(o2);}
   size_t fvn,rvn,sn,cn;const uint32_t *fv=load(v[11],&fvn),*rv=load(v[12],&rvn),*sw=load(v[5],&sn),*cw=load(v[9],&cn);
   size_t z2=0;assert(!p106_vertex(fv,fvn,0,80,0,&z2)&&!p106_vertex(sw,sn,100,80,0,&z2)&&!p106_vertex(fv,fvn-1,100,80,0,&z2));
   for(int i=0;i<4;i++){const uint64_t at=i>1?kept_at:0;size_t vn2=0;uint32_t *o2=p106_vertex(i&1?rv:fv,i&1?rvn:fvn,100,80,at,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
@@ -332,7 +347,9 @@ int main(int c,char **v){
    const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH},r_[6]={1,0,0,1,0,0};
    memset(push,0,sizeof push);memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);if(level("SGSR 1",fv,fvn,sw,sn,100,&g))return 1;
    if(shots[i].rows&&!(g>=shots[i].lo&&g<=shots[i].hi)){puts("FAIL pitch out of range");return 1;}
-   memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
+   {double b4,now;if(even("SGSR 1",fv,fvn,sw,sn,&b4,&now))return 1;if(shots[i].rows&&(now>127||(b4<112&&now<b4))){puts("FAIL a pitch brighter than play, or a dark one darker");return 1;}}
+   memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);{double b4,now;if(even("turned copy",rv,rvn,cw,cn,&b4,&now))return 1;}
+   if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
   if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn))return 1;
@@ -340,6 +357,7 @@ int main(int c,char **v){
   if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
+  assert(p119_even(NULL)==120&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==120);
   assert(p119_percent(NULL)==60&&!p119_percent("0")&&p119_percent("35")==35&&p119_percent("900")==100&&p119_percent("x")==60&&p119_percent("-4")==60);
   static const int in[6]={10,80,118,200,255,0},out[6]={15,96,129,201,255,0};for(int i=0;i<6;i++)assert(NEAR((float)in[i]*p119_factor((float)in[i]/255,60),out[i],.6));
   for(uint32_t k=1;k<=100;k++){float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*p119_factor(y,k);assert(g>last&&g>=y&&g<=1);last=g;}}

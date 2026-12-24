@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.196-HOST-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.197-EVEN-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3402,6 +3402,11 @@ static bool p99_on(void) {
  * tones at 151, there 90 and 219; build 176, with the exposure repaired (P97's mean, P98) and nothing else, had 94 and 229. The repairs stay. MC7_FC_LIGHT=1: as in 193,
  * with MC7_FC_LEVEL, MC7_FC_SCENE, MC7_FC_HILIGHT, MC7_FC_REPLAY and MC7_FC_DIM, which do nothing without it. */
 static bool p195_light(void) { const char *e = getenv("MC7_FC_LIGHT"); return e && !strcmp(e, "1"); }
+/* 118.40.197: but no shot brighter than play. The game's own light has the pitch at 118 of 255 in play and at 138 and more in others (corners, goals: the user of 196 saw
+ * a goal "very bright"). P106's measurement holds those at play's level, the same for every kind of shot; play and darker shots stay as the game has them, and no
+ * bend for the whites. MC7_FC_EVEN=<percent, 40 to 160>, 120 unless set, 0 off. With MC7_FC_LIGHT=1: MC7_FC_LEVEL and MC7_FC_SCENE as in 193. */
+static uint32_t p197_level(void) { return p195_light() ? p106_level(getenv("MC7_FC_LEVEL")) : p119_even(getenv("MC7_FC_EVEN")); }
+static uint32_t p197_scene(void) { return p195_light() ? p106_scene(getenv("MC7_FC_SCENE")) : 100u; }
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static void p99_area(VkRect2D a) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p99_size t[P99_SIZES]; static uint64_t last; static unsigned n;
@@ -3576,7 +3581,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescript
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
     const VkDescriptorSetLayoutBinding *b = ci && !ci->pNext && !ci->flags && ci->bindingCount == 1 ? ci->pBindings : NULL;
-    if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p195_light() || !p106_level(getenv("MC7_FC_LEVEL"))) return f(dev, ci, a, out);
+    if (!b || b->binding || b->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->descriptorCount != 1 || b->stageFlags != VK_SHADER_STAGE_FRAGMENT_BIT || b->pImmutableSamplers || !p99_on() || !p197_level()) return f(dev, ci, a, out);
     VkDescriptorSetLayoutBinding w = *b; w.stageFlags |= P106_STAGES;
     VkDescriptorSetLayoutCreateInfo c = *ci; c.pBindings = &w;
     const VkResult r = f(dev, &c, a, out);
@@ -3664,7 +3669,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     const bool measured = p106_measured, lit = p106_lit; const unsigned slot = p106_slot; p106_measured = p106_lit = false;
     const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
     if (!what && ci && ci->pCode && !(ci->codeSize % 4) && atomic_load_explicit(&p106_open, memory_order_relaxed) && p99_on()) {
-        const uint32_t percent = p106_level(getenv("MC7_FC_LEVEL")), scene = p106_scene(getenv("MC7_FC_SCENE"));
+        const uint32_t percent = p197_level(), scene = p197_scene();
         size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, 0, &vn);
         unsigned mine = P106_SLOTS; bool light = false;
         if (v) {   /* one of the host's two: its own place to keep the level, if the device can */
@@ -3683,14 +3688,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     if (!p195_light()) {
-        /* P119 (118.40.196): dark tones a little lighter, by the pixel alone */
+        /* 197: no shot brighter than play (P106), then P119 (118.40.196): dark tones a little lighter, by the pixel alone */
         const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
-        size_t n = 0; char err[160] = ""; uint32_t *w = first ? NULL : p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
+        size_t n = 0; char err[160] = ""; bool even = false;
+        uint32_t *w = measured ? p119_last(ci->pCode, ci->codeSize / 4, !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, first ? 0 : shade, &n) : NULL;
+        if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
+        even = w != NULL;
+        if (!w && !first) w = p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
         if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
         VkResult r = VK_ERROR_INITIALIZATION_FAILED;
         if (w) { VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4; r = f(dev, &m, a, out); free(w); }
-        if (!said) LOGI("P119 FC light: the game's own; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", what,
-            r == VK_SUCCESS ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
+        if (r == VK_SUCCESS && even) atomic_fetch_add(&p103_made, 1);
+        if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
+            r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));

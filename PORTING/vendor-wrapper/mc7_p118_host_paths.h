@@ -20,7 +20,8 @@
  *     12 % of FC 27's thread.
  *
  * As P108: each function is found by its whole machine code (every word, only the addresses of calls and pages left open), changed only when exactly one place fits,
- * else left alone, and the log says which. MC7_HOST_READ=0, MC7_HOST_PENDING=0, MC7_HOST_WALK=0, MC7_HOST_HASH=0 leave the one or the other as the host has it. */
+ * else left alone, and the log says which. 197: exec names 108 strings and tables, whose places in the page are different in the published build (it was left alone
+ * in the 196 run): its hash leaves the numbers in instructions open, not the instructions, registers and branches, and its jump table is compared too. MC7_HOST_READ=0, MC7_HOST_PENDING=0, MC7_HOST_WALK=0, MC7_HOST_HASH=0 leave the one or the other as the host has it. */
 #pragma once
 #include <pthread.h>
 #include <sys/syscall.h>
@@ -264,16 +265,43 @@ __attribute__((used)) static uint64_t mc7_hh_hash(uintptr_t lo, uintptr_t hi) {
 enum { MC7_HX_PENDING, MC7_HX_EXEC, MC7_HX_HASH, MC7_HX_EDGES, MC7_HX_FNS };
 /* host 0.2.2.1 (b208b0cc8ca4), NDK r28c: words, the first two, and the hash of all with the calls' and the pages' addresses left out */
 static const struct { const char *name; uint32_t words, w0, w1; uint64_t hash; } mc7_hx_sig[MC7_HX_FNS] = {
-    {"vka_tex_gw_tbuf_pending", 130, 0xa9bd7bfd, 0xa90157f6, 0x91cb9ab802c9996bull}, {"exec", 4102, 0xfc190fe8, 0xa9017bfd, 0x67ddda243073eb05ull},
+    {"vka_tex_gw_tbuf_pending", 130, 0xa9bd7bfd, 0xa90157f6, 0x91cb9ab802c9996bull}, {"exec", 4102, 0xfc190fe8, 0xa9017bfd, 0xe34d19b08315af9cull},
     {"ft_hash", 41, 0xd28f82a9, 0xcb000028, 0xeafdcf16fb602206ull}, {"img_edges_take", 126, 0xb4000080, 0xf940e008, 0x4f182fa717fc0787ull},
 };
 static uint32_t mc7_hx_mask(uint32_t w) { return (w & 0xfc000000u) == 0x94000000u ? 0x94000000u : (w & 0x9f000000u) == 0x90000000u ? w & 0x9f00001fu : w; }
+/* 197, for exec: the numbers in add and sub, in loads and stores and in moves open as well */
+static uint32_t mc7_hx_shape(uint32_t w) {
+    if ((w & 0x1f800000u) == 0x11000000u || (w & 0x3b000000u) == 0x39000000u) return w & ~(0xfffu << 10);
+    if ((w & 0x1f800000u) == 0x12800000u) return w & ~(0xffffu << 5);
+    return mc7_hx_mask(w);
+}
+static uint64_t mc7_hx_shape_hash(const uint32_t *w, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; i++) { h = (h ^ mc7_hx_shape(w[i])) * 0x100000001b3ull; h ^= h >> 29; }
+    return h;
+}
+static uintptr_t mc7_hx_adrp(const uint32_t *w) {   /* the page an adrp names */
+    const int64_t imm = (int64_t)((uint64_t)(((*w >> 5) & 0x7ffff) << 2 | ((*w >> 29) & 3)) << 43) >> 31;
+    return (uintptr_t)((int64_t)((uintptr_t)w & ~(uintptr_t)4095) + imm);
+}
+enum { MC7_HX_TABLE = 286, MC7_HX_OPS = 57 };   /* exec's adrp and add of its jump table; one 16-bit distance for each command from END on */
+#define MC7_HX_TABLE_HASH 0x2306124699fafa7bull
+/* The words that are changed in exec, one for one, and where its table leads. */
+static bool mc7_hx_exec_same(const uint32_t *w, uintptr_t lo, uintptr_t hi) {
+    static const uint32_t head[4] = {0xaa1a03f3u, 0xf8408679u, 0xd360ff35u, 0x51006734u};
+    if (memcmp(w + 0xa4 / 4, head, sizeof head)) return false;
+    const uintptr_t t = mc7_hx_adrp(w + MC7_HX_TABLE) + ((w[MC7_HX_TABLE + 1] >> 10) & 0xfff);
+    if ((t & 1) || t < lo || t + 2 * MC7_HX_OPS > hi) return false;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (unsigned i = 0; i < MC7_HX_OPS; i++) { uint16_t v; memcpy(&v, (const void *)(t + 2 * i), 2); h = (h ^ v) * 0x100000001b3ull; h ^= h >> 29; }
+    return h == MC7_HX_TABLE_HASH;
+}
 static uint64_t mc7_hx_code_hash(const uint32_t *w, size_t n) {
     uint64_t h = 0xcbf29ce484222325ull;
     for (size_t i = 0; i < n; i++) { h = (h ^ mc7_hx_mask(w[i])) * 0x100000001b3ull; h ^= h >> 29; }
     return h;
 }
-struct mc7_hx_lib { unsigned libs, hits[MC7_HX_FNS]; uint32_t *fn[MC7_HX_FNS]; uintptr_t base; _Atomic(void *) *slot[2]; unsigned slots[2]; uintptr_t relro_lo, relro_hi; };
+struct mc7_hx_lib { unsigned libs, hits[MC7_HX_FNS]; uint32_t *fn[MC7_HX_FNS]; uintptr_t base; _Atomic(void *) *slot[2]; unsigned slots[2]; uintptr_t relro_lo, relro_hi, ro_lo, ro_hi; const uint32_t *odd; };   /* ro: what of it can be read before the code; odd: an exec that is another one */
 static void mc7_hx_find(struct mc7_hx_lib *l, uint32_t *w, size_t n) {
     const uint32_t a = mc7_hx_sig[0].w0, b = mc7_hx_sig[1].w0, c = mc7_hx_sig[2].w0, d = mc7_hx_sig[3].w0;
     for (size_t i = 0; i + 1 < n; i++) {
@@ -281,7 +309,9 @@ static void mc7_hx_find(struct mc7_hx_lib *l, uint32_t *w, size_t n) {
         if ((x != a) & (x != b) & (x != c) & (x != d)) continue;
         for (unsigned f = 0; f < MC7_HX_FNS; f++) {
             if (x != mc7_hx_sig[f].w0 || w[i + 1] != mc7_hx_sig[f].w1 || n - i < mc7_hx_sig[f].words) continue;
-            if (mc7_hx_code_hash(w + i, mc7_hx_sig[f].words) == mc7_hx_sig[f].hash && !l->hits[f]++) l->fn[f] = w + i;
+            const uint64_t h = f == MC7_HX_EXEC ? mc7_hx_shape_hash(w + i, mc7_hx_sig[f].words) : mc7_hx_code_hash(w + i, mc7_hx_sig[f].words);
+            if (h != mc7_hx_sig[f].hash || (f == MC7_HX_EXEC && !mc7_hx_exec_same(w + i, l->ro_lo, l->ro_hi))) { if (f == MC7_HX_EXEC) l->odd = w + i; continue; }
+            if (!l->hits[f]++) l->fn[f] = w + i;
         }
     }
 }
@@ -297,6 +327,7 @@ static int mc7_hx_lib_cb(struct dl_phdr_info *info, size_t size, void *arg) {
         const ElfW(Phdr) *ph = &info->dlpi_phdr[i]; const uintptr_t a = l->base + ph->p_vaddr;
         if (ph->p_type == PT_DYNAMIC) dyn = (const ElfW(Dyn) *)a;
         if (ph->p_type == PT_GNU_RELRO) { l->relro_lo = a; l->relro_hi = a + ph->p_memsz; }
+        if (ph->p_type == PT_LOAD && !(ph->p_flags & PF_W) && (ph->p_flags & PF_R) && !(ph->p_flags & PF_X) && !l->ro_hi) { l->ro_lo = a; l->ro_hi = a + ph->p_filesz; }   /* (comes first) */
         if (ph->p_type == PT_LOAD && (ph->p_flags & PF_X) && (ph->p_flags & PF_R) && !(a & 3)) mc7_hx_find(l, (uint32_t *)a, ph->p_filesz / 4);
     }
     uintptr_t rel = 0, sym = 0, str = 0; size_t rn = 0;
@@ -353,10 +384,6 @@ static int mc7_hx_jump(uint32_t *at, void *to) {   /* 0 = done, else errno; as m
     (void)mprotect((void *)lo, hi - lo, PROT_READ | PROT_EXEC);
     return 0;
 }
-static uintptr_t mc7_hx_adrp(const uint32_t *w) {   /* the page an adrp names */
-    const int64_t imm = (int64_t)((uint64_t)(((*w >> 5) & 0x7ffff) << 2 | ((*w >> 29) & 3)) << 43) >> 31;
-    return (uintptr_t)((int64_t)((uintptr_t)w & ~(uintptr_t)4095) + imm);
-}
 /* The words at the places that are changed, as they are in that build (the hash says so too). */
 static int mc7_hx_set(struct mc7_hx_lib *l, unsigned f) {
     uint32_t *w = l->fn[f]; int e;
@@ -394,6 +421,31 @@ static int mc7_hx_reads(const struct mc7_hx_lib *l) {
 #endif
 enum { MC7_HX_WANT_READ = 1, MC7_HX_WANT_PENDING = 2, MC7_HX_WANT_WALK = 4, MC7_HX_WANT_HASH = 8 };
 static unsigned mc7_hx_on;   /* what was installed */
+/* An exec that is not the known one: which of its 64-word blocks are others (32 bits of their shape's hash), and the words of the first of them, for the log. */
+__attribute__((unused)) static void mc7_hx_tell(const struct mc7_hx_lib *l, void (*say)(const char *)) {
+    static const uint32_t was[65] = {
+        0x2f1a426a, 0xc6a728c7, 0x719bd836, 0xd252939e, 0x27f78052, 0xb0ffb940, 0xcd1225dd, 0x96dfe18d, 0x2c953788, 0x86acc8a4, 0xb15b4312,
+        0xc3fe695b, 0x7a63216f, 0x4fccaf28, 0xa6b83a62, 0xd416c883, 0xf781b11e, 0x1ef5c466, 0xb52f1e01, 0x0a22a8b3, 0xd6b5944d, 0xb04b60e2,
+        0xe2b4a022, 0x117a81a8, 0x2a893a8d, 0x946ab3e8, 0x7e75b67d, 0xf7947e8c, 0x1382b6bd, 0xdabefc64, 0x02d7f586, 0x1de0ce87, 0xe540fe93,
+        0x1746d41c, 0x1f11c101, 0xabdaa4ff, 0x009b0a37, 0xd24dba45, 0x862ecb3f, 0x668cf7d2, 0x89cf7642, 0x545ccd03, 0xa1bb4bd3, 0x4e9cde47,
+        0x09555056, 0x18148fcc, 0xceeef464, 0xbb24e61e, 0xcebeed50, 0xaf7af030, 0x0e9656f8, 0xb7973da7, 0xb8933f30, 0xebad61e0, 0x7ceaf78c,
+        0x31556184, 0xbb2140ad, 0x64fe6fce, 0xa43c2f2c, 0x0053022f, 0x5ed80d1c, 0x34dc7bd1, 0xb8a65995, 0xa0045135, 0xee4f2bca};
+    const uint32_t *w = l->odd; char s[720]; unsigned o = 0, bad = 0, told = 0;
+    o = (unsigned)snprintf(s, sizeof s, "P118 exec at %#llx is another one, blocks:", (unsigned long long)((uintptr_t)w - l->base));
+    for (unsigned b = 0; b < 65; b++) {
+        const size_t n = b < 64 ? 64 : mc7_hx_sig[MC7_HX_EXEC].words - 64 * 64;
+        if ((uint32_t)mc7_hx_shape_hash(w + b * 64, n) == was[b]) continue;
+        bad++; if (o < sizeof s - 8) o += (unsigned)snprintf(s + o, sizeof s - o, " %u", b);
+    }
+    snprintf(s + o, sizeof s - o, " (%u; none: its jump table)", bad); say(s);
+    for (unsigned b = 0; b < 65 && told < 6; b++) {
+        const size_t n = b < 64 ? 64 : mc7_hx_sig[MC7_HX_EXEC].words - 64 * 64;
+        if ((uint32_t)mc7_hx_shape_hash(w + b * 64, n) == was[b]) continue;
+        o = (unsigned)snprintf(s, sizeof s, "P118 exec block %u:", b);
+        for (size_t i = 0; i < n; i++) o += (unsigned)snprintf(s + o, sizeof s - o, " %08x", w[b * 64 + i]);
+        say(s); told++;
+    }
+}
 static void mc7_hx_install(unsigned want, void (*say)(const char *)) {
     static const unsigned bit[MC7_HX_FNS] = {MC7_HX_WANT_PENDING, MC7_HX_WANT_WALK, MC7_HX_WANT_HASH, MC7_HX_WANT_HASH};
     struct mc7_hx_lib l; char s[240]; memset(&l, 0, sizeof l);
@@ -412,6 +464,7 @@ static void mc7_hx_install(unsigned want, void (*say)(const char *)) {
         snprintf(s, sizeof s, "P118 %s: %s (%u places, at %#llx, errno %d)", mc7_hx_sig[f].name, !e ? "replaced" : l.hits[f] ? "left alone" : "not in the library as known: left alone",
                  l.hits[f], l.fn[f] ? (unsigned long long)((uintptr_t)l.fn[f] - l.base) : 0ull, e); say(s);
     }
+    if ((want & MC7_HX_WANT_WALK) && !l.hits[MC7_HX_EXEC] && l.odd) mc7_hx_tell(&l, say);
 #else
     (void)want; (void)bit;
 #endif

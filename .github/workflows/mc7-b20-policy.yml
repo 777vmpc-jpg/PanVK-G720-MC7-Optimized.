@@ -1,7 +1,7 @@
-name: MC7 196 host paths policy
+name: MC7 197 even light policy
 on:
   push:
-    branches: [mali/mc7-196-host-paths]
+    branches: [mali/mc7-197-even-light]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1010,3 +1010,12 @@ Sobra no Sparking! ZERO: a GPU, 21 a 25 ms por quadro. O shader 721151ec1561911e
 Testes: `test_p118_host_paths.c` (x86, thread sanitizer, qemu); **`test_p118_host_lib.c <libnxhost.so>`** (fora do CI: carrega a biblioteca do host sob qemu-aarch64 e compara toda a memória dela com o código original e com o trocado; pegou x1/x2 vivos depois dos laços de `img_edges_take`); `test_p103_lvp` com o P119.
 Ler no próximo log: linhas `P118` (lugares, contagens) e `P119`; `vk-replay` por quadro nos dois jogos.
 Não testado em aparelho.
+
+## 118.40.197 — caminho dos comandos do Sparking! ZERO ligado de verdade; luz igual em todas as câmeras do FC
+196 no aparelho. Sparking! ZERO em luta: 50 a 54 fps com o aparelho frio, 42 a 47 depois de ~5 min (CPU presa em 1,5 GHz); era 32 a 39. `vk-replay` 98 % ocupada, 43 % em `vka_state_op` + `exec`: **o P118 do `exec` não ligou** ("not in the library as known"). A função aponta 108 vezes para textos e tabelas, que no APK publicado ficam em outro lugar da página; as outras três funções não apontam para nenhum.
+P118: `exec` reconhecido por `mc7_hx_shape` (números de add/sub, load/store e mov abertos; instruções, registradores e desvios fechados), as quatro palavras trocadas uma a uma e a tabela de saltos (57 distâncias). Se ainda não bater, `mc7_hx_tell` diz os blocos de 64 palavras diferentes e mostra as palavras de até seis.
+FC, usuário: "teve uma parte que ficou muito luminosa, na parte que eles fizeram o gol"; quer gramado e cenas iguais. A luz do jogo pura tem grama a 118 na partida e 138 ou mais em outras câmeras. `p197_level()`: a medição do P106 (compute) volta, só para baixar o que passa da partida: 120 %, mesmo alvo para todos os tipos de cena, sem joelho nos brancos; depois o P119. Simulado nos 43 quadros do vídeo da 195: grama de 92 a 120 (196: 92 a 144). `MC7_FC_EVEN`, 0 desliga. `MC7_FC_LIGHT=1` continua igual à 193.
+Leituras diretas no FC: 5,9 MB em 2 ms, ~1,3 ms por quadro.
+Próximo no Sparking! ZERO, se o `exec` ligar: GPU, 18 a 19 ms (TAA 721151ec1561911e 3,3 ms).
+Testes: `test_p118_host_paths.c <libnxhost.so>` com 104 endereços trocados, um registrador e a tabela; `test_p103_lvp` com `even()` (grama 106, 146 e 165 vira 117, 121 e 121).
+Não testado em aparelho.

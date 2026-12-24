@@ -6,11 +6,18 @@
  * 1 + k (1-m)^3: with k = 0.6 a grey of 10 becomes 15, 80 becomes 96,
  * 118 becomes 129, 200 becomes 201 (a pitch of luma 80, whose green is brighter: 92; one of 118: 125), white stays white, the hue stays, nothing clips. It depends on the pixel alone,
  * not on the picture, the shot or the frame before: nothing can flicker or jump with it, unlike what 178 to 194 did. No measurement, no descriptor, no pass.
+ * 197: before it, in the same draw, P106 holds shots brighter than play at play's level (p119_last): see p197_level in mc7_vendor_hal.c.
  * MC7_FC_SHADE=<k in percent, 1 to 100>, 60 unless set; 0 off. With MC7_FC_LIGHT=1 (the curves of 193) it is not used.
  * FSR 1's first pass (EASU) is left as it is: RCAS follows it, and it would count twice. */
 #pragma once
 #include "mc7_p103_present.h"
-enum { P119_SHADE = 60 };
+enum { P119_SHADE = 60, P119_EVEN = 120 };
+/* MC7_FC_EVEN: percent of P106's level, 40 to 160; 0 off; anything else the default */
+static inline uint32_t p119_even(const char *s) {
+    if (!s || !*s) return P119_EVEN;
+    char *end; const long v = strtol(s, &end, 10);
+    return *end || v < 0 ? P119_EVEN : !v ? 0u : v < 40 ? 40u : v > 160 ? 160u : (uint32_t)v;
+}
 static inline uint32_t p119_percent(const char *s) {
     if (!s || !*s) return P119_SHADE;
     char *end; const long v = strtol(s, &end, 10);
@@ -73,4 +80,11 @@ static inline uint32_t *p119_shade(const uint32_t *w, size_t n, uint32_t percent
     }
 #undef P
     o[3] = id; *on = k; return o;
+}
+/* The host's last pixel shader with P106's level (its vertex shader hands it on; no bend for the whites) and then the lighter dark tones, or without them (0). */
+static inline uint32_t *p119_last(const uint32_t *w, size_t n, uint64_t state, uint32_t percent, size_t *on) {
+    size_t k = 0; uint32_t *a = p103_curve_level(w, n, 0, 0, true, state, &k);
+    if (!a || !percent) { *on = k; return a; }
+    uint32_t *b = p119_shade(a, k, percent, on); free(a);
+    return b;
 }
