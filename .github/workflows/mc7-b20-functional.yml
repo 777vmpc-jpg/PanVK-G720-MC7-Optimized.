@@ -1,7 +1,7 @@
 name: MC7 b20 functional software and ARM64 validation
 on:
   push:
-    branches: [mali/mc7-202-even-light-sky]
+    branches: [mali/mc7-203-less-gpu]
     paths: ['.github/workflows/mc7-b20-functional.yml', 'lab/**', 'PORTING/vendor-wrapper/**']
   workflow_dispatch:
 concurrency:

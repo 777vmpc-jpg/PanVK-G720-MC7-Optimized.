@@ -1,7 +1,7 @@
-name: MC7 202 even light and sky policy
+name: MC7 203 less GPU work policy
 on:
   push:
-    branches: [mali/mc7-202-even-light-sky]
+    branches: [mali/mc7-203-less-gpu]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

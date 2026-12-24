@@ -1082,3 +1082,14 @@ Diagnóstico: 58 a 60 fps da 178 era o jogo em 1000x568 (o borrado recusado). RA
 DB: sem log da 201 ainda (P126 e contagem do P120).
 Testes: `test_p103_lvp` (`plain()`), `test_p112_run.c` (P127 contra a regra em C), `test_p128_watch.c`.
 Não testado em aparelho.
+
+## 118.40.203 — menos trabalho de GPU por quadro
+202 no aparelho (FC e DB, dois vídeos). Usuário: fps caindo, acha que cena está presa em 30, quer 60 e menos ms em tudo. Luz sem queixa.
+Não há trava de 30: `DM_FPS_TARGET=60`, ForceSimRate/MaxSimFps e o regulador do jogo em 60, intervalo 1 em 100 %. Cena custa 29 a 35 ms de GPU (partida 17 a 19). Passe principal 12,2 ms de média na cena, até 20 em close; pixel shaders com 25 a 71 leituras de textura.
+P130 (`mc7_p130_rows.h`, `MC7_FC_ROWS`): por fora do P47. Envia só as linhas que a GPU copiou desde o último envio daquela imagem. As linhas são anotadas na própria camada: a tabela do espelho (24 faixas) vive cheia. Inteiro nos 4 primeiros, a cada 250 ms, e por 10 s se um lugar mudar fora das cópias. Se a torcida piscar ou parar, desligar primeiro este.
+P131 (`mc7_p131_gather.h`, `MC7_DB_GATHER`): `721151ec1561911e` do DB (3,3 ms em média, 6,2 com o aparelho quente). Profundidade por 5 `textureGather`, cor por 5 `texelFetch`, sem os caches em memória compartilhada; fica a última barreira. Travado por hash do módulo que chega em `vkCreateShaderModule`. Se a linha `P131` não aparecer no log do DB, o host mudou o módulo antes: conferir palavras. O módulo do jogo não entra no repositório; `test_p131_run <módulo.spv>` compara bit a bit.
+P132 (`mc7_p132_aniso.h`, `MC7_ANISO`): anisotropia no máximo 4, nos dois jogos. O valor pedido nunca tinha sido registrado: ler a linha `P132 samplers`. Se for tudo até 4, não houve ganho nem perda. Se o usuário achar o chão distante borrado, `MC7_ANISO=0`.
+Descartado: precisão reduzida no código de tom da saída (umas 50 contas por pixel, estimado abaixo de 0,1 ms).
+Comparar com a 202: DB perfil a cada 600 quadros, linha 320x180 `721151ec` (3,3 ms); FC passo `vka_exec.c:647` (1,1 a 1,5 ms).
+Testes: `test_p130_rows.c`, `test_p131_run.c`.
+Não testado em aparelho.

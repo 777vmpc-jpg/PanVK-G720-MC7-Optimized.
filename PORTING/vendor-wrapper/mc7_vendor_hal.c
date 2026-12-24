@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.202-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.203-FPS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2565,6 +2565,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_etc_copy_guard.h"
 #include "mc7_p111_overlap.h"
 #include "mc7_p129_crowd.h"
+#include "mc7_p130_rows.h"
+#include "mc7_p131_gather.h"
+#include "mc7_p132_aniso.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -3783,6 +3786,27 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     static atomic_uint n; const unsigned k = atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) + 1;
     if (k == 1 || k == 1000 || k == 100000) LOGI("P101 menu scene: %u frames zoomed (viewport %.0f,%.0f %.0fx%.0f -> %.0f,%.0f %.0fx%.0f)", k, was.x, was.y, was.width, was.height, z.x, z.y, z.width, z.height);
 }
+/* P131 (118.40.203): see mc7_p131_gather.h. Sparking! ZERO's temporal filter, one module; everything else goes on as it came. */
+static _Atomic(PFN_vkCreateShaderModule) p131_n_sm;
+static VKAPI_ATTR VkResult VKAPI_CALL p131_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
+    PFN_vkCreateShaderModule f = atomic_load_explicit(&p131_n_sm, memory_order_relaxed);
+    if (!f) return VK_ERROR_INITIALIZATION_FAILED;
+    if (ci && ci->pCode && ci->codeSize == P131_WORDS * 4u) {
+        size_t n = 0; char err[160] = ""; uint32_t *w = p131_direct(ci->pCode, P131_WORDS, &n);
+        if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
+        VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+        if (w) { VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4; r = f(dev, &m, a, out); free(w); }
+        LOGI("P131 DB temporal filter: %s (%u -> %zu words, result %d%s%s; MC7_DB_GATHER=0 off)", r == VK_SUCCESS ? "neighbours read from the textures, no copies in shared memory" : "as the game has it", P131_WORDS, n, r, *err ? ", " : "", err);
+        if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
+    }
+    return f(dev, ci, a, out);
+}
+static PFN_vkVoidFunction p131_wrap(const char *name, PFN_vkVoidFunction real) {
+    const char *e = getenv("MC7_DB_GATHER");
+    if (!real || !name || strcmp(name, "vkCreateShaderModule") || (e && !strcmp(e, "0"))) return real;
+    PFN_vkCreateShaderModule none = NULL, t = (PFN_vkCreateShaderModule)real;
+    return atomic_compare_exchange_strong(&p131_n_sm, &none, t) || none == t ? (PFN_vkVoidFunction)p131_shader : real;
+}
 static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name) return real;
     if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
@@ -4671,7 +4695,8 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base)))))));
-    return p1_title("/0100C49025D3E000")?p101_wrap(name,p129_wrap(name,base)):base;
+    if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p129_wrap(name,p130_wrap(name,p132_wrap(name,base))));
+    return p1_title("/010035F022078000")?p131_wrap(name,p132_wrap(name,base)):base;
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
