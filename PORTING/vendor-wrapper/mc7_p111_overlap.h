@@ -55,7 +55,7 @@ enum { P111_OWED=48,P111_SET_IMG=12,P111_ATT=18,P111_HINTS=128 };
 enum { P111_WRITES=1,P111_POOL=2,P111_ANY=3,P111_FWRITES=4,P111_FPOOL=8,P111_FANY=12,P111_ZW=16,P111_ZDYN=32 };   /* what a pipeline's shaders before the rasterizer do; its fragment shader; its depth writes */
 enum { P120_IMG=64 };
 static bool p120_on(void);
-static atomic_uint_fast64_t p120_merged,p120_split,p120_query,p120_other,p120_read,p120_held;   /* passes gone on; ended again before a draw, a query; begun otherwise */
+static atomic_uint_fast64_t p120_merged,p120_split,p120_query,p120_qfree,p120_other,p120_read,p120_held;   /* passes gone on; ended again before a draw, a query; begun otherwise */
 static atomic_bool p111_off;                      /* a table is full, or a command it cannot follow: no barrier is changed from then on */
 static atomic_uint_fast64_t p111_narrowed,p111_ended,p111_first,p111_again,p111_late;
 
@@ -254,7 +254,7 @@ struct p111_cb {
     VkImage owed[P111_OWED],ended[P111_ATT];uint32_t nowed,nended;bool owed_any,ended_any,wide;   /* wide: this command buffer keeps the host's barriers */
     bool in,known,asked;uint32_t queries;bool cond,hinted;                                        /* in a pass; its targets are known; a barrier was needed */
     VkDescriptorSet set;VkPipeline pipe;uint32_t flags;bool pushed,sure,late;struct p111_pushed push;   /* sure: the bound state needs nothing owed */
-    bool dw,zwrote,zold,merged;uint32_t held;VkImage zimg;                                       /* P120: depth writes are on; written since the pass began, and before it went on; 1 its end is kept, 2 and its barrier */
+    bool dw,zwrote,zold,merged,qwas,qzold,qtold;uint32_t held;VkImage zimg;                                       /* P120: depth writes are on; written since the pass began, and before it went on; 1 its end is kept, 2 and its barrier */
     uint32_t tread,told;                                                                           /* P120_*: sampled since the pass began, and before it went on */
     VkPipelineStageFlags bsrc;VkAccessFlags bacc,bdst;
     uint32_t natt,kind;VkImage att[P111_ATT];uint64_t key;                                        /* kind 1 a render pass, 2 dynamic rendering, 0 not to be begun again */
@@ -280,9 +280,9 @@ static void p111_say(void){
     P111_LOG("P111 passes whose pixels the next pass's geometry no longer waits for: %llu; full barriers left: %llu at the end of a command buffer, %llu before a pass that reads "
         "what was drawn in its geometry, %llu in the middle of one (late: %llu)%s",(unsigned long long)atomic_load(&p111_narrowed),(unsigned long long)atomic_load(&p111_ended),
         (unsigned long long)atomic_load(&p111_first),(unsigned long long)atomic_load(&p111_again),(unsigned long long)atomic_load(&p111_late),atomic_load(&p111_off)?"; now off":"");
-    if(atomic_load(&p120_held))P111_LOG("P120 pass ends kept %llu: the pass went on %llu times (ended after all before a draw that needs what was drawn: %llu, of them for a query %llu), "
+    if(atomic_load(&p120_held))P111_LOG("P120 pass ends kept %llu: the pass went on %llu times (ended after all before a draw that needs what was drawn: %llu, of them for a query %llu, %llu of these with no draw after it that needed it), "
         "something else came %llu times; not kept because the pass sampled its own targets or the texture pool %llu",(unsigned long long)atomic_load(&p120_held),(unsigned long long)atomic_load(&p120_merged),(unsigned long long)atomic_load(&p120_split),
-        (unsigned long long)atomic_load(&p120_query),(unsigned long long)atomic_load(&p120_other),(unsigned long long)atomic_load(&p120_read));
+        (unsigned long long)atomic_load(&p120_query),(unsigned long long)atomic_load(&p120_qfree),(unsigned long long)atomic_load(&p120_other),(unsigned long long)atomic_load(&p120_read));
 }
 static inline void p111_count(atomic_uint_fast64_t *c){atomic_fetch_add_explicit(c,1,memory_order_relaxed);}
 /* Everything it follows goes through it: asked for once by the host, so found once. */
@@ -394,6 +394,7 @@ static void p111_leave(struct p111_cb *r){
         if(r->nended==P111_ATT){r->ended_any=true;break;}
         r->ended[r->nended++]=r->att[i];
     }
+    if(r->qwas){r->qwas=false;p111_count(&p120_qfree);}
     r->in=false;
 }
 static VkRenderPass p111_load_pass(VkRenderPass rp){
@@ -553,6 +554,7 @@ static void p111_draw(VkCommandBuffer cb){                             /* in fro
     if(r->sure||r->late||!(p120_on()||p111_owes(r))){r->zwrote|=z;return;}
     const uint32_t reads=p120_on()?p120_reads(r):P120_NONE;
     /* In a pass that went on: a draw that samples what the parts before it drew, or draws the depth they sampled. */
+    if(r->qwas&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->qzold)||(z&&r->qtold)))r->qwas=false;
     if(r->merged&&((reads&P120_MORE)||((reads&P120_DEPTH)&&r->zold)||(z&&r->told)))p120_cut(cb,r);
     else if(p111_owes(r)&&p111_reads(r)){p111_need(cb,r);if(!r->late)p120_afresh(r);}
     r->zwrote|=z;r->tread|=reads;r->sure=true;
@@ -581,7 +583,12 @@ static VKAPI_ATTR void VKAPI_CALL p111_bind_pipe(VkCommandBuffer cb,VkPipelineBi
 }
 static VKAPI_ATTR void VKAPI_CALL p111_begin_query(VkCommandBuffer cb,VkQueryPool q,uint32_t i,VkQueryControlFlags f){
     struct p111_cb *r=p111_of(cb);p120_flush(cb);
-    if(r&&r->in&&r->merged){p111_count(&p120_query);p120_cut(cb,r);}               /* (inside a query it could not be ended any more) */
+    if(r&&r->in&&r->merged){                                           /* (inside a query it could not be ended any more) */
+        /* 201: the host counts Sparking! ZERO's samples from a pass's first draw to its end, so in the 199 run this was every pass that went on, 93506. Counted: how many of them would have had to be cut. */
+        const bool zold=r->zold,told=r->told!=P120_NONE;
+        p111_count(&p120_query);if(r->qwas){r->qwas=false;p111_count(&p120_qfree);}
+        p120_cut(cb,r);r->qwas=true;r->qzold=zold;r->qtold=told;r->sure=false;
+    }
     if(r&&r->in)r->queries++;
     atomic_load_explicit(&p111_n_bq,memory_order_relaxed)(cb,q,i,f);
 }

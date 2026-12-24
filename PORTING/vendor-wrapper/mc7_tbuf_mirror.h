@@ -52,7 +52,7 @@ struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; uint8_t once; };
 struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
-    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad;
+    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad, quiet; const uint8_t *no;
     unsigned nr, next, nsp; uint64_t spio[4], spn[4]; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
 };
 /* storages found for an image that was destroyed: the host makes the image of a texture again when it is drawn after a while, over the same storage */
@@ -494,7 +494,7 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         const struct mc7_tm_known *one=NULL;unsigned cnt=0;
         for(unsigned k=0;k<mc7_tm_nkn;k++){
             const struct mc7_tm_known *kn=&mc7_tm_kn[k];
-            if(kn->rows!=im->rows||kn->bpt!=im->bpt)continue;
+            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;   /* 201: not one it has refused */
             const uint8_t *p0=mc7_tm_ptr(kn->buf,kn->soff,1,NULL);
             if(!p0||p0!=kn->base)continue;
             if(!one||one->base!=kn->base)cnt++;
@@ -525,7 +525,7 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         const struct mc7_tm_known *one=NULL;unsigned cnt=0;
         for(unsigned k=0;k<mc7_tm_nkn;k++){
             const struct mc7_tm_known *kn=&mc7_tm_kn[k];
-            if(kn->rows!=im->rows||kn->bpt!=im->bpt)continue;
+            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;
             if(!one||one->base!=kn->base)cnt++;
             one=kn;
         }
@@ -767,12 +767,25 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_cbuf2khr(VkCommandBuffer cb,const VkCop
  * image of 8-byte texels was taken for the storage of the first (still alive, its own texture) and stayed unchecked for 1373 uploads (they
  * never held two probes): the mirror wrote the first one's bytes into its rows, the crowd's wrong colours. Its ranges wait, and are put
  * in once it is checked. */
+/* 118.40.201: and that storage is not offered to it as a guess again (a probe of its upload found there still counts). In the 199 and 200 tests the second 16384x16 image,
+ * which the GPU writes every few frames in some matches, was offered the first one's storage again at the upload after it had refused it, 978 times in 236 s: its own was
+ * never looked for, and the crowd's cards were drawn from the host's late bytes, lying across the hands that hold them. Caller holds mc7_tm_mu. */
+static void mc7_tm_let_go(struct mc7_tm_img *im){
+    im->no=im->base;im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->nsp=0;im->weak=0;im->weakbad=0;im->quiet=0;im->cand=NULL;
+}
 /* An image taken for a known storage without proof: the first upload with something in it must agree with guest memory there (one probe
  * is enough), else it is not that storage and is let go (its ranges too; the host's uploads put its own bytes back). Caller holds mc7_tm_mu. */
 static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn,uint64_t io0){
     uint32_t soff[MC7_TM_NPROBE];uint8_t pr[MC7_TM_NPROBE][MC7_TM_PROBE];
     const unsigned np=mc7_tm_probes_spread_d(scr,hn,MC7_TM_NPROBE,soff,pr,4);
-    if(!np)return;
+    if(!np){                                           /* 201: eight uploads that say nothing, and another image has proved that storage its own */
+        if(im->quiet<8&&++im->quiet<8)return;
+        for(unsigned i=0;i<mc7_tm_nimg;i++){
+            const struct mc7_tm_img *o=&mc7_tm_imgs[i];
+            if(o!=im&&o->base==im->base&&!o->weak){mc7_tm_let_go(im);return;}
+        }
+        return;
+    }
     unsigned m=0;
     for(unsigned j=0;j<np;j++){
         const uint8_t *q=mc7_tm_ptr(im->sbuf,im->soff+io0+soff[j],MC7_TM_PROBE,NULL);
@@ -784,7 +797,7 @@ static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t 
     static atomic_uint nlog;
     if(atomic_fetch_add_explicit(&nlog,1,memory_order_relaxed)<8)
         LOGI("P47 mirror: image 16384x%u was taken for storage %p before its upload said anything; now it says otherwise three times: let go",im->rows,(const void *)im->base);
-    im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->weak=0;im->weakbad=0;im->cand=NULL;
+    mc7_tm_let_go(im);
 }
 /* The host's own upload of rows into an image of 16384-texel rows: learn where the image is, and mark the mirrored ranges again,
  * since this upload may hold older bytes than the GPU copies wrote. */

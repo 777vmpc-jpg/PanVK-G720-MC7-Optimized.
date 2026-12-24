@@ -370,8 +370,9 @@ int main(int argc,char **argv){
     FILE *f=fopen(argv[1],"wb");CHECK(f&&fwrite(out,1,each*(NC+ND),f)==each*(NC+ND)&&fwrite(sbp,1,SLOTS*SLOT,f)==SLOTS*SLOT&&!fclose(f));
     printf("overlap %d: barriers %lu, to every stage %lu; passes begun %lu; narrowed %llu, at the end %llu, before a pass %llu, again %llu, late %llu\n",p111_on(),n_all,n_wide,n_begin,
         (unsigned long long)p111_narrowed,(unsigned long long)p111_ended,(unsigned long long)p111_first,(unsigned long long)p111_again,(unsigned long long)p111_late);
-    printf("merge %d: ends kept %llu, went on %llu, split %llu (query %llu), other %llu, own read %llu\n",p120_on(),(unsigned long long)p120_held,(unsigned long long)p120_merged,(unsigned long long)p120_split,
-        (unsigned long long)p120_query,(unsigned long long)p120_other,(unsigned long long)p120_read);
+    printf("merge %d: ends kept %llu, went on %llu, split %llu (query %llu, %llu not needed by a draw), other %llu, own read %llu\n",p120_on(),(unsigned long long)p120_held,(unsigned long long)p120_merged,(unsigned long long)p120_split,
+        (unsigned long long)p120_query,(unsigned long long)p120_qfree,(unsigned long long)p120_other,(unsigned long long)p120_read);
+    CHECK(p120_qfree<=p120_query);
     if(p120_on())CHECK(p120_merged&&p120_other&&(getenv("T_NO_OWN")||(p120_split&&p120_read)));else CHECK(!p120_held);
     /* P121: every command buffer but those recorded last was timed, with its passes */
     uint64_t cbs=p121.nrec,passes=0;for(int k=0;k<4;k++)cbs+=p121.count[k];

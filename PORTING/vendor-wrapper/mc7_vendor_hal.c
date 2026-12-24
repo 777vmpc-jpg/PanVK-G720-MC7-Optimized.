@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.200-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.201-CROWD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1112,7 +1112,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const bool cv7_astc_only=nx_compat_mode()&&mc7_cv2_texture_profile(astc_host);
     bool astc_requested=!mc7_db114_tex()&&(cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0));
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    bool rule=!p8_has_ext(info,P126_EXT)&&p126_ask(pd,fc_title,have_rule,atomic_load(&native_features2),getenv("MC7_FC_UB_FREE")),ruled=false;   /* P126 */
+    const bool free_title=fc_title||p1_title("/010035F022078000");   /* 201: Sparking! ZERO too, whose buffer checks are the driver's own doing as well */
+    bool rule=!p8_has_ext(info,P126_EXT)&&p126_ask(pd,free_title,have_rule,atomic_load(&native_features2),getenv("MC7_FC_UB_FREE")),ruled=false;   /* P126 */
     VkPhysicalDevicePipelineRobustnessFeaturesEXT rule_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT,.pipelineRobustness=VK_TRUE};
     if ((add_ahb||add_dma||add_astc||p8||rule) && info->enabledExtensionCount<4096) {
         names=calloc(info->enabledExtensionCount+5+P8_EXT_COUNT,sizeof(*names));
@@ -1244,7 +1245,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(cv7_astc_only&&(r47_astc_mask()&0x200u))
             c13.textureCompressionASTC_HDR|=s13.textureCompressionASTC_HDR;
         if(!host_robust)c13.robustImageAccess |= s13.robustImageAccess;
-        if(rule&&names&&fc_buf_robust&&c2.features.robustBufferAccess){rule_f.pNext=c13.pNext;c13.pNext=&rule_f;ruled=true;}
+        if(rule&&names&&(fc_buf_robust||!fc_title)&&c2.features.robustBufferAccess){rule_f.pNext=c13.pNext;c13.pNext=&rule_f;ruled=true;}
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
     }
@@ -1282,7 +1283,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         fd |= add_fd;
         astc_ext |= add_astc;
     }
-    if(fc_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
+    if(free_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);

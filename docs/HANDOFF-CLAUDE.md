@@ -1058,3 +1058,15 @@ O conjunto local (`all200.sh`) não roda os passos 18 a 21: ao mudar shader de c
 Alvos principais do FC já são comprimidos (AFBC); só os de uso storage não são.
 Testes: `test_p103_lvp` (`held()` com fusão e vinheta), `test_p125_shadow_bias.c`, `test_p126_free_constants.c`.
 Não testado em aparelho.
+
+## 118.40.201 — FC: segunda tabela da torcida; conversor rápido no pacote; P126 também no Sparking! ZERO
+200 no aparelho (FC): "muita queda de fps", "partes da torcida não tão certas", começo do jogo. DB da 199: quedas.
+Torcida: cartões deitados por cima das mãos. Seis rodadas com cartões: certas 180, 181, 185, 198; erradas 199 e 200. Só nas erradas a segunda imagem 16384x16 (8 bytes) é reenviada sem parar (2851 vezes) e o log do P47 mostra 700 a 978 "images mapped" em vez de 3 a 4: recebia a memória da irmã como palpite, recusava após 3 envios e recebia de novo. Agora `im->no` guarda a recusada e `mc7_tm_let_go()` solta um palpite sem prova quando outra imagem tem aquela memória provada. É inferência por 6 de 6, não prova: o shader do cartão não está nos despejos. Na próxima rodada olhar se "images mapped" volta a 3 ou 4.
+P47 = 114 + `CROWD164-search.patch` + `CROWD201-twins.patch` (o CI desfaz os dois e compara). Mudou o cabeçalho, regerar com `git diff -U0`.
+Conversor BC1/BC7 `--light` no pacote, autorizado pelo usuário; mode0 e mode8 da trava FC148 trocados, os outros dez continuam travados. O passo 21 compara com a busca completa (`/tmp/cv12-all`).
+P126 no DB: mesma chave `MC7_FC_UB_FREE`. Se aparecer cor ou luz errada no DB, desligar primeiro este.
+P120: no DB todo passe continuado (93506) foi desfeito por contagem de amostras; o host conta em todo passe, da primeira draw ao fim. `p120_qfree` conta em quantos nenhuma draw posterior precisava do corte. Se for quase todos, dá para adiar o corte (falta uma saída correta para a draw que precisa dele dentro da contagem).
+Comparar com a 200/199: linha `P121` (conversão, ms por command buffer), fps do carregamento (26–36) e das cenas de abertura (27–37), GPU do DB na luta (20–28 ms).
+Queda da 200 em 188–213 s: CPU e memória (6,4 de 7,1 GB), não GPU.
+Testes: `test_tbuf_twins.c` (reprova na 200), `test_tbuf_mirror.c`, `test_p126_free_constants.c`, `test_p111_overlap.c`, `test_cv12_light_quality.py`.
+Não testado em aparelho.

@@ -5,6 +5,7 @@
  * buffers and broke without. It holds for the whole device: a match's material shaders read 290 to 400 values from constant buffers for every pixel, and with the checks
  * the compiler may not load them ahead of the shader. VK_EXT_pipeline_robustness gives a pipeline's stages their own rule: here the pixel stage's uniform buffers go back to
  * what the host asked for. Vertex shaders, storage buffers, vertex input, compute and images stay as they were.
+ * 201: Sparking! ZERO as well. There too the host asks for a device without the checks and the driver adds them, for the whole device.
  * The driver compiles the match's pixel shaders afresh the first time (the cache on disk is by content). MC7_FC_UB_FREE=0 off. */
 #pragma once
 #include <vulkan/vulkan.h>

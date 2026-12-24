@@ -1,0 +1,33 @@
+diff --git a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+index c5ec615..556581f 100644
+--- a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
++++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+@@ -55 +55 @@ struct mc7_tm_img {
+-    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad;
++    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad, quiet; const uint8_t *no;
+@@ -497 +497 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
+-            if(kn->rows!=im->rows||kn->bpt!=im->bpt)continue;
++            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;   /* 201: not one it has refused */
+@@ -528 +528 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
+-            if(kn->rows!=im->rows||kn->bpt!=im->bpt)continue;
++            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;
+@@ -769,0 +770,6 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_cbuf2khr(VkCommandBuffer cb,const VkCop
++/* 118.40.201: and that storage is not offered to it as a guess again (a probe of its upload found there still counts). In the 199 and 200 tests the second 16384x16 image,
++ * which the GPU writes every few frames in some matches, was offered the first one's storage again at the upload after it had refused it, 978 times in 236 s: its own was
++ * never looked for, and the crowd's cards were drawn from the host's late bytes, lying across the hands that hold them. Caller holds mc7_tm_mu. */
++static void mc7_tm_let_go(struct mc7_tm_img *im){
++    im->no=im->base;im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->nsp=0;im->weak=0;im->weakbad=0;im->quiet=0;im->cand=NULL;
++}
+@@ -775 +781,8 @@ static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t
+-    if(!np)return;
++    if(!np){                                           /* 201: eight uploads that say nothing, and another image has proved that storage its own */
++        if(im->quiet<8&&++im->quiet<8)return;
++        for(unsigned i=0;i<mc7_tm_nimg;i++){
++            const struct mc7_tm_img *o=&mc7_tm_imgs[i];
++            if(o!=im&&o->base==im->base&&!o->weak){mc7_tm_let_go(im);return;}
++        }
++        return;
++    }
+@@ -787 +800 @@ static void mc7_tm_check_weak(struct mc7_tm_img *im,const uint8_t *scr,uint64_t
+-    im->base=NULL;im->sbuf=0;im->nr=0;im->next=0;im->weak=0;im->weakbad=0;im->cand=NULL;
++    mc7_tm_let_go(im);
