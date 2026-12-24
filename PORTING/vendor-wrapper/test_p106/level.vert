@@ -23,6 +23,8 @@ layout(constant_id=3) const uint HIGH=0u;
 // 189: 188 moved it at most 0.007 a picture inside a shot and knew a cut by one mean, which missed half of them or more: after a cut, or when
 // the game's own light changed, the picture stood up to a third too bright and came down over a second. Now a small difference (the tremble)
 // is let be and a large one is followed at once, so no cut has to be known for the level; six parts of the picture tell a cut for the kind.
+// 200: "followed at once" was seen: in a dissolve, a wipe or the pictures after a cut the level went up and down by a tenth, a blink. Only a cut, one
+// picture unlike the last after pictures alike, takes the new level at once (SNAP); everything else comes at most STEP a picture.
 // gl_InstanceIndex, which the driver sets and the host has at 0: 1 = replay, cutscene or close shot (SCENE). It takes effect at a cut and
 // inside a shot comes over 45 pictures, so that a shot whose kind comes and goes does not pulse.
 // 190: read one after the other by one vertex, the 1296 points kept the whole GPU waiting for about 3 ms of every picture. With -DLIGHT this
@@ -52,22 +54,22 @@ const float PITCH=0.135,WHOLE=0.150;    // light: what the pitch, and a picture 
 const float FLOOR=0.45,RISE=1.3;
 #ifndef SEEN
 const float CUT=0.025,CUT_KIND=0.015;   // of the scale, the six parts from one picture to the next; the second when another kind is due
-const float STILL=0.015,QUICK=15.0;     // the difference let be; how soon the rest of it is followed: 1/15 more, at once
+const float STILL=0.015,STEP=0.012,SNAP=0.06;     // the difference let be; the most a picture moves the level by; the cut that sets it
 vec3 parts(float v){ return vec3(mod(v,256.0),mod(floor(v/256.0),256.0),floor(v/65536.0)); }
 float pack(vec3 v){ return dot(floor(clamp(v,0.0,1.0)*255.0+0.5),vec3(1.0,256.0,65536.0)); }
 vec3 light(vec3 c){ return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(0.04045))); }
-// 199: and the s, 1 to RISE, for which s*s*l/(1+(s*s-1)*l), the tone above 1 (white stays white), takes m up to t. The pitch only, and not one
-// that fades in or out.
+// The s for which s*s*l/(1+(s*s-1)*l), the pixel shader's tone, takes the screen value of light m to that of light t; white stays white (until 199 it
+// ended at s when the picture came down, and with it the sky, the cards and the shirts from one camera to the next). 199: up to RISE for a dark pitch,
+// and not one that fades in or out.
 float rise(float m,float t){
   if(!(m<t)||!(m>0.0))return 1.0;
   float M=pow(m,1.0/2.2),T=pow(t,1.0/2.2);
   return mix(1.0,min(sqrt(T*(1.0-M)/(M*(1.0-T))),RISE),smoothstep(0.015,0.045,m));
 }
-// The s for which s*s*l/(1+(s-1)*l), the pixel shader's tone, takes the screen value of light m to that of light t; white ends at s
 float hold(float m,float t){
   if(!(m>t))return 1.0;
   float M=pow(m,1.0/2.2),T=pow(t,1.0/2.2);
-  return (T*M+sqrt(T*T*M*M+4.0*M*T*(1.0-M)))/(2.0*M);
+  return sqrt(T*(1.0-M)/max(M*(1.0-T),1e-6));
 }
 float all=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
 void point(int x,int y){
@@ -111,14 +113,15 @@ void main(){
   float a=pack(top/224.0),b=pack(low/208.0);
 #ifdef HELD
   vec4 was=State(uvec2(LOW,HIGH)).v;
-  bool late=false,have=was.x>=FLOOR&&was.x<=RISE&&was.y>=0.0&&was.y<=2001.0;      // false for not a number
+  bool cut=false,have=was.x>=FLOOR&&was.x<=RISE&&was.y>=0.0&&was.y<=2001.0;      // false for not a number
   if(have){
     float last=floor(was.y*0.5),old=clamp(was.y-2.0*last,0.0,1.0);
     vec3 d=abs(parts(a)-parts(was.z))+abs(parts(b)-parts(was.w));
-    if((d.x+d.y+d.z)/1530.0<=(old==kind?CUT:CUT_KIND)){               // the same shot
+    float far=(d.x+d.y+d.z)/1530.0;
+    cut=far>=SNAP&&last>=1.0;
+    if(far<=(old==kind?CUT:CUT_KIND)){               // the same shot
       age=min(last+1.0,1000.0);
-      if(age>=5.0)kind=clamp(kind,old-1.0/45.0,old+1.0/45.0);
-      else late=kind!=old;                                            // the kind can come a picture or two after the cut
+      if(age>=5.0)kind=clamp(kind,old-1.0/45.0,old+1.0/45.0);         // (the kind can come a picture or two after the cut)
     }
   }
 #endif
@@ -127,9 +130,9 @@ void main(){
   float tone=TONE*mix(1.0,SCENE,kind);
   float now=clamp(mix(hold(all,WHOLE*tone),hold(pitch,PITCH*tone)*rise(pitch,PITCH*min(LIFT,tone)),share),FLOOR,RISE),to=now;
 #ifdef HELD
-  if(have&&age>0.0&&!late){
+  if(have&&!cut){
     float d=now-was.x,x=max(abs(d)-STILL,0.0);
-    to=clamp(was.x+0.03*d+sign(d)*x*min(1.0,x*QUICK),FLOOR,RISE);
+    to=clamp(was.x+clamp(0.03*d+0.15*sign(d)*x,-STEP,STEP),FLOOR,RISE);
   }
 #endif
 #ifdef LIGHT

@@ -1045,3 +1045,16 @@ Na partida de dia a cartela "Titulares" ficou presa na tela até o fim do vídeo
 Carregamento: conversão de texturas com 0,87 s de GPU num só command buffer (1305 uploads, 23 MB, linha `P121`): candidato para a próxima.
 Testes: `test_p103_lvp` (`even()` com a grama erguida, `raised()`: firme com a medida tremendo, nunca mais clara enquanto a tela escurece), `test_p117_present_queue.c`.
 Não testado em aparelho.
+
+## 118.40.200 — FC: luz sem saltos, branco e céu iguais em toda câmera, listras da sombra, constantes sem checagem
+199 no aparelho (partida no fim da tarde). Usuário: "texturas sombras bugadas", quedas nas cenas, carregamento "horrível", "uma piscada" depois de um tempo; perguntou do céu e de todos os horários.
+Piscada: `level.vert` seguia a medida de uma vez (QUICK); em fusões, vinhetas e logo após cortes ela sobe e desce 10 %. Agora só um corte seco (`SNAP` 0,06, com o quadro anterior parecido) define o nível; no resto, no máximo `STEP` 0,012 por quadro. Simulado nos 5873 quadros do vídeo: 49 saltos > 0,02 fora de corte viram 0.
+Branco: `hold()` usa a mesma forma de `rise()`, s²l/(1+(s²-1)l), também abaixo de 1; `p106_tone` e o remendo do pixel iguais. Antes o branco caía a 165–175 em câmeras claras e o céu junto.
+Horários (noite, nublado, fim de tarde): grama 58/97/51, 72/98/33, 66/96/42; Switch 2 62/103/42. Sem chuva nem neve em gravações ou capturas.
+P125 (`mc7_p125_shadow_bias.h`, `MC7_FC_SHADOW_BIAS`, 200): listras diagonais nas camisas nos replays de gol (235–240 s; já havia nas 190/191) = mapa de sombra de 1024² D16 com pouco bias. Soma inclinação 2 e 2 unidades só nesse passe. Ler no log a linha `P125` com os valores do jogo; se a sombra descolar do pé, baixar para 100.
+P126 (`mc7_p126_free_constants.h`, `MC7_FC_UB_FREE`): robustBufferAccess ligado por causa da torcida (baa800a) valia também para os shaders de pixel (290 a 400 constantes por pixel). VK_EXT_pipeline_robustness, só `uniformBuffers` do estágio de pixel. Ganho desconhecido: comparar GPU ms das cenas (33 a 48) e da partida (17,4 a 20). Se aparecer textura ou luz errada, desligar primeiro este.
+Conversão BC1/BC7, **pronta e fora do pacote**: o que vai para o aparelho é a candidata 3 do ScarletNX (o passo 21 do CI instala por cima da `mc7_cv10_ldr_fit.glsl`, que reprova na qualidade e nunca foi usada) e ajusta as 64 divisões por inteiro; daí os 942 ms para 20,5 MB (linha `P121` da 199). `build_cv12_scarlet_adapter.py --light` ordena as 64 e ajusta as 4 primeiras; todas só se o bloco ainda estiver longe. No lavapipe 4 a 10 vezes mais rápido em blocos comuns, no máximo 0,08 dB a menos (`test_cv12_light_quality.py`). `verify_fc148_shader_identity.py` (167, regra do usuário) exige os conversores da referência byte a byte: só trocar com o sim dele, e então mudar os dois hashes (mode0, mode8).
+O conjunto local (`all200.sh`) não roda os passos 18 a 21: ao mudar shader de conversão, rodar 19 e 21 antes, senão o ZIP sai com o antigo.
+Alvos principais do FC já são comprimidos (AFBC); só os de uso storage não são.
+Testes: `test_p103_lvp` (`held()` com fusão e vinheta), `test_p125_shadow_bias.c`, `test_p126_free_constants.c`.
+Não testado em aparelho.

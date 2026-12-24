@@ -177,7 +177,7 @@ static int shade(const char *name,VkShaderModule vs,const uint32_t *fw,size_t fn
 }
 /* P106: what level.vert must find, in C */
 static double st(double a,double b,double x){double t=(x-a)/(b-a);t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
-static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return (T*M+sqrt(T*T*M*M+4*M*T*(1-M)))/(2*M);}
+static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return sqrt(T*(1-M)/fmax(M*(1-T),1e-6));}   /* 200: white stays white */
 static double lift_;   /* 199: a dark pitch brought up to this part of the light; 0 as before */
 static double rise(double m,double t){if(!(m<t)||!(m>0))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2),r=sqrt(T*(1-M)/(M*(1-T)));return 1+st(.015,.045,m)*((r>1.3?1.3:r)-1);}
 static double level_of(double tone){
@@ -267,7 +267,8 @@ static int raised(const char *name,const uint32_t *hv,size_t hvn,const uint32_t 
  for(int i=0;i<30;i++){shot(20,.36f+.0028f*(float)((i*7)%5-2),.2f);const double m=level_of(tone);held_draw(b,1);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,m);mhi=fmax(mhi,m);}
  bad+=!(mhi-mlo>.008&&hi-lo<.2*(mhi-mlo));double was=2,up=0;
  for(int i=0;i<=20;i++){shot(20,.36f*(1-.05f*(float)i),.2f*(1-.05f*(float)i));const double g=held_draw(b,1);up=fmax(up,g-was);was=g;}
- bad+=up>1/255.||was>.01;   /* less than one step of the screen */shot(20,.45f,.3f);held_draw(b,1);bad+=!NEAR(k[0],level_of(tone),2e-3);
+ bad+=up>1/255.||was>.01;   /* less than one step of the screen */held_draw(b,1);shot(20,.45f,.3f);   /* (black for a second picture, then the cut) */
+ held_draw(b,1);bad+=!NEAR(k[0],level_of(tone),2e-3);
  printf("P124 %s: raised to %.3f, measured %.4f to %.4f, shown %.4f to %.4f; fading out at most %.4f lighter\n",name,first,mlo,mhi,lo,hi,up);light_cs=VK_NULL_HANDLE;lift_=0;
  if(bad)puts("FAIL P124");
  return bad;
@@ -280,28 +281,41 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
  const float other=kept[4*(slot^1)];
 #define AGE (floor(k[1]/2))
 #define KIND (k[1]-2*AGE)
+#define STEP .0121                       /* level.vert's STEP, and what 32 bits add */
 #define WANT(x) do{if(!(x)){printf("FAIL %s held: %s (level %.4f, age %.0f, kind %.3f, measured %.4f, line %d)\n",name,#x,k[0],AGE,KIND,level_of(.7),__LINE__);return 1;}}while(0)
  shot(20,.50f,.3f);const double a=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],a,2e-3)&&k[1]==0);
  double lo=9,hi=0,mlo=9,mhi=0;                                    /* a trembling picture: about 1.5 % of light each way */
  for(int i=0;i<30;i++){shot(20,.50f+.004f*(float)((i*7)%5-2),.3f);const double m=level_of(.7);held_draw(b,0);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,m);mhi=fmax(mhi,m);}
  printf("P106 %s held: measured %.4f to %.4f, shown %.4f to %.4f\n",name,mlo,mhi,lo,hi);WANT(AGE==30&&KIND==0&&mhi-mlo>.008&&(hi-lo)<.2*(mhi-mlo));
  shot(20,.62f,.3f);const double cut=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],cut,2e-3)&&AGE==0&&cut<a-.03);       /* a cut: at once */
- double far=0,was=k[0],most=0;int age=0;
+ double far=0,was=k[0],most=0,step=0;int age=0;
  for(int r=0;r<2;r++)for(int i=1;i<=16;i++){                              /* the game's own light, down and up in a quarter of a second, no cut */
-  shot(20,r?.46f+.01f*(float)i:.62f-.01f*(float)i,.3f);held_draw(b,0);far=fmax(far,fabs(k[0]-level_of(.7)));WANT(AGE==++age);}
- printf("P106 %s held: the game's light moving, at most %.4f from the measured\n",name,far);WANT(far<.05);
+  shot(20,r?.46f+.01f*(float)i:.62f-.01f*(float)i,.3f);held_draw(b,0);far=fmax(far,fabs(k[0]-level_of(.7)));step=fmax(step,fabs(k[0]-was));was=k[0];WANT(AGE==++age);}
+ printf("P106 %s held: the game's light moving, at most %.4f from the measured, %.4f a picture\n",name,far,step);WANT(far<.14&&step<STEP);
  for(int i=0;i<80;i++)held_draw(b,0);
  WANT(NEAR(k[0],level_of(.7),4e-3));                                       /* and none of it left */
  shot(0,0,.75f);held_draw(b,0);const double play=k[0],scene=level_of(.7*.8);WANT(NEAR(play,level_of(.7),2e-3)&&AGE==0);
- held_draw(b,1);WANT(AGE==1&&KIND==1&&k[0]<scene+.02&&play>scene+.03);      /* a replay named one picture late */
- for(int i=0;i<40;i++)held_draw(b,1);
+ held_draw(b,1);WANT(AGE==1&&KIND==1&&play-k[0]<STEP&&play>scene+.03);      /* a replay named one picture late: it comes, and does not jump (200) */
+ for(int i=0;i<90;i++)held_draw(b,1);
  WANT(NEAR(k[0],scene,4e-3));
  for(int i=0;i<3;i++)held_draw(b,0);
  WANT(fabs(k[0]-scene)<.006&&KIND>.9);for(int i=0;i<3;i++)held_draw(b,1);WANT(KIND==1&&fabs(k[0]-scene)<.006);   /* the kind gone for three pictures: nothing seen */
  was=k[0];for(int i=0;i<200;i++){held_draw(b,0);most=fmax(most,fabs(k[0]-was));was=k[0];}
- WANT(KIND==0&&most<.012&&NEAR(k[0],play,4e-3));                         /* gone for good without a cut: no jump, and there in the end */
- shot(0,0,.71f);held_draw(b,1);WANT(AGE==0&&KIND==1&&NEAR(k[0],level_of(.7*.8),2e-3));   /* a cut to much the same light, the kind due */
+ WANT(KIND==0&&most<STEP&&NEAR(k[0],play,4e-3));                         /* gone for good without a cut: no jump, and there in the end */
+ was=k[0];shot(0,0,.71f);held_draw(b,1);WANT(AGE==0&&KIND==1&&fabs(k[0]-was)<STEP);   /* a cut to much the same light, the kind due */
  shot(0,0,.75f);held_draw(b,0);WANT(AGE==0&&KIND==0);
+ /* 200: a dissolve over 24 pictures and a bright board wiped over the picture in 12 and off again: what is measured jumps about, the level walks */
+ {static float x[TW*TH*4],y[TW*TH*4];double jump=0,m=0,mw=0;
+ shot(20,.40f,.25f);memcpy(x,texel,sizeof x);for(int i=0;i<3;i++)held_draw(b,0);WANT(AGE>=1);shot(4,.55f,.75f);memcpy(y,texel,sizeof y);
+ memcpy(texel,x,sizeof x);picture();for(int i=0;i<90;i++)held_draw(b,0);
+ was=k[0];mw=level_of(.7);
+ for(int i=0;i<=48;i++){
+  if(i<=24)for(int j=0;j<TW*TH*4;j++)texel[j]=x[j]+(y[j]-x[j])*(float)i/24;
+  else for(int n=0;n<TW*TH;n++){const int e=i<=36?(i-24)*TW/12:TW-(i-36)*TW/12;for(int j=0;j<4;j++)texel[n*4+j]=n%TW<e?.95f:y[n*4+j];}
+  picture();held_draw(b,0);const double g=level_of(.7);m=fmax(m,fabs(g-mw));mw=g;jump=fmax(jump,fabs(k[0]-was));was=k[0];}
+ printf("P106 %s held: a dissolve and a wipe, measured %.4f from one picture to the next, shown %.4f\n",name,m,jump);WANT(jump<STEP&&m>2*STEP);
+ for(int i=0;i<90;i++)held_draw(b,0);
+ WANT(NEAR(k[0],level_of(.7),4e-3));shot(20,.62f,.2f);held_draw(b,0);WANT(AGE==0&&NEAR(k[0],level_of(.7),2e-3));shot(0,0,.75f);held_draw(b,0);held_draw(b,0);for(int i=0;i<90;i++)held_draw(b,0);}
  for(int j=0;j<4;j++)kept[4*slot+j]=NAN;
  held_draw(b,0);WANT(NEAR(k[0],play,2e-3)&&k[1]==0);
  WANT(!memcmp(&other,&kept[4*(slot^1)],4));                                /* no other pair's place */

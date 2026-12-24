@@ -91,8 +91,8 @@ static inline p101_bend p101_close(uint32_t top,uint32_t replay){return replay?p
 /* the curve itself, for the tests: luma in, luma out */
 static inline float p101_curve(float l,p101_bend b){const float d=l-b.k;return d>0?b.k+d/(1.0f+b.a*d):l;}
 /* P106: the tone for level s, for the tests: luma in, luma out */
-/* 199: above 1 with s*s below, so that white stays white */
-static inline float p106_tone(float l,float s){return l*s*s/(1.0f+((s>1.0f?s*s:s)-1.0f)*l);}
+/* white stays white: 199 above 1, 200 below it too */
+static inline float p106_tone(float l,float s){return l*s*s/(1.0f+(s*s-1.0f)*l);}
 enum{P106_LOCATION=7};
 /* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
 /* state: where the level is left for the next picture (16 bytes, by address), 0 nowhere */
@@ -184,10 +184,10 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
    for(uint32_t j=0;j<4;j++)P(5u<<16|81u,flt,t+1+j,t,j);
    for(uint32_t j=0;j<3;j++)P(5u<<16|133u,flt,t+5+j,t+1+j,c[j]);
    P(5u<<16|129u,flt,t+8,t+5,t+6);P(5u<<16|129u,flt,t+9,t+8,t+7);                 /* l */
-   if(level){                                                                     /* P106: f = s s/(1+(s-1) l) up to 1, l becomes l f */
-    const uint32_t q=id;id+=11;lv=id++;
+   if(level){                                                                     /* P106: f = s s/(1+(s s-1) l), l becomes l f */
+    const uint32_t q=id;id+=9;lv=id++;
     P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,0u);P(5u<<16|133u,flt,q+4,q,q);
-    P(5u<<16|186u,boolean,q+9,q,c[5]);P(6u<<16|169u,flt,q+10,q+9,q+4,q);P(5u<<16|131u,flt,q+1,q+10,c[5]);   /* s > 1: s s in its place */
+    P(5u<<16|131u,flt,q+1,q+4,c[5]);
     P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
     P(5u<<16|136u,flt,q+5,q+4,q+3);
     P(5u<<16|190u,boolean,q+6,l,c[6]);P(5u<<16|167u,boolean,q+7,q+6,z+6);         /* l >= 0: false for not a number */

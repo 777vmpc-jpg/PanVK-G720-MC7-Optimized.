@@ -109,6 +109,173 @@ generic=generic.replace(anchor, """    // Opaque BC1 black and BC7 color/alpha s
     return AsPack();
 #endif
 }""")
+lighter="--light" in sys.argv[3:]
+# 118.40.200: the partitions worth a fit. A line leaves at least the texels'
+# distance from the best line there is, less the rounding of what the decoder
+# interpolates (half a value a channel); the penalties only add. That distance
+# ranks the 64 partitions in one pass: in 9 of 10 blocks the search over all of them
+# ends at one of the first four, and in a block one line holds well (a mean
+# squared error under 0.7) at none. So four are fitted, and all 64 only where a
+# texel can still be far off (88, where the penalties begin). What cannot be under
+# the best so far is never fitted.
+# Only with --light, which no package is built with: the packages keep the
+# shaders of the FC-Texturas reference to the byte (verify_fc148_shader_identity.py).
+# test_cv12_light_quality.py holds the two against one another.
+def swap(old,new):
+    global generic
+    if not lighter: return
+    assert generic.count(old)==1,old
+    generic=generic.replace(old,new)
+swap("/* one partition, RGB ends (cem 8) or RGBA (12)", """#ifndef MC7_ASTC_FLOOR
+#define MC7_ASTC_FLOOR 1
+#endif
+#define MC7_ASTC_PLAIN 40u /* no second line or plane for a block with this error or less */
+#if MC7_ASTC_MODE == 0
+#define MC7_ASTC_FAR 1024u /* BC1's third colour may be a black off the line */
+#else
+#define MC7_ASTC_FAR (88u * 88u)
+#endif
+#if MC7_ASTC_FLOOR
+/* the block's sums: each channel's, and each product's of two channels */
+ivec4 fl_s, fl_d;
+ivec3 fl_c, fl_a; /* rg rb gb; ra ga ba */
+void FloorSums() {
+    fl_s = fl_d = ivec4(0);
+    fl_c = fl_a = ivec3(0);
+    for (uint k = 0u; k < 16u; k++) {
+        const uint p = PX(k);
+        const ivec4 v = ivec4(p & 255u, (p >> 8u) & 255u, (p >> 16u) & 255u, p >> 24u);
+        fl_s += v;
+        fl_d += v * v;
+        fl_c += v.xxy * v.yzz;
+        fl_a += v.xyz * v.w;
+    }
+}
+/* the least error of n texels against any line: their scatter less its largest eigenvalue, that no more than
+   t / d + sqrt((d - 1) / d (|C|^2 - t^2 / d)) for d channels, t the trace; everything n times itself, exact until it
+   is a float, and the slack is far more than the floats' rounding. d2 the diagonal, o the sum of twice the squares
+   of the others */
+float fl_like; /* and what a fit is likely to leave: that, and a ninth along the line, which has four places */
+float FloorOf(float n, float d, float t, float d2, float o) {
+    const float most = t / d + sqrt(max((d - 1.0) / d * (d2 + o - t * t / d), 0.0));
+    fl_like += (t - most * (8.0 / 9.0)) / n;
+    const float far = sqrt(max(t - most - 2e-5 * t, 0.0) / n) - sqrt(0.25 * d * n);
+    return far > 0.0 ? far * far * 0.999 - 0.01 : 0.0;
+}
+/* n texels' red, green and blue against a line */
+float FloorRgb(int n, ivec3 s, ivec3 d, ivec3 c) {
+    if (n < 2) return 0.0;
+    const vec3 a = vec3(n * d - s * s), b = vec3(n * c - s.xxy * s.yzz);
+    return FloorOf(float(n), 3.0, a.x + a.y + a.z, dot(a, a), 2.0 * dot(b, b));
+}
+/* the block's channels of mask against a line */
+float FloorBlock(uint mask) {
+    const vec4 on = vec4(uvec4(mask, mask >> 1u, mask >> 2u, mask >> 3u) & 1u);
+    const vec4 a = vec4(16 * fl_d - fl_s * fl_s) * on;
+    const vec3 b = vec3(16 * fl_c - fl_s.xxy * fl_s.yzz) * on.xxy * on.yzz;
+    const vec3 e = vec3(16 * fl_a - fl_s.xyz * fl_s.w) * on.xyz * on.w;
+    return FloorOf(16.0, on.x + on.y + on.z + on.w, a.x + a.y + a.z + a.w, dot(a, a), 2.0 * (dot(b, b) + dot(e, e)));
+}
+/* partition part's two subsets; subset 1's own is kept for when subset 0 is fitted */
+float fl_second;
+float FloorTwo(uint part) {
+    ivec3 s = ivec3(0), d = ivec3(0), c = ivec3(0);
+    int n = 0;
+    fl_like = 0.0;
+    for (uint m = AS_P2(part); m != 0u; m &= m - 1u) {
+        const uint p = PX(uint(findLSB(m)));
+        const ivec3 v = ivec3(p & 255u, (p >> 8u) & 255u, (p >> 16u) & 255u);
+        s += v;
+        d += v * v;
+        c += v.xxy * v.yzz;
+        n++;
+    }
+    fl_second = FloorRgb(n, s, d, c);
+    return fl_second + FloorRgb(16 - n, fl_s.xyz - s, fl_d.xyz - d, fl_c - c);
+}
+#define FLOOR_PAST(f) ((f) >= float(as_err))
+#else
+#define FLOOR_PAST(f) false
+#define FloorSums()
+#define FloorBlock(m) 0.0
+#endif
+
+/* one partition, RGB ends (cem 8) or RGBA (12)""")
+swap("""    AsShape(1u, 0u, ib, range, cem == 12u ? 1u : 0u, 15u);
+    FitSubset(0u);
+""","""    if (FLOOR_PAST(FloorBlock(cem == 12u ? 15u : 7u))) return;
+    AsShape(1u, 0u, ib, range, cem == 12u ? 1u : 0u, 15u);
+    FitSubset(0u);
+""")
+swap("""    if(!black)return;
+""","""    if(!black||FLOOR_PAST(FloorBlock(7u)))return;
+""")
+swap("""    AsShape(1u, 0u, 2u, range, rgb ? 0u : 1u, 15u ^ (1u << plane));
+""","""    if (FLOOR_PAST(FloorBlock((rgb ? 7u : 15u) ^ (1u << plane)))) return;
+    AsShape(1u, 0u, 2u, range, rgb ? 0u : 1u, 15u ^ (1u << plane));
+""")
+swap("""        if (err >= as_err) return;
+        lo |= fit_lo;
+""","""        if (err >= as_err) return;
+#if MC7_ASTC_FLOOR
+        if (s == 0u && !hinted && FLOOR_PAST(float(err) + fl_second)) return;
+#endif
+        lo |= fit_lo;
+""")
+swap("""    as_err = 0xFFFFFFFFu;
+    as_more = false;
+""","""    as_err = 0xFFFFFFFFu;
+    as_more = false;
+    FloorSums();
+""")
+swap("""    // AsTryDual retains only a lower error candidate.
+    if (as_err > uint(SNX_ASTC_GOOD)) {
+""","""    // AsTryDual retains only a lower error candidate.
+#if MC7_ASTC_FLOOR
+    if (as_err > MC7_ASTC_PLAIN) {
+#else
+    if (as_err > uint(SNX_ASTC_GOOD)) {
+#endif
+""")
+two="""            AsTryTwo(part, false);
+            for (uint candidate = 0u; candidate < 64u; candidate++) {
+                if (candidate != part) AsTryTwo(candidate, false);
+            }"""
+swap("            if (!hinted) {\n                BlockSums();","            if (!hinted && MC7_ASTC_FLOOR == 0) {\n                BlockSums();")
+swap(two,"""#if MC7_ASTC_FLOOR
+            if (as_err > MC7_ASTC_PLAIN) {
+                vec4 low = vec4(3e9); /* the four likely to leave least, in order */
+                uvec4 at = uvec4(64u);
+                for (uint i = 0u; i < 64u; i++) {
+                    if (FLOOR_PAST(FloorTwo(i))) continue;
+                    const float f = fl_like;
+                    if (f < low.x) low = vec4(f, low.xyz), at = uvec4(i, at.xyz);
+                    else if (f < low.y) low.yzw = vec3(f, low.yz), at.yzw = uvec3(i, at.yz);
+                    else if (f < low.z) low.zw = vec2(f, low.z), at.zw = uvec2(i, at.z);
+                    else if (f < low.w) low.w = f, at.w = i;
+                }
+                /* then, for a block still far off, all of them: 4 to 67. Those that cannot win are passed in the
+                   inner loop, so that blocks side by side on the GPU meet at the next fit */
+                for (uint i = 0u; i < 68u; i++) {
+                    uint candidate = 0u;
+                    bool found = false;
+                    for (; i < (as_err > MC7_ASTC_FAR ? 68u : 4u); i++) {
+                        candidate = i == 0u ? at.x : i == 1u ? at.y : i == 2u ? at.z : i == 3u ? at.w : i - 4u;
+                        if (i < 4u ? candidate == 64u : any(equal(at, uvec4(candidate)))) continue;
+                        found = !FLOOR_PAST(FloorTwo(candidate));
+                        if (found) break;
+                    }
+                    if (!found) break;
+                    AsTryTwo(candidate, false);
+                }
+            }
+#else
+"""+two+"""
+#endif""")
+swap("""        for (uint plane = 0u; plane < (all_opaque ? 3u : 4u); plane++) {
+""","""        /* alpha's own plane was tried above, to the same end */
+        for (uint plane = 0u; plane < (all_opaque || MC7_ASTC_FLOOR != 0 ? 3u : 4u); plane++) {
+""")
 (out.parent/"cv12_astc_encode_exhaustive.glsl").write_text(generic)
 old='#include "astc_encode.glsl"'
 assert body.count(old)==1
