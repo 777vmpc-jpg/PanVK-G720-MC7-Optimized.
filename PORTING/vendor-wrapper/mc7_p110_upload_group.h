@@ -14,15 +14,17 @@
  * shaders, their constants and the bytes written are those of bc_copy_batch.
  *
  * What makes that the same as the order asked for:
- *  - every vkCmd* the host gets from this driver goes through a wrapper that records the kept uploads first; a name not listed here turns
- *    P110 off (and is logged). Draws are not wrapped: they are only recorded inside a pass, which starts with a wrapped command, and an
- *    upload cannot be recorded inside one;
+ *  - every vkCmd* the host gets from this driver goes through a wrapper that records the kept uploads first; a name not listed here gets one
+ *    made for it (mc7_any_cmd.h, 118.40.193: in 192 such a name turned P110 off, and the phone's Vulkan loader asks for all of them, so it
+ *    never ran there). Draws are not wrapped: they are only recorded inside a pass, which starts with a wrapped command, and an upload
+ *    cannot be recorded inside one;
  *  - nothing kept writes a texel another kept one reads or writes, nor reads one another writes (p110_conflict records the group first);
  *  - a memory barrier between uploads is made after the group, for every stage and access; an image barrier from UNDEFINED for an image no
  *    kept upload writes is made in the group's first barrier, any other barrier records the group first;
  *  - images 16384 texels wide (the crowd's tables) never enter, so the mirror sees its uploads as before.
  * MC7_UP_GROUP=0: every upload on its own, as before. */
 #pragma once
+#include "mc7_any_cmd.h"
 enum { P110_MAX=512,P110_IMG=256,P110_COPIES=256,P110_REGIONS=64 };
 #define P110_REGION_BYTES (2ull<<20)   /* scratch of one region; a larger one is recorded on its own */
 #define P110_GROUP_BYTES (4ull<<20)
@@ -46,7 +48,7 @@ struct p110_group {
     VkImageMemoryBarrier im[P110_IMG];
 };
 static atomic_uint p110_open;       /* command buffers with uploads kept */
-static atomic_bool p110_off;        /* a command this file does not know */
+static atomic_bool p110_off;        /* a command nothing could be put in front of */
 static _Atomic(VkDevice) p110_unrouted;   /* a device whose commands were handed out before the title was known: its uploads are not kept */
 static atomic_uint_fast64_t p110_uploads,p110_groups,p110_absorbed,p110_alone,p110_largest,p110_image_copies;
 static bool p110_on(void){
@@ -210,6 +212,7 @@ static void p110_flush_cmd(VkCommandBuffer cb,struct bc_cmd *c){
     if(g->barrier){
         mb.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;
         d->bar(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&mb,0,NULL,0,NULL);
+        p111_covered(cb);
     }
     uint64_t big=atomic_load_explicit(&p110_largest,memory_order_relaxed);
     while(n>big&&!atomic_compare_exchange_weak_explicit(&p110_largest,&big,n,memory_order_relaxed,memory_order_relaxed)){}
@@ -429,7 +432,9 @@ static bool p110_free_of_uploads(const char *name){
     return false;
 }
 static PFN_vkVoidFunction p110_unknown(const char *name,PFN_vkVoidFunction next){
-    if(!atomic_exchange(&p110_off,true))LOGI("P110 off: %s is a command it does not follow",name);
+    PFN_vkVoidFunction f=mc7_any_cmd(p110_flush,next);
+    if(f)return f;
+    if(!atomic_exchange(&p110_off,true))LOGI("P110 off: nothing can be put in front of %s",name);
     return next;
 }
 static void p110_device_gone(VkDevice dev){VkDevice was=dev;atomic_compare_exchange_strong(&p110_unrouted,&was,VK_NULL_HANDLE);}

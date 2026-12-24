@@ -962,3 +962,14 @@ Perfis do FC (191), por local do host: `vka_exec.c:1591` = cópias textura→tex
 Teste: `test_p110_upload_group.c` (lavapipe, conversores substitutos em `test_p110_convert.comp`; sem os dois últimos argumentos usa os de verdade, lento): mesmos bytes com e sem grupo. Fora do CI: validação de sincronização sem mensagens, e oito versões estragadas de propósito, todas pegas.
 Pistas não tratadas: preparo de texturas 7,6 ms por quadro na thread de replay e 12 MB de envios em alguns quadros de cena; `tbuf_view` (ver 191).
 Não testado em aparelho.
+
+## 118.40.193 — FC e Sparking! ZERO: passes sobrepostos, P110 ativo de verdade, núcleos
+Log da 192: `P110 off: vkCmdSetEvent2 is a command it does not follow`. O loader do Android pede ao driver todos os comandos do núcleo do Vulkan, não só os que o host usa. `mc7_any_cmd.h`: código gerado que chama uma função com o command buffer e segue para o comando com registradores e pilha intactos (512 lugares, aarch64 e x86-64). P110 e P111 passam por ele todo comando que não conhecem.
+P111 (`mc7_p111_overlap.h`): a barreira de fim de passe do host (uma global, anexos → ALL_COMMANDS) passa a ir só para FRAGMENT|EARLY|LATE|COLOR_OUTPUT|COMPUTE|TRANSFER. As imagens escritas ficam "devidas" por command buffer; uma ligação delas em estágio anterior ao raster (conjunto ou push), um módulo com escrita ou acesso por pool nesses estágios, ou o fim do command buffer pedem a barreira inteira. Dentro de um passe já aberto ele é fechado e reaberto com LOAD, e o passe fica marcado para as próximas vezes.
+P112 (`mc7_p112_picture.h`): saída antecipada nas chaves 6c1b070417bfd32e e 4818965724d6d261, só com os módulos exatos (hash e palavras), contraste e filtro a 0 e sem teste de alfa.
+P113 (`mc7_p113_cores.h`): núcleos com 80 % da capacidade máxima ou mais para as duas threads (P24 dava 6-7 a uma e 4-5 à outra; `run_delay` no DB: 4 a 5 e 5 a 6 ms por quadro). Os núcleos 0 a 3 ficam a ~444 MHz de média.
+DB, leitura do log da 192: intervalo ≈ latência (44 ms do início da gravação ao fim na GPU, 27 de GPU). Por desenho 20 µs, 10 deles em `stage_writes`: ~230 cópias de buffers pequenos por quadro em `tbuf_view` e ~600 consultas. `DM_VK_TBUF_COPY=0` evitaria as cópias, mas o próprio host avisa de partículas lidas pela metade: não usar. `DM_VK_CHUNK` 256 → 128.
+FC: limitado pela GPU (84 % mais a apresentação); `vkQueuePresentKHR` de 8 a 12 ms é consequência da fila da GPU, não a causa.
+Não vale: "FC perdeu compressão por DM_VK_UBWC=0" (verificado, falso).
+Testes: `test_any_cmd.c`, `test_p111_overlap.c` (mesmos bytes; fora do CI: 160 sementes com validação de sincronização sem mensagens e doze versões estragadas de propósito, onze pegas e uma equivalente à correta), `test_p112_run.c`, `test_p113_cores.c`, `T_NAMES` no teste do P110.
+Não testado em aparelho.

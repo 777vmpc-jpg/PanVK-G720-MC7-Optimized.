@@ -1,7 +1,7 @@
-name: MC7 192 uploads policy
+name: MC7 193 overlap policy
 on:
   push:
-    branches: [mali/mc7-192-upload-group]
+    branches: [mali/mc7-193-overlap]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

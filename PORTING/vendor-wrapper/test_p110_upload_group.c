@@ -108,6 +108,7 @@ static void p40_push_pools_free(struct bc_cmd *c){(void)c;}
 static VkResult t_group_scratch(struct bc_cmd *c,struct bc_device *d,uint64_t n,struct bc_temp **o){
     static unsigned k;return t_fail&&k++%2?VK_ERROR_OUT_OF_DEVICE_MEMORY:bc_temp_alloc(c,d,n,o);}
 #define bc_temp_alloc t_group_scratch
+#include "mc7_p111_overlap.h"
 #include "mc7_p110_upload_group.h"
 #undef bc_temp_alloc
 #pragma GCC diagnostic pop
@@ -127,7 +128,7 @@ static PFN_vkVoidFunction get(VkDevice dev,const char *n){
     REC(vkEndCommandBuffer,bc_end,bc_native_end) REC(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
     REC(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)
 #undef REC
-    return p110_route(dev,n,f);
+    return p110_route(dev,n,p111_route(n,f));
 }
 static VkDevice dev;static VkPhysicalDeviceMemoryProperties mp;
 static VkDeviceMemory mem_for(VkMemoryRequirements q,VkMemoryPropertyFlags want){
@@ -145,6 +146,7 @@ struct img { VkImage i;VkFormat f;uint32_t w,h,d,levels,layers,block,bw;bool mad
 static uint32_t mip(uint32_t v,uint32_t l){return v>>l?v>>l:1;}
 static void *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");if(!f){printf("cannot read %s\n",p);exit(2);}fseek(f,0,SEEK_END);*n=(size_t)ftell(f);rewind(f);void *b=malloc(*n);CHECK(fread(b,1,*n,f)==*n);fclose(f);return b;}
 enum { IMGS=60,SRC=48<<20 };
+static VKAPI_ATTR void VKAPI_CALL no_command(VkCommandBuffer cb){(void)cb;CHECK(!"called");}
 int main(int argc,char **argv){
     if(argc!=6&&argc!=8){printf("usage: %s out seed db fail game.spv [blocks.spv texels.spv]\n",argv[0]);return 2;}
     if(argc==8)for(int k=0;k<2;k++)t_conv[k]=load(argv[6+k],&t_convn[k]);
@@ -171,6 +173,17 @@ int main(int argc,char **argv){
     PFN_vkCmdDispatch disp=(PFN_vkCmdDispatch)get(dev,"vkCmdDispatch");
     PFN_vkEndCommandBuffer end=(PFN_vkEndCommandBuffer)get(dev,"vkEndCommandBuffer");
     CHECK(get(dev,"vkCmdDraw")&&get(dev,"vkCmdSetViewport")&&!atomic_load(&p110_off));
+    /* T_NAMES: every vkCmd* there is, one a line. The phone's Vulkan loader asks for all of them (192 turned itself off at the first one it did not know). */
+    const char *nf=getenv("T_NAMES");
+    if(nf){
+        FILE *f=fopen(nf,"r");char n[128];unsigned k=0;CHECK(f);
+        while(fscanf(f,"%127s",n)==1){k++;
+            PFN_vkVoidFunction g=vkGetDeviceProcAddr(dev,n)?get(dev,n):p110_route(dev,n,p111_route(n,(PFN_vkVoidFunction)no_command));
+            CHECK(g&&(p110_on()==!!strcmp(getenv("MC7_UP_GROUP")?getenv("MC7_UP_GROUP"):"1","0")));
+            if(p110_on()&&!p110_free_of_uploads(n))CHECK(g!=(PFN_vkVoidFunction)no_command);
+        }
+        fclose(f);CHECK(k>=250&&!atomic_load(&p110_off)&&!atomic_load(&p111_off));
+    }
     uint8_t *src_p,*src2_p,*game_p;VkBuffer src=buffer(SRC,&src_p),src2=buffer(4<<20,&src2_p),game=buffer(4096,&game_p);
     for(size_t i=0;i<SRC;i+=4){uint32_t v=(uint32_t)rng*2654435761u;rng^=rng<<13;rng^=rng>>7;rng^=rng<<17;memcpy(src_p+i,&v,4);}
     for(size_t i=0;i<4<<20;i++)src2_p[i]=(uint8_t)(i*7+(i>>9));

@@ -68,7 +68,7 @@ int main(void){
     assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
     assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
-    assert(!strcmp(getenv("DM_VK_CHUNK"),"256")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"4096")&&!strcmp(getenv("MC7_TRUNC_OPT"),"0"));
+    assert(!strcmp(getenv("DM_VK_CHUNK"),"128")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"4096")&&!strcmp(getenv("MC7_TRUNC_OPT"),"0"));
     assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"4")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
     reset("/t/010035F022078000");
     assert(!setenv("MC7_TBUF_GW","0",1));

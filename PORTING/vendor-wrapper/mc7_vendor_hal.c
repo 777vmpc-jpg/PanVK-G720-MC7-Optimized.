@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.192-UPLOADS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.193-OVERLAP-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2265,10 +2265,11 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
+#include "mc7_p113_cores.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
-static atomic_bool p22_thread_audit,p22_thread_affinity;
+static atomic_bool p22_thread_audit,p22_thread_affinity,p113_wide;
 static _Thread_local char p24_record_name[16];
 static unsigned p22_cpu_capacity(unsigned cpu){
     char path[128],buf[32];
@@ -2315,7 +2316,14 @@ static void p22_thread_policy(void){
     bool host_aff=(host_all&&strcmp(host_all,"0"))||(host_replay&&strcmp(host_replay,"0"));
     const bool fc_split=atomic_load_explicit(&p40_fc_replay_affinity,memory_order_relaxed);
     bool replay_tune=replay&&!host_all&&!host_replay&&fc_split;
-    if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
+    const bool wide=atomic_load_explicit(&p113_wide,memory_order_relaxed)&&!host_all&&!host_replay;
+    if((encoder||replay)&&wide&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete){
+        after=p113_pick(caps,CPU_SETSIZE,&preferred);   /* P113: every fast core for both */
+        if(after&&!CPU_EQUAL(&preferred,&allowed)){
+            rc=sched_setaffinity(0,sizeof(preferred),&preferred);err=rc?errno:0;
+            applied=rc==0;
+        }
+    }else if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
         unsigned threshold=max*80u/100u,non_max=0;
         int top_non_max=-1;
         for(unsigned i=0;i<CPU_SETSIZE;i++)
@@ -2499,6 +2507,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
     return r;
 }
 #include "mc7_etc_copy_guard.h"
+#include "mc7_p111_overlap.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_etc_probe.h"
 #include "mc7_tex_probe_guard.h"
@@ -4542,7 +4551,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return p110_route(dev,name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name))))));   /* P110 (118.40.192) sees every command first */
+    return p110_route(dev,name,p111_route(name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))))));   /* P110 (118.40.192) sees every command first, P111 (118.40.193) what it records */
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
@@ -5267,6 +5276,7 @@ static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
     mc7_sw_say=p108_line;   /* P109, for the same two titles (mc7_p81_slow_cmds.h) */
+    p113_say=p108_line;p113_log_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
@@ -5291,7 +5301,9 @@ static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
 /* P97 (mc7_p97_exposure.h) for the two shaders it knows, else P96 (mc7_p96_warp32.h); the validator has the last word, as for P91. */
 static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,bool *known,char *why,size_t wn){
     const char *e=NULL;char err[160]="";
-    uint32_t *d=p97_exposure(p95_hash((const uint8_t *)w,n*4),n,on,shared,added);
+    const uint64_t hash=p95_hash((const uint8_t *)w,n*4);
+    uint32_t *d=p97_exposure(hash,n,on,shared,added);
+    if(!d&&p112_on&&p112_known(hash,n))d=p112_cut(w,n,on,&e);   /* P112 (mc7_p112_picture.h) */
     *known=d!=NULL;
     if(!d)d=p96_warp(w,n,on,shared,added,&e);
     if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){free(d);d=NULL;e=err;}
@@ -5322,9 +5334,17 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     }
     free(z);
 }
-/* The passes that follow the scene's own and make the picture the host shows (mc7_p103_present.h): their words once a run, to study them. */
+/* What P112 makes of its two shaders in this pack. */
+static void p112_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
+    size_t on=0;const char *why="not the reviewed module";char err[160]="";
+    uint32_t *d=p112_known(p95_hash((const uint8_t *)w,n*4),n)?p112_cut(w,n,&on,&why):NULL;
+    if(d&&mc7_spv_validate(d,on,err,sizeof err)!=1){free(d);d=NULL;why=err;}
+    LOGI("P112 FC picture shader %016llx: %zu words, %s%s",(unsigned long long)e->key,n,d?"with the short way":"left as it was: ",d?"":why);
+    free(d);
+}
+/* Shaders that take much of a frame: their words once a run, to study them. */
 static void p103_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    LOGI("P103 FC picture shader %016llx: stage %u, %zu words",(unsigned long long)e->key,(unsigned)e->stage,n);
+    LOGI("P103 shader %016llx: stage %u, %zu words",(unsigned long long)e->key,(unsigned)e->stage,n);
     fc_module_dump("P103",e->key,w,n);
 }
 static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
@@ -5370,8 +5390,9 @@ static void p95_fc_prepare(const char *build){
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_grass=!(dim&&!strcmp(dim,"0"));
+    const char *pic=getenv("MC7_FC_PIC");p112_on=!(pic&&!strcmp(pic,"0"));
         clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p112_on?4u:0u)|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5380,18 +5401,37 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P97 FC compute without one-lane subgroups: %s, %u modules replaced (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC shaders without one-lane subgroups: %s, %u modules replaced, those of P112 with them (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
     LOGI("P97 FC exposure: %s (MC7_FC_DIM=0/1)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
-    static const uint64_t last[]={UINT64_C(0x6c1b070417bfd32e),UINT64_C(0x4818965724d6d261)};
-    if(p96_visit(src,last,2,p103_fc_say)<=0)LOGI("P103 FC picture shaders: not in this pack");
+    LOGI("P112 FC picture shaders: %s (MC7_FC_PIC=0 off)",p112_on?"without the contrast and colour filter steps while both are off":"as the game has them");
+    static const uint64_t last[]={P112_KEY_PLAY,P112_KEY_OTHER};
+    if(p96_visit(src,last,2,p112_fc_say)<=0)LOGI("P112 FC picture shaders: not in this pack");
+    /* 193: the full-screen passes and dispatches that take the most of a match frame (GPU profile of the 192 run), to study them */
+    static const uint64_t dear[]={UINT64_C(0xc84d3d1b260dcfcc),UINT64_C(0xab2b6579dacf38a0),UINT64_C(0xa844ac1b13008b37),UINT64_C(0x7938df36d82bb116),UINT64_C(0x37b6309907deb286),
+        UINT64_C(0x78a4bb98082402a4),UINT64_C(0xae1e490686acc612),UINT64_C(0x594a1be58fa01c94),UINT64_C(0x0e6704d7af8d6ee0),UINT64_C(0x4a37bb2eab2903b8),UINT64_C(0xbd0e5a7a6cfa9332),
+        UINT64_C(0x7b5f4966f12f0d08),UINT64_C(0x1e258193e8f8da87),UINT64_C(0xccd8e318307ae702),UINT64_C(0xcdac1bbec6924f49),UINT64_C(0x659f921de92f984e)};
+    if(p96_visit(src,dear,sizeof dear/sizeof *dear,p103_fc_say)<=0)LOGI("P103 FC shaders to study: not in this pack");
+}
+/* 193: the same for Sparking! ZERO: the passes that take most of a fight's frame (45 profiled frames of the 192 run). Only read; once a run. MC7_DB_DUMP=0 off. */
+static void p103_db_study(const char *build){
+    static atomic_int once;
+    const char *temp=getenv("DM_TEMP"),*e=getenv("MC7_DB_DUMP");
+    if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/010035F022078000")||!temp||temp[0]!='/'||(e&&!strcmp(e,"0"))||atomic_exchange(&once,1))return;
+    char src[4096];const int a=snprintf(src,sizeof src,"%s/../../packs/010035F022078000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
+    if(a<0||(size_t)a>=sizeof src)return;
+    static const uint64_t dear[]={UINT64_C(0x721151ec1561911e),UINT64_C(0x3f8530fed280d7a5),UINT64_C(0x222c5c31e22f9998),UINT64_C(0x0b58fdee0fe6da61),UINT64_C(0xb62084cfbc7a5281),
+        UINT64_C(0x1f989c9644740d6f),UINT64_C(0xfaf725bdf0f7dc98),UINT64_C(0x82247998e7c55444),UINT64_C(0x8f392f636d39b7b3),UINT64_C(0x58457d1702120f23),UINT64_C(0x6ebe5aed8ed0ef1d),
+        UINT64_C(0x05b25b6e37f06040),UINT64_C(0x41317100956e1729),UINT64_C(0x8557439330d69351),UINT64_C(0xc9088374f10398bf)};
+    if(p96_visit(src,dear,sizeof dear/sizeof *dear,p103_fc_say)<=0)LOGI("P103 DB shaders to study: not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
     p108_host_scan(build);
     p95_fc_prepare(build);
     p91_fc_prepare(build);
+    p103_db_study(build);
     if(mc7_p92_db_defaults(build,r105_available_mib()))
         LOGI("P92 DB: texel GPU visibility=%s SSBO=%s fileback=%s chunk=%s encoder=%s/%s",
             getenv("DM_VK_TBUF_GW"),getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host",
@@ -5482,7 +5522,10 @@ static void mc7_performance_defaults(void)
                 const char *aff=getenv("MC7_THREAD_POLICY");
                 atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
                 atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
+                const char *cores=getenv("MC7_CORES");
+                if((fc||db)&&p1_host_0221(build))atomic_store_explicit(&p113_wide,!cores||strcmp(cores,"0"),memory_order_relaxed);
                 atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
+                LOGI("P113 replay and encoder threads: %s (MC7_CORES=0/1)",atomic_load_explicit(&p113_wide,memory_order_relaxed)?"any fast core":"two cores each");
                 LOGI("CV2P13 replay scheduler exact host: FC=%d Hogwarts=%d DB=%d Witcher=%d; thermal protection retained",fc,hog,db,w3);
             }
         }

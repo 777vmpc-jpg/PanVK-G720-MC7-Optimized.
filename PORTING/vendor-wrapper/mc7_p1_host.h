@@ -157,8 +157,10 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
         const char *prev=getenv("DM_MEM_FILEBACK_KINDS");
         if(!prev||!strcmp(prev,"shader,texture"))setenv("DM_MEM_FILEBACK_KINDS","shader",1);
     }
-    /* 187, from 163: smaller draw chunks and encoder batches, and no P94 FP32 variants for this title (some fail validation on b208). */
-    setenv("DM_VK_CHUNK","256",0);
+    /* 187, from 163: smaller draw chunks and encoder batches, and no P94 FP32 variants for this title (some fail validation on b208).
+     * 193: 128 draws instead of 256 (the host's own value is 150). The game waits for the end of each frame, and the GPU got its first work only after 256 draws
+     * were recorded: in the 192 run a frame took 44 ms from its first command to its end on the GPU, of which the GPU worked 27. */
+    setenv("DM_VK_CHUNK","128",0);
     setenv("MC7_TRUNC_OPT","0",0);
     setenv("DM_VK_ENC_BATCH","4096",0);
     setenv("DM_VK_ENC_TAIL","32768",0);
