@@ -11,10 +11,10 @@
 #include <stdarg.h>
 
 enum { P57_CREATE_IMAGE, P57_DESTROY_IMAGE, P57_IMG_REQ, P57_CREATE_VIEW, P57_ALLOC, P57_FREE, P57_MAP2,
-       P57_COPY_B2I, P57_COPY_I2I, P57_UPDATE_SETS, P57_BIND_IMAGE, P57_N };
+       P57_COPY_B2I, P57_COPY_I2I, P57_UPDATE_SETS, P57_BIND_IMAGE, P57_CREATE_BVIEW, P57_DESTROY_BVIEW, P57_N };
 static const char *const p57_names[P57_N]={"vkCreateImage","vkDestroyImage","vkGetImageMemoryRequirements",
     "vkCreateImageView","vkAllocateMemory","vkFreeMemory","vkMapMemory2","vkCmdCopyBufferToImage","vkCmdCopyImage",
-    "vkUpdateDescriptorSets","vkBindImageMemory"};
+    "vkUpdateDescriptorSets","vkBindImageMemory","vkCreateBufferView","vkDestroyBufferView"};
 static atomic_uint_fast64_t p57_calls[P57_N],p57_us[P57_N],p57_slow[P57_N],p57_max[P57_N];
 static atomic_uint_fast64_t p57_last_summary,p57_logged;
 
@@ -42,7 +42,7 @@ static void p57_summary(uint64_t now){
     uint64_t last=atomic_load_explicit(&p57_last_summary,memory_order_relaxed);
     if(!last){atomic_compare_exchange_strong(&p57_last_summary,&last,now);return;}
     if(now-last<30000000u||!atomic_compare_exchange_strong(&p57_last_summary,&last,now))return;
-    char line[900];size_t n=0;
+    char line[1000];size_t n=0;
     for(int i=0;i<P57_N&&n<sizeof(line);i++){
         uint64_t c=atomic_load_explicit(&p57_calls[i],memory_order_relaxed);
         if(!c)continue;
@@ -105,6 +105,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL p57_create_view(VkDevice dev,const VkImage
     VkResult r=bc_create_view(dev,ci,a,out);
     if(t0)p57_end(P57_CREATE_VIEW,t0,"VkFormat %d type %d result %d",ci?(int)ci->format:-1,ci?(int)ci->viewType:-1,(int)r);
     return r;
+}
+/* 118.40.194: Sparking! ZERO's replay thread makes and destroys about 220 texel buffer views a frame; a cache would only pay if a call takes microseconds. */
+static VKAPI_ATTR VkResult VKAPI_CALL p57_create_bview(VkDevice dev,const VkBufferViewCreateInfo *ci,const VkAllocationCallbacks *a,VkBufferView *out){
+    uint64_t t0=p57_start();
+    VkResult r=mc7_bview_log(dev,ci,a,out);
+    if(t0)p57_end(P57_CREATE_BVIEW,t0,"VkFormat %d %llu bytes result %d",ci?(int)ci->format:-1,ci?(unsigned long long)ci->range:0ull,(int)r);
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL p57_destroy_bview(VkDevice dev,VkBufferView view,const VkAllocationCallbacks *a){
+    uint64_t t0=p57_start();
+    mc7_tw_destroy_view(dev,view,a);
+    if(t0)p57_end(P57_DESTROY_BVIEW,t0,"view");
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p57_allocate(VkDevice dev,const VkMemoryAllocateInfo *info,const VkAllocationCallbacks *a,VkDeviceMemory *out){
     uint64_t t0=p57_start();

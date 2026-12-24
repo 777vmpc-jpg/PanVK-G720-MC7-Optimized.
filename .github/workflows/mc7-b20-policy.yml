@@ -1,7 +1,7 @@
-name: MC7 193 overlap policy
+name: MC7 194 cores policy
 on:
   push:
-    branches: [mali/mc7-193-overlap]
+    branches: [mali/mc7-194-cores]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

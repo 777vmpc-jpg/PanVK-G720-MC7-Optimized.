@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <assert.h>
+#include <stddef.h>
 #include <stdbool.h>
 #define LOGI(...) ((void)0)
 #define VK_NO_PROTOTYPES
@@ -108,6 +109,9 @@ int main(int argc,char **argv){
  assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==1&&fresh);
  /* another chain, a cut file, no file: refused, nothing written */
  unlink(dst);memcpy(f+24,"x",1);save(src,f,n);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1&&access(dst,F_OK));
+ /* another game's pack: only to be read, and only by its name */
+ memcpy(f,&h,128);memcpy(f+offsetof(p91_header,game),"010035F022078000",16);save(src,f,n);assert(p96_visit(src,watch,3,say)==-1&&p96_visit_game(src,"010035F022078000",watch,3,say)==2);
+ assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1&&access(dst,F_OK));
  memcpy(f,&h,128);save(src,f,n-1);assert(p96_visit(src,watch,3,say)==-1);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1);
  unlink(src);assert(p95_rewrite(src,dst,patch,warp,1,&made,&refused,&warped,&fresh)==-1&&access(dst,F_OK));
  assert(!rmdir(dir));   /* no temporary left */

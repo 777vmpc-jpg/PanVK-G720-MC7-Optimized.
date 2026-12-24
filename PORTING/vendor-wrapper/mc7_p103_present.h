@@ -53,8 +53,16 @@
  * the time a picture takes beyond the game's own GPU work at 2.7 ms (173 to 180), 4.2 (185, measured) and 5.6 (188, measured and held).
  * Now 108 invocations of a compute shader read them just before the pass, the vertex shader hands the level on, and the pixel shader
  * stores nothing. MC7_FC_LIGHT_CS=0, or no compute pipeline: as in 189.
- * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 74 unless set; 100 as play. The draw says which
+ * MC7_FC_SCENE=<percent of the level, 40 to 130>: replays, cutscenes and close shots, 70 unless set (74 until 193); 100 as play. The draw says which
  * by its first instance.
+ *
+ * 194: the dark tones of replays, cutscenes and close shots. One shirt of one team in sunlight, in the 192 recording and in captures of a real
+ * console with the same version of the game (screen values, median luma): blue 37 to 42 against 22 to 26, the darkest twentieth 20 to 24 against
+ * 3 to 11, dark red 28 to 33 against 23 to 27, yellow 140 to 156 against 102 to 135; whole pictures alike, whites already lower here (160 to 175 against 195
+ * to 250). So those shots are not too bright, they have a veil over the dark tones, and a lower level only greys them. Behind the level a luma l is scaled by
+ * (l l+p p)/(l l+q q), p 0.08 and q 0.12: 0.44 at black, 0.80 at 40 of 255, 0.92 at 77, 0.98 from 150 up; a pure scale, so hue and saturation
+ * stay, and it rises with l, so no two tones change places. By the share of the kind the level carries (its second number, modulo 2): at once at
+ * a cut, over 45 pictures inside a shot. Play is as it was. MC7_FC_SHADOW=<percent of this, 0 to 100>, 0 off.
  */
 #ifndef MC7_P103_PRESENT_H
 #define MC7_P103_PRESENT_H
@@ -92,10 +100,16 @@ static inline p101_bend p101_close(uint32_t top,uint32_t replay){return replay?p
 static inline float p101_curve(float l,p101_bend b){const float d=l-b.k;return d>0?b.k+d/(1.0f+b.a*d):l;}
 /* P106: the tone for level s, for the tests: luma in, luma out */
 static inline float p106_tone(float l,float s){return l*s*s/(1.0f+(s-1.0f)*l);}
+/* 194: the dark tones of the close shots, for the tests: luma in, luma out; kind 0 play, 1 close; shadow in percent */
+#define P103_PP 0.0064f
+#define P103_QQ 0.0144f
+static inline float p103_shade(float l,float kind,uint32_t shadow){return l*(1.0f-kind*(P103_QQ-P103_PP)*(float)shadow/100.0f/(l*l+P103_QQ));}
 enum{P106_LOCATION=7};
 /* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
 /* state: where the level is left for the next picture (16 bytes, by address), 0 nowhere */
-static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,size_t *on){
+/* shadow: percent of the darker dark tones in close shots, 0 none; only with a level, which carries the kind */
+static inline uint32_t *p103_curve_shadow(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,uint32_t shadow,size_t *on){
+ if(!level||shadow>100)shadow=0;
  if(!level)state=0;
  if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay&&!level)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
@@ -129,7 +143,7 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
   if(zero){nloc++;if(odd)return NULL;var=w[i+2];}
  }
  if(nloc!=1||(state&&(!model||ep<model)))return NULL;
- const size_t cap=n+160+(size_t)returns*320;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* 178 words before each return, 55 more with a level */
+ const size_t cap=n+256+(size_t)returns*448;uint32_t *o=malloc(cap*4);if(!o)return NULL;   /* before each return 178 words, 55 more with a level, 49 with the dark tones, 54 to keep the level */
  uint32_t id=bound;size_t k=0;
 #define COPY(a,b) do{memcpy(o+k,w+(a),((b)-(a))*4);k+=(b)-(a);}while(0)
 #define P(...) do{const uint32_t x_[]={__VA_ARGS__};memcpy(o+k,x_,sizeof x_);k+=sizeof x_/4;}while(0)
@@ -158,6 +172,8 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
  const float val[12]={0.2126f,0.7152f,0.0722f,bp.k,bp.a,1.0f,0.0f,bc.k-bp.k,bc.a-bp.a,P101_Z_PLAY,1.0f/P101_Z_SPAN,-0.5f};uint32_t c[13];
  for(unsigned j=0;j<12;j++){uint32_t b;memcpy(&b,&val[j],4);c[j]=id++;P(4u<<16|43u,flt,c[j],b);}
  {const float v=1.5f;uint32_t b;memcpy(&b,&v,4);c[12]=id++;P(4u<<16|43u,flt,c[12],b);}
+ uint32_t cs[3]={0};
+ if(shadow){const float v[3]={2.0f,(P103_QQ-P103_PP)*(float)shadow/100.0f,P103_QQ};for(unsigned j=0;j<3;j++){uint32_t b;memcpy(&b,&v[j],4);cs[j]=id++;P(4u<<16|43u,flt,cs[j],b);}}
  uint32_t sp=0,at=0,c255=0,c128=0;
  if(state){
   if(!uint_){uint_=id++;P(4u<<16|21u,uint_,32u,0u);}
@@ -189,6 +205,12 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
     P(5u<<16|133u,flt,q+4,q,q);P(5u<<16|136u,flt,q+5,q+4,q+3);
     P(5u<<16|190u,boolean,q+6,l,c[6]);P(5u<<16|167u,boolean,q+7,q+6,z+6);         /* l >= 0: false for not a number */
     f=id++;P(6u<<16|169u,flt,f,q+7,q+5,c[5]);P(5u<<16|133u,flt,q+8,l,f);l=q+8;
+    if(shadow){                                                                   /* T = 1 - kind g/(l l+qq); f becomes f T, l becomes l T */
+     const uint32_t u=id;id+=10;
+     P(5u<<16|81u,flt,u,lv,1u);P(5u<<16|141u,flt,u+1,u,cs[0]);P(5u<<16|133u,flt,u+2,u+1,cs[1]);
+     P(5u<<16|133u,flt,u+3,l,l);P(5u<<16|129u,flt,u+4,u+3,cs[2]);P(5u<<16|136u,flt,u+5,u+2,u+4);P(5u<<16|131u,flt,u+6,c[5],u+5);
+     P(6u<<16|169u,flt,u+7,q+7,u+6,c[5]);P(5u<<16|133u,flt,u+8,f,u+7);P(5u<<16|133u,flt,u+9,l,u+7);f=u+8;l=u+9;
+    }
    }
    P(5u<<16|131u,flt,t+10,l,z+9);                                               /* d = l-k */
    P(5u<<16|186u,boolean,t+11,t+10,c[6]);                                         /* d > 0: false for not a number */
@@ -214,6 +236,7 @@ static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top
 #undef COPY
  o[3]=id;*on=k;return o;
 }
+static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,size_t *on){return p103_curve_shadow(w,n,top,replay,level,state,0,on);}
 static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){return p103_curve_level(w,n,top,replay,false,0,on);}
 /* The host's present pixel shaders: how many words, FNV-1a over the words, the name. */
 static const struct{uint32_t n;uint64_t h;const char *what;}p103_known[]={
@@ -233,7 +256,7 @@ static inline const char *p103_present(const uint32_t *w,size_t n){
  return NULL;
 }
 /* MC7_FC_LEVEL: percent, 40 to 160; 0 off; anything else the default */
-enum{P106_LEVEL=73,P106_SCENE=74};
+enum{P106_LEVEL=73,P106_SCENE=70,P103_SHADOW=100};
 static inline uint32_t p106_level(const char *s){
  if(!s||!*s)return P106_LEVEL;
  char *end;const long v=strtol(s,&end,10);
@@ -246,6 +269,12 @@ static inline uint32_t p106_scene(const char *s){
  char *end;const long v=strtol(s,&end,10);
  if(*end||v<0)return P106_SCENE;
  return !v?100u:v<40?40u:v>130?130u:(uint32_t)v;
+}
+/* MC7_FC_SHADOW: 0 to 100 percent; anything else the default */
+static inline uint32_t p103_shadow(const char *s){
+ if(!s||!*s)return P103_SHADOW;
+ char *end;const long v=strtol(s,&end,10);
+ return *end||v<0||v>100?(uint32_t)P103_SHADOW:(uint32_t)v;
 }
 /* m words of a P106 shader (malloc'd) with the specialisation constants written in by their number: TONE, SCENE, the address; need: which it must have */
 static inline uint32_t *p106_fill(const uint32_t *v,size_t m,uint32_t percent,uint32_t scene,uint64_t state,uint32_t need,size_t *on){

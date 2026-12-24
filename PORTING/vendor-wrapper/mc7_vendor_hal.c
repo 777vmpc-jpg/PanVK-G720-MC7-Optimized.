@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.193-OVERLAP-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.194-CORES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -113,7 +113,7 @@ static void bridge_log(int priority,const char *fmt,...)
     int saved_errno=errno;
     va_list ap;
     va_start(ap,fmt);
-    char msg[768];
+    char msg[1100];   /* 768 until 193: the lines of P57 and P113 were cut */
     vsnprintf(msg,sizeof(msg),fmt,ap);
     va_end(ap);
     __android_log_print(priority,"MC7Vendor","%s",msg);
@@ -997,6 +997,27 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
 }
 
 static void p106_features(const VkDeviceCreateInfo *ci);   /* what P106 may keep, below */
+#include "mc7_p117_present_queue.h"
+#include "mc7_tex_probe_guard.h"
+static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;   /* mc7_etc_probe.h */
+/* P117 (118.40.194): the second queue asked for, for the two titles. Returns whether q (two queues of the host's family) is to be used. */
+static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDeviceQueueCreateInfo *q,float prio[2]){
+    const char *e=getenv("MC7_PRESENT_QUEUE");
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
+    VkQueueFamilyProperties fam[8];uint32_t n=8;memset(fam,0,sizeof fam);
+    if(qp)qp(pd,&n,fam);else n=0;
+    p117.off=e&&!strcmp(e,"0");
+    const bool can=p117_two(info,fam,n,q,prio);
+    const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
+    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?"MC7_PRESENT_QUEUE=0":"asked for";
+    if(use&&p117_try.dir<0){
+        p117_try.dir=p63_app_cache_dir();
+        if(!p117_mark(p117_try.dir)&&!(e&&!strcmp(e,"1"))){use=false;why="two runs ended early with it: this one without";}
+        if(!use&&p117_try.dir>=0){close(p117_try.dir);p117_try.dir=-1;}
+    }
+    LOGI("P117 a queue of its own for the copy to the window: %s (family %u of %u has %u queues, flags %#x; MC7_PRESENT_QUEUE=0 off)",why,f,n,f<n?fam[f].queueCount:0u,f<n?fam[f].queueFlags:0u);
+    return use;
+}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -1215,7 +1236,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         robust=true;
     }
     const VkDeviceCreateInfo *accepted=&ci;
+    VkDeviceQueueCreateInfo own_q;float own_prio[2];
+    const bool p117_title=fc_title||p1_title("/010035F022078000");
+    bool own=p117_title&&p117_ask(pd,info,&own_q,own_prio);
+    if(own)ci.pQueueCreateInfos=&own_q;
     VkResult r=create(pd,&ci,alloc,out);
+    if(own&&r!=VK_SUCCESS&&r!=VK_ERROR_FEATURE_NOT_PRESENT&&r!=VK_ERROR_EXTENSION_NOT_PRESENT){
+        LOGE("P117 the device was refused with two queues (%d): with one, as the host asks",r);
+        own=false;ci.pQueueCreateInfos=info->pQueueCreateInfos;r=create(pd,&ci,alloc,out);
+    }
     /* Retry only unsupported optional feature/extension changes; never
      * disguise device loss, OOM, or unrelated native creation failures.
      * Track the feature chain and extensions actually accepted by the HAL. */
@@ -1226,7 +1255,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(names&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){
         LOGE("R118 external-memory extension enable failed: %d; retry original create info",r);
         robust=false;
-        accepted=info;
+        accepted=info;own=false;
         r=create(pd,info,alloc,out);
     }else if(names&&r==VK_SUCCESS){
         ahb |= add_ahb;
@@ -1359,6 +1388,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
             getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
     }
+    if(r==VK_SUCCESS&&p117_title&&info->queueCreateInfoCount==1){
+        p117_proc=vendor_device_proc;p117_device(*out,info->pQueueCreateInfos[0].queueFamilyIndex,own);
+    }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -1447,6 +1479,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
+    p117_forget(dev);
     bc_destroy_device(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
@@ -2265,7 +2298,8 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
     pthread_mutex_unlock(&memory_lock);return ok;
 }
 #include "mc7_desc_batch.h"
-#include "mc7_p113_cores.h"
+#include "mc7_p114_free_cores.h"
+#include "mc7_p115_sampler.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -2558,6 +2592,7 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
     if(!get){*queue=VK_NULL_HANDLE;return;}
     get(dev,family,index,queue);
     if(index||!*queue)return;
+    p117_queue(dev,family,*queue,get);
 
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
@@ -3640,13 +3675,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     }
     if (!what || !p99_on()) return f(dev, ci, a, out);
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, &n);
+    size_t n = 0; char err[160] = ""; const uint32_t shadow = p103_shadow(getenv("MC7_FC_SHADOW"));
+    uint32_t *w = p103_curve_shadow(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + 16u * slot : 0, shadow, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
         const VkResult r = f(dev, &m, a, out); free(w);
-        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY); level %s", what, ci->codeSize / 4, n, r,
-            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u, measured ? "on (P106)" : "off");
+        LOGI("P103 host's last step (%s): %zu -> %zu words, result %d; play ends at %.0f %% of the screen's white (MC7_FC_HILIGHT), replays and close shots at %u %% (MC7_FC_REPLAY), their dark tones deeper since 194: %u %% of it (MC7_FC_SHADOW, 0 off); level %s", what, ci->codeSize / 4, n, r,
+            (double)(top ? p101_screen((float)top / 100.0f) * 100.0f : 100.0f), replay ? replay : top ? (unsigned)(p101_screen((float)top / 100.0f) * 100.0f) : 100u, measured ? shadow : 0u, measured ? "on (P106)" : "off");
         if (r == VK_SUCCESS) { atomic_store(&p103_top, top); atomic_store(&p103_replay, replay); atomic_fetch_add(&p103_made, 1); return r; }
         if (r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
     } else LOGI("P103 host's last step (%s): as the host has it, %s", what, !top && !replay ? "off" : *err ? err : "not this shape");
@@ -4464,11 +4500,11 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkCreateImage,p57_create_image);
         BC_ROUTE(vkDestroyImage,p57_destroy_image);
         BC_ROUTE(vkGetImageMemoryRequirements,p57_img_req);
-        BC_ROUTE(vkCreateBufferView,mc7_bview_log);
+        BC_ROUTE(vkCreateBufferView,p57_create_bview);
         BC_ROUTE(vkBindBufferMemory,mc7_lg_bind1);
         BC_ROUTE(vkBindBufferMemory2,mc7_lg_bind2);
         BC_ROUTE(vkBindBufferMemory2KHR,mc7_lg_bind2);
-        BC_ROUTE(vkDestroyBufferView,mc7_tw_destroy_view);
+        BC_ROUTE(vkDestroyBufferView,p57_destroy_bview);
         BC_ROUTE(vkUpdateDescriptorSets,p57_update_sets);
         BC_ROUTE(vkDestroyImageView,p48_destroy_view);
         BC_ROUTE(vkGetImageMemoryRequirements2,p57_img_req2);
@@ -4551,7 +4587,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return p110_route(dev,name,p111_route(name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))))));   /* P110 (118.40.192) sees every command first, P111 (118.40.193) what it records */
+    return p110_route(dev,name,p111_route(name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,p117_route(dev,name,bridge_gdpa_inner(dev,name))))))));   /* P110 (118.40.192) sees every command first, P111 (118.40.193) what it records */
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
@@ -5272,11 +5308,41 @@ static void p78_host_pool(const char *build){
 /* P108 (118.40.191): the host's look for data in every new texture's storage, 8 uncached bytes at a time, held Sparking! ZERO's replay thread for 16.3 s of the 190 log
  * and FC 27's for 2.6 s; mc7_p108_host_scan.h puts a faster one with the same answer in its place. Both titles, reviewed hosts; MC7_HOST_SCAN=0 leaves the host alone. */
 static void p108_line(const char *s){LOGI("%s",s);}
+/* 194: on the log's thread (mc7_p113_cores.h), every 5 s and every 30 s: the cores (P114), the samples (P115), the live measurements (P116). */
+static void p194_tick(void){
+    static int tids[2];static unsigned long long ran;static uint64_t at;
+    static const char *const who[2]={"vk-replay","vk-enc"};
+    const bool db=p1_title("/010035F022078000");
+    char s[96];bool all=true;
+    for(unsigned i=0;i<2;i++){
+        if(tids[i]&&(!p113_file(tids[i],"comm",s,sizeof s)||strncmp(s,who[i],strlen(who[i]))))tids[i]=0;
+        all=all&&tids[i];
+    }
+    if(!all){
+        DIR *d=opendir("/proc/self/task");
+        for(struct dirent *e;d&&(e=readdir(d));){
+            const int tid=atoi(e->d_name);if(tid<=0||!p113_file(tid,"comm",s,sizeof s))continue;
+            s[strcspn(s,"\r\n")]=0;
+            for(unsigned i=0;i<2;i++)if(!strcmp(s,who[i])){if(!i&&tids[i]!=tid)ran=0;tids[i]=tid;}
+        }
+        if(d)closedir(d);
+    }
+    const uint64_t now=p113_now();unsigned long long run=0;double pct=0;
+    if(tids[0]&&p113_file(tids[0],"schedstat",s,sizeof s)&&sscanf(s,"%llu",&run)==1&&ran&&run>ran&&now>at)pct=(double)(run-ran)/(double)(now-at)/1e4;
+    ran=run;at=now;
+    const bool busy=pct>=(db?55.0:38.0);   /* 193: DB fights 58-81 % of a core, FC 27's match 45-50 */
+    p114_ask();
+    p115_tick(tids,busy);
+    const bool idle=p117_tick(busy);   /* its trial first: the other measurements would disturb it */
+    p116_tick(busy&&idle,db?1u:2u,db);
+}
+static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();}
+static void p115_log(uint64_t key,const uint32_t *w,size_t n);
 static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
     mc7_sw_say=p108_line;   /* P109, for the same two titles (mc7_p81_slow_cmds.h) */
-    p113_say=p108_line;p113_log_start();
+    p113_say=p108_line;p113_tick=p194_tick;p113_window=p194_window;p115_out=p115_log;p113_log_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
@@ -5334,6 +5400,7 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     }
     free(z);
 }
+static void p115_log(uint64_t key,const uint32_t *w,size_t n){fc_module_dump("P115",key,w,n);}
 /* What P112 makes of its two shaders in this pack. */
 static void p112_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;const char *why="not the reviewed module";char err[160]="";
@@ -5411,7 +5478,12 @@ static void p95_fc_prepare(const char *build){
     /* 193: the full-screen passes and dispatches that take the most of a match frame (GPU profile of the 192 run), to study them */
     static const uint64_t dear[]={UINT64_C(0xc84d3d1b260dcfcc),UINT64_C(0xab2b6579dacf38a0),UINT64_C(0xa844ac1b13008b37),UINT64_C(0x7938df36d82bb116),UINT64_C(0x37b6309907deb286),
         UINT64_C(0x78a4bb98082402a4),UINT64_C(0xae1e490686acc612),UINT64_C(0x594a1be58fa01c94),UINT64_C(0x0e6704d7af8d6ee0),UINT64_C(0x4a37bb2eab2903b8),UINT64_C(0xbd0e5a7a6cfa9332),
-        UINT64_C(0x7b5f4966f12f0d08),UINT64_C(0x1e258193e8f8da87),UINT64_C(0xccd8e318307ae702),UINT64_C(0xcdac1bbec6924f49),UINT64_C(0x659f921de92f984e)};
+        UINT64_C(0x7b5f4966f12f0d08),UINT64_C(0x1e258193e8f8da87),UINT64_C(0xccd8e318307ae702),UINT64_C(0xcdac1bbec6924f49),UINT64_C(0x659f921de92f984e),
+        /* 194: the pixel shaders of the scene pass in the match, and the compute steps a replay adds */
+        UINT64_C(0x40c8d8f0e1ae9757),UINT64_C(0xc07e20deed009486),UINT64_C(0x57d7c32f2dfe2cde),UINT64_C(0x961d1f27a17f3932),UINT64_C(0xda640ad3939d6834),UINT64_C(0x3bf2c6a12971fbb7),
+        UINT64_C(0x6959fc410c799407),UINT64_C(0xece7ecda4e6565b3),UINT64_C(0xe98448af9b660680),UINT64_C(0xdfd6e41b4c6a5d88),UINT64_C(0x284f49a8fb3c67c5),UINT64_C(0xb13f30cc6f3e5640),
+        UINT64_C(0x1ea833150f0d011f),UINT64_C(0x916db1497dc3442b),UINT64_C(0x7c3ad56185b46f10),UINT64_C(0x0772a043da36cc1f),UINT64_C(0xa1181f933d1a660e),UINT64_C(0x595d7a47ad27b74b),
+        UINT64_C(0x54c82a51ef7d042a),UINT64_C(0xeada2049f27d2eda),UINT64_C(0xb0f0ae4c07f2950c)};
     if(p96_visit(src,dear,sizeof dear/sizeof *dear,p103_fc_say)<=0)LOGI("P103 FC shaders to study: not in this pack");
 }
 /* 193: the same for Sparking! ZERO: the passes that take most of a fight's frame (45 profiled frames of the 192 run). Only read; once a run. MC7_DB_DUMP=0 off. */
@@ -5424,7 +5496,8 @@ static void p103_db_study(const char *build){
     static const uint64_t dear[]={UINT64_C(0x721151ec1561911e),UINT64_C(0x3f8530fed280d7a5),UINT64_C(0x222c5c31e22f9998),UINT64_C(0x0b58fdee0fe6da61),UINT64_C(0xb62084cfbc7a5281),
         UINT64_C(0x1f989c9644740d6f),UINT64_C(0xfaf725bdf0f7dc98),UINT64_C(0x82247998e7c55444),UINT64_C(0x8f392f636d39b7b3),UINT64_C(0x58457d1702120f23),UINT64_C(0x6ebe5aed8ed0ef1d),
         UINT64_C(0x05b25b6e37f06040),UINT64_C(0x41317100956e1729),UINT64_C(0x8557439330d69351),UINT64_C(0xc9088374f10398bf)};
-    if(p96_visit(src,dear,sizeof dear/sizeof *dear,p103_fc_say)<=0)LOGI("P103 DB shaders to study: not in this pack");
+    const int seen=p96_visit_game(src,"010035F022078000",dear,sizeof dear/sizeof *dear,p103_fc_say);   /* 193 asked for FC 27's pack here and got none */
+    if(seen<=0)LOGI("P103 DB shaders to study: %s",seen<0?"the pack cannot be read":"not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
@@ -5445,6 +5518,8 @@ static void p59_gpu_prof(const char *build){
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
     if(on)setenv("DM_VK_GPUPROF",o,0);
+    /* 194: with every step of the profiled frame, not only its longest ones (P116 turns it off for its draw-by-draw frame) */
+    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))setenv("DM_VK_GPUPROF_LIST","1",0);
     /* 191: Sparking! ZERO's fights are held by the GPU (21 to 25 ms a frame) and nothing says by which passes. One frame in 600 (192; the run of 191 ended before its first at 2400). */
     if(!o&&nx_compat_mode()&&p1_host_0221(build)&&p1_title("/010035F022078000"))setenv("DM_VK_GPUPROF","600",0);
     /* 192: the host closes the game when one submission takes 6 s. The one that did (1961 uploads, P110) was slow, not stuck: 20 s before that. */

@@ -43,14 +43,14 @@ static inline bool p91_fullwrite(int fd,const void *b,size_t n){
   p+=(size_t)w;n-=(size_t)w;}
  return true;
 }
-/* inputs: the profile digest P91 was reviewed with; P95 takes any (it edits by shape, not by key). */
-static inline bool p91_valid_as(const uint8_t *p,size_t n,const p91_header **hh,bool inputs){
+/* inputs: the profile digest P91 was reviewed with; P95 takes any (it edits by shape, not by key). game: whose pack it must be. */
+static inline bool p91_valid_game(const uint8_t *p,size_t n,const p91_header **hh,bool inputs,const char *game){
  if(n<sizeof(p91_header)||n>P91_MAX)return false;
  const p91_header *h=(const p91_header *)p;
  if(h->magic!=0x4b56534du||h->version!=1||
     memcmp(h->chain,"077302b21a05\0\0\0",16)||
     memcmp(h->vk_chain,"cbe3ef255d8a\0\0\0",16)||
-    memcmp(h->game,"0100C49025D3E000",16)||
+    memcmp(h->game,game,16)||
     (inputs&&memcmp(h->inputs,"b1fd2e007554\0\0\0",16))||
     h->eo<128||(h->eo&7u)||(h->mo&7u)||(h->bo&7u)||(h->off&15u)||
     !p91_range(h->eo,64ull*h->ec,h->bo)||
@@ -72,6 +72,7 @@ static inline bool p91_valid_as(const uint8_t *p,size_t n,const p91_header **hh,
  }
  *hh=h;return true;
 }
+static inline bool p91_valid_as(const uint8_t *p,size_t n,const p91_header **hh,bool inputs){return p91_valid_game(p,n,hh,inputs,"0100C49025D3E000");}
 static inline bool p91_valid(const uint8_t *p,size_t n,const p91_header **hh){return p91_valid_as(p,n,hh,true);}
 /* 1 = private library ready; 0 = target absent/already dual/not suitable;
  * -1 = IO or malformed pack; -2 = transform/validation refused. */

@@ -117,13 +117,13 @@ done:
  if(p!=MAP_FAILED)munmap(p,n);
  close(fd);return ok;
 }
-/* say(entry, words, n) for the base module of each of these shaders the pack has; how many, or -1. */
-static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,void (*say)(const p91_entry *,const uint32_t *,size_t)){
+/* say(entry, words, n) for the base module of each of these shaders the pack of this game has; how many, or -1. Only reads. */
+static inline int p96_visit_game(const char *src,const char *game,const uint64_t *keys,unsigned nk,void (*say)(const p91_entry *,const uint32_t *,size_t)){
  int seen=0;struct stat st;const int fd=open(src,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return -1;
  uint8_t *p=MAP_FAILED;const p91_header *h=NULL;
  if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=128&&st.st_size<=P91_MAX)p=mmap(NULL,(size_t)st.st_size,PROT_READ,MAP_PRIVATE,fd,0);
  close(fd);if(p==MAP_FAILED)return -1;
- if(p91_valid_as(p,(size_t)st.st_size,&h,false)){
+ if(p91_valid_game(p,(size_t)st.st_size,&h,false,game)){
   const p91_entry *e=(const p91_entry *)(p+h->eo);const p91_mod *m=(const p91_mod *)(p+h->mo);
   for(uint32_t i=0;i<h->ec;i++){
    unsigned k=0;while(k<nk&&keys[k]!=e[i].key)k++;
@@ -136,6 +136,9 @@ static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,voi
   }
  }else seen=-1;
  munmap(p,(size_t)st.st_size);return seen;
+}
+static inline int p96_visit(const char *src,const uint64_t *keys,unsigned nk,void (*say)(const p91_entry *,const uint32_t *,size_t)){
+ return p96_visit_game(src,"0100C49025D3E000",keys,nk,say);
 }
 /* 1 = private library ready (*made dual modules added, *warped compute modules
  * replaced, *fresh when built now);

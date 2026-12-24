@@ -89,6 +89,8 @@ static unsigned p113_line(char *d, size_t cap, const struct p113_t *a, unsigned 
     return shown;
 }
 static uint64_t p113_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
+static void (*p113_tick)(void);                                              /* every 5 s */
+static void (*p113_window)(const struct p113_t *, unsigned, uint64_t);       /* each thread's use, every 30 s */
 static void *p113_main(void *arg) {
     (void)arg;
     (void)pthread_setname_np(pthread_self(), "mc7-threads");
@@ -97,10 +99,11 @@ static void *p113_main(void *arg) {
     struct p113_t *was = t, *is = t + P113_MAX;   /* p113_line changes its second list: a fresh one is taken after it */
     for (unsigned l = 0; l < P113_LINES; l++) {
         const uint64_t t0 = p113_now(); const unsigned na = p113_take(was, P113_MAX);
-        sleep(P113_EVERY);
-        const unsigned nb = p113_take(is, P113_MAX); char s[1000];
+        for (unsigned k = 0; k < P113_EVERY / 5; k++) { sleep(5); if (p113_tick) p113_tick(); }
+        const uint64_t ms = p113_now() - t0; const unsigned nb = p113_take(is, P113_MAX); char s[1000];
         if (!na || !nb) { p113_say("P113 the threads of the process cannot be read: off"); break; }
-        if (p113_line(s, sizeof s, was, na, is, nb, p113_now() - t0)) p113_say(s);
+        if (p113_line(s, sizeof s, was, na, is, nb, ms)) p113_say(s);
+        if (p113_window) p113_window(is, nb, ms);
     }
     free(t); return NULL;
 }

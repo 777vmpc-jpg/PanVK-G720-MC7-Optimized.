@@ -123,7 +123,10 @@ static void passes(void){
  /* the defaults: one curve for both, white at 191 of 255, the pitch below the knee */
  {const p101_bend a=p101_play(p101_top(NULL)),b=p101_close(p101_top(NULL),p101_replay(NULL));assert(a.k==b.k&&a.a==b.a&&NEAR(p101_curve(1,a)*255,191,.6)&&p101_curve(.42f,a)==.42f);}
  assert(p106_level(NULL)==73&&!p106_level("0")&&p106_level("5")==40&&p106_level("120")==120&&p106_level("900")==160&&p106_level("x")==73);
- assert(p106_scene(NULL)==74&&p106_scene("0")==100&&p106_scene("60")==60&&p106_scene("5")==40&&p106_scene("900")==130&&p106_scene("x")==74&&p106_scene("-3")==74);
+ assert(p106_scene(NULL)==70&&p106_scene("0")==100&&p106_scene("60")==60&&p106_scene("5")==40&&p106_scene("900")==130&&p106_scene("x")==70&&p106_scene("-3")==70);
+ assert(p103_shadow(NULL)==100&&p103_shadow("")==100&&p103_shadow("0")==0&&p103_shadow("35")==35&&p103_shadow("101")==100&&p103_shadow("-1")==100&&p103_shadow("x")==100);
+ for(uint32_t s_=0;s_<=100;s_+=25)for(float k_=0;k_<=1;k_+=.25f){float b_=0;for(int i=1;i<=1000;i++){const float l_=(float)i/1000,y_=p103_shade(l_,k_,s_);assert(y_>b_&&y_<=l_&&(k_*(float)s_>0||y_==l_));b_=y_;}}   /* rises, never brighter, play as it is */
+ assert(NEAR(p103_shade(40/255.f,1,100)/(40/255.f),.795,.002)&&NEAR(p103_shade(.6f,1,100)/.6f,.979,.002));
 }
 /* a small picture in a sampled image, read through a linear filter that stops at its edges */
 static void picture(void){
@@ -260,6 +263,31 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
  WANT(!memcmp(&other,&kept[4*(slot^1)],4));                                /* no other pair's place */
  light_cs=VK_NULL_HANDLE;return 0;
 }
+/* 194: the dark tones. The shader with them beside the one without, over play, close shots and the 45 pictures between: exactly p103_shade
+ * of the kind the level holds, before the curve; play and a menu to the bit as they were. */
+static int shade(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,bool cs){
+ size_t vn=0,pn=0,qn=0;const uint64_t at=kept_at+48;const float *k=kept+12;const p101_bend bd=p101_play(p101_top(NULL));static float was[W*H*4],raw[W*H*4];
+ assert(!cs||light_pl);
+ uint32_t *vv=cs?p106_vertex_seen(hv,hvn,at,&vn):p106_vertex(hv,hvn,73,70,at,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,cs?0:at,&pn),*r=p103_curve_shadow(hw,hn,p101_top(NULL),0,true,cs?0:at,100,&qn);assert(vv&&p&&r&&qn>pn);
+ {size_t z=0;uint32_t *o=p103_curve_shadow(hw,hn,p101_top(NULL),0,true,cs?0:at,0,&z);assert(o&&z==pn&&!memcmp(o,p,z*4));free(o);
+  o=p103_curve_shadow(hw,hn,p101_top(NULL),0,false,0,100,&z);uint32_t *u=p103_curve(hw,hn,p101_top(NULL),0,&pn);assert(o&&u&&z==pn&&!memcmp(o,u,z*4));free(o);free(u);p=(free(p),p103_curve_level(hw,hn,p101_top(NULL),0,true,cs?0:at,&pn));}
+ const VkPipeline none=pipe_(mod(hv,hvn),mod(hw,hn)),a=pipe_(mod(vv,vn),mod(p,pn)),b=pipe_(mod(vv,vn),mod(r,qn)),light=cs?light_pipe(73,70,at):VK_NULL_HANDLE;free(vv);free(p);free(r);
+ const VkViewport full={0,0,W,H,0,1};memset(kept+12,0,16);shot(15,.45f,.12f);
+ draw(none,-1,full);memcpy(raw,px,sizeof raw);light_cs=light;draw(b,-1,full);light_cs=VK_NULL_HANDLE;for(int j=0;j<W*H*4;j++)if(!NEAR(px[j],raw[j],2e-5)){printf("FAIL %s: a menu changed\n",name);return 1;}
+ memset(kept+12,0,16);double most=0,down=1;unsigned kinds=0;
+ for(int i=0;i<130;i++){
+  const uint32_t scene=i>=20&&i<75;float before[4];
+  if(i==100){shot(20,.62f,.3f);draw(none,-1,full);memcpy(raw,px,sizeof raw);}
+  memcpy(before,k,16);light_cs=light;held_draw(a,scene||i>=100);memcpy(was,px,sizeof was);
+  memcpy(kept+12,before,16);held_draw(b,scene||i>=100);light_cs=VK_NULL_HANDLE;
+  const float kind=k[1]-2*floorf(k[1]/2),s=k[0];kinds+=kind>0&&kind<1;
+  for(int j=0;j<W*H;j++){const float *g=px+j*4,*o=was+j*4,*u=raw+j*4;const float l=.2126f*u[0]+.7152f*u[1]+.0722f*u[2],t=p106_tone(l,s),h=p103_shade(t,kind,100),m=l>0?p101_curve(h,bd)/l:1;
+   for(int c=0;c<3;c++){if(kind==0?g[c]!=o[c]:0){printf("FAIL %s: play changed, picture %d\n",name,i);return 1;}most=fmax(most,fabs(g[c]-u[c]*m));}
+   if(o[1]>0)down=fmin(down,g[1]/o[1]);}
+ }
+ printf("P103 %s, dark tones%s: 130 pictures, %u between the kinds, at most %.5f from the formula, the darkest tone to %.2f\n",name,cs?", compute":"",kinds,most,down);
+ return !(most<2e-3&&down<.95&&down>.44&&kinds>40);
+}
 int main(int c,char **v){
  assert(c==5||c==13);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
  passes();
@@ -303,7 +331,7 @@ int main(int c,char **v){
   size_t fvn,rvn,sn,cn;const uint32_t *fv=load(v[11],&fvn),*rv=load(v[12],&rvn),*sw=load(v[5],&sn),*cw=load(v[9],&cn);
   size_t z2=0;assert(!p106_vertex(fv,fvn,0,80,0,&z2)&&!p106_vertex(sw,sn,100,80,0,&z2)&&!p106_vertex(fv,fvn-1,100,80,0,&z2));
   for(int i=0;i<4;i++){const uint64_t at=i>1?kept_at:0;size_t vn2=0;uint32_t *o2=p106_vertex(i&1?rv:fv,i&1?rvn:fvn,100,80,at,&vn2);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,vn2,h)==vn2);fclose(h);free(o2);
-   size_t pn2=0;uint32_t *p2=p103_curve_level(i&1?cw:sw,i&1?cn:sn,52,0,true,at,&pn2);assert(p2);snprintf(fnm,sizeof fnm,"%s/p106-f%d.spv",v[10],i);h=fopen(fnm,"wb");assert(h&&fwrite(p2,4,pn2,h)==pn2);fclose(h);free(p2);}
+   size_t pn2=0;uint32_t *p2=p103_curve_shadow(i&1?cw:sw,i&1?cn:sn,52,0,true,at,100,&pn2);assert(p2);snprintf(fnm,sizeof fnm,"%s/p106-f%d.spv",v[10],i);h=fopen(fnm,"wb");assert(h&&fwrite(p2,4,pn2,h)==pn2);fclose(h);free(p2);}
   {size_t n=0;uint32_t *o2=p106_light(100,80,kept_at,&n);assert(o2&&!p106_light(0,80,kept_at,&z2)&&!p106_light(100,80,0,&z2)&&!p106_vertex_seen(sw,sn,kept_at,&z2)&&!p106_vertex_seen(fv,fvn,0,&z2));   /* 190 */
    for(int i=4;i<7;i++){if(i>4)o2=p106_vertex_seen(i==5?fv:rv,i==5?fvn:rvn,kept_at,&n);assert(o2);char fnm[600];snprintf(fnm,sizeof fnm,"%s/p106-v%d.spv",v[10],i);FILE *h=fopen(fnm,"wb");assert(h&&fwrite(o2,4,n,h)==n);fclose(h);free(o2);}}
   static const struct{const char *what;int rows;float green,stand;double lo,hi;}shots[]={{"play",22,.45f,.3f,98,107},{"broadcast view",21,.62f,.3f,92,107},{"corner",15,.70f,.45f,92,107},{"dark pitch",20,.30f,.2f,60,75},{"close, no grass",0,0,.55f,0,0}};
@@ -315,9 +343,9 @@ int main(int c,char **v){
    memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||shade("SGSR 1",fv,fvn,sw,sn,false)||shade("SGSR 1",fv,fvn,sw,sn,true))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||shade("turned copy",rv,rvn,cw,cn,false)||shade("turned copy",rv,rvn,cw,cn,true))return 1;
  }
  puts("P103 PASS");return 0;
 }
