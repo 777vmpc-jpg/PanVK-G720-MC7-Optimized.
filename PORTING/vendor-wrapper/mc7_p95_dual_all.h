@@ -25,6 +25,7 @@
 #define MC7_P95_DUAL_ALL_H
 #include "mc7_p91_shlib.h"
 #include "mc7_p112_picture.h"
+#include "mc7_p127_sky.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/statvfs.h>
@@ -61,10 +62,10 @@ static inline const p91_mod *p95_base(const p91_entry *e,const p91_mod *m){
  }
  return b&&b->size<=(4u<<20)?b:NULL;
 }
-/* The base module of an entry P96 rewrites. mode: 0 none, 1 the exposure pair, 2 all with subgroup operations; +4 the two picture shaders of P112. */
+/* The base module of an entry P96 rewrites. mode: 0 none, 1 the exposure pair, 2 all with subgroup operations; +4 the picture shaders with P112, +8 with P127. */
 static inline const p91_mod *p96_base(const p91_entry *e,const p91_mod *m,uint32_t mode){
  if(e->stage==4){
-  if(!(mode&4u)||e->fout_mask!=1||(e->key!=P112_KEY_PLAY&&e->key!=P112_KEY_OTHER))return NULL;
+  if(!(mode&12u)||e->fout_mask!=1||(e->key!=P112_KEY_PLAY&&e->key!=P112_KEY_OTHER&&e->key!=P112_KEY_EARLY))return NULL;
   mode=2;
  }else mode&=3u;
  if(!mode||(e->stage!=4&&(e->stage!=5||!(e->flags&4u)))||(mode==1&&e->key!=P96_KEY_HIST&&e->key!=P96_KEY_REDUCE&&e->key!=P98_KEY_BINS))return NULL;
@@ -86,7 +87,7 @@ static void *p95_worker(void *arg){
   if(i>=w->n)return NULL;
   p95_job *j=&w->jobs[i];
   const p91_entry *e=&w->e[j->entry];
-  const p91_mod *b=j->variant?p95_base(e,w->m):p96_base(e,w->m,6);
+  const p91_mod *b=j->variant?p95_base(e,w->m):p96_base(e,w->m,14);
   if(!b)continue;
   bool oom=false;size_t dn=0;uint8_t *z=NULL;uint32_t *base=p95_words(w->blob,b,&oom),*dual;
   if(!base){if(oom)atomic_store(&w->oom,true);continue;}

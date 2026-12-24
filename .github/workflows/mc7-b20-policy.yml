@@ -1,7 +1,7 @@
-name: MC7 201 crowd fast policy
+name: MC7 202 even light and sky policy
 on:
   push:
-    branches: [mali/mc7-201-crowd-fast]
+    branches: [mali/mc7-202-even-light-sky]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

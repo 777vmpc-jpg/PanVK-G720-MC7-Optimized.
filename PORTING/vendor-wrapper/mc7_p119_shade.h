@@ -18,11 +18,13 @@
  * 199: by the 198 run, one match at night and one by day. By day a tenth of the picture was below 20 of 255 (the stand in the shade, black kits, the tunnel; the captures: about
  * a twentieth) and white still above them: a + (b-a)(1-m)^5 + (t-a) m^3 with b = 1.8, a = 0.75, t = 0.88. A grey of 13 becomes 20, 26 becomes 35, 51 becomes 56, 112 becomes 92
  * (198: 86), white ends at 224. The shade of players and stands on the grass is a quarter lighter than in 198, darker still than in 197.
+ * 202: b = 2.2. In the 201 video a tenth of the picture was below 20 in scenes and replays (stands in the shade, dark kits), in the captures a twentieth: 10 becomes 19 (201: 16),
+ * 30 becomes 46 (39), 50 62 (55), a pitch of 92 84 (80).
  * By the pixel alone, like the above. MC7_FC_LOOK=<0 to 100>, 100 unless set; 0 as in 197, between them a mix. Needs P106's level (MC7_FC_EVEN not 0). */
 #pragma once
 #include "mc7_p103_present.h"
 enum { P119_SHADE = 60, P119_EVEN = 115, P122_LOOK = 100, P124_RAISE = 108 };
-#define P122_DARK 1.8f     /* at black */
+#define P122_DARK 2.2f     /* at black (199 to 201: 1.8) */
 #define P122_MID 0.75f
 #define P122_TOP 0.88f
 #define P122_RED 0.10f

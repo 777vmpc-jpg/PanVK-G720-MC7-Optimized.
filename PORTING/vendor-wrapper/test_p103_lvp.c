@@ -181,7 +181,7 @@ static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/
 static double lift_;   /* 199: a dark pitch brought up to this part of the light; 0 as before */
 static double rise(double m,double t){if(!(m<t)||!(m>0))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2),r=sqrt(T*(1-M)/(M*(1-T)));return 1+st(.015,.045,m)*((r>1.3?1.3:r)-1);}
 static double level_of(double tone){
- double all=0,pitch=0,w=0;
+ double mid=0,most=0,pitch=0,w=0;
  for(int y=0;y<27;y++)for(int x=0;x<48;x++){
   const double fx=(x+.5)/48*TW-.5,fy=(y+.5)/27*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);double c[3];
   for(int j=0;j<3;j++){double s=0;for(int k=0;k<4;k++){int px_=ix+(k&1),py=iy+(k>>1);px_=px_<0?0:px_>=TW?TW-1:px_;py=py<0?0:py>=TH?TH-1:py;
@@ -189,9 +189,10 @@ static double level_of(double tone){
    c[j]=s<=.04045?s/12.92:pow((s+.055)/1.055,2.4);}
   const double l=.2126*c[0]+.7152*c[1]+.0722*c[2],gr=c[1]/fmax(c[0],1e-4),bg=c[2]/fmax(c[1],1e-4),
    k=st(1.08,1.3,gr)*(1-st(2.2,3,gr))*(1-st(.36,.5,bg))*st(.004,.012,l)*(1-st(.55,.7,l));
-  all+=fmin(l,.6);pitch+=k*l;w+=k;
+  const double u=1-st(.30,.50,l);mid+=u*l;most+=u;pitch+=k*l;w+=k;
  }
- all/=1296;pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/1296),s=(1-sh)*hold(all,.15*tone)+sh*hold(pitch,.135*tone)*rise(pitch,.135*fmin(lift_,tone));return s<.45?.45:s>1.3?1.3:s;
+ mid/=fmax(most,1e-3);pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/1296),up=fmin(lift_,tone),tr=st(.04,.12,most/1296),
+  s=(1-sh)*(1+tr*(hold(mid,.110*tone)*rise(mid,.093*up)-1))+sh*hold(pitch,.135*tone)*rise(pitch,.135*up);return s<.45?.45:s>1.3?1.3:s;
 }
 /* A shot: grass of this green over the lower part (rows of 24), a stand above, white shirts in both */
 static void shot(int rows,float green,float stand){
@@ -271,6 +272,24 @@ static int raised(const char *name,const uint32_t *hv,size_t hvn,const uint32_t 
  held_draw(b,1);bad+=!NEAR(k[0],level_of(tone),2e-3);
  printf("P124 %s: raised to %.3f, measured %.4f to %.4f, shown %.4f to %.4f; fading out at most %.4f lighter\n",name,first,mlo,mhi,lo,hi,up);light_cs=VK_NULL_HANDLE;lift_=0;
  if(bad)puts("FAIL P124");
+ return bad;
+}
+/* 202: a picture without a pitch: brought up when dark; as light with a white sky over it as without; a white card over it changes nothing; never lighter while it fades out */
+static void stand_(float s,int sky){for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const float v=y<sky?.97f:s*(x%3==y%2?1.4f:.7f);t[0]=v;t[1]=y<sky?v:v*.95f;t[2]=y<sky?v:v*1.05f;t[3]=1;}picture();}
+#define SKY 16   /* rows; its edge falls between two rows of points */
+static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
+ size_t vn=0,pn=0;const uint64_t at=kept_at+48;const float *k=kept+12;
+ uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,0,P119_SHADE,100,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;double g[5];int bad=0;
+#define FRESH(s,sky) (memset(kept+12,0,16),stand_(s,sky),held_draw(b,1),(double)k[0])
+ g[0]=FRESH(.29f,0);bad+=!NEAR(g[0],level_of(tone),2e-3)||g[0]<1.05;g[1]=FRESH(.29f,SKY);bad+=!NEAR(g[1],level_of(tone),2e-3)||!NEAR(g[1],g[0],.02);
+ g[2]=FRESH(.55f,0);g[3]=FRESH(.55f,SKY);bad+=g[2]>.95||!NEAR(g[2],g[3],.02);
+ (void)FRESH(.29f,SKY);const float was=k[0];stand_(.29f,TH);held_draw(b,1);held_draw(b,1);bad+=fabsf(k[0]-was)>1e-4f;g[4]=k[0];
+ (void)FRESH(.29f,0);double last=2,up=0;for(int i=0;i<=20;i++){stand_(.29f*(1-.05f*(float)i),0);const double v=held_draw(b,1);up=fmax(up,v-last);last=v;}bad+=up>1/255.||last>.01;
+#undef FRESH
+#undef SKY
+ printf("P106 %s, no pitch: dark %.3f, with a white sky %.3f; light %.3f, with it %.3f; a white card %.3f; fading out at most %.4f lighter\n",name,g[0],g[1],g[2],g[3],g[4],up);light_cs=VK_NULL_HANDLE;lift_=0;
+ if(bad)puts("FAIL P106 without a pitch");
  return bad;
 }
 static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,unsigned slot,bool cs){
@@ -386,9 +405,9 @@ int main(int c,char **v){
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
   assert(p119_even(NULL)==115&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==115);
@@ -400,7 +419,7 @@ int main(int c,char **v){
   if(shade("the test's shader, ramp and hue",vs,fw,fn,60,0,NULL)||shade("the test's shader, ramp and hue",vs,fw,fn,100,0,NULL)||shade("the test's shader, two ways out",vs,fw,fn,25,1,NULL))return 1;
   /* P122: the setting, the values, that they rise with the input at every share, and that it asks for gl_FragCoord */
   assert(p122_percent(NULL)==100&&!p122_percent("0")&&p122_percent("35")==35&&p122_percent("900")==100&&p122_percent("x")==100&&p122_percent("-4")==100);
-  static const int i2[6]={10,30,119,200,255,0},o2[6]={16,40,97,163,224,0};for(int i=0;i<6;i++)assert(NEAR((float)i2[i]*p122_factor((float)i2[i]/255),o2[i],1));
+  static const int i2[6]={10,30,119,200,255,0},o2[6]={19,46,99,163,224,0};for(int i=0;i<6;i++)assert(NEAR((float)i2[i]*p122_factor((float)i2[i]/255),o2[i],1));
   for(uint32_t l=0;l<=100;l+=5)for(uint32_t k=0;k<=100;k+=20){const float a=(float)l/100;float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*(p122_factor(y)*a+p119_factor(y,k)*(1-a));assert(g>last&&g<=1);last=g;}}
   assert(p122_red(.4f,.5f,.2f,100)<.901f&&p122_red(.5f,.4f,.2f,100)==1&&p122_red(.1f,.4f,.4f,100)==1&&p122_red(.4f,.5f,.2f,0)==1&&p122_red(.7f,.7f,.7f,100)==1);
   puts("P119 PASS");

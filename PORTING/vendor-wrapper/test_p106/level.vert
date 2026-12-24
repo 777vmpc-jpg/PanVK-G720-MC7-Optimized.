@@ -30,6 +30,10 @@ layout(constant_id=3) const uint HIGH=0u;
 // 190: read one after the other by one vertex, the 1296 points kept the whole GPU waiting for about 3 ms of every picture. With -DLIGHT this
 // is a compute shader, run just before the host's pass: 108 invocations read 12 points each, the first of them does the rest and leaves the
 // level at State; with -DSEEN the covering triangle, which only hands that on. The sums and the filter are the same lines for all.
+// 202: a picture without a pitch was judged by the mean of all its points, a sky at white and lit boards among them: the more sky, the further players and
+// stands were held back (0.69 to 0.86 in the 201 video's daylight scenes, where the same faces against a stand had 1.0), and one that was dark stayed dark.
+// Now by its points that are not bright alone, and to both sides, down to MID and up to DIM. Where next to nothing else is left (a white card wiped over
+// the picture) the level stays as it was.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint close; } kind_;
@@ -49,7 +53,8 @@ const vec3 Y=vec3(0.2126,0.7152,0.0722);
 layout(constant_id=0) const float TONE=1.0;   // the defaults are overwritten in the words: MC7_FC_LEVEL / 100
 layout(constant_id=1) const float SCENE=1.0;  // MC7_FC_SCENE / 100, of TONE
 layout(constant_id=4) const float LIFT=0.0;   // MC7_FC_RAISE / 100, of PITCH: a darker pitch is brought up to it; 0 off
-const float PITCH=0.135,WHOLE=0.150;    // light: what the pitch, and a picture without one, may have at most (the play camera: 0.14 to 0.16)
+const float PITCH=0.135;                // light: what the pitch may have at most (the play camera: 0.14 to 0.16)
+const float MID=0.110,DIM=0.093;        // and a picture without one, in its points that are not bright: at most; at least, times LIFT (0.100 with 1.08)
 #endif
 const float FLOOR=0.45,RISE=1.3;
 #ifndef SEEN
@@ -71,18 +76,19 @@ float hold(float m,float t){
   float M=pow(m,1.0/2.2),T=pow(t,1.0/2.2);
   return sqrt(T*(1.0-M)/max(M*(1.0-T),1e-6));
 }
-float all=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
+float mid=0.0,most=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
 void point(int x,int y){
   vec3 c=light(clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0));
   float l=dot(c,Y),gr=c.y/max(c.x,1e-4),bg=c.z/max(c.y,1e-4);
   // grass: green over red, little blue; not pure green, not as bright as a lit board
   float k=smoothstep(1.08,1.3,gr)*(1.0-smoothstep(2.2,3.0,gr))*(1.0-smoothstep(0.36,0.5,bg))*smoothstep(0.004,0.012,l)*(1.0-smoothstep(0.55,0.7,l));
-  all+=min(l,0.6); pitch+=k*l; weight+=k;
+  float u=1.0-smoothstep(0.30,0.50,l);
+  mid+=u*l; most+=u; pitch+=k*l; weight+=k;
   vec3 at=sqrt(l)*vec3(equal(ivec3(x/16),ivec3(0,1,2)));if(y<14)top+=at;else low+=at;
 }
 #endif
 #ifdef LIGHT
-shared vec3 part[108][3];
+shared vec4 sums[108];shared vec3 part[108][2];
 #endif
 void main(){
 #ifndef LIGHT
@@ -99,16 +105,16 @@ void main(){
 #ifdef LIGHT
   int me=int(gl_LocalInvocationIndex);
   for(int i=me*12;i<me*12+12;i++)point(i%48,i/48);
-  part[me][0]=vec3(all,pitch,weight);part[me][1]=top;part[me][2]=low;
+  sums[me]=vec4(mid,most,pitch,weight);part[me][0]=top;part[me][1]=low;
   memoryBarrierShared();barrier();
   if(me!=0)return;
-  for(int i=1;i<108;i++){vec3 a=part[i][0];all+=a.x;pitch+=a.y;weight+=a.z;top+=part[i][1];low+=part[i][2];}
+  for(int i=1;i<108;i++){vec4 a=sums[i];mid+=a.x;most+=a.y;pitch+=a.z;weight+=a.w;top+=part[i][0];low+=part[i][1];}
   const float kind_is=kind_.close==1u?1.0:0.0;
 #else
   for(int y=0;y<27;y++)for(int x=0;x<48;x++)point(x,y);
   const float kind_is=gl_InstanceIndex==1?1.0:0.0;
 #endif
-  all/=1296.0; pitch/=max(weight,1e-3);
+  mid/=max(most,1e-3); pitch/=max(weight,1e-3);
   float share=smoothstep(0.06,0.3,weight/1296.0),kind=kind_is,age=0.0;
   float a=pack(top/224.0),b=pack(low/208.0);
 #ifdef HELD
@@ -127,8 +133,12 @@ void main(){
 #endif
   // exact beside the count of pictures in one number
   kind=min(floor(kind*1024.0+0.5)/1024.0,1.0);
-  float tone=TONE*mix(1.0,SCENE,kind);
-  float now=clamp(mix(hold(all,WHOLE*tone),hold(pitch,PITCH*tone)*rise(pitch,PITCH*min(LIFT,tone)),share),FLOOR,RISE),to=now;
+  float tone=TONE*mix(1.0,SCENE,kind),up=min(LIFT,tone),stay=1.0;
+#ifdef HELD
+  if(have)stay=was.x;
+#endif
+  float plain=mix(stay,hold(mid,MID*tone)*rise(mid,DIM*up),smoothstep(0.04,0.12,most/1296.0));
+  float now=clamp(mix(plain,hold(pitch,PITCH*tone)*rise(pitch,PITCH*up),share),FLOOR,RISE),to=now;
 #ifdef HELD
   if(have&&!cut){
     float d=now-was.x,x=max(abs(d)-STILL,0.0);

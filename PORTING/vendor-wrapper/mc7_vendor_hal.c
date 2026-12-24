@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.201-CROWD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.202-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2564,6 +2564,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_p111_overlap.h"
+#include "mc7_p129_crowd.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -4670,7 +4671,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base)))))));
-    return p1_title("/0100C49025D3E000")?p101_wrap(name,base):base;
+    return p1_title("/0100C49025D3E000")?p101_wrap(name,p129_wrap(name,base)):base;
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
  * built for 64-lane subgroups (right on 32 or 64); the Mali's fixed 16 makes
@@ -5426,12 +5427,24 @@ static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
         LOGI("P91 FC shader variant refused: %s",err);free(d);return NULL;}}
     return d;
 }
+/* A last full-screen pass of FC 27 with P127's sky (mc7_p127_sky.h) and P112's short way (mc7_p112_picture.h), or with the one of them that can be made. */
+static uint32_t *p127_picture(const uint32_t *w,size_t n,uint64_t hash,size_t *on,bool *sky,const char **why){
+    char err[160]="";size_t sn=0;
+    const uint32_t bind=p127_bind(hash,n);
+    if(!bind){*sky=false;return NULL;}
+    uint32_t *s=p127_on?p127_sky(w,n,bind,&sn,why):NULL;
+    if(s&&mc7_spv_validate(s,sn,err,sizeof err)!=1){free(s);s=NULL;*why="refused by the validator";}
+    *sky=s!=NULL;
+    if(p112_on){uint32_t *d=p112_cut(s?s:w,s?sn:n,bind,on,why);if(d){free(s);return d;}}
+    if(s)*on=sn;
+    return s;
+}
 /* P97 (mc7_p97_exposure.h) for the two shaders it knows, else P96 (mc7_p96_warp32.h); the validator has the last word, as for P91. */
 static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,bool *known,char *why,size_t wn){
     const char *e=NULL;char err[160]="";
     const uint64_t hash=p95_hash((const uint8_t *)w,n*4);
     uint32_t *d=p97_exposure(hash,n,on,shared,added);
-    if(!d&&p112_on&&p112_known(hash,n))d=p112_cut(w,n,on,&e);   /* P112 (mc7_p112_picture.h) */
+    bool sky;if(!d)d=p127_picture(w,n,hash,on,&sky,&e);
     *known=d!=NULL;
     if(!d)d=p96_warp(w,n,on,shared,added,&e);
     if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){free(d);d=NULL;e=err;}
@@ -5463,12 +5476,13 @@ static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t
     free(z);
 }
 static void p115_log(uint64_t key,const uint32_t *w,size_t n){fc_module_dump("P115",key,w,n);}
-/* What P112 makes of its two shaders in this pack. */
+/* What P112 and P127 make of their shaders in this pack. */
 static void p112_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
     size_t on=0;const char *why="not the reviewed module";char err[160]="";
-    uint32_t *d=p112_known(p95_hash((const uint8_t *)w,n*4),n)?p112_cut(w,n,&on,&why):NULL;
+    const uint64_t hash=p95_hash((const uint8_t *)w,n*4);bool sky=false;const bool cut=p112_on&&p112_known(hash,n);
+    uint32_t *d=p127_picture(w,n,hash,&on,&sky,&why);
     if(d&&mc7_spv_validate(d,on,err,sizeof err)!=1){free(d);d=NULL;why=err;}
-    LOGI("P112 FC picture shader %016llx: %zu words, %s%s",(unsigned long long)e->key,n,d?"with the short way":"left as it was: ",d?"":why);
+    LOGI("P112, P127 FC picture shader %016llx: %zu words%s%s%s%s",(unsigned long long)e->key,n,d&&cut?", with the short way":"",d&&sky?", a white sky keeps its colour":"",d?"":", left as it was: ",d?"":why);
     free(d);
 }
 /* Shaders that take much of a frame: their words once a run, to study them. */
@@ -5520,8 +5534,9 @@ static void p95_fc_prepare(const char *build){
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
     const char *dim=getenv("MC7_FC_DIM");p97_grass=p195_light()&&!(dim&&!strcmp(dim,"0"));
     const char *pic=getenv("MC7_FC_PIC");p112_on=!(pic&&!strcmp(pic,"0"));
+    const char *blue=getenv("MC7_FC_SKY");p127_on=!(blue&&!strcmp(blue,"0"));
         clock_gettime(CLOCK_MONOTONIC,&t0);
-    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p112_on?4u:0u)|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
+    int r=p95_rewrite(src,dst,p91_fc_transform,p96_fc_transform,mode|(p112_on?4u:0u)|(p127_on?8u:0u)|(p97_grass?0x100u:0u),&made,&refused,&warped,&fresh);
     clock_gettime(CLOCK_MONOTONIC,&t1);
     const long ms=(long)((t1.tv_sec-t0.tv_sec)*1000+(t1.tv_nsec-t0.tv_nsec)/1000000);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0){
@@ -5530,13 +5545,14 @@ static void p95_fc_prepare(const char *build){
         LOGI("P95 FC dual-source modules: %u pixel shaders can now read SRC1 (%u refused), library %s in %ld ms (MC7_FC_DUAL_ALL=0 off)",
             made,refused,fresh?"built":"reused",ms);
     }else LOGI("P95 FC dual-source modules: pack library kept, status=%d refused=%u errno=%d (%ld ms)",r,refused,errno,ms);
-    LOGI("P97 FC shaders without one-lane subgroups: %s, %u modules replaced, those of P112 with them (MC7_FC_WARP32=0 off, all = every one)",
+    LOGI("P97 FC shaders without one-lane subgroups: %s, %u modules replaced, those of P112 and P127 with them (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
     LOGI("P97 FC exposure: %s (MC7_FC_LIGHT=1 with MC7_FC_DIM=1 changes it)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
     if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
     LOGI("P112 FC picture shaders: %s (MC7_FC_PIC=0 off)",p112_on?"without the contrast and colour filter steps while both are off":"as the game has them");
-    static const uint64_t last[]={P112_KEY_PLAY,P112_KEY_OTHER};
-    if(p96_visit(src,last,2,p112_fc_say)<=0)LOGI("P112 FC picture shaders: not in this pack");
+    LOGI("P127 FC sky: %s (MC7_FC_SKY=0 off)",p127_on?"its own blue where the game's table ends at white":"as the game has it");
+    static const uint64_t last[]={P112_KEY_PLAY,P112_KEY_OTHER,P112_KEY_EARLY};
+    if(p96_visit(src,last,3,p112_fc_say)<=0)LOGI("P112 FC picture shaders: not in this pack");
     /* 193: the full-screen passes and dispatches that take the most of a match frame (GPU profile of the 192 run), to study them */
     static const uint64_t dear[]={UINT64_C(0xc84d3d1b260dcfcc),UINT64_C(0xab2b6579dacf38a0),UINT64_C(0xa844ac1b13008b37),UINT64_C(0x7938df36d82bb116),UINT64_C(0x37b6309907deb286),
         UINT64_C(0x78a4bb98082402a4),UINT64_C(0xae1e490686acc612),UINT64_C(0x594a1be58fa01c94),UINT64_C(0x0e6704d7af8d6ee0),UINT64_C(0x4a37bb2eab2903b8),UINT64_C(0xbd0e5a7a6cfa9332),

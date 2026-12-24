@@ -94,6 +94,8 @@ static void p111_put(struct p111_map *m,uint64_t k,uint64_t v){
 #define P111_U(h) ((uint64_t)(h))
 static struct p111_map p111_views=P111_MAP,p111_layouts=P111_MAP,p111_playouts=P111_MAP,p111_sets=P111_MAP,p111_modules=P111_MAP,p111_pipes=P111_MAP,p111_passes=P111_MAP,p111_cbs=P111_MAP,p120_zviews=P111_MAP,p120_fbs=P111_MAP;
 
+#include "mc7_p128_watch.h"   /* only counts */
+
 /* ---------- Shaders ---------- what the words of a module say of its entry points before the rasterizer. */
 static uint32_t p111_module(const uint32_t *w,size_t n){
     if(!w||n<5||w[0]!=0x07230203u||w[3]>1u<<22)return P111_ANY|P111_FANY;
@@ -122,14 +124,14 @@ static uint32_t p111_module(const uint32_t *w,size_t n){
         i+=len;
     }
     free(cls);
-    return (pre?f:0)|(frag?f<<2:0);
+    return (pre?f:0)|(frag?f<<2:0)|(frag&&p128_module(w,n)?(uint32_t)P128_EARLY:0u);
 }
 static uint32_t p111_stage(const VkPipelineShaderStageCreateInfo *s){
-    const uint32_t of=(s->stage&P111_PRE?P111_ANY:0)|(s->stage&VK_SHADER_STAGE_FRAGMENT_BIT?P111_FANY:0);if(!of)return 0;
+    const uint32_t of=(s->stage&P111_PRE?P111_ANY:0)|(s->stage&VK_SHADER_STAGE_FRAGMENT_BIT?P111_FANY|P128_EARLY:0);if(!of)return 0;
     if(s->module){uint64_t v;return (p111_get(&p111_modules,P111_U(s->module),&v)?(uint32_t)v:P111_ANY|P111_FANY)&of;}
     for(const VkBaseInStructure *p=s->pNext;p;p=p->pNext)if(p->sType==VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO){
         const VkShaderModuleCreateInfo *m=(const void *)p;return p111_module(m->pCode,m->codeSize/4)&of;}
-    return of;
+    return of&~(uint32_t)P128_EARLY;
 }
 static uint32_t p111_pipeline(const VkGraphicsPipelineCreateInfo *c){
     uint32_t f=0;
@@ -257,7 +259,7 @@ struct p111_cb {
     bool dw,zwrote,zold,merged,qwas,qzold,qtold;uint32_t held;VkImage zimg;                                       /* P120: depth writes are on; written since the pass began, and before it went on; 1 its end is kept, 2 and its barrier */
     uint32_t tread,told;                                                                           /* P120_*: sampled since the pass began, and before it went on */
     VkPipelineStageFlags bsrc;VkAccessFlags bacc,bdst;
-    uint32_t natt,kind;VkImage att[P111_ATT];uint64_t key;                                        /* kind 1 a render pass, 2 dynamic rendering, 0 not to be begun again */
+    bool early;uint32_t natt,kind;VkImage att[P111_ATT];uint64_t key;                                        /* kind 1 a render pass, 2 dynamic rendering, 0 not to be begun again */
     VkRenderPassBeginInfo rb;VkRenderPassAttachmentBeginInfo ab;VkImageView views[P111_ATT];VkSubpassContents sc;VkRenderPass rp;
     VkRenderingInfo ri;VkRenderingAttachmentInfo ra[P111_ATT];
     struct p121_cb clock;                                                                        /* P121 (kept from one use of the command buffer to the next) */
@@ -377,6 +379,7 @@ static void p111_hint_used(uint64_t key,bool needed){
 static void p111_target(struct p111_cb *r,VkImageView v){
     uint64_t i;if(!v)return;
     if(r->natt==P111_ATT||!p111_get(&p111_views,P111_U(v),&i)){r->known=false;return;}
+    const bool early=p128_image(i,P128_TARGET);if(!r->natt)r->early=early;
     r->att[r->natt++]=(VkImage)i;r->key=(r->key^i)*1099511628211ull;
 }
 static void p111_enter(VkCommandBuffer cb,struct p111_cb *r,const VkRect2D *area){
@@ -550,6 +553,7 @@ static void p111_draw(VkCommandBuffer cb){                             /* in fro
     struct p111_cb *r=p111_of(cb);
     if(!r)return;
     r->clock.draws++;
+    if((r->flags&P128_EARLY)&&r->in&&r->natt)p128_drawn(P111_U(r->att[0]),r->early);
     const bool z=r->flags&P111_ZDYN?r->dw:r->flags&P111_ZW;
     if(r->sure||r->late||!(p120_on()||p111_owes(r))){r->zwrote|=z;return;}
     const uint32_t reads=p120_on()?p120_reads(r):P120_NONE;
@@ -599,6 +603,7 @@ static VKAPI_ATTR void VKAPI_CALL p111_end_query(VkCommandBuffer cb,VkQueryPool 
 static void p111_push(VkCommandBuffer cb){struct p111_cb *r=p111_of(cb);if(r){r->pushed=r->push.any=r->push.all.any=true;r->sure=false;}}   /* (the ways to push that are not looked into) */
 static _Atomic(PFN_vkCmdPushDescriptorSetKHR) p111_n_push,p111_n_pushk;
 static void p111_pushes(VkCommandBuffer cb,VkPipelineBindPoint bp,VkPipelineLayout l,uint32_t set,uint32_t n,const VkWriteDescriptorSet *w){
+    p128_writes(n,w,P128_PUSH);
     if(bp!=VK_PIPELINE_BIND_POINT_GRAPHICS)p120_flush(cb);
     if(bp!=VK_PIPELINE_BIND_POINT_GRAPHICS||set)return;                /* (past set 0: p111_module, P111_POOL) */
     struct p111_cb *r=p111_of(cb);if(r){p111_pushed_write(&r->push,l,n,w);r->pushed=true;r->set=VK_NULL_HANDLE;r->sure=false;}
@@ -656,7 +661,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p111_create_pl(VkDevice d,const VkPipeline
 static VKAPI_ATTR VkResult VKAPI_CALL p111_alloc_sets(VkDevice d,const VkDescriptorSetAllocateInfo *i,VkDescriptorSet *o){
     VkResult r=atomic_load(&p111_n_ads)(d,i,o);if(!r)for(uint32_t k=0;k<i->descriptorSetCount;k++)p111_set_made(o[k],i->pSetLayouts[k]);return r;}
 static VKAPI_ATTR void VKAPI_CALL p111_update(VkDevice d,uint32_t n,const VkWriteDescriptorSet *w,uint32_t nc,const VkCopyDescriptorSet *c){
-    VkDescriptorSet last=VK_NULL_HANDLE;struct p111_set *r=NULL;
+    VkDescriptorSet last=VK_NULL_HANDLE;struct p111_set *r=NULL;p128_writes(n,w,P128_SET);
     for(uint32_t k=0;k<n;k++){
         if(!p111_image_type(w[k].descriptorType)&&w[k].descriptorCount<2)continue;
         if(w[k].dstSet!=last){last=w[k].dstSet;r=p111_set_of(last);}
@@ -708,6 +713,13 @@ static VKAPI_ATTR void VKAPI_CALL p111_destroy_rp(VkDevice d,VkRenderPass rp,con
     atomic_load(&p111_n_drp)(d,rp,a);
 }
 
+/* P128: the picture copied from */
+static _Atomic(PFN_vkCmdCopyImage) p128_n_ci;static _Atomic(PFN_vkCmdBlitImage) p128_n_bi;static _Atomic(PFN_vkCmdResolveImage) p128_n_ri;static _Atomic(PFN_vkCmdCopyImageToBuffer) p128_n_cib;
+#define P128_COPIED(cb,i) (p120_flush(cb),(void)p128_image(P111_U(i),P128_COPY))
+static VKAPI_ATTR void VKAPI_CALL p128_ci(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageCopy *r){P128_COPIED(cb,s);atomic_load_explicit(&p128_n_ci,memory_order_relaxed)(cb,s,sl,d,dl,n,r);}
+static VKAPI_ATTR void VKAPI_CALL p128_bi(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit *r,VkFilter f){P128_COPIED(cb,s);atomic_load_explicit(&p128_n_bi,memory_order_relaxed)(cb,s,sl,d,dl,n,r,f);}
+static VKAPI_ATTR void VKAPI_CALL p128_ri(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageResolve *r){P128_COPIED(cb,s);atomic_load_explicit(&p128_n_ri,memory_order_relaxed)(cb,s,sl,d,dl,n,r);}
+static VKAPI_ATTR void VKAPI_CALL p128_cib(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkBuffer d,uint32_t n,const VkBufferImageCopy *r){P128_COPIED(cb,s);atomic_load_explicit(&p128_n_cib,memory_order_relaxed)(cb,s,sl,d,n,r);}
 static bool p111_ready(void){
     static atomic_bool yes;if(atomic_load_explicit(&yes,memory_order_relaxed))return true;
     const bool f=atomic_load(&p111_n_civ)&&atomic_load(&p111_n_dsl)&&atomic_load(&p111_n_cpl)&&atomic_load(&p111_n_ads)&&atomic_load(&p111_n_uds)&&atomic_load(&p111_n_csm)&&
@@ -764,6 +776,7 @@ static PFN_vkVoidFunction p111_route(const char *name,PFN_vkVoidFunction next){
     P111_R(vkCreateImageView,p111_n_civ,p111_create_view) P111_R(vkCreateDescriptorSetLayout,p111_n_dsl,p111_create_dsl) P111_R(vkAllocateDescriptorSets,p111_n_ads,p111_alloc_sets)
     P111_R(vkUpdateDescriptorSets,p111_n_uds,p111_update) P111_R(vkUpdateDescriptorSetWithTemplate,p111_n_udt,p111_update_template)
     P111_R(vkCreateShaderModule,p111_n_csm,p111_create_module) P111_R(vkCreateGraphicsPipelines,p111_n_cgp,p111_create_pipes)
+    if(p128_on()&&!p120_on()){P111_R(vkCmdCopyImage,p128_n_ci,p128_ci) P111_R(vkCmdBlitImage,p128_n_bi,p128_bi) P111_R(vkCmdResolveImage,p128_n_ri,p128_ri) P111_R(vkCmdCopyImageToBuffer,p128_n_cib,p128_cib)}
     if(p120_on()){P111_R(vkCreateFramebuffer,p120_n_cfb,p120_create_fb) P111_R(vkCmdSetDepthWriteEnable,p120_n_dw,p120_dw)
         if(!strcmp(name,"vkCmdSetDepthWriteEnableEXT")){PFN_vkCmdSetDepthWriteEnable was=NULL,f=(PFN_vkCmdSetDepthWriteEnable)next;if(atomic_compare_exchange_strong(&p120_n_dwe,&was,f)||was==f)return (PFN_vkVoidFunction)p120_dwe;atomic_store(&p111_off,true);return next;}}
     P111_R(vkCreateRenderPass,p111_n_crp,p111_create_rp) P111_R(vkDestroyRenderPass,p111_n_drp,p111_destroy_rp)

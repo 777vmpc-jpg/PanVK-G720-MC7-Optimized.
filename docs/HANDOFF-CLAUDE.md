@@ -1070,3 +1070,15 @@ Comparar com a 200/199: linha `P121` (conversão, ms por command buffer), fps do
 Queda da 200 em 188–213 s: CPU e memória (6,4 de 7,1 GB), não GPU.
 Testes: `test_tbuf_twins.c` (reprova na 200), `test_tbuf_mirror.c`, `test_p126_free_constants.c`, `test_p111_overlap.c`, `test_cv12_light_quality.py`.
 Não testado em aparelho.
+
+## 118.40.202 — FC: cenas sem grama no nível da partida, tons escuros mais abertos, céu com cor
+201 no aparelho (FC, partida de dia, vídeo 7:29). Usuário: fps "péssimo" (antes 58 a 60), partes escuras em replay e torcida, quer tudo igual, céu "uma luz só", diagnóstico completo.
+Escuro: `level.vert` media a cena sem grama pela média de todos os pontos; céu branco, cartelas e placas contavam e baixavam o nível para 0,69 a 0,86. Agora `mid` = só pontos com luz < 0,30 a 0,50; `MID` 0,110 segura, `DIM` 0,093 levanta. Vinheta branca (< 4 a 12 % dos pontos sobram): fica o nível que estava. Partida igual.
+P122: `P122_DARK` 2,2 (era 1,8). Simulado em 12 quadros do vídeo (desfazendo e refazendo): parte abaixo de 20 vai de 9,7 para 5,5 %.
+P127 (`mc7_p127_sky.h`, `MC7_FC_SKY`): a tabela de cor do jogo acaba no branco e o céu de dia passa muito dela (azul no fade de abertura, 202/221/224 chapado depois; igual em toda gravação desde a 173). Remendo logo depois da tabela, antes da interface, em `6c1b0704…`, `4818965…` e `ab2b6579…`. `P127_MIX` 0,6: se o céu ficar azul demais, baixar. Se camisa clara ou placa azular, olhar os limites de `lead`.
+P112 vale também para `ab2b6579…` (cena sem interface, 1,1 ms por quadro). A chave `mode` do P95 ganhou o bit 8: a biblioteca do FC é refeita no primeiro início.
+Só contam, não mudam nada (`MC7_FC_WATCH=0` desliga): linha `P128` = alguém lê a imagem do `ab2b6579…` na partida? Se "read in 0", dá para pular o desenho (cuidado: pausa e vinheta de replay podem ler; imagem velha apareceria). Linha `P129` = quanto dos 12 MiB da torcida muda entre envios; "changed elsewhere" 0 em várias partidas = só as linhas que a GPU copiou precisam ir (1,1 ms a cada dois quadros). Não pular linhas sem isso: shader que grave direto no buffer não é visto pelo P47.
+Diagnóstico: 58 a 60 fps da 178 era o jogo em 1000x568 (o borrado recusado). RAM do app igual em todas (2,4 a 2,7 GB). A 201 perdeu 25 a 30 % depois de 225 s: núcleos grandes a 1500 MHz e GPU mais lenta, gravando a tela. Retângulo ciano e branco na abertura = animação da LaLiga. Torcida da 201 certa: 5 imagens mapeadas.
+DB: sem log da 201 ainda (P126 e contagem do P120).
+Testes: `test_p103_lvp` (`plain()`), `test_p112_run.c` (P127 contra a regra em C), `test_p128_watch.c`.
+Não testado em aparelho.
