@@ -39,3 +39,8 @@ The crowd's tables behave as in 216 (three found, the rest never written by the 
 free: the stops of 0.2 to 1.1 s stand beside those. Most of them came with loading; the generator's memory made it worse.
 
 `PORTING/termux-bench` times the game's pixel shaders on the phone's own GPU.
+
+## WHITE2
+
+The first 218 (`118.40.218-WHITE-ID9`) kept 217's mark (`P95_MAGIC`) on the finished shader library, so a phone that had run 217 would have gone on with 217's modules in it: no line-up fix.
+`118.40.218-WHITE2-ID9` has a new mark, and the library is made once more at the first start.

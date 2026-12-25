@@ -1051,16 +1051,16 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-218-WHITE-ID9",
+          meta = dict(schemaVersion=1, name="MC7-218-WHITE2-ID9",
                       description="ID9 from 217: no generated pictures any more (they cost more than they gave); FC 27's line-up before a match no longer lighter than the game has it; white shirts and faces in the sun held back before they become the picture, the pitch as it was (MC7_FC_WHITE=0 to 80). Resolution as chosen in the app. Host: Peanuts Native 0.2.2 and newer.",
-                      author="MC7", packageVersion="MC7-218-WHITE-ID9",
+                      author="MC7", packageVersion="MC7-218-WHITE2-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           python3 PORTING/vendor-wrapper/verify_fc148_shader_identity.py dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.218-WHITE-ID9' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-218-WHITE-ID9.zip
+          grep -aFq '118.40.218-WHITE2-ID9' dist/package/libvulkan_mc7_vendor.so
+          archive=MC7-218-WHITE2-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
@@ -1069,8 +1069,8 @@ jobs:
         if: github.ref_name == 'mali/mc7-218-white'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-218-WHITE-ID9
-          path: dist/MC7-218-WHITE-ID9.zip
+          name: MC7-218-WHITE2-ID9
+          path: dist/MC7-218-WHITE2-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
