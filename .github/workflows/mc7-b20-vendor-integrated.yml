@@ -1,7 +1,7 @@
-name: MC7 214 own light driver - reference shader identity and ARM64
+name: MC7 215 geometry driver - reference shader identity and ARM64
 on:
   push:
-    branches: [mali/mc7-214-own-light]
+    branches: [mali/mc7-215-geometry]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -416,7 +416,7 @@ jobs:
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
           grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Fetch pinned ScarletNX and independent BC reference
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           git init scarlet-upstream
@@ -430,7 +430,7 @@ jobs:
           git -C bcdec-reference checkout --detach FETCH_HEAD
           test "$(git -C bcdec-reference rev-parse HEAD)" = 80859ed3b7afb1c527a2a99d70c61457bea72d0c
       - name: Compile and measure CV2P12 ASTC encoder port
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -460,7 +460,7 @@ jobs:
           python3 "$p/select_cv12_ldr.py" dist/research --install --require-complete
           python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Compile signed and unsigned HDR shader candidates
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -475,7 +475,7 @@ jobs:
             spirv-val --target-env vulkan1.1 dist/research/hdr-$mode.spv
           done
       - name: Measure signed and HDR output with independent decoders
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -554,7 +554,7 @@ jobs:
           fi
           /tmp/cv12-quality 10 dist/research/cv12-input-9.bin dist/research/cv12-output-10.bin dist/research/cv12-output-11.bin
       - name: Validate GPU scalar HDR CEM2 and CEM3 candidates
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -569,14 +569,14 @@ jobs:
           /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/scalar-9-{0,1,2}.bin | tee "$p/cv12-gpu-scalar9.txt"
           /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin | tee "$p/cv12-gpu-scalar10.txt"
       - name: Enforce scalar HDR quality regression gates
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=dist/research
           grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar9.txt"
           grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar10.txt"
       - name: Compare deterministic integer HDR encoder on independent decoder
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -593,7 +593,7 @@ jobs:
           grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr9.txt"
           grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr10.txt"
       - name: Validate single-dispatch multiplane ASTC conversion
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -616,29 +616,29 @@ jobs:
             cmp "$p/hdr-multi-$mode.bin" "$p/hdr-multi-$mode-expected.bin"
           done
       - name: Embed independently screened unsigned HDR converter
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Test CV2P12 encoded image copy compatibility
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
           /tmp/test-cv12-copy
       - name: Test P89 decoded BC7 texture with its sRGB twin
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_p89_bc7_twin.c -o /tmp/test-p89-bc7-twin
           /tmp/test-p89-bc7-twin
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_db_bc7_vk.c -o /tmp/test-db-bc7-vk -l:libvulkan.so.1
           VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" /tmp/test-db-bc7-vk
       - name: Test P88 uploads into small textures skip the crowd mirror's lock
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_p88_upload_route.c -o /tmp/test-p88-upload-route
           /tmp/test-p88-upload-route 1
           MC7_P88=0 /tmp/test-p88-upload-route 0
       - name: Test signed view reconstruction contract
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_signed_view.c -o /tmp/test-cv12-signed-view
           /tmp/test-cv12-signed-view
@@ -883,6 +883,16 @@ jobs:
           done
           ASAN_OPTIONS=detect_leaks=0 /tmp/test-p140 /tmp/p140-v.spv /tmp/p140-out- /tmp/p140-{PLAIN,WRITE,LOOP}-{0,1}.spv
           for f in /tmp/p140-out-*.spv; do spirv-val --target-env vulkan1.2 --scalar-block-layout $f; done
+          # P154 (vertex and compute shaders, neighbours in one step): every buffer the same to the bit
+          cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers -fsanitize=address,undefined $inc -I$p $p/test_p154.c -o /tmp/test-p154 -l:libvulkan.so.1
+          glslangValidator -V $p/test_p154.comp -o /tmp/p154-c-0.spv
+          glslangValidator -V -S vert -DVERTEX $p/test_p154.comp -o /tmp/p154-v-0.spv
+          for s in c v; do
+            spirv-opt --inline-entry-points-exhaustive --eliminate-local-single-store --eliminate-local-multi-store --eliminate-dead-code-aggressive --redundancy-elimination /tmp/p154-$s-0.spv -o /tmp/p154-$s-1.spv
+            spirv-opt -O /tmp/p154-$s-0.spv -o /tmp/p154-$s-2.spv
+          done
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test-p154 /tmp/p154-out- /tmp/p154-{c,v}-{1,2}.spv
+          for f in /tmp/p154-out-*.spv; do spirv-val --target-env vulkan1.2 $f; done
           # P133: passes go on through queries: the same pictures and the same counts
           cc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function -DP133_FREE=2 -pthread $inc $p/test_p111_overlap.c -o /tmp/test-p133 -l:libvulkan.so.1
           for seed in 1 2 3 4 5 6 7 8; do for classic in 0 1; do for push in 0 1; do
@@ -1001,7 +1011,7 @@ jobs:
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
       - name: Record CV2P12 ARM64 link preflight (not an installable driver)
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           mkdir -p dist/link-preflight
@@ -1010,7 +1020,7 @@ jobs:
           printf '%s\n' 'ARM64 link and ELF validation only. Strict ASTC multi-plane sampling and Mali game validation remain required. Separate compatibility test package uses native signed/HDR formats.' > dist/link-preflight/STATUS.txt
           echo "::notice::CV2P12 definitive release remains blocked. A clearly labeled compatibility test artifact may follow."
       - name: Upload CV2P12 link preflight reports
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         uses: actions/upload-artifact@v4
         with:
           name: CV2P12-ARM64-link-preflight-NOT-A-DRIVER
@@ -1020,33 +1030,33 @@ jobs:
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
       - name: Package CV2P12 Cherry compatibility test driver
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         run: |
           set -euxo pipefail
           python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --require-complete
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-214-OWN-LIGHT-ID9",
-                      description="ID9 from 213: in FC 27 the pitch and the light follow each match (morning, afternoon, night, every stadium) instead of one fixed colour, two blinks of the pitch fixed, a softer green and less light on players and stands; the larger shadow map and the coarser crowd are gone. Host: Peanuts Native 0.2.2 and newer.",
-                      author="MC7", packageVersion="MC7-214-OWN-LIGHT-ID9",
+          meta = dict(schemaVersion=1, name="MC7-215-GEOMETRY-ID9",
+                      description="ID9 from 214: FC 27's cutscenes and replays with lighter geometry: the shaders that move and place players and crowd reach memory in about a third to two thirds of the steps. Light, colours and resolution as in 214. Host: Peanuts Native 0.2.2 and newer.",
+                      author="MC7", packageVersion="MC7-215-GEOMETRY-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           python3 PORTING/vendor-wrapper/verify_fc148_shader_identity.py dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.214-OWN-LIGHT-ID9' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-214-OWN-LIGHT-ID9.zip
+          grep -aFq '118.40.215-GEOMETRY-ID9' dist/package/libvulkan_mc7_vendor.so
+          archive=MC7-215-GEOMETRY-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - name: Upload single CV2P12 compatibility test ZIP
-        if: github.ref_name == 'mali/mc7-214-own-light'
+        if: github.ref_name == 'mali/mc7-215-geometry'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-214-OWN-LIGHT-ID9
-          path: dist/MC7-214-OWN-LIGHT-ID9.zip
+          name: MC7-215-GEOMETRY-ID9
+          path: dist/MC7-215-GEOMETRY-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

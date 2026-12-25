@@ -1222,3 +1222,14 @@ Tom: `P122_MID` 0,80, `P122_RED` 0,05, `P152_WASHED` 0,12, `P153_SOFT` 0,08, `P1
 Referência: quadros de 77 vídeos públicos do Switch 2; nenhuma lista por estádio encontrada, por isso a regra mede em vez de ter tabela.
 Ler no próximo log: `P153 this match's pitch` (luz do jogo e nível), um valor por partida.
 Testes: `test_p103_lvp.c` (`hours`, `last_picture`). Não testado em aparelho.
+
+## 118.40.215 — cenas e replays: geometria mais leve
+214 no aparelho (11:42). Usuário: luz "tá ótimo" (não mexer em luz, gramado, tom); fps péssimo, resolver cenas e replays.
+Medido: 51,7 fps na partida com GPU 15,7 ms; depois uma troca de memória pesada (47 mil faltas por 10 s) e a CPU presa em 1500 MHz levaram a GPU a 20 a 22 ms para o mesmo trabalho. A 214 não é mais lenta que a 212/213.
+Cenas: custo quase igual em 1000x568 e em 1080p (perfis antigos), logo resolução não resolve. Ossos: 11 a 14 ns por vértice, constante, preso na unidade de memória. (linhas `gpu prof` dos logs 173 a 202).
+P154 (`mc7_p154_geometry.h`, `MC7_FC_GEOMETRY`): vértice e computação do FC. `p140_join(..., whole)` junta só o que o console lê como quatro valores; `p154_rows` escreve vizinhos como primeiro + n (leituras e gravações), sem supor alinhamento. malioc: 62 -> 19 acessos nos ossos, 18 -> 9 na malha.
+`p140_wide_reads` (pixel) gera as mesmas palavras de antes (150 arquivos comparados).
+Descartado: o passo final (ampliador + luz) custa perto de 1 ms, a nossa parte 0,25; linhas da P154 nos shaders de pixel (sem ganho no malioc); NMax/NMin já vêm do host.
+Falta ver: os shaders de vértice do passe principal (`472157e32a9befa7`, `d74d4f668f8d50c2`, `e1266d3b80593cbd`, `4549f771f6f8ebd1`...). `MC7_SHADER_DUMP=1` grava todos em `Download/MC7/dump`.
+Ler no próximo log: `P154 geometry` (quantos shaders, leituras em quantas linhas), GPU ms nas mesmas cenas.
+Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar para todos os jogos.

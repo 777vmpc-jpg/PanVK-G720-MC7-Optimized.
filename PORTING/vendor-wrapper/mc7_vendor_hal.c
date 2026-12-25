@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.214-OWN-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.215-GEOMETRY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2449,7 +2449,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
-#include "mc7_p140_wide_reads.h"
+#include "mc7_p154_geometry.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2837,6 +2837,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
             static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
             if(k==1||!(k&(k-1)))LOGI("P140 buffer reads: %u pixel shaders, %u reads made %u",k,t,l);}
+    }
+    /* P154 (118.40.215): FC 27's vertex and compute shaders reach their buffers in fewer steps (mc7_p154_geometry.h) */
+    static atomic_int ge_on=-1;int geo=atomic_load(&ge_on);
+    if(geo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const char *e=getenv("MC7_FC_GEOMETRY");geo=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&ge_on,geo);
+        if(p1_title("/0100C49025D3E000"))LOGI("P154 buffers of FC's vertex and compute shaders: %s (MC7_FC_GEOMETRY=0 off)",geo?"neighbours in one step":"as the host made them");}
+    if(geo>0&&!wr&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        const int stage=mc7_spv_stage(ci->pCode,ci->codeSize/4);size_t wn=0;unsigned was=0,now=0,uses=0,rows=0;
+        if(stage==0||stage==5)wr=p154_geometry(ci->pCode,ci->codeSize/4,(uint32_t)stage,&wn,&was,&now,&uses,&rows);
+        if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
+            static atomic_uint mods[2],all,left;const unsigned k=atomic_fetch_add(&mods[stage==5],1)+1,t=atomic_fetch_add(&all,uses)+uses,l=atomic_fetch_add(&left,rows)+rows;
+            if(k==1||!(k&(k-1)))LOGI("P154 geometry: %u vertex and %u compute shaders, %u reads and writes in %u rows",atomic_load(&mods[0]),atomic_load(&mods[1]),t,l);}
     }
     uint32_t *nb=NULL;
     if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){

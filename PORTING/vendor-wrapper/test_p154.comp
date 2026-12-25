@@ -1,0 +1,42 @@
+#version 450
+// P154: a vertex moved by its bones and written back, with every address worked out from bytes as the host writes it down. VERTEX: the same as a vertex shader.
+//   M matrices (three vec4 a bone), I bone numbers (two values a vertex), P positions and Q tangents (three and two values a vertex), O what is written.
+//   A buffer of the game begins at c[n].x, the host binds it at that & -64 and the shader adds the rest.
+layout(std140,set=0,binding=0) uniform C { vec4 c[16]; };
+layout(std430,set=0,binding=1) readonly buffer M { uint m[]; };
+layout(std430,set=0,binding=2) readonly buffer I { uint ix[]; };
+layout(std430,set=0,binding=3) buffer P { uint p[]; };
+layout(std430,set=0,binding=4) buffer Q { uint q[]; };
+layout(std430,set=0,binding=5) buffer O { uint o[]; };
+#define B(n) floatBitsToInt(c[n].x)
+#define AT(n,x) (uint(((x)+B(n))-(B(n)&(-64)))>>2)
+#define AT2(n,x) (uint(((x)+4+B(n))-(B(n)&(-64)))>>2)
+#define F(x) uintBitsToFloat(x)
+vec4 row(int e){return vec4(F(m[AT(1,e)]),F(m[AT(1,e+4)]),F(m[AT(1,e+8)]),F(m[AT(1,e+12)]));}
+#ifndef VERTEX
+layout(local_size_x=64) in;
+#endif
+void main(){
+#ifdef VERTEX
+  const int v=gl_VertexIndex;gl_Position=vec4(0,0,0,1);
+#else
+  const int v=int(gl_GlobalInvocationID.x);
+#endif
+  if(!(uint(v)<floatBitsToUint(c[0].x)))return;
+  const int b0=(int(ix[AT(2,v<<3)]&255u)*3)<<4,b1=(int(ix[AT2(2,v<<3)]&255u)*3)<<4;
+  const vec4 x=row(b0)*0.25+row(b1)*0.75,y=row(b0+16)*0.25+row(b1+16)*0.75,z=row(b0+32)*0.25+row(b1+32)*0.75;
+  const int e=int(uint(v*12+floatBitsToInt(c[0].z))>>2);                                      // a place that is a number first and bytes again after, as the console has it
+  if((floatBitsToInt(c[0].y)&1)!=0){                                                          // in its own place: the second value is read first, and written after the first
+    const vec3 a=vec3(F(p[AT(3,e<<2)]),F(p[AT(3,(e+1)<<2)]),F(p[AT(3,(e+2)<<2)])).yxz;
+    p[AT(3,e<<2)]=floatBitsToUint(x.w+dot(x.xyz,a));p[AT(3,(e+1)<<2)]=floatBitsToUint(y.w+dot(y.xyz,a));p[AT(3,(e+2)<<2)]=floatBitsToUint(z.w+dot(z.xyz,a));
+    o[AT(5,v*20)]=p[AT(3,(e+1)<<2)];                                                          // reads what was just written
+  }else{
+    const vec3 a=vec3(F(p[AT(3,e<<2)]),F(p[AT(3,(e+1)<<2)]),F(p[AT(3,(e+2)<<2)]));
+    o[AT(5,v*20)]=floatBitsToUint(x.w+dot(x.xyz,a));o[AT(5,v*20+4)]=floatBitsToUint(y.w+dot(y.xyz,a));o[AT(5,v*20+8)]=floatBitsToUint(z.w+dot(z.xyz,a));
+  }
+  for(int i=0;i<2;i++){                                                                       // places that move with a loop, and one that stands before the first
+    const int t=((v*2+i)<<2);const uint k=q[AT(4,t)];
+    if((k&1u)!=0u){q[AT(4,t)]=k*3u;continue;}
+    o[AT(5,(v*5+3+i)*4)]=k+q[AT(4,t+4-4*i)]+q[AT(4,(v*2+(1-i))*4)];
+  }
+}

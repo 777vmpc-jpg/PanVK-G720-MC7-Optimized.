@@ -1,7 +1,7 @@
-name: MC7 214 own light driver policy
+name: MC7 215 geometry driver policy
 on:
   push:
-    branches: [mali/mc7-214-own-light]
+    branches: [mali/mc7-215-geometry]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -16,7 +16,7 @@
  *
  * Every value is the one read before, from the same place. Reads do not move past a write to a storage buffer: a shader that writes one joins only what stands
  * between two writes. Pixel shaders only: counted with Mesa's compiler for this GPU family, the compute shaders lose with the registers what they gain with the
- * reads. MC7_FC_READS=0 off. */
+ * reads. (215: ARM's own compiler does not: vertex and compute shaders in mc7_p154_geometry.h.) MC7_FC_READS=0 off. */
 #ifndef MC7_P140_WIDE_READS_H
 #define MC7_P140_WIDE_READS_H
 #include <stdbool.h>
@@ -223,41 +223,46 @@ static void p140_read_out(struct p140 *p,const struct p140_group *g){
     }
     P140_PUT(p,S140_LOAD,v->v4,g->id,q);
 }
-/* A malloc'd module of *on words with its neighbouring reads joined; reads: values read, wide: the reads that are left for them. NULL: nothing to join, or not
- * understood. records: the device was made with scalarBlockLayout. */
-static uint32_t *p140_wide_reads(const uint32_t *w,size_t n,bool records,size_t *on,unsigned *reads,unsigned *wide){
-    *on=0;*reads=*wide=0;
-    if(!w||n<6||n>(1u<<24)||w[0]!=0x07230203u||w[3]<2||w[3]>(1u<<22))return NULL;
-    struct p140 *p=calloc(1,sizeof *p);if(!p)return NULL;
-    uint32_t *out=NULL,*todo=NULL;uint8_t *seen=NULL;
-    p->w=w;p->n=n;p->bound=p->next=w[3];p->def=calloc(p->bound,4);p->cls=calloc(p->bound,1);
-    p->g=calloc(P140_GROUPS,sizeof *p->g);p->r=calloc(P140_READS,sizeof *p->r);todo=calloc(p->bound,4);seen=calloc(p->bound,1);
-    if(!p->def||!p->cls||!p->g||!p->r||!todo||!seen)goto done;
-    /* Where everything is. Results stand in word 2 of what makes a value, in word 1 of types and labels. */
-    size_t types=0,code=0;uint32_t block=0;bool model=false;
+/* Where everything is: results stand in word 2 of what makes a value, in word 1 of types and labels. stage: the one entry point's (0 vertex, 4 pixel, 5 compute). */
+static bool p140_open(struct p140 *p,const uint32_t *w,size_t n,uint32_t stage,size_t *types,size_t *code){
+    p->w=w;p->n=n;p->bound=p->next=w[3];p->def=calloc(p->bound,4);p->cls=calloc(p->bound,1);bool model=false;*types=*code=0;
+    if(!p->def||!p->cls)return false;
     for(size_t i=5;i<n;i+=w[i]>>16){
-        const uint32_t c=w[i]>>16,o=w[i]&65535u;if(!c||c>n-i)goto done;
-        if(o==S140_ENTRY&&c>2){if(w[i+1]!=4)goto done;model=true;}
+        const uint32_t c=w[i]>>16,o=w[i]&65535u;if(!c||c>n-i)return false;
+        if(o==S140_ENTRY&&c>2){if(w[i+1]!=stage)return false;model=true;}
         const bool ty=o>=19&&o<=38;                                                 /* OpTypeVoid to OpTypePipe */
-        if(!types&&(ty||(o>=41&&o<=52)||o==S140_VAR||o==1))types=i;
-        if(o==S140_FUNCTION&&!code)code=i;
-        if(ty||o==S140_LABEL){if(c<2||!w[i+1]||w[i+1]>=p->bound||p->def[w[i+1]])goto done;p->def[w[i+1]]=(uint32_t)i;}
+        if(!*types&&(ty||(o>=41&&o<=52)||o==S140_VAR||o==1))*types=i;
+        if(o==S140_FUNCTION&&!*code)*code=i;
+        if(ty||o==S140_LABEL){if(c<2||!w[i+1]||w[i+1]>=p->bound||p->def[w[i+1]])return false;p->def[w[i+1]]=(uint32_t)i;}
         else if((o>=41&&o<=S140_FUNCTION)||(o>=55&&o<=61&&o!=S140_FUNCTION_END)||(o>=65&&o<=70)||(o>=77&&o<=203&&o!=99)||(o>=207&&o<=216)||(o>=227&&o<=242&&o!=228)||o==S140_PHI||o==12||o==1){
-            if(c<3||!w[i+2]||w[i+2]>=p->bound||p->def[w[i+2]])goto done;                  /* every id once */
+            if(c<3||!w[i+2]||w[i+2]>=p->bound||p->def[w[i+2]])return false;               /* every id once */
             p->def[w[i+2]]=(uint32_t)i;}
         /* the operands looked at below are there */
         if(((o==S140_BITCAST||o==S140_COPY||o==S140_CONST||o==S140_LOAD||o==S140_VAR)&&c<4)||((o>=S140_IADD&&o<=S140_IMUL)&&c<5)||((o==S140_SHR||o==S140_SHL||o==S140_AND||o==S140_CHAIN||o==S140_CHAIN2)&&c<5)||
            ((o==S140_TPTR||o==S140_TVEC||o==S140_TARR)&&c<4)||((o==S140_TRARR||o==S140_TFLOAT)&&c<3)||(o==S140_TINT&&c<4)||(o==S140_BR&&c<2)||(o==S140_BRC&&c<4)||(o==S140_SWITCH&&c<3)||
-           (o==S140_STORE&&c<3))goto done;
-        if(o==S140_COPYMEM||o==S140_COPYMEM2)goto done;
+           (o==S140_STORE&&c<3))return false;
+        if(o==S140_COPYMEM||o==S140_COPYMEM2)return false;
         if(o==S140_TINT&&w[i+2]==32&&!w[i+3])p->uint_t=w[i+1];
     }
-    if(!model||!types||!code||types>code||!p->uint_t)goto done;
-    for(size_t i=types;i<code;i+=w[i]>>16){
+    if(!model||!*types||!*code||*types>*code||!p->uint_t)return false;
+    for(size_t i=*types;i<*code;i+=w[i]>>16){
         const uint32_t c=w[i]>>16,o=w[i]&65535u;
         if(o==S140_VAR&&w[i+2]<p->bound)p->cls[w[i+2]]=p140_class(p,w[i+2]);
         if(o==S140_CONST&&c==4&&w[i+1]==p->uint_t&&p->nk<P140_CONSTS/2){p->k[p->nk].v=w[i+3];p->k[p->nk++].id=w[i+2];}
     }
+    return true;
+}
+/* A malloc'd module of *on words with its neighbouring reads joined; reads: values read, wide: the reads that are left for them. NULL: nothing to join, or not
+ * understood. records: the device was made with scalarBlockLayout. whole (215): storage buffers alone, and of them only what the console itself reads as four values
+ * at once, the first, second and third of a vec4 at least: such a read is at a multiple of 16 bytes or the console stops. */
+static uint32_t *p140_join(const uint32_t *w,size_t n,uint32_t stage,bool records,bool whole,size_t *on,unsigned *reads,unsigned *wide){
+    *on=0;*reads=*wide=0;
+    if(!w||n<6||n>(1u<<24)||w[0]!=0x07230203u||w[3]<2||w[3]>(1u<<22))return NULL;
+    struct p140 *p=calloc(1,sizeof *p);if(!p)return NULL;
+    uint32_t *out=NULL,*todo=NULL;uint8_t *seen=NULL;size_t types,code;uint32_t block=0;
+    if(!p140_open(p,w,n,stage,&types,&code))goto done;
+    p->g=calloc(P140_GROUPS,sizeof *p->g);p->r=calloc(P140_READS,sizeof *p->r);todo=calloc(p->bound,4);seen=calloc(p->bound,1);
+    if(!p->g||!p->r||!todo||!seen)goto done;
     for(size_t i=code;i<n;i+=w[i]>>16){                                             /* does it write memory other shaders' reads may see? */
         const uint32_t o=w[i]&65535u;uint32_t q=0;
         if(o==S140_STORE)q=w[i+1];else if(o>=S140_AT0&&o<=S140_AT1)p->writes=true;else if(o==S140_BAR0||o==S140_BAR1)p->writes=true;
@@ -276,7 +281,7 @@ static uint32_t *p140_wide_reads(const uint32_t *w,size_t n,bool records,size_t 
         const uint32_t var=p140_arg(p,q,3),qc=p140_len(p,q);uint32_t zero,part;if(var>=p->bound||!p->cls[var]||!p140_known(p,p140_arg(p,q,4),&zero)||zero)continue;
         struct p140_group g={.var=var,.blk=block,.seg=seg,.at=i};
         if(p->cls[var]==1){
-            if(qc!=7||!p140_ubo(p,p140_arg(p,q,5),p140_arg(p,q,6),&g,&part))continue;
+            if(whole||qc!=7||!p140_ubo(p,p140_arg(p,q,5),p140_arg(p,q,6),&g,&part))continue;
             g.index=p140_arg(p,q,5);
         }else if(qc!=6||!p140_ssbo(p,p140_arg(p,q,5),records,&g,&part))continue;
         unsigned k=0;
@@ -290,7 +295,7 @@ static uint32_t *p140_wide_reads(const uint32_t *w,size_t n,bool records,size_t 
         p->g[k].reads++;p->g[k].used|=(uint8_t)(1u<<part);p->r[p->nr++]=(struct p140_read){i,k,part};
     }
     for(unsigned k=0;k<p->ng;k++){                                                  /* one read alone stays */
-        struct p140_group *g=&p->g[k];if(g->reads<2||(g->kind!=P140_UBO&&!p140_view_of(p,g))){g->out=true;continue;}
+        struct p140_group *g=&p->g[k];if(g->reads<2||(whole&&(g->used&7u)!=7u)||(g->kind!=P140_UBO&&!p140_view_of(p,g))){g->out=true;continue;}
         g->id=p->next++;++*wide;*reads+=g->reads;
     }
     if(!*wide)goto done;
@@ -353,4 +358,5 @@ done:
     if(!out)*reads=*wide=0;
     free(todo);free(seen);p140_free(p);free(p);return out;
 }
+static inline uint32_t *p140_wide_reads(const uint32_t *w,size_t n,bool records,size_t *on,unsigned *reads,unsigned *wide){return p140_join(w,n,4,records,false,on,reads,wide);}
 #endif
