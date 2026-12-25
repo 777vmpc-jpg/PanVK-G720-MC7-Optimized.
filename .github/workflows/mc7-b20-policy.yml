@@ -1,7 +1,7 @@
-name: MC7 206 lean driver policy
+name: MC7 207 flash driver policy
 on:
   push:
-    branches: [mali/mc7-206-lean]
+    branches: [mali/mc7-207-flash]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -6,7 +6,7 @@
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #ifdef LIGHT
-layout(buffer_reference,std430,buffer_reference_align=16) buffer State { vec4 v; };
+layout(buffer_reference,std430,buffer_reference_align=16) buffer State { vec4 v,w; };          // w.x: what the last picture asked for; w.y: the share of it that was not bright, for the log
 #else
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer State { vec4 v; };
 #endif
@@ -34,6 +34,10 @@ layout(constant_id=3) const uint HIGH=0u;
 // stands were held back (0.69 to 0.86 in the 201 video's daylight scenes, where the same faces against a stand had 1.0), and one that was dark stayed dark.
 // Now by its points that are not bright alone, and to both sides, down to MID and up to DIM. Where next to nothing else is left (a white card wiped over
 // the picture) the level stays as it was.
+// 207 (the compute shader): STEP a picture was too slow the other way round. Fading into a corner of the pitch more than twice as bright, the level needed
+// 25 pictures to come down, 0.7 s of a white blaze in the 201 video and longer the fewer pictures a second. Now a difference of more than NEAR that two pictures
+// running ask for alike (SAME) is closed by half a picture when the picture is too bright (DOWN), by 0.15 when it is too dark (UP). And points of a graphic
+// wiped over the picture, bright and exactly the same as the one beside them, count for nothing: only they used to swing what is measured.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint close; } kind_;
@@ -77,17 +81,20 @@ float hold(float m,float t){
   return sqrt(T*(1.0-M)/max(M*(1.0-T),1e-6));
 }
 float mid=0.0,most=0.0,pitch=0.0,weight=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
-void point(int x,int y){
-  vec3 c=light(clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0));
+vec3 look(int x,int y){ return clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0); }
+void point(vec3 shown,int x,int y,float of){
+  vec3 c=light(shown);
   float l=dot(c,Y),gr=c.y/max(c.x,1e-4),bg=c.z/max(c.y,1e-4);
   // grass: green over red, little blue; not pure green, not as bright as a lit board
   float k=smoothstep(1.08,1.3,gr)*(1.0-smoothstep(2.2,3.0,gr))*(1.0-smoothstep(0.36,0.5,bg))*smoothstep(0.004,0.012,l)*(1.0-smoothstep(0.55,0.7,l));
-  float u=1.0-smoothstep(0.30,0.50,l);
+  float u=of*(1.0-smoothstep(0.30,0.50,l)); k*=of;
   mid+=u*l; most+=u; pitch+=k*l; weight+=k;
   vec3 at=sqrt(l)*vec3(equal(ivec3(x/16),ivec3(0,1,2)));if(y<14)top+=at;else low+=at;
 }
 #endif
 #ifdef LIGHT
+const float NEAR=0.04,SAME=0.08,DOWN=0.5,UP=0.15;
+bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
 shared vec4 sums[108];shared vec3 part[108][2];
 #endif
 void main(){
@@ -104,14 +111,16 @@ void main(){
 #else
 #ifdef LIGHT
   int me=int(gl_LocalInvocationIndex);
-  for(int i=me*12;i<me*12+12;i++)point(i%48,i/48);
+  vec3 c[12];
+  for(int i=0;i<12;i++)c[i]=look((me*12+i)%48,me/4);
+  for(int i=0;i<12;i++)point(c[i],(me*12+i)%48,me/4,(i>0&&graphic(c[i],c[i-1]))||(i<11&&graphic(c[i],c[i+1]))?0.0:1.0);
   sums[me]=vec4(mid,most,pitch,weight);part[me][0]=top;part[me][1]=low;
   memoryBarrierShared();barrier();
   if(me!=0)return;
   for(int i=1;i<108;i++){vec4 a=sums[i];mid+=a.x;most+=a.y;pitch+=a.z;weight+=a.w;top+=part[i][0];low+=part[i][1];}
   const float kind_is=kind_.close==1u?1.0:0.0;
 #else
-  for(int y=0;y<27;y++)for(int x=0;x<48;x++)point(x,y);
+  for(int y=0;y<27;y++)for(int x=0;x<48;x++)point(look(x,y),x,y,1.0);
   const float kind_is=gl_InstanceIndex==1?1.0:0.0;
 #endif
   mid/=max(most,1e-3); pitch/=max(weight,1e-3);
@@ -142,10 +151,15 @@ void main(){
 #ifdef HELD
   if(have&&!cut){
     float d=now-was.x,x=max(abs(d)-STILL,0.0);
-    to=clamp(was.x+clamp(0.03*d+0.15*sign(d)*x,-STEP,STEP),FLOOR,RISE);
+    float by=clamp(0.03*d+0.15*sign(d)*x,-STEP,STEP);
+#ifdef LIGHT
+    if(abs(d)>NEAR&&abs(now-State(uvec2(LOW,HIGH)).w.x)<=SAME)by=sign(d)*max((d<0.0?DOWN:UP)*(abs(d)-NEAR),abs(by));
+#endif
+    to=clamp(was.x+by,FLOOR,RISE);
   }
 #endif
 #ifdef LIGHT
+  State(uvec2(LOW,HIGH)).w=vec4(now,most/1296.0,0.0,0.0);
   State(uvec2(LOW,HIGH)).v=vec4(to,2.0*age+kind,a,b);
 #else
   level=vec4(to,2.0*age+kind,a,b);

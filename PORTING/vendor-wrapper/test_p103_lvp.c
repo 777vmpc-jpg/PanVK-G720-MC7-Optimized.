@@ -13,7 +13,7 @@
 #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
 static VkDevice dev;static VkPhysicalDevice pd;static VkQueue q;static VkRenderPass rp;static VkFramebuffer fb;static VkPipelineLayout pl;
 static VkImage img;static VkBuffer rb;static float *px;static VkCommandPool cp;static VkDescriptorSet set;static VkBuffer tb;static VkImage tex;static float *texel;
-static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: 4 levels held, by address */
+static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: levels held, by address; 32 bytes each since 207 */
 #define TW 40
 #define TH 24
 static uint32_t *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");assert(f);uint32_t *w=calloc(65536,4);assert(w);*n=fread(w,4,65536,f);fclose(f);assert(*n>5);return w;}
@@ -85,9 +85,9 @@ static void device(void){
  VkPushConstantRange pr_={VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push};VkPipelineLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl,.pushConstantRangeCount=1,.pPushConstantRanges=&pr_};CK(vkCreatePipelineLayout(dev,&lc,NULL,&pl));
  VkBufferCreateInfo bc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=W*H*16,.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT};CK(vkCreateBuffer(dev,&bc,NULL,&rb));vkGetBufferMemoryRequirements(dev,rb,&r);
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,rb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&px));
- VkBufferCreateInfo kc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=64,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};VkBuffer kb;CK(vkCreateBuffer(dev,&kc,NULL,&kb));vkGetBufferMemoryRequirements(dev,kb,&r);
+ VkBufferCreateInfo kc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=128,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};VkBuffer kb;CK(vkCreateBuffer(dev,&kc,NULL,&kb));vkGetBufferMemoryRequirements(dev,kb,&r);
  VkMemoryAllocateFlagsInfo kf={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};ma.pNext=&kf;
- ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,kb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&kept));memset(kept,0,64);
+ ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,kb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&kept));memset(kept,0,128);
  const VkBufferDeviceAddressInfo ki={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=kb};kept_at=vkGetBufferDeviceAddress(dev,&ki);assert(kept_at&&!(kept_at&15));
  VkCommandPoolCreateInfo pc={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};CK(vkCreateCommandPool(dev,&pc,NULL,&cp));
 }
@@ -180,23 +180,29 @@ static double st(double a,double b,double x){double t=(x-a)/(b-a);t=t<0?0:t>1?1:
 static double hold(double m,double t){if(!(m>t))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2);return sqrt(T*(1-M)/fmax(M*(1-T),1e-6));}   /* 200: white stays white */
 static double lift_;   /* 199: a dark pitch brought up to this part of the light; 0 as before */
 static double rise(double m,double t){if(!(m<t)||!(m>0))return 1;const double M=pow(m,1/2.2),T=pow(t,1/2.2),r=sqrt(T*(1-M)/(M*(1-T)));return 1+st(.015,.045,m)*((r>1.3?1.3:r)-1);}
+static bool graphics_;   /* 207, the compute shader: bright points exactly as the one beside them (in the 12 of one invocation) count for nothing */
 static double level_of(double tone){
- double mid=0,most=0,pitch=0,w=0;
+ double mid=0,most=0,pitch=0,w=0;static double at[27][48][3];
  for(int y=0;y<27;y++)for(int x=0;x<48;x++){
-  const double fx=(x+.5)/48*TW-.5,fy=(y+.5)/27*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);double c[3];
+  const double fx=(x+.5)/48*TW-.5,fy=(y+.5)/27*TH-.5;const int ix=(int)floor(fx),iy=(int)floor(fy);
   for(int j=0;j<3;j++){double s=0;for(int k=0;k<4;k++){int px_=ix+(k&1),py=iy+(k>>1);px_=px_<0?0:px_>=TW?TW-1:px_;py=py<0?0:py>=TH?TH-1:py;
     s+=((k&1)?fx-ix:1-fx+ix)*((k>>1)?fy-iy:1-fy+iy)*(double)texel[(py*TW+px_)*4+j];}
-   c[j]=s<=.04045?s/12.92:pow((s+.055)/1.055,2.4);}
+   at[y][x][j]=s;}
+ }
+ for(int y=0;y<27;y++)for(int x=0;x<48;x++){
+  double c[3],of=1;for(int j=0;j<3;j++)c[j]=at[y][x][j]<=.04045?at[y][x][j]/12.92:pow((at[y][x][j]+.055)/1.055,2.4);
+  for(int d=-1;d<=1&&graphics_;d+=2){if((d<0&&x%12==0)||(d>0&&x%12==11))continue;double p=0,q=0,e=0;
+   for(int j=0;j<3;j++){p=fmax(p,at[y][x][j]);q=fmax(q,at[y][x+d][j]);e=fmax(e,fabs(at[y][x][j]-at[y][x+d][j]));}if(p>=.55&&q>=.55&&e<=.0045)of=0;}
   const double l=.2126*c[0]+.7152*c[1]+.0722*c[2],gr=c[1]/fmax(c[0],1e-4),bg=c[2]/fmax(c[1],1e-4),
-   k=st(1.08,1.3,gr)*(1-st(2.2,3,gr))*(1-st(.36,.5,bg))*st(.004,.012,l)*(1-st(.55,.7,l));
-  const double u=1-st(.30,.50,l);mid+=u*l;most+=u;pitch+=k*l;w+=k;
+   k=of*st(1.08,1.3,gr)*(1-st(2.2,3,gr))*(1-st(.36,.5,bg))*st(.004,.012,l)*(1-st(.55,.7,l));
+  const double u=of*(1-st(.30,.50,l));mid+=u*l;most+=u;pitch+=k*l;w+=k;
  }
  mid/=fmax(most,1e-3);pitch/=fmax(w,1e-3);const double sh=st(.06,.3,w/1296),up=fmin(lift_,tone),tr=st(.04,.12,most/1296),
   s=(1-sh)*(1+tr*(hold(mid,.110*tone)*rise(mid,.093*up)-1))+sh*hold(pitch,.135*tone)*rise(pitch,.135*up);return s<.45?.45:s>1.3?1.3:s;
 }
 /* A shot: grass of this green over the lower part (rows of 24), a stand above, white shirts in both */
-static void shot(int rows,float green,float stand){
- for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const bool g=y>=TH-rows;const float s=stand*(x%3==y%2?1.4f:.7f);
+static void shot(int rows,float lawn,float stand){
+ for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const bool g=y>=TH-rows;const float s=stand*(x%3==y%2?1.4f:.7f),green=lawn*(1+.008f*(float)((x*5+y*3)%7-3));
   t[0]=g?green*.83f:s;t[1]=g?green:s*.95f;t[2]=g?green*.45f:s*1.05f;t[3]=1;if(x%13==5&&y%7==3)t[0]=t[1]=t[2]=.97f;for(int j=0;j<3;j++)t[j]=t[j]>1?1:t[j];}
  picture();
 }
@@ -237,33 +243,35 @@ static VkPipeline light_pipe(uint32_t percent,uint32_t scene,uint64_t at){
  const VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=mod(w,n),.pName="main"},.layout=light_pl};
  VkPipeline p;CK(vkCreateComputePipelines(dev,VK_NULL_HANDLE,1,&ci,NULL,&p));free(w);return p;
 }
-/* 190: 189's way and the compute shader side by side over one run of pictures: the same level, age and kind, and the same picture on the screen */
+/* 190: 189's way and the compute shader side by side, each picture measured afresh (since 207 they follow at another speed): the same level and kind, and the same
+ * picture on the screen */
 static int same(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
  size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,73|P106_LIFT(70),74,kept_at+32,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,kept_at+32,&pn);assert(vv&&p);const VkPipeline a=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  vv=p106_vertex_seen(hv,hvn,kept_at+48,&vn);p=p103_curve_level(hw,hn,p101_top(NULL),0,true,0,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  const VkPipeline cs=light_pipe(73|P106_LIFT(70),74,kept_at+48);static float was[W*H*4];double most=0,shown=0;unsigned cuts=0,seed=7;
- memset(kept+8,0,32);
  for(int i=0;i<120;i++){
+  memset(kept+8,0,48);
   seed=seed*1103515245u+12345u;const unsigned n=seed>>16;
-  if(i%17==0||i%29==0)shot((int)(n%5)*5,.30f+.05f*(float)(n%9),.2f+.05f*(float)(n%11));
+  if(i%17==0||i%29==0){shot((int)(n%5)*5,.30f+.05f*(float)(n%9),.2f+.05f*(float)(n%11));
+   for(int q=0;q<TW*TH;q++)for(int j=0;j<3;j++)texel[q*4+j]=fminf(.95f,texel[q*4+j])*(q%TW%3==j?.9f:1);}   /* no two points alike side by side, whatever is mixed: no graphic */
   else for(int j=0;j<TW*TH*4;j++)if(j%4<3)texel[j]=fminf(1,texel[j]*(1.f+.002f*(float)((int)((n+(unsigned)j)%7)-3)));
-  if(i%17&&i%29)picture();
+  picture();
   const uint32_t scene=i/20%2;
   held_draw(a,scene);memcpy(was,px,sizeof was);light_cs=cs;held_draw(b,scene);light_cs=VK_NULL_HANDLE;
   most=fmax(most,fabs(kept[8]-kept[12]));cuts+=kept[9]<2;
   for(int j=0;j<W*H*4;j++)shown=fmax(shown,fabs(px[j]-was[j]));
   if(!NEAR(kept[8],kept[12],1e-4)||!NEAR(kept[9],kept[13],3e-3)||!NEAR(shown,0,5e-4)){printf("FAIL %s: picture %d, %.5f %.3f beside %.5f %.3f, on the screen %.5f\n",name,i,kept[8],kept[9],kept[12],kept[13],shown);return 1;}
  }
- printf("P106 %s: vertex stage and compute shader side by side, 120 pictures, %u cuts: level at most %.6f apart, screen %.6f\n",name,cuts,most,shown);
- if(cuts<8||cuts>60)return 1;
- const float bad[4]={NAN,0,0,0};memcpy(kept+12,bad,16);draw(b,-1,(VkViewport){0,0,W,H,P101_Z_PLAY,P101_Z_PLAY});for(int j=0;j<W*H*4;j++)if(!(px[j]==px[j])){puts("FAIL not a number shown");return 1;}
+ printf("P106 %s: vertex stage and compute shader side by side, 120 pictures, %u afresh: level at most %.6f apart, screen %.6f\n",name,cuts,most,shown);
+ if(cuts!=120)return 1;
+ const float bad[4]={NAN,0,0,0};memset(kept+12,0,32);memcpy(kept+12,bad,16);draw(b,-1,(VkViewport){0,0,W,H,P101_Z_PLAY,P101_Z_PLAY});for(int j=0;j<W*H*4;j++)if(!(px[j]==px[j])){puts("FAIL not a number shown");return 1;}
  return 0;
 }
 /* 199: a dark pitch brought up: steady while the picture trembles, never lighter while the game takes the light away, at once at a cut */
 static int raised(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
  size_t vn=0,pn=0;const uint64_t at=kept_at+48;const float *k=kept+12;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,0,P119_SHADE,100,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+12,0,16);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+12,0,32);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;
  shot(20,.36f,.2f);held_draw(b,1);double lo=9,hi=0,mlo=9,mhi=0;const double first=k[0];int bad=!NEAR(first,level_of(tone),2e-3)||first<1.05||first>1.29;
  for(int i=0;i<30;i++){shot(20,.36f+.0028f*(float)((i*7)%5-2),.2f);const double m=level_of(tone);held_draw(b,1);lo=fmin(lo,k[0]);hi=fmax(hi,k[0]);mlo=fmin(mlo,m);mhi=fmax(mhi,m);}
  bad+=!(mhi-mlo>.008&&hi-lo<.2*(mhi-mlo));double was=2,up=0;
@@ -281,7 +289,7 @@ static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  size_t vn=0,pn=0;const uint64_t at=kept_at+48;const float *k=kept+12;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,0,P119_SHADE,100,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;double g[5];int bad=0;
-#define FRESH(s,sky) (memset(kept+12,0,16),stand_(s,sky),held_draw(b,1),(double)k[0])
+#define FRESH(s,sky) (memset(kept+12,0,32),stand_(s,sky),held_draw(b,1),(double)k[0])
  g[0]=FRESH(.29f,0);bad+=!NEAR(g[0],level_of(tone),2e-3)||g[0]<1.05;g[1]=FRESH(.29f,SKY);bad+=!NEAR(g[1],level_of(tone),2e-3)||!NEAR(g[1],g[0],.02);
  g[2]=FRESH(.55f,0);g[3]=FRESH(.55f,SKY);bad+=g[2]>.95||!NEAR(g[2],g[3],.02);
  (void)FRESH(.29f,SKY);const float was=k[0];stand_(.29f,TH);held_draw(b,1);held_draw(b,1);bad+=fabsf(k[0]-was)>1e-4f;g[4]=k[0];
@@ -293,14 +301,15 @@ static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  return bad;
 }
 static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,unsigned slot,bool cs){
- size_t vn=0,pn=0;const uint64_t at=kept_at+16*slot;const float *k=kept+4*slot;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+32*slot;const float *k=kept+8*slot;
  uint32_t *vv=cs?p106_vertex_seen(hv,hvn,at,&vn):p106_vertex(hv,hvn,70,80,at,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,cs?0:at,&pn);assert(vv&&p);
- light_cs=cs?light_pipe(70,80,at):VK_NULL_HANDLE;memset(kept+4*slot,0,16);
+ light_cs=cs?light_pipe(70,80,at):VK_NULL_HANDLE;memset(kept+8*slot,0,32);
  const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- const float other=kept[4*(slot^1)];
+ const float other=kept[8*(slot^1)];
 #define AGE (floor(k[1]/2))
 #define KIND (k[1]-2*AGE)
 #define STEP .0121                       /* level.vert's STEP, and what 32 bits add */
+ graphics_=cs;const double fast=cs?.12:STEP;          /* 207: the compute shader closes a lasting difference by half a picture */
 #define WANT(x) do{if(!(x)){printf("FAIL %s held: %s (level %.4f, age %.0f, kind %.3f, measured %.4f, line %d)\n",name,#x,k[0],AGE,KIND,level_of(.7),__LINE__);return 1;}}while(0)
  shot(20,.50f,.3f);const double a=level_of(.7);held_draw(b,0);WANT(NEAR(k[0],a,2e-3)&&k[1]==0);
  double lo=9,hi=0,mlo=9,mhi=0;                                    /* a trembling picture: about 1.5 % of light each way */
@@ -314,7 +323,7 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
  for(int i=0;i<80;i++)held_draw(b,0);
  WANT(NEAR(k[0],level_of(.7),4e-3));                                       /* and none of it left */
  shot(0,0,.75f);held_draw(b,0);const double play=k[0],scene=level_of(.7*.8);WANT(NEAR(play,level_of(.7),2e-3)&&AGE==0);
- held_draw(b,1);WANT(AGE==1&&KIND==1&&play-k[0]<STEP&&play>scene+.03);      /* a replay named one picture late: it comes, and does not jump (200) */
+ held_draw(b,1);WANT(AGE==1&&KIND==1&&play-k[0]<fast&&play>scene+.03);      /* a replay named one picture late: it comes, and does not jump (200) */
  for(int i=0;i<90;i++)held_draw(b,1);
  WANT(NEAR(k[0],scene,4e-3));
  for(int i=0;i<3;i++)held_draw(b,0);
@@ -332,12 +341,25 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
   if(i<=24)for(int j=0;j<TW*TH*4;j++)texel[j]=x[j]+(y[j]-x[j])*(float)i/24;
   else for(int n=0;n<TW*TH;n++){const int e=i<=36?(i-24)*TW/12:TW-(i-36)*TW/12;for(int j=0;j<4;j++)texel[n*4+j]=n%TW<e?.95f:y[n*4+j];}
   picture();held_draw(b,0);const double g=level_of(.7);m=fmax(m,fabs(g-mw));mw=g;jump=fmax(jump,fabs(k[0]-was));was=k[0];}
- printf("P106 %s held: a dissolve and a wipe, measured %.4f from one picture to the next, shown %.4f\n",name,m,jump);WANT(jump<STEP&&m>2*STEP);
+ printf("P106 %s held: a dissolve and a wipe, measured %.4f from one picture to the next, shown %.4f\n",name,m,jump);WANT(jump<fast&&m>2*STEP);
  for(int i=0;i<90;i++)held_draw(b,0);
  WANT(NEAR(k[0],level_of(.7),4e-3));shot(20,.62f,.2f);held_draw(b,0);WANT(AGE==0&&NEAR(k[0],level_of(.7),2e-3));shot(0,0,.75f);held_draw(b,0);held_draw(b,0);for(int i=0;i<90;i++)held_draw(b,0);}
- for(int j=0;j<4;j++)kept[4*slot+j]=NAN;
+ /* 207: the pitch twice as bright while the picture still moves, so no cut is seen: a white blaze of some 35 pictures before, over in 8 now; and a wiped card alone is no reason for anything */
+ if(cs){
+  shot(20,.40f,.25f);for(int i=0;i<90;i++)held_draw(b,0);
+  const double from=k[0];shot(20,.50f,.25f);held_draw(b,0);shot(20,.80f,.40f);int n=0;held_draw(b,0);const double want=level_of(.7);WANT(AGE==0&&k[0]-want>.08);
+  while(n<40&&k[0]>want*1.08){held_draw(b,0);n++;}
+  printf("P106 %s held: a brighter pitch seen moving, %.3f to %.3f: within 8 %% after %d more pictures\n",name,from,want,n);WANT(n<=10);
+  for(int i=0;i<90;i++)held_draw(b,0);
+  WANT(NEAR(k[0],want,4e-3));
+  shot(20,.40f,.25f);for(int i=0;i<90;i++)held_draw(b,0);
+  static float y[TW*TH*4];memcpy(y,texel,sizeof y);const double steady=k[0];double off=0;
+  for(int i=1;i<=12;i++){for(int q=0;q<TW*TH;q++)if(q%TW<i*TW/16)for(int j=0;j<3;j++)texel[q*4+j]=.97f;picture();held_draw(b,0);off=fmax(off,fabs(k[0]-steady));}
+  printf("P106 %s held: a white card wiped over three quarters of it: at most %.4f\n",name,off);WANT(off<.04);
+  shot(0,0,.75f);held_draw(b,0);held_draw(b,0);for(int i=0;i<90;i++)held_draw(b,0);}
+ for(int j=0;j<4;j++)kept[8*slot+j]=NAN;
  held_draw(b,0);WANT(NEAR(k[0],play,2e-3)&&k[1]==0);
- WANT(!memcmp(&other,&kept[4*(slot^1)],4));                                /* no other pair's place */
+ WANT(!memcmp(&other,&kept[8*(slot^1)],4));                                /* no other pair's place */
  light_cs=VK_NULL_HANDLE;return 0;
 }
 int main(int c,char **v){

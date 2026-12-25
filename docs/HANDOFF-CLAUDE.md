@@ -1129,3 +1129,13 @@ Descartado agora: meia precisão nos pixel shaders do passe principal (análise 
 A torcida (P47) não foi tocada; sem o P130 os envios são os da 202.
 Testes: `test_p113_cores.c` e `test_p114_free_cores.c` refeitos, `test_p132_aniso.c` separado do teste do P130.
 Não testado em aparelho.
+
+## 118.40.207 — clarão no replay, leituras de textura mais leves, uma contagem de cena
+206 no aparelho (FC, 110 s). Usuário: um flash branco do nada no replay, na hora do chute, perto do fim; focar no gargalo das cenas.
+Medido na 206: partida 46,5 a 48,7 fps (205: 47,9), ou seja, a limpeza não deu fps. Cenas do fim 23 a 26 fps com GPU p50 34,6 a 35,7 ms: limite da GPU em 1080p. Travadas de 338 e 303 ms = páginas voltando do swap.
+Clarão: o log da 206 não prova qual foi. Nos vídeos antigos quase todos são a vinheta branca do próprio jogo. Um caso nosso achado (vídeo da 201, 311,9 a 312,6 s): na fusão para um canto claro do gramado o nível descia só 0,012 por quadro, 0,67 s até 34 % claro demais. Regra nova em `test_p106/level.vert` (só o compute): ver o comentário "207". `State` agora tem 32 bytes (`P106_EACH`). Simulada em 4 vídeos: o pior caso cai de 0,67 para 0,29 s, os outros ficam abaixo de 0,1 s. Linha nova `P106 the game's picture was nearly white`: se ela bater com o clarão, o branco é do jogo.
+P138 (`mc7_p138_coords.h`, `MC7_FC_COORDS`): tira o `OpSelect(OpIsNan v, 0, v)` só onde ele é a coordenada de uma leitura de textura, antes do P40 bits. 54 shaders locais: 431 leituras, todos válidos no `spirv-val`. Custo pelo compilador do Mesa para a família G720 (ferramenta só local): sfu -6 a -11 % e cvt -4 a -5 % nos três materiais principais, sfu -23 % no filtro temporal. No aparelho não foi medido.
+P139 (`mc7_p139_costs.h`, `MC7_FC_COSTS`): três quadros de cena com contagem de pixels por desenho (occlusion query), soma por shader no log. Serve para escolher qual material atacar. Remover quando tiver respondido.
+Ler no próximo log: `P139`, `P138 texture reads`, `P106 light inside a shot`, `P106 the game's picture`.
+Testes: `test_p138_p139.c`, `test_p138.frag`, casos novos em `test_p103_lvp.c`.
+Não testado em aparelho.
