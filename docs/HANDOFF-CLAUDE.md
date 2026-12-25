@@ -1243,7 +1243,7 @@ Chave do host -> hash do dump, achado alinhando a ordem do prewarm (host) com `p
 `52b2e035`=`8d81d5aa` 10,1 %; `70d3eb46`=`f3c0793a` 8,3 %; `b31c5905`=`4b43f301` 6,2 %; `37b63099`=`2599da99` 4,0 %; `c07e20de`=`b430be65` 4,0 %; `56934a3e`=`461619b8` 3,9 %.
 Pares em aberto (qual é qual): `30cc6b91` 6,7 % e `7311f57e` 4,0 % = {`1807d19f`, `3866222f`}; `e29cdd44` 6,7 % e `63fc67f3` 1,6 % = {`25847b9f`, `f74fd169`}. Sem par provado: `aae31b52` 9,4 % (um desenho por quadro), interface `cfa9e861` 6,1 %.
 No Termux (teste 2, `t3/r2.txt`) o que o driver faz hoje NÃO muda esses: jogo 0,39 a 1,06 ms, driver igual a ±4 % (medida única). Os 14 % da soma vêm de outros shaders.
-Pelo compilador da ARM, 8 dos 10 têm 64 registradores (metade das threads) e 7 derramam na pilha (16 a 144 bytes). Todos da mesma família: 2 a 3 laços de luz, 74 a 150 ifs. É por aí: menos valores vivos nos laços; medir no Termux com repetição antes de pôr na build.
+Pelo compilador da ARM, os 10 têm 64 registradores (metade das threads) e 7 derramam na pilha (16 a 144 bytes). Oito são da mesma família: 2 a 3 laços de luz, 74 a 150 ifs. É por aí: menos valores vivos nos laços; medir no Termux com repetição antes de pôr na build.
 
 ## 118.40.220 — luz parada quando as placas mudam (P159) e devolução de memória sem esperar a GPU (P160)
 219-CUT no aparelho (17:10 e 17:37, 4 vídeos): o clarão de 3 quadros nos cortes sumiu. Sobrou a luz que sobe/desce DENTRO da tomada: o jogo mede a tela inteira, com as placas de publicidade (vídeo 5a051a51 aos 33,5 s e 22,1 s).
