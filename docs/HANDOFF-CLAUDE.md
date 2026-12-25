@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## Preparo da 221 — quais shaders pesam nas cenas
+Perfil `GPUPROF_SPLIT` da 219 (17:10, 80 quadros): 88 % do custo acima do piso está no passe principal (1920x1080, cor 122, D32, ~295 desenhos); 11 pixel shaders somam 70 %. Só 15 dos 80 quadros têm pré-passe de profundidade.
+Chave do host -> hash do dump, achado alinhando a ordem do prewarm (host) com `pipelines.txt` (driver) e exigindo que cada par exista nos dois lados; igual com três larguras de janela:
+`52b2e035`=`8d81d5aa` 10,1 %; `70d3eb46`=`f3c0793a` 8,3 %; `b31c5905`=`4b43f301` 6,2 %; `37b63099`=`2599da99` 4,0 %; `c07e20de`=`b430be65` 4,0 %; `56934a3e`=`461619b8` 3,9 %.
+Pares em aberto (qual é qual): `30cc6b91` 6,7 % e `7311f57e` 4,0 % = {`1807d19f`, `3866222f`}; `e29cdd44` 6,7 % e `63fc67f3` 1,6 % = {`25847b9f`, `f74fd169`}. Sem par provado: `aae31b52` 9,4 % (um desenho por quadro), interface `cfa9e861` 6,1 %.
+No Termux (teste 2, `t3/r2.txt`) o que o driver faz hoje NÃO muda esses: jogo 0,39 a 1,06 ms, driver igual a ±4 % (medida única). Os 14 % da soma vêm de outros shaders.
+Pelo compilador da ARM, 8 dos 10 têm 64 registradores (metade das threads) e 7 derramam na pilha (16 a 144 bytes). Todos da mesma família: 2 a 3 laços de luz, 74 a 150 ifs. É por aí: menos valores vivos nos laços; medir no Termux com repetição antes de pôr na build.
+
 ## 118.40.220 — luz parada quando as placas mudam (P159) e devolução de memória sem esperar a GPU (P160)
 219-CUT no aparelho (17:10 e 17:37, 4 vídeos): o clarão de 3 quadros nos cortes sumiu. Sobrou a luz que sobe/desce DENTRO da tomada: o jogo mede a tela inteira, com as placas de publicidade (vídeo 5a051a51 aos 33,5 s e 22,1 s).
 P159: módulo `mean.comp -DSTEADY` no lugar do da P97 (só ele, comparação exata); a exposição continua a do jogo, muda só a medida entregue. Corte = correlação dos blocos < 0,45 e < 40 % parados, ou > 55 % mudaram muito. `MC7_FC_STEADY=0` desliga. `P95_MAGIC` não muda (o módulo não vai para a biblioteca).
