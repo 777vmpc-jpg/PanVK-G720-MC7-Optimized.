@@ -1,7 +1,7 @@
-name: MC7 217 eye driver policy
+name: MC7 218 white driver policy
 on:
   push:
-    branches: [mali/mc7-217-eye]
+    branches: [mali/mc7-218-white]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

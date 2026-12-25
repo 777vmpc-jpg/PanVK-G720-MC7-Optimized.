@@ -1233,6 +1233,13 @@ Descartado: o passo final (ampliador + luz) custa perto de 1 ms, a nossa parte 0
 Falta ver: os shaders de vértice do passe principal (`472157e32a9befa7`, `d74d4f668f8d50c2`, `e1266d3b80593cbd`, `4549f771f6f8ebd1`...). `MC7_SHADER_DUMP=1` grava todos em `Download/MC7/dump`.
 Ler no próximo log: `P154 geometry` (quantos shaders, leituras em quantas linhas), GPU ms nas mesmas cenas.
 Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar para todos os jogos.
+## 118.40.218 — sem quadros gerados, erro da 217 na abertura, brancos no sol (P158), teste no Termux
+217 no aparelho (14:36): P157 (ZeroFG) custou 9 a 14 ms por quadro, não 4 a 10; quadros do jogo com a mesma carga de GPU: 47,6 -> 36,4 / 35,4 -> 24,1 / 29,7 -> 21,2. O painel caiu para 60 Hz e sobraram ~200 MB a menos. Removido a pedido do usuário; não tentar de novo.
+Erro da P156: aprendeu a "partida" em 49 quadros da tela de carregamento (exposição -5,63) e clareou a abertura inteira. Agora só tomada de 90 quadros conta como partida e as outras câmeras só podem descer (45 % do que têm a mais). Piso da exposição lido do jogo (-8,03).
+P158 (`mc7_p156_eye.h`, `MC7_FC_WHITE` 0 a 80, padrão 40): nos mesmos 6 shaders, a cor acima do gramado é segurada antes da tabela do jogo: gramado 99,8 %, camisa no sol 66 %. Aparência na tela NÃO vista.
+`PORTING/termux-bench`: mede os shaders de pixel do dump na GPU real; pacote gerado fora do repositório (nunca commitar shaders do jogo).
+Ler no próximo log: `P156 exposure` (play deve ficar perto de "by the game" na partida), `P158`, fps nas mesmas cargas de GPU.
+
 ## 118.40.217 — exposição sem atraso no HDR (P156), quadros gerados só em cenas e replays (P157)
 216 no aparelho: usuário ainda vê luz errada e fps ruim nas cenas; pediu para só mandar build com os dois tratados.
 Causa da luz, nos dados do próprio aparelho (log do host da 174, 680 quadros seguidos): o jogo lê a medida 2 a 3 quadros depois. Após um corte até 3 quadros com a exposição da cena anterior (até 11x), 6 a 10 para sair do escuro; dentro da cena 148 saltos > 0,1. As correções P103–P153 agiam na imagem pronta, tarde demais.

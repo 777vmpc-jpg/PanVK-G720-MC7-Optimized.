@@ -51,20 +51,18 @@ layout(constant_id=3) const uint AT_HIGH=0u;
 // the game's exposure has stood for; motion: how much the tiles change from one picture to the next. kind: 1 play, 2 a menu, 0 other, from the driver; cuts: share of
 // pictures that are cuts; menus: how many menu pictures in a row
 layout(buffer_reference,std430,buffer_reference_align=16) buffer Eye {
-  float want,pre,ref,valid, light,play,plays,age, exposure,scene,still,motion, post,kind,cuts,menus; float was[256]; };
-const float LOWEST=-7.80;    // the game goes no lower (174 and 175 device logs: a white screen for hundreds of pictures at 0.00041)
+  float want,pre,ref,valid, light,play,plays,age, exposure,scene,still,motion, post,kind,cuts,menus; float was[256]; float low; };
+const float LOWEST=-7.80;    // the game goes no lower (174 and 175 device logs: a white screen for hundreds of pictures at 0.00041), or was not seen to: -8.03 in 217's (low)
 const float USUAL=-1.35;     // exposure plus the scene's own light, before the game has shown it
-const float FULL=0.30;       // what of a shot's difference from play is taken out: a replay from a dark stand keeps 70 % of it
+const float FULL=0.45;       // of what a shot has more than play is taken out: a replay from a dark stand keeps 55 % of it
 const float CUT=0.35;        // mean change of a tile's log of light that is a cut, where it is three times the usual
 const float QUICK=0.05;      // the most a picture may differ from the last inside a shot, just after the game has settled
 const float DOWN=0.03,UP=0.02;   // and later: too bright is mended sooner than too dark; what is less than NEAR off hardly at all
 const float NEAR=0.30;
 shared float moved[256];
-// before the game's exposure has settled after a cut: what it is going to be
-float law(float light,float w){ return max(light-w,LOWEST); }
 void adapt(Eye e,float w,float change){
   float pre=e.pre,post=e.post>0.0?log(e.post):0.0;
-  if(!(e.valid>0.0)){ e.light=USUAL; e.ref=post; e.play=0.0; e.plays=0.0; e.age=0.0; e.still=0.0; e.motion=0.05; e.cuts=0.0; e.menus=0.0; e.exposure=pre; e.scene=w; }
+  if(!(e.valid>0.0)){ e.light=USUAL; e.ref=post; e.play=0.0; e.plays=0.0; e.age=0.0; e.still=0.0; e.motion=0.05; e.cuts=0.0; e.menus=0.0; e.exposure=pre; e.scene=w; e.low=LOWEST; }
   bool first=!(e.valid>0.0)||e.valid<3.0;      // the picture shader's factor is known from the second picture on
   if(first)e.ref=post;
   float ours=clamp(post-e.ref,-1.0,1.0),game=pre+ours;   // of this picture; the last factor as the picture before had it
@@ -77,14 +75,17 @@ void adapt(Eye e,float w,float change){
   bool rests=still>=3.0||age>=14.0;
   if(still>=3.0){
     float shows=game+w;                        // a white screen, at the least the game goes to, says nothing about it
-    if(abs(dark)<0.05&&game>LOWEST+0.15&&shows>-2.2&&shows<-0.4)e.light+=(shows-e.light)*0.04;
+    if(abs(dark)<0.05&&game>e.low+0.15&&shows>-2.2&&shows<-0.4)e.light+=(shows-e.light)*0.04;
+    if(game<e.low)e.low=max(game,-9.0);
     e.ref+=clamp(post-e.ref,-1.0,1.0)*0.02;
   }
   e.menus=e.kind==2.0?min(e.menus+1.0,1e6):0.0;
   if(e.menus>90.0)e.plays=0.0;                 // another match, stadium or hour
-  if(e.kind==1.0&&rests){ e.plays=min(e.plays+1.0,1e6); e.play=e.plays<2.0?game:e.play+(game-e.play)*max(0.02,1.0/e.plays); }
-  float to=rests?game:law(e.light,w);
-  if(e.plays>=10.0&&e.kind==0.0){ float d=to-e.play; to=e.play+d*mix(1.0-FULL,1.0,smoothstep(1.2,2.5,abs(d))); }
+  // 218: only a shot that has lasted is play. While a match was loaded some 49 pictures had play's passes, at four times the exposure of the sunny pitch that came after (217's log: -5.63, then
+  // -7.8 to -8.0), and the whole line-up was brought up towards that
+  if(e.kind==1.0&&still>=3.0&&age>=90.0){ if(abs(game-e.play)>0.4)e.plays=0.0; e.plays=min(e.plays+1.0,1e6); e.play=e.plays<2.0?game:e.play+(game-e.play)*max(0.02,1.0/e.plays); }
+  float to=rests?game:max(e.light-w,e.low);     // before the game's exposure has settled after a cut: what it is going to be
+  if(e.plays>=10.0&&e.kind==0.0){ float d=to-e.play; to-=max(d,0.0)*FULL*(1.0-smoothstep(1.2,2.5,d)); }   // 218: only ever down
   float want=to;
   if(!cut){
     float d=to-e.want,step=0.01*d;               // before the game has settled: next to nothing

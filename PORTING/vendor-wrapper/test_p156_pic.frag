@@ -8,8 +8,13 @@ layout(location=0) in vec4 i;layout(location=0) out vec4 o;
 #define at(c) (float(packHalf2x16(vec2(c,0.0))&65535u)*(1.0/31744.0))
 void main(){
     vec3 q=textureLod(scene,i.xy,0).xyz;
-    float x=max(0.0,q.x*c3.v[4].x),y=max(0.0,q.y*c3.v[4].x),z=max(0.0,q.z*c3.v[4].x);
-    vec3 t=textureLod(lut,vec3(at(min(x,65504.0)),at(min(y,65504.0)),at(min(z,65504.0)))*0.96875+0.015625,0).xyz;
+    float x=q.x*c3.v[4].x,y=q.y*c3.v[4].x,z=q.z*c3.v[4].x;
+#ifdef WHITE   // P158's rule, to compare with
+    float m=(x+y+z)/(3.0*0.36);m*=m;m=pow(m*m+1.0,-WHITE/400.0);
+    x*=m;y*=m;z*=m;
+#endif
+    float X=max(0.0,x),Y=max(0.0,y),Z=max(0.0,z);
+    vec3 t=textureLod(lut,vec3(at(min(X,65504.0)),at(min(Y,65504.0)),at(min(Z,65504.0)))*0.96875+0.015625,0).xyz;
     if(c3.v[11].z==1.0)t=t.zyx;
     o=vec4(t,1);
 }

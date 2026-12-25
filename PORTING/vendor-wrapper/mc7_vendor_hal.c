@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.217-EYE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.218-WHITE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -871,7 +871,6 @@ static bool p68_hold_on(void){
 #include "mc7_narrow_rt.h"
 #include "mc7_p119_shade.h"
 #include "mc7_p156_eye.h"
-#include "mc7_p157_scene_frames.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -3417,18 +3416,6 @@ static atomic_uint p106_kinds;   /* play to replay or close shot, or back */
 static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
 static atomic_uint p103_top, p103_replay, p103_made, p103_plain;   /* percent, 0 off; host shaders with the curve; those left as they are (195) */
 static void p156_kind(int scene);
-/* P157 (118.40.217): see mc7_p157_scene_frames.h. Once for each of the game's pictures, on the thread that records them. */
-static void p157_say(const char *s) { LOGI("%s", s); }
-static void p157_shown(int scene, uint64_t now) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p157_run run;
-    pthread_mutex_lock(&mu);
-    if (!run.state && !run.pictures) { const char *e = getenv("MC7_FC_GEN"); if (e && !strcmp(e, "0")) { run.state = -1; LOGI("P157 frames between in cutscenes: off (MC7_FC_GEN=0)"); } }
-    if (run.state >= 0) {
-        p157_picture(&run, scene == P101_SCENE_MENU ? P157_MENU : scene == P101_SCENE_PLAY ? P157_PLAY : P157_CLOSE, now, p157_say);
-        if (run.pictures && !(run.pictures % 3000)) LOGI("P157 frames between: asked for in %u of %u pictures, %u changes", run.filled, run.pictures, run.changes);
-    }
-    pthread_mutex_unlock(&mu);
-}
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
@@ -3447,7 +3434,6 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
     p101_cb.show = true; p101_cb.scene = scene; p101_cb.present = false;
     p156_kind(scene);
-    p157_shown(scene, now);
 }
 /* The host's picture on its way to the swapchain image: one colour target cleared to opaque black (the bars), nothing else. */
 static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
@@ -3545,6 +3531,15 @@ static void p156_kind(int scene) {
     float *e = atomic_load_explicit(&p156_seen, memory_order_acquire);
     if (e) ((volatile float *)e)[P156_KIND] = scene == P101_SCENE_PLAY ? 1.0f : scene == P101_SCENE_MENU ? 2.0f : 0.0f;
 }
+/* P158 (118.40.218): how far a white shirt or a face in the sun is held back, before light becomes the picture. MC7_FC_WHITE=0 (off) to 80, 40 when not set. */
+static unsigned p158_white(void) {
+    static atomic_int v = -1; int k = atomic_load_explicit(&v, memory_order_relaxed);
+    if (k < 0) {
+        const char *e = getenv("MC7_FC_WHITE"); k = e && *e >= '0' && *e <= '9' ? atoi(e) : 40; k = k > 80 ? 80 : k;
+        atomic_store(&v, k); LOGI("P158 FC whites in the sun held back by %d (MC7_FC_WHITE=0 to 80)", k);
+    }
+    return (unsigned)k;
+}
 /* The module to make in the place of w (malloc'd), NULL to make w. */
 static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *on) {
     static atomic_int off; static atomic_uint made[P156_PICTURE + 1];
@@ -3555,7 +3550,7 @@ static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *
     if (e && !strcmp(e, "0")) { atomic_store(&off, 1); LOGI("P156 FC exposure: the game's own, with its delay (MC7_FC_EYE=0)"); return NULL; }
     const bool store = atomic_load(&p106_can); uint64_t at = 0;
     if (atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
-    uint32_t *o = at ? p156_eye(w, n, at, store, &what, on) : NULL;
+    uint32_t *o = at ? p156_eye(w, n, at, store, p158_white(), &what, on) : NULL;
     const int ok = o ? mc7_spv_validate(o, *on, err, sizeof err) : 0;
     if (o && ok != 1) { free(o); o = NULL; }
     const unsigned k = atomic_fetch_add(&made[what], 1) + 1;

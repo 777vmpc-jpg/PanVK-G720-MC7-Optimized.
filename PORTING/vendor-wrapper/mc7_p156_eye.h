@@ -11,7 +11,7 @@
  * The scene's own light does not depend on the exposure, and it is known in the same frame, before the pass that turns light into the picture. So:
  *  - the module that measures a tile (test_p97/tile.comp, P97) also leaves the exposure the frame was drawn with;
  *  - the one that adds the tiles up (mean.comp, -DEYE) decides what this picture should have: at a cut at once what the game is going to settle at; inside a shot it follows
- *    the game slowly, and once the match's play has been seen it keeps other cameras a third nearer to play's. In play the game's own exposure is what it ends at;
+ *    the game slowly, and once the match's play has been seen a camera that has more than play gives back almost half of it (218: none is ever brought up). In play the game's own exposure is what it ends at;
  *  - the pixel shaders that turn light into the picture (six in FC 27, for the picture with and without interface: they multiply the scene by c3[4].x and go through a
  *    32-cubed table) multiply by the ratio of the two as well. They leave c3[4].x for the next picture.
  * What the game measures is the scene's own light, so it never sees the change.
@@ -25,12 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mc7_p97_spv.h"
-enum{P156_NONE=0,P156_TILE,P156_MEAN,P156_GRASS,P156_PICTURE,P156_BYTES=64+1024};
+enum{P156_NONE=0,P156_TILE,P156_MEAN,P156_GRASS,P156_PICTURE,P156_BYTES=64+1024+16};
 /* floats of the state, as mean.comp's Eye has them */
 enum{P156_WANT=0,P156_PRE,P156_REF,P156_VALID,P156_LIGHT,P156_PLAY,P156_PLAYS,P156_AGE,P156_EXPOSURE,P156_SCENE,P156_STILL,P156_MOTION,P156_POST,P156_KIND,P156_CUTS,P156_MENUS};
 #define P156_MARK_TILE 0x36000156u
 #define P156_MARK_MEAN 0x36000157u
-typedef struct{uint32_t flt,vec,uint_,uvec2,boolean,glsl,iptr,coord,chain_type,buffer,index[3],load[3],label;size_t ep,types,model,fn,body;}p156_parts;
+typedef struct{uint32_t product[3],held;size_t last;uint32_t flt,vec,uint_,uvec2,boolean,glsl,iptr,coord,chain_type,buffer,index[3],load[3],label;size_t ep,types,model,fn,body;}p156_parts;
 /* what module this is; for a picture shader p says where its parts are */
 static inline int p156_what(const uint32_t *w,size_t n,p156_parts *p){
  memset(p,0,sizeof *p);
@@ -49,7 +49,7 @@ static inline int p156_what(const uint32_t *w,size_t n,p156_parts *p){
  if(stage!=4||!cube)return P156_NONE;
  const uint32_t bound=w[3];uint8_t *val=calloc(bound,1),*is=calloc(bound,1);int r=P156_NONE;   /* val: 1 for 0, 5 for 4; is: 1 a chain to c3[4].x, 2 its load, 3 the product */
  if(!val||!is)goto done;
- uint32_t loads=0,muls=0,kept=0;bool pack=false;
+ uint32_t loads=0,muls=0,kept=0,var=0,blocks=0;bool pack=false,used=false;
 #define ID(x) ((x)<bound?(x):0u)
  for(size_t i=5;i<n;){
   const uint32_t len=w[i]>>16,op=w[i]&0xffffu,*a=w+i+1;if(!len||len>n-i)goto done;
@@ -65,14 +65,15 @@ static inline int p156_what(const uint32_t *w,size_t n,p156_parts *p){
   case 43:if(len==4&&(a[2]==0||a[2]==4)&&a[0]!=p->flt)val[ID(a[1])]=(uint8_t)(a[2]+1);break;
   case 54:if(p->fn)goto done;p->fn=i;break;                                            /* one function */
   case 71:if(len==4&&a[1]==11&&a[2]==15)p->coord=a[0];break;
-  case 248:if(!p->label){p->label=a[0];p->body=i+len;}break;
+  case 248:blocks++;if(!p->label){p->label=a[0];p->body=i+len;}break;
   case 59:if(p->label&&p->body==i)p->body=i+len;break;
   case 65:if(len==7&&val[ID(a[3])]==1&&val[ID(a[4])]==5&&val[ID(a[5])]==1){
     if(p->buffer&&p->buffer!=a[2])break;
     p->buffer=a[2];p->chain_type=a[0];memcpy(p->index,a+3,12);is[ID(a[1])]=1;}break;
-  case 61:if(len>=4&&is[ID(a[2])]==1){if(loads<3)p->load[loads]=a[1];loads++;is[ID(a[1])]=2;}break;
-  case 133:if(len==5&&(is[ID(a[2])]==2||is[ID(a[3])]==2)){muls++;is[ID(a[1])]=3;}break;
-  case 12:if(len>=6){if(a[3]==58)pack=true;for(uint32_t j=4;j+1<len;j++)if(is[ID(a[j])]==3)kept++;else if(is[ID(a[j])]==2)loads=99;}break;
+  case 61:if(len>=4&&is[ID(a[2])]==1){if(loads<3)p->load[loads]=a[1];loads++;is[ID(a[1])]=2;}else if(len>=4&&var&&a[2]==var&&muls<3)used=true;break;
+  case 133:if(len==5&&(is[ID(a[2])]==2||is[ID(a[3])]==2)){if(muls<3)p->product[muls]=a[1];if(++muls==3){p->last=i+len;if(!used&&blocks==1)p->held=1;}is[ID(a[1])]=3;}break;
+  case 62:if(len>=3&&is[ID(a[1])]==3&&muls<3){if(var)used=true;var=a[0];}break;               /* one of them left in a variable before the third is made */
+  case 12:if(len>=6){if(a[3]==58)pack=true;if(muls<3)for(uint32_t j=4;j+1<len;j++)used|=is[ID(a[j])]==3;for(uint32_t j=4;j+1<len;j++)if(is[ID(a[j])]==3)kept++;else if(is[ID(a[j])]==2)loads=99;}break;
   default:break;
   }
   if(!p->types&&op>=19&&op<=33)p->types=i;
@@ -94,8 +95,14 @@ static inline uint32_t *p156_ours(const uint32_t *v,size_t m,uint64_t state,size
  if(set!=3){free(o);return NULL;}
  *on=m;return o;
 }
+/* is word j of an instruction one it reads, for what these shaders do with a colour */
+static inline bool p156_reads(uint32_t op,uint32_t j){return op==12?j>=5:op==62?j==2:op==80||(op>=126&&op<=190)?j>=3:false;}
+/* white (P158, 118.40.218): what stands well over the pitch, a white shirt or a face in the sun, is held back here, while it is still light: x is a colour's mean over
+ * P156_WHITE_AT, and all three parts get (1+x^4)^(-white/400). With 40 the pitch keeps 99.8 %, half of white 86 %, a shirt in the sun 66 %. The game's table and the present's
+ * curve only flatten what is too much, so the folds were gone: a shirt twice and one three times as light came out alike. */
+#define P156_WHITE_AT 0.36f
 /* a picture shader with the exposure of the state at `state`; store: it may write there */
-static inline uint32_t *p156_picture(const uint32_t *w,size_t n,const p156_parts *p,uint64_t state,bool store,size_t *on){
+static inline uint32_t *p156_picture(const uint32_t *w,size_t n,const p156_parts *p,uint64_t state,bool store,unsigned white,size_t *on){
  uint32_t *o=malloc((n+512)*4);if(!o)return NULL;
  size_t k=0;uint32_t id=w[3];uint32_t flt=p->flt,uint_=p->uint_,uvec2=p->uvec2,boolean=p->boolean,iptr=p->iptr,coord=p->coord;
 #define COPY(a,b) do{memcpy(o+k,w+(a),((b)-(a))*4);k+=(b)-(a);}while(0)
@@ -113,7 +120,7 @@ static inline uint32_t *p156_picture(const uint32_t *w,size_t n,const p156_parts
  if(!boolean){boolean=id++;P(2u<<16|20u,boolean);}
  if(!uint_){uint_=id++;P(4u<<16|21u,uint_,32u,0u);}
  if(!uvec2){uvec2=id++;P(4u<<16|23u,uvec2,uint_,2u);}
- enum{ONE,MINUS,THREE,MTHREE,LEAST,NUM};static const float num[NUM]={1,-1,3,-3,1e-30f};uint32_t v[NUM];
+ enum{ONE,MINUS,THREE,MTHREE,LEAST,KNEE,POWER,NUM};const float num[NUM]={1,-1,3,-3,1e-30f,1.0f/(3.0f*P156_WHITE_AT),-(float)white/400.0f};const bool hold=white&&p->held;uint32_t v[NUM];
  for(int j=0;j<NUM;j++){uint32_t b;memcpy(&b,&num[j],4);v[j]=id++;P(4u<<16|43u,flt,v[j],b);}
  const uint64_t post=state+4u*P156_POST;const uint32_t lo=id++,hi=id++,at=id++,lo2=id++,hi2=id++,at2=id++,sp=id++,sf=id++,zero=id++;
  P(4u<<16|43u,uint_,lo,(uint32_t)state,4u<<16|43u,uint_,hi,(uint32_t)(state>>32),5u<<16|44u,uvec2,at,lo,hi);
@@ -137,10 +144,18 @@ static inline uint32_t *p156_picture(const uint32_t *w,size_t n,const p156_parts
   OP(any,5u<<16|197u,uint_,any,ux,uy);OP(first,5u<<16|170u,boolean,first,any,zero);const uint32_t in=id++,out=id++;
   P(3u<<16|247u,out,0u,4u<<16|250u,first,in,out,2u<<16|248u,in);OP(pf,4u<<16|124u,sf,pf,at2);P(5u<<16|62u,pf,mine,2u,4u,2u<<16|249u,out,2u<<16|248u,out);last=out;
  }
+ uint32_t to[3]={0},var[2]={0};
  for(size_t i=p->body;i<n;){
   const uint32_t len=w[i]>>16,op=w[i]&0xffffu;COPY(i,i+len);
   if(op==245)for(uint32_t j=4;j<len;j+=2)if(o[k-len+j]==p->label)o[k-len+j]=last;       /* a phi that came from the first block */
   if(op==61&&(w[i+2]==p->load[0]||w[i+2]==p->load[1]||w[i+2]==p->load[2])){const uint32_t raw=id++;o[k-len+2]=raw;P(5u<<16|133u,flt,w[i+2],raw,gain);}
+  if(hold&&op==62&&w[i+2]==p->product[0])var[0]=w[i+1];else if(hold&&op==62&&w[i+2]==p->product[1])var[1]=w[i+1];
+  if(hold&&i+len==p->last){                                                            /* 218: the three are made: what is much lighter than the pitch is held back, all three alike */
+   OP(s0,5u<<16|129u,flt,s0,p->product[0],p->product[1]);OP(s1,5u<<16|129u,flt,s1,s0,p->product[2]);OP(s2,5u<<16|133u,flt,s2,s1,v[KNEE]);
+   OP(s3,5u<<16|133u,flt,s3,s2,s2);OP(s4,5u<<16|133u,flt,s4,s3,s3);OP(s5,5u<<16|129u,flt,s5,s4,v[ONE]);OP(s6,7u<<16|12u,flt,s6,p->glsl,26u,s5,v[POWER]);
+   for(int j=0;j<3;j++){to[j]=id++;P(5u<<16|133u,flt,to[j],p->product[j],s6);}
+   for(int j=0;j<2;j++)if(var[j])P(3u<<16|62u,var[j],to[j]);
+  }else if(hold&&i>=p->last)for(uint32_t j=1;j<len;j++)if(p156_reads(op,j))for(int m=0;m<3;m++)if(o[k-len+j]==p->product[m])o[k-len+j]=to[m];
   i+=len;
  }
 #undef OP
@@ -149,14 +164,14 @@ static inline uint32_t *p156_picture(const uint32_t *w,size_t n,const p156_parts
  o[3]=id;*on=k;return o;
 }
 /* The module to make instead (malloc'd), or NULL for any that is none of the three. what: which it is */
-static inline uint32_t *p156_eye(const uint32_t *w,size_t n,uint64_t state,bool store,int *what,size_t *on){
+static inline uint32_t *p156_eye(const uint32_t *w,size_t n,uint64_t state,bool store,unsigned white,int *what,size_t *on){
  p156_parts p;*what=p156_what(w,n,&p);
  if(!*what||!state||state&15u)return NULL;
  switch(*what){
  case P156_TILE:return p156_ours(p97_tile_eye_spv,sizeof p97_tile_eye_spv/4,state,on);
  case P156_MEAN:return p156_ours(p97_mean_eye_spv,sizeof p97_mean_eye_spv/4,state,on);
  case P156_GRASS:return p156_ours(p97_grass_eye_spv,sizeof p97_grass_eye_spv/4,state,on);
- default:return p156_picture(w,n,&p,state,store,on);
+ default:return p156_picture(w,n,&p,state,store,white,on);
  }
 }
 #endif
