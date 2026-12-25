@@ -100,9 +100,9 @@ enum{P106_LOCATION=7};
 /* percent, look (P119's and P122's; 0, 0: neither): with the level alone, all of it as P145 writes it (mc7_p145_people.h), 211 */
 /* level: 0 none, 1 one for the picture, 2 (212) the pitch's own beside it, as p106_vertex_seen hands them on: P145 takes both, the curves of 193 the pitch's for all */
 static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,unsigned level,uint64_t state,uint32_t percent,uint32_t look,size_t *on){
- const uint32_t skin=look>>8;look&=255u;
+ const uint32_t skin=look>>8&255u,soft=look>>16;look&=255u;
  if(!level)state=0;
- if(level>2||(level==2&&state)||skin>20)return NULL;
+ if(level>2||(level==2&&state)||skin>20||soft>P161_MOST||(soft&&level!=2))return NULL;
  if(look&&(top||replay||!level||look>100||percent>100))return NULL;
  if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay&&!level)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
@@ -181,7 +181,7 @@ static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32
   P(4u<<16|43u,uint_,lo,(uint32_t)state,4u<<16|43u,uint_,hi,(uint32_t)(state>>32),5u<<16|44u,uvec2,at,lo,hi);
   P(4u<<16|43u,uint_,c255,255u,4u<<16|43u,uint_,c128,128u,4u<<16|32u,sp,5349u,vec);
  }
- struct p145 pe={.o=o,.k=k,.id=id,.flt=flt,.vec=vec,.boolean=boolean,.ext=glsl,.percent=percent,.look=look,.skin=skin,.two=level==2};
+ struct p145 pe={.o=o,.k=k,.id=id,.flt=flt,.vec=vec,.boolean=boolean,.ext=glsl,.percent=percent,.look=look,.skin=skin,.soft=soft,.two=level==2};
  if(look){p145_consts(&pe,P101_Z_PLAY-0.5f*P101_Z_SPAN,P101_Z_PLAY+1.5f*P101_Z_SPAN);k=pe.k;id=pe.id;}
  in=false;
  for(size_t i=fn;i<n;){

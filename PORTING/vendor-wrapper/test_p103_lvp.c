@@ -433,6 +433,36 @@ static int blazing(const char *name,const uint32_t *hv,size_t hvn,const uint32_t
  if(bad)puts("FAIL P147");
  return bad;
 }
+/* 221 (P161): replays and scenes softer: play not a bit different from what it was; a scene as the rule in C has it, darker everywhere it was light, by the pixel */
+static int softer(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
+ size_t vn=0,on=0;const uint64_t at=kept_at+64;static float was[W*H*4],old[2][W*H*4];int bad=0;const float *k=kept+16;const VkViewport full={0,0,W,H,0,1};
+ const VkPipeline plain_=pipe_(mod(hv,hvn),mod(hw,hn));uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn);VkPipeline b[2],cs[2];
+ for(int i=0;i<2;i++){size_t pn=0;uint32_t *p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(P145_SKIN_DEFAULT)|P161_SOFT(i?P161_SOFT_DEFAULT:0),&pn);assert(vv&&p);b[i]=pipe_(mod(vv,vn),mod(p,pn));free(p);cs[i]=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),i?P161_SCENE_DEFAULT:100,at);}
+ free(vv);assert(!p119_last(hw,hn,2,0,60,100|P161_SOFT(P161_MOST+1),&on)&&!p119_last(hw,hn,1,at,60,100|P161_SOFT(4),&on));
+ double white[2]={0,0},all[2]={0,0};lift_=P124_RAISE/100.0;
+ for(int i=0;i<6;i++){
+  const float lawn[6]={.28f,.40f,.50f,.62f,.78f,.96f};shot(i%3?14:8,lawn[i],.40f);
+  for(int q=0;q<TW*TH/3;q++){if(q%5==2){texel[q*4]=1;texel[q*4+1]=.82f;texel[q*4+2]=.62f;}if(q%7==3)texel[q*4]=texel[q*4+1]=texel[q*4+2]=.97f;}   /* faces, white shirts */
+  picture();light_cs=VK_NULL_HANDLE;draw(plain_,-1,full);memcpy(was,px,sizeof was);
+  for(uint32_t scene=0;scene<2;scene++){
+   for(int v=0;v<2;v++){light_cs=cs[v];memset(kept+16,0,64);held_draw(b[v],scene);if(!v)memcpy(old[scene],px,sizeof old[0]);}
+   if(!scene){if(memcmp(old[0],px,sizeof old[0])){for(int j=0;j<W*H*4;j++)if(!NEAR(old[0][j],px[j],1e-6)){printf("FAIL %s: play is not as it was\n",name);bad++;break;}}continue;}
+   if(k[1]-2*floorf(k[1]/2)!=1){puts("FAIL not a scene");bad++;}
+   unsigned off=0,up=0;
+   for(int j=0;j<W*H;j++){const float *x=was+j*4,*g=px+j*4,*o=old[1]+j*4;const float l=.2126f*x[0]+.7152f*x[1]+.0722f*x[2],lead=p152_grass(x[0],x[1],x[2]),e=k[0]+(k[PITCH_AT]-k[0])*lead,f1=l>0?p106_tone(l,e)/l:1,m=f1*fmaxf(x[0],fmaxf(x[1],x[2])),
+     f=f1*(p145_factor(m)*p161_factor(p145_skin(x[0],x[1],x[2]),m,P145_SKIN_DEFAULT,1,P161_SOFT_DEFAULT)*(1-lead)+p122_factor(m)*lead);
+    float want[3];for(int c=0;c<3;c++)want[c]=x[c]*f*(c?1:p122_red(x[0],x[1],x[2],100,k[PITCH_AT]));
+    p153_soften(want,x[0],x[1],x[2],100);for(int c=0;c<3;c++){off+=!NEAR(g[c],want[c],2e-3);up+=g[c]>o[c]+2e-3f;}
+    if(x[0]>.94f&&x[2]>.94f){white[0]+=o[1];white[1]+=g[1];}all[0]+=o[1];all[1]+=g[1];}
+   if(off>W*H/250||up>W*H/250){printf("FAIL %s: %u values are not C's, %u lighter than before\n",name,off,up);bad++;}
+  }
+ }
+ light_cs=VK_NULL_HANDLE;lift_=0;
+ printf("P161 %s: a scene is at %.1f %% of the screen value it had, its whites at %.1f %%; play the same\n",name,100*all[1]/all[0],100*white[1]/white[0]);
+ bad+=!(all[1]/all[0]>.90&&all[1]/all[0]<.98&&white[1]/white[0]>.80&&white[1]/white[0]<.93);
+ if(bad)puts("FAIL P161");
+ return bad;
+}
 /* 214, P153: the pitch has the light of its own match, and the other cameras of that match come near it; a menu forgets it */
 static double lawn_seen(void){double s=0;int n=0;for(int y=H*4/5;y<H;y++)for(int x=0;x<W;x++){s+=px[(y*W+x)*4+1];n++;}return s/n*255;}
 static int hours(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
@@ -554,9 +584,9 @@ int main(int c,char **v){
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||softer("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||softer("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
   assert(p119_even(NULL)==115&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==115);
@@ -581,6 +611,9 @@ int main(int c,char **v){
   assert(p145_skin_percent(NULL)==16&&!p145_skin_percent("0")&&p145_skin_percent("90")==20&&p145_skin_percent("x")==16&&p145_skin_percent("-1")==16);
   assert(p145_skin(1,.82f,.62f)==1&&p145_skin(.91f,.86f,.32f)==0&&p145_skin(1,.6f,.9f)==0&&p145_skin(1,.95f,.88f)==0&&p145_skin(.87f,.65f,.34f)==1&&p145_skin(.95f,.94f,.90f)==0&&p145_skin(1,.32f,.30f)==0&&p145_skin(.4f,.5f,.9f)==0&&p145_skin(1,1,1)==0&&p145_skin(0,0,0)==0);
   for(uint32_t a=0;a<=20;a+=4)for(uint32_t q=0;q<=10;q++){float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*p145_factor(y)*p145_skin_factor((float)q/10,y,a);assert(g>last);last=g;}}
+  /* 221: in a scene as well, whatever the two add up to */
+  for(uint32_t a=0;a<=20;a+=4)for(uint32_t t=0;t<=P161_MOST;t+=2)for(uint32_t q=0;q<=10;q+=2)for(uint32_t kd=0;kd<=4;kd++){float last=-1;for(int i=0;i<=1000;i++){const float y=(float)i/1000,g=y*p145_factor(y)*p161_factor((float)q/10,y,a,(float)kd/4,t);assert(g>last);last=g;}}
+  assert(p161_percent(NULL,60,110,90)==90&&p161_percent("0",60,110,90)==100&&p161_percent("0",0,20,12)==0&&p161_percent("30",60,110,90)==60&&p161_percent("200",60,110,90)==110&&p161_percent("x",60,110,90)==90&&p161_percent("85",60,110,90)==85&&p161_percent("-3",0,20,12)==12);
   puts("P119 PASS");
  }
  puts("P103 PASS");return 0;

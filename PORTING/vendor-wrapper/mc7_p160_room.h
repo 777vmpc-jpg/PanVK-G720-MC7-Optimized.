@@ -11,6 +11,9 @@
  * this host puts its own pages over it (MAP_FIXED) or unmaps it in every place it calls the unmap from. Nothing is freed early: the host's own wait for the GPU decides, as before.
  * The thread that copies ("dm-giveback") gets the priority of the threads that wait for it.
  *
+ * 221: in 220 the switch was never set on the user's host (0.2.3): it stood among the settings of the reviewed hosts. The device log has the host learn that the range stays, and 92
+ * hitches with 3.7 s of waiting as before. It is set in p59_gpu_prof now; test_p162_env.sh runs those lines.
+ *
  * MC7_POOL_ROOM=0 turns it off. An older host does not know the switch and waits as before. */
 #ifndef MC7_P160_ROOM_H
 #define MC7_P160_ROOM_H

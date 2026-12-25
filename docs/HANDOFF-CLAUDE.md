@@ -1237,6 +1237,12 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.221 — cenas e replays mais suaves (P161), P160 ligada de verdade, quadros mais regulares (P162)
+220 no aparelho (18:02, com o extra `DM_VK_PRESENT_PREWAIT=0`): P159 em uso (34 cortes; saltos medidos 22, entregues 11). ERRO da 220: `DM_VK_DEFER_FREE` ficou "unset" porque o setenv estava no bloco `p1_reviewed_host`, e a 0.2.3 não passa por ali: 92 travadas com espera, 3,7 s. A reserva do endereço funcionou ("keeps a pool's range reserved"). Agora em `p59_gpu_prof` (todo host, todo jogo); `test_p162_env.sh` roda essas linhas. Regra: ajuste novo só vale com a linha do log e o teste do ponto onde é chamado.
+P162: `DM_VK_PRESENT_PREWAIT=0` medido (219 sem x 220 com): fps igual (49,6/49,3 partida; 33,5/33,4 cenas), p95 do quadro 31,9 -> 23,4 ms na partida e 48,0 -> 35,9 nas cenas. Padrão só no FC; `=1` volta. São duas partidas diferentes.
+P161 (pedido: cenas e replays "um pinguinho mais fracos", reflexo do sol): `SCENE` 90 % (`MC7_FC_SCENE`, 60 a 110, 0 = como a partida) e até 12 % a menos no topo do que não é gramado (`MC7_FC_SOFT`, 0 a 20; com a pele nunca passa de 20 %). Só com os dois níveis do compute; a partida sai bit a bit igual no teste. `level.z` = quanto é cena.
+Ler no próximo log: `P160 pools the game gives back: DM_VK_DEFER_FREE=1`, `P161`, `P162`; no do app `DM_VK_DEFER_FREE=1:` e `waited for give-backs`.
+
 ## Preparo da 221 — quais shaders pesam nas cenas
 Perfil `GPUPROF_SPLIT` da 219 (17:10, 80 quadros): 88 % do custo acima do piso está no passe principal (1920x1080, cor 122, D32, ~295 desenhos); 11 pixel shaders somam 70 %. Só 15 dos 80 quadros têm pré-passe de profundidade.
 Chave do host -> hash do dump, achado alinhando a ordem do prewarm (host) com `pipelines.txt` (driver) e exigindo que cada par exista nos dois lados; igual com três larguras de janela:

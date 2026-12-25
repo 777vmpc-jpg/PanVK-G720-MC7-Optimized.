@@ -28,6 +28,11 @@
  * the hours apart, and 213's 15 % less red made one deep green of them ("too strong"). Now 5 %, and 12 % (25 %) of the part it is held back by; its colours come 8 % (P153_SOFT) nearer to
  * their own grey, as in captures of the Switch 2 version, whose blue is at 0.33 to 0.50 of green. Middle tones at 0.80. What is not green: 0.92 and 2.2 (1.0 and 2.5), a little less light in
  * faces, kits and stands and deeper dark tones: a morning's scenes were too bright, with a middle tone of 90 of 255 where those captures have 57. White as before. */
+/*
+ * P161 (118.40.221): replays and scenes a little softer. The user finds them lighter than play and the sun on shirts, faces and stands too strong. Two things, neither of them in play:
+ * the light of all of it is brought to 90 % of what it was (MC7_FC_SCENE, 60 to 110; level.vert's SCENE), and what is not grass loses up to P161_SOFT_DEFAULT percent more at the top,
+ * s m^2 of it like bright skin (MC7_FC_SOFT, 0 to 20), together with skin's never more than 20 %, where the curve still rises everywhere. level's third part says how much of a replay
+ * or scene the picture is, 0 to 1; it comes with the compute shader's two levels only. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -52,6 +57,14 @@
 #define P145_SKIN_FROM 1.10f  /* red over blue: to here */
 #define P145_SKIN_HIGH 1.60f
 enum { P145_SKIN_DEFAULT = 16 };
+enum { P161_SCENE_DEFAULT = 90, P161_SOFT_DEFAULT = 12, P161_MOST = 20 };
+#define P161_SOFT(percent) ((uint32_t)(percent) << 16)  /* the same */
+static inline uint32_t p161_percent(const char *s, long low, long high, uint32_t none) {
+    if (!s || !*s) return none;
+    char *end; const long v = strtol(s, &end, 10);
+    if (!v && low && !*end) return 100;   /* 0: as play */
+    return *end || v < 0 ? none : (uint32_t)(v < low ? low : v > high ? high : v);
+}
 #define P145_SKIN(percent) ((uint32_t)(percent) << 8)   /* beside look, in one number */
 /* MC7_FC_SKIN: 0 to 20 (from 23 on the curve falls); anything else the default */
 static inline uint32_t p145_skin_percent(const char *s) {
@@ -85,6 +98,10 @@ static inline float p145_skin(float r, float g, float b) {
 }
 /* what bright skin keeps, m as above */
 static inline float p145_skin_factor(float skin, float m, uint32_t percent) { const float c = m < 1.0f ? m : 1.0f; return 1.0f - (float)percent / 100.0f * skin * c * c; }
+/* P161: skin's and a scene's together; kind: 0 play, 1 replay or scene */
+static inline float p161_factor(float skin, float m, uint32_t percent, float kind, uint32_t soft) {
+    const float c = m < 1.0f ? m : 1.0f, s = (float)percent / 100.0f * skin + (float)soft / 100.0f * kind, most = (float)P161_MOST / 100.0f; return 1.0f - (s < most ? s : most) * c * c;
+}
 /* level: the pitch's */
 static inline float p122_red(float r, float g, float b, uint32_t look, float level) { return 1.0f - (P122_RED + P152_WASHED * (level < 1.0f ? 1.0f - level : 0.0f)) * (float)look / 100.0f * p145_lead(r, g, b, P122_GREEN) * p152_grass(r, g, b); }
 /* and its colours nearer to their grey: c as shown, r g b as the game has them */
@@ -94,8 +111,8 @@ static inline void p153_soften(float *c, float r, float g, float b, uint32_t loo
 }
 
 /* The words. s: where they go (room is the caller's), id: the next free id */
-struct p145 { uint32_t *o; size_t k; uint32_t id, flt, vec, boolean, ext, percent, look, skin; bool two; uint32_t c[32]; };
-enum { P145_CONSTS = 32 * 4, P145_WORDS = 640 };   /* at most, before the functions and before each return */
+struct p145 { uint32_t *o; size_t k; uint32_t id, flt, vec, boolean, ext, percent, look, skin, soft; bool two; uint32_t c[34]; };
+enum { P145_CONSTS = 34 * 4, P145_WORDS = 640 };   /* at most, before the functions and before each return */
 static inline uint32_t p145_op(struct p145 *s, uint32_t op, uint32_t type, uint32_t a, uint32_t b) {
     uint32_t *w = s->o + s->k; w[0] = 5u << 16 | op; w[1] = type; w[2] = s->id; w[3] = a; w[4] = b; s->k += 5; return s->id++;
 }
@@ -115,13 +132,13 @@ static inline uint32_t p145_load(struct p145 *s, uint32_t p) { uint32_t *w = s->
 static inline void p145_store(struct p145 *s, uint32_t p, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     const uint32_t w[10] = {7u << 16 | 80u, s->vec, s->id, r, g, b, a, 3u << 16 | 62u, p, s->id}; memcpy(s->o + s->k, w, sizeof w); s->k += 10; s->id++;
 }
-enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_SX, P145_SA, P145_SB, P145_SC, P145_SKINPART, P145_BA, P145_BX, P145_RA, P145_RX, P145_WASHED, P145_SOFTPART, P145_N };
+enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_SX, P145_SA, P145_SB, P145_SC, P145_SKINPART, P145_BA, P145_BX, P145_RA, P145_RX, P145_WASHED, P145_SOFTPART, P145_SCENEPART, P145_MOSTPART, P145_N };
 static inline void p145_consts(struct p145 *s, float zlo, float zhi) {
     const float share = (float)s->look / 100.0f;
     const float v[P145_N] = {0.0f, 1.0f, 0.2126f, 0.7152f, 0.0722f, zlo, zhi, 0.004f, 1.0f / P145_LEAD, 1.0f / P122_GREEN, P122_RED * share, P145_MID, P145_DARK - P145_MID, P122_TOP - P145_MID,
                              P122_MID, P122_DARK - P122_MID, P122_TOP - P122_MID, (float)s->percent / 100.0f, share, 1.0f - share,
                              1.0f / (P145_SKIN_FULL - P145_SKIN_LOW), -P145_SKIN_LOW / (P145_SKIN_FULL - P145_SKIN_LOW), 1.0f / (P145_SKIN_HIGH - P145_SKIN_FROM), P145_SKIN_HIGH / (P145_SKIN_HIGH - P145_SKIN_FROM), (float)s->skin / 100.0f,
-                             P152_BLUE / P152_BLUE_IN, 1.0f / P152_BLUE_IN, -P152_RED / P152_RED_IN, 1.0f / P152_RED_IN, P152_WASHED * share, P153_SOFT * share};
+                             P152_BLUE / P152_BLUE_IN, 1.0f / P152_BLUE_IN, -P152_RED / P152_RED_IN, 1.0f / P152_RED_IN, P152_WASHED * share, P153_SOFT * share, (float)s->soft / 100.0f, (float)P161_MOST / 100.0f};
     for (unsigned j = 0; j < P145_N; j++) { uint32_t *w = s->o + s->k; w[0] = 4u << 16 | 43u; w[1] = s->flt; w[2] = s->c[j] = s->id++; memcpy(w + 3, &v[j], 4); s->k += 4; }
 }
 /* P119's factor for the largest part m, at most 1 */
@@ -148,10 +165,18 @@ static inline void p145_tail(struct p145 *s, uint32_t var, uint32_t coord, uint3
         const uint32_t top = p145_mul(s, P145_MAX(rb, y), f1), m = P145_MIN(top, c[P145_1]), d = p145_sub(s, c[P145_1], m), d2 = p145_mul(s, d, d), d4 = p145_mul(s, d2, d2);
         const uint32_t m2 = p145_mul(s, m, m), m3 = p145_mul(s, m2, m);
         uint32_t fn = p145_add(s, p145_add(s, p145_mul(s, d4, c[P145_ND]), c[P145_NA]), p145_mul(s, m3, c[P145_NT]));
-        if (s->skin) {
-            const uint32_t rg = p145_sub(s, r, g), gb = p145_sub(s, g, b), p = p145_mul(s, P145_MIN(rg, gb), iy), x = p145_mul(s, p145_sub(s, r, b), iy), up = p145_add(s, p145_mul(s, p, c[P145_SX]), c[P145_SA]), down = p145_sub(s, c[P145_SC], p145_mul(s, x, c[P145_SB]));
-            const uint32_t skin = P145_MIN(P145_MAX(P145_MIN(up, down), c[P145_0]), c[P145_1]);
-            fn = p145_mul(s, fn, p145_sub(s, c[P145_1], p145_mul(s, p145_mul(s, skin, m2), c[P145_SKINPART])));
+        if (s->skin || s->soft) {
+            uint32_t less = 0;   /* s m^2 */
+            if (s->skin) {
+                const uint32_t rg = p145_sub(s, r, g), gb = p145_sub(s, g, b), p = p145_mul(s, P145_MIN(rg, gb), iy), x = p145_mul(s, p145_sub(s, r, b), iy), up = p145_add(s, p145_mul(s, p, c[P145_SX]), c[P145_SA]), down = p145_sub(s, c[P145_SC], p145_mul(s, x, c[P145_SB]));
+                const uint32_t skin = P145_MIN(P145_MAX(P145_MIN(up, down), c[P145_0]), c[P145_1]);
+                less = s->soft ? p145_mul(s, skin, c[P145_SKINPART]) : p145_mul(s, p145_mul(s, skin, m2), c[P145_SKINPART]);
+            }
+            if (s->soft) {   /* P161 */
+                const uint32_t scene = p145_mul(s, p145_part(s, level, 2), c[P145_SCENEPART]);
+                less = p145_mul(s, P145_MIN(less ? p145_add(s, less, scene) : scene, c[P145_MOSTPART]), m2);
+            }
+            fn = p145_mul(s, fn, p145_sub(s, c[P145_1], less));
         }
         const uint32_t fg = p145_add(s, p145_add(s, p145_mul(s, p145_mul(s, d4, d), c[P145_GD]), c[P145_GA]), p145_mul(s, m3, c[P145_GT]));
         uint32_t f = p145_add(s, fn, p145_mul(s, p145_sub(s, fg, fn), w));

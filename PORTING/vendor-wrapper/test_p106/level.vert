@@ -67,7 +67,7 @@ layout(push_constant) uniform K { uint is; } kind_;   // 1 replay, cutscene or c
 layout(set=0,binding=0) uniform sampler2D picture;
 #endif
 #ifndef LIGHT
-layout(location=7) flat out vec4 level;   // the level; twice the pictures since the last cut plus the kind, 0 to 1; six parts' means, three to a number. With -DSEEN the second is the pitch's level
+layout(location=7) flat out vec4 level;   // the level; twice the pictures since the last cut plus the kind, 0 to 1; six parts' means, three to a number. With -DSEEN the second is the pitch's level, the third the kind
 #ifdef TURNED
 layout(push_constant) uniform P { vec4 m; vec2 t; } pc;
 layout(location=0) out vec2 uv;
@@ -154,7 +154,8 @@ void main(){
 #ifdef SEEN
   vec4 v=State(uvec2(LOW,HIGH)).v;float g=State(uvec2(LOW,HIGH)).w.z;
   bool ok=v.x>=FLOOR&&v.x<=RISE;                            // nothing measured yet, or not a number: the picture as it is
-  level=ok?vec4(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x,v.zw):vec4(1.0,1.0,0.0,0.0);
+  float kind=v.y>=0.0&&v.y<=2001.0?clamp(v.y-2.0*floor(v.y*0.5),0.0,1.0):0.0;   // 221: the third is how much of a replay or scene this is, 0 to 1 (P161)
+  level=ok?vec4(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x,kind,0.0):vec4(1.0,1.0,0.0,0.0);
   gl_Position.z=State(uvec2(LOW,HIGH)).x.z==1.0?0.0:1.0;    // 214: with a viewport of two depths (nothing drawn for a while) this picks the menus' curve or play's; else both are the same
 #else
 #ifdef LIGHT

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.220-STEADY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.221-SOFT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3374,7 +3374,7 @@ static uint32_t p197_level(void) {   /* 199: with what a dark pitch is brought u
     const uint32_t even = p119_even(getenv("MC7_FC_EVEN"));
     return even ? even | P106_LIFT(p124_raise(getenv("MC7_FC_RAISE"))) : 0;
 }
-static uint32_t p197_scene(void) { return p195_light() ? p106_scene(getenv("MC7_FC_SCENE")) : 100u; }
+static uint32_t p197_scene(void) { return p195_light() ? p106_scene(getenv("MC7_FC_SCENE")) : p161_percent(getenv("MC7_FC_SCENE"), 60, 110, P161_SCENE_DEFAULT); }   /* 221: 90 (P161) */
 static uint64_t p99_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static void p99_area(VkRect2D a) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p99_size t[P99_SIZES]; static uint64_t last; static unsigned n;
@@ -3755,10 +3755,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     if (!what || !p99_on()) return f(dev, ci, a, out);
     if (!p195_light()) {
         /* 197: no shot brighter than play (P106), then P119 (118.40.196): dark tones a little lighter, by the pixel alone */
-        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")), look = p122_percent(getenv("MC7_FC_LOOK")), skin = p145_skin_percent(getenv("MC7_FC_SKIN")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
+        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")), look = p122_percent(getenv("MC7_FC_LOOK")), skin = p145_skin_percent(getenv("MC7_FC_SKIN")), soft = lit ? p161_percent(getenv("MC7_FC_SOFT"), 0, P161_MOST, P161_SOFT_DEFAULT) : 0; const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
         size_t n = 0; char err[160] = ""; bool even = false;
         /* 212: with two levels EASU stays the host's own: RCAS, which always follows it, measures what it left, and each would lower the light by half of what is too much */
-        uint32_t *w = measured && !(lit && first) ? p119_last(ci->pCode, ci->codeSize / 4, lit ? 2 : 1, !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, first ? 0 : shade, first ? 0 : look | P145_SKIN(skin), &n) : NULL;
+        uint32_t *w = measured && !(lit && first) ? p119_last(ci->pCode, ci->codeSize / 4, lit ? 2 : 1, !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, first ? 0 : shade, first ? 0 : look | P145_SKIN(skin) | P161_SOFT(soft), &n) : NULL;
         if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
         even = w != NULL;
         if (!w && !first) w = p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
@@ -3769,6 +3769,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
         if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199); P145 what is not green (players, kits, stands) lighter than the pitch (211); P147 the pitch has its own level (%s), bright skin up to %u %% less (MC7_FC_SKIN, 0 to 20) (212): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", lit ? "yes" : "no, measured in the triangle", skin, r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
+        if (!said) LOGI("P161 FC replays and scenes softer: their light at %u %% of what it was (MC7_FC_SCENE, 60 to 110), the sun on players and stands up to %u %% less (MC7_FC_SOFT, 0 to 20); play as it was", p197_scene(), soft);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
@@ -5543,6 +5544,16 @@ static void p95_fc_prepare(const char *build){
     LOGI("P127 FC sky: %s (MC7_FC_SKY=0 off)",p127_on?"its own blue where the game's table ends at white":"as the game has it");
 }
 static void p59_gpu_prof(const char *build){
+    if(nx_compat_mode()&&p160_on()){   /* P160: here, where every game on every host comes by (220 had it among the settings of the reviewed hosts, which 0.2.3 is not: it was never set) */
+        setenv("DM_VK_DEFER_FREE","1",0);
+        LOGI("P160 pools the game gives back: DM_VK_DEFER_FREE=%s (MC7_POOL_ROOM=0 off)",getenv("DM_VK_DEFER_FREE"));
+    }
+    /* P162 (118.40.221): the present's copy is handed over right behind its picture and does not wait for it first. In FC 27, one match with and one without on the same device: the same
+     * 49 pictures a second in play and 33 in scenes, but the slowest twentieth of them 23 ms and not 32 in play, 36 and not 48 in scenes. Not measured in another game. */
+    if(nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_0221(build)){
+        setenv("DM_VK_PRESENT_PREWAIT","0",0);
+        LOGI("P162 FC picture handed over without waiting for it: DM_VK_PRESENT_PREWAIT=%s (1: as the app has it)",getenv("DM_VK_PRESENT_PREWAIT"));
+    }
     p78_host_pool(build);
     p108_host_scan(build);
     p95_fc_prepare(build);
@@ -5964,7 +5975,6 @@ static void mc7_performance_defaults(void)
         if(!getenv("DM_VK_BAR_NARROW"))setenv("DM_VK_BAR_NARROW","1",0);
         if(!getenv("DM_VK_WORKER"))setenv("DM_VK_WORKER","1",0);
         if(!getenv("DM_VK_WORKER_FRAMES"))setenv("DM_VK_WORKER_FRAMES","1",0);
-        if(p160_on())setenv("DM_VK_DEFER_FREE","1",0);   /* P160 (118.40.220) */
         if(!getenv("DM_VK_PREWARM_OVERLAP"))setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(!getenv("DM_VK_PREWARM_MEM_MB"))setenv("DM_VK_PREWARM_MEM_MB",p1_new_host(build)?"2560":"2048",0);
         if(p1_new_host(build)){
