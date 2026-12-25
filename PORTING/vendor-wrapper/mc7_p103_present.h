@@ -98,8 +98,11 @@ enum{P106_LOCATION=7};
 /* The patched words (malloc'd), or NULL. level: the vertex shader is P106's and gives s at P106_LOCATION */
 /* state: where the level is left for the next picture (16 bytes, by address), 0 nowhere */
 /* percent, look (P119's and P122's; 0, 0: neither): with the level alone, all of it as P145 writes it (mc7_p145_people.h), 211 */
-static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,uint32_t percent,uint32_t look,size_t *on){
+/* level: 0 none, 1 one for the picture, 2 (212) the pitch's own beside it, as p106_vertex_seen hands them on: P145 takes both, the curves of 193 the pitch's for all */
+static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,unsigned level,uint64_t state,uint32_t percent,uint32_t look,size_t *on){
+ const uint32_t skin=look>>8;look&=255u;
  if(!level)state=0;
+ if(level>2||(level==2&&state)||skin>20)return NULL;
  if(look&&(top||replay||!level||look>100||percent>100))return NULL;
  if(!w||n<6||w[0]!=0x07230203u||(!top&&!replay&&!level)||(top&&(top<50||top>99))||(replay&&(replay<40||replay>99)))return NULL;
  const uint32_t bound=w[3];if(bound<2||bound>(1u<<22))return NULL;
@@ -178,7 +181,7 @@ static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32
   P(4u<<16|43u,uint_,lo,(uint32_t)state,4u<<16|43u,uint_,hi,(uint32_t)(state>>32),5u<<16|44u,uvec2,at,lo,hi);
   P(4u<<16|43u,uint_,c255,255u,4u<<16|43u,uint_,c128,128u,4u<<16|32u,sp,5349u,vec);
  }
- struct p145 pe={.o=o,.k=k,.id=id,.flt=flt,.vec=vec,.boolean=boolean,.ext=glsl,.percent=percent,.look=look};
+ struct p145 pe={.o=o,.k=k,.id=id,.flt=flt,.vec=vec,.boolean=boolean,.ext=glsl,.percent=percent,.look=look,.skin=skin,.two=level==2};
  if(look){p145_consts(&pe,P101_Z_PLAY-0.5f*P101_Z_SPAN,P101_Z_PLAY+1.5f*P101_Z_SPAN);k=pe.k;id=pe.id;}
  in=false;
  for(size_t i=fn;i<n;){
@@ -201,7 +204,7 @@ static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32
    P(5u<<16|129u,flt,t+8,t+5,t+6);P(5u<<16|129u,flt,t+9,t+8,t+7);                 /* l */
    if(level){                                                                     /* P106: f = s s/(1+(s s-1) l), l becomes l f */
     const uint32_t q=id;id+=9;lv=id++;
-    P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,0u);P(5u<<16|133u,flt,q+4,q,q);
+    P(4u<<16|61u,vec,lv,lev);P(5u<<16|81u,flt,q,lv,level==2?1u:0u);P(5u<<16|133u,flt,q+4,q,q);
     P(5u<<16|131u,flt,q+1,q+4,c[5]);
     P(5u<<16|133u,flt,q+2,q+1,l);P(5u<<16|129u,flt,q+3,q+2,c[5]);
     P(5u<<16|136u,flt,q+5,q+4,q+3);
@@ -233,7 +236,7 @@ static inline uint32_t *p103_tone(const uint32_t *w,size_t n,uint32_t top,uint32
 #undef COPY
  o[3]=id;*on=k;return o;
 }
-static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,bool level,uint64_t state,size_t *on){return p103_tone(w,n,top,replay,level,state,0,0,on);}
+static inline uint32_t *p103_curve_level(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,unsigned level,uint64_t state,size_t *on){return p103_tone(w,n,top,replay,level,state,0,0,on);}
 static inline uint32_t *p103_curve(const uint32_t *w,size_t n,uint32_t top,uint32_t replay,size_t *on){return p103_curve_level(w,n,top,replay,false,0,on);}
 /* The host's present pixel shaders: how many words, FNV-1a over the words, the name. */
 static const struct{uint32_t n;uint64_t h;const char *what;}p103_known[]={

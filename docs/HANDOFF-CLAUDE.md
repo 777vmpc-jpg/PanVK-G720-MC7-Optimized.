@@ -1188,3 +1188,15 @@ P142 e P143 retirados (medição respondida, shaders recebidos).
 Ler no próximo log: `P146`, `P106`, `P145`, fps e a frequência máxima da CPU nas mesmas cenas.
 Testes: `test_p103_lvp.c` (curva, nível), `test_p1_host.c` (regra de todos os jogos).
 Não testado em aparelho; outros jogos além de FC e DB nunca rodaram com P110/P111.
+
+## 118.40.212 — gramado estourado, brilho na pele, borda das sombras
+211 no aparelho (07:01). Usuário: replays e cenas com luz estourada, jogador branco demais, clarão no gramado; roupa e torcida não podem escurecer; sombras "meio feias" na partida; perguntou se um pouco menos de resolução só em cenas e replays daria fps.
+Causa: gramado quase branco do próprio jogo não era reconhecido como gramado pelo P106, então o nível ficava em 1.
+P147: `level.vert` conta verde muito claro à parte (precisa do tamanho mínimo `BOARD`), piso 0,30 para o gramado e segundo nível para o resto (`State {v,w}`); `p103_tone(level=2)` mistura os dois pela liderança do verde. Com dois níveis, o EASU do FSR fica como o host fez (o RCAS faz tudo). Pele: `min(r-g, g-b)/g` de 0,10 a 0,20 e `r/b` de 1,10 a 1,60, até 16 % no topo (`MC7_FC_SKIN`). Camisa amarela fica de fora.
+P148 (`mc7_p148_shadow_edge.h`, `MC7_FC_SHADOW_EDGE`): soma dos 4 `textureGatherOffset` x 1/15 seguida de clamp vira Fma com contraste 1,7. 14 dos 52 materiais em mãos; custo igual no malioc.
+P149: só uma linha dizendo se `VK_KHR_fragment_shading_rate` existe no driver do aparelho. Se existir, é o caminho mais limpo para aliviar cenas sem mexer no tamanho.
+Resolução: não mexida. 178 a 180 mostraram que o ajuste do jogo pula entre 1000 e 1824 quando se mexe nos tempos de GPU. Só voltar a isso se o usuário pedir, e só em cenas e replays.
+Varredura: 28 gravações, 14.929 imagens, regra antiga e nova (números em `MC7-212-PITCH-LIGHT.md`).
+Revisados: Peanuts Native 0.2.3 e `hotfix-0.2.3.1`, MaliPeanutGPT CP3.1, Valhall Native 2.4.0, Cherry Native 352. Nada que dê fps no FC ou DB e que falte aqui.
+Ler no próximo log: `P147`, `P148`, `P149`, fps e a frequência máxima da CPU.
+Testes: `test_p103_lvp.c`, `test_p148_edge.c`. Não testado em aparelho.

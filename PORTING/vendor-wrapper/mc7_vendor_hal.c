@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.211-ALL-GAMES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.212-PITCH-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2450,6 +2450,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p140_wide_reads.h"
+#include "mc7_p148_shadow_edge.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2838,6 +2839,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
             if(k==1||!(k&(k-1)))LOGI("P140 buffer reads: %u pixel shaders, %u reads made %u",k,t,l);}
     }
+    /* P148 (118.40.212): the edge of the game's shadows, less blurred (mc7_p148_shadow_edge.h) */
+    uint32_t *ed=NULL;
+    static atomic_int ed_on=-1;int edo=atomic_load(&ed_on);
+    if(edo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const bool fc=p1_title("/0100C49025D3E000");edo=fc?(int)p148_percent(getenv("MC7_FC_SHADOW_EDGE")):0;atomic_store(&ed_on,edo);
+        if(fc)LOGI("P148 edge of FC's shadows: contrast %d %% (MC7_FC_SHADOW_EDGE, 100 to 300, 0 off)",edo?edo:100);}
+    if(edo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        size_t en=0;unsigned sums=0;ed=p148_edge(ci->pCode,ci->codeSize/4,(uint32_t)edo,&en,&sums);
+        if(ed){m=*ci;m.pCode=ed;m.codeSize=en*4;ci=&m;
+            static atomic_uint mods,all;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,sums)+sums;
+            if(k==1||!(k&(k-1)))LOGI("P148 shadow edges: %u pixel shaders, %u sums",k,t);}
+    }
     uint32_t *nb=NULL;
     if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t on_words=0;unsigned rw=0;
@@ -3017,7 +3030,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(nb);free(wr);free(pc);
+    free(nb);free(ed);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
@@ -3496,7 +3509,7 @@ static uint64_t p106_state(VkDevice dev, unsigned *slot) {
 }
 /* At each picture, the present thread, one or two pictures late: the changes of light inside a shot that an eye may take for a flash. */
 static void p106_watch(unsigned total) {
-    static float last[P106_SLOTS][4]; static unsigned moved, cuts, slot, logged;
+    static float last[P106_SLOTS][4], field[P106_SLOTS]; static unsigned moved, cuts, slot, logged, blazes;
     pthread_mutex_lock(&p106_mu);
     const float *all = p106_seen; const unsigned used = p106_used;
     pthread_mutex_unlock(&p106_mu);
@@ -3509,6 +3522,9 @@ static void p106_watch(unsigned total) {
         static uint64_t white; static unsigned whites; const float *asked = all + P106_EACH / 4 * i + 4;   /* 0: the compute shader has not been here */
         if (asked[0] > 0 && asked[1] < 0.12f) { if (!white) white = p99_now_ms(); }
         else if (white) { if (whites < 60) { whites++; LOGI("P106 the game's picture was nearly white for %llu ms; level %.3f", (unsigned long long)(p99_now_ms() - white), v[0]); } white = 0; }
+        /* 212: a pitch far above play's light, so that the log tells whether it was seen */
+        const float pitch = asked[2]; if (pitch > 0 && pitch < 0.6f && !(field[i] < 0.6f) && blazes < 60) { blazes++; LOGI("P147 a pitch far too bright: it at %.2f, players and stands at %.2f", pitch, v[0]); }
+        field[i] = pitch;
         if (v[1] < 2) { cuts++; continue; }
         if (!(was > 0) || fabsf(v[0] - was) <= 0.03f * was) continue;
         moved++;
@@ -3628,9 +3644,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     if (!what || !p99_on()) return f(dev, ci, a, out);
     if (!p195_light()) {
         /* 197: no shot brighter than play (P106), then P119 (118.40.196): dark tones a little lighter, by the pixel alone */
-        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")), look = p122_percent(getenv("MC7_FC_LOOK")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
+        const uint32_t shade = p119_percent(getenv("MC7_FC_SHADE")), look = p122_percent(getenv("MC7_FC_LOOK")), skin = p145_skin_percent(getenv("MC7_FC_SKIN")); const bool first = !strcmp(what, "FSR 1 EASU"), said = atomic_fetch_add(&p103_plain, 1) >= 5;
         size_t n = 0; char err[160] = ""; bool even = false;
-        uint32_t *w = measured ? p119_last(ci->pCode, ci->codeSize / 4, !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, first ? 0 : shade, first ? 0 : look, &n) : NULL;
+        /* 212: with two levels EASU stays the host's own: RCAS, which always follows it, measures what it left, and each would lower the light by half of what is too much */
+        uint32_t *w = measured && !(lit && first) ? p119_last(ci->pCode, ci->codeSize / 4, lit ? 2 : 1, !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, first ? 0 : shade, first ? 0 : look | P145_SKIN(skin), &n) : NULL;
         if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
         even = w != NULL;
         if (!w && !first) w = p119_shade(ci->pCode, ci->codeSize / 4, shade, &n);
@@ -3640,11 +3657,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (r == VK_SUCCESS && even) atomic_fetch_add(&p103_made, 1);
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
-        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199); P145 what is not green (players, kits, stands) lighter than the pitch (211): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
+        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199); P145 what is not green (players, kits, stands) lighter than the pitch (211); P147 the pitch has its own level (%s), bright skin up to %u %% less (MC7_FC_SKIN, 0 to 20) (212): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", lit ? "yes" : "no, measured in the triangle", skin, r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
-    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured, measured && !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, &n);
+    size_t n = 0; char err[160] = ""; uint32_t *w = p103_curve_level(ci->pCode, ci->codeSize / 4, top, replay, measured ? lit ? 2 : 1 : 0, measured && !lit && slot < P106_SLOTS ? p106_at + (uint64_t)P106_EACH * slot : 0, &n);
     if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
     if (w) {
         VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4;
@@ -4710,6 +4727,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_enum_ext(VkPhysicalDevice pd,
     bool changed=atomic_exchange(&r58_push_state,state)!=state;
     if(atomic_fetch_add(&r58_push_reports,1)<4||changed)
         LOGI("R118 native push descriptor extension=%d exposed=%d (experimental)",native_push,native_push&&allow_push);
+    /* 118.40.212: can the phone's driver shade a replay's background coarser with the picture's size kept? One line, once; nothing uses it yet */
+    static atomic_int coarse_said;
+    if(!atomic_exchange(&coarse_said,1)){
+        bool have=false;for(uint32_t i=0;i<n&&!have;i++)have=!strcmp(props[i].extensionName,VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+        LOGI("P149 coarser shading: %s",have?"offered by the phone's driver":"not offered");}
     free(props);
     *count=out&&capacity<total?capacity:total;
     return out&&capacity<total?VK_INCOMPLETE:VK_SUCCESS;

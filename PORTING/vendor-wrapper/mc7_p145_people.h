@@ -11,7 +11,13 @@
  * white 224 as before; both rise with the input everywhere. The pitch gets 1 to 3 % lighter (its few pixels with less lead). Red goes down by up to a tenth where green leads, as before.
  *
  * It is written together with P106's level in one piece, in two ways the depth of the draw picks (the same for the whole picture): play, replays and scenes, or a menu (P119's part
- * alone). By ARM's compiler it costs what 210's did: 2.41 -> 2.40 cycles a pixel in SGSR's long way, 0.46 -> 0.42 in the turned copy; a menu's 0.67 -> 0.34. */
+ * alone). By ARM's compiler it costs what 210's did: 2.41 -> 2.40 cycles a pixel in SGSR's long way, 0.46 -> 0.42 in the turned copy; a menu's 0.67 -> 0.34.
+ *
+ * P147 (118.40.212): two levels, and bright skin. In a replay of the 211 run the game's pitch was near white (0.77 0.96 0.53) while the stand behind it was as always: one level for the whole
+ * picture either leaves the pitch blazing or puts out the stand and the kits. The compute shader (level.vert, LIGHT) now keeps one for the pitch and one for the rest; here each pixel
+ * takes its own by how far green leads. And skin, which ended as near to white as a shirt (1.0 0.78 0.53 in a close shot), loses up to P145_SKIN_DEFAULT percent at the top, s m^2 of
+ * it (m^3 left the top of a face flat). It is skin where red leads green, and green blue, by 0.1 to 0.2 of green: a yellow kit's red leads by 0.07, white has no lead, in pink blue is above green;
+ * and red leads blue by less than 1.1 to 1.6 (a red graphic: 2.2). Everything dark stays. MC7_FC_SKIN=<percent, 0 to 20>. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,6 +31,18 @@
 #define P145_DARK 2.5f     /* what is not green */
 #define P145_MID 1.0f
 #define P145_LEAD 0.08f    /* from this lead on: the pitch */
+#define P145_SKIN_LOW 0.10f   /* red over green, green over blue, of green: from here */
+#define P145_SKIN_FULL 0.20f
+#define P145_SKIN_FROM 1.10f  /* red over blue: to here */
+#define P145_SKIN_HIGH 1.60f
+enum { P145_SKIN_DEFAULT = 16 };
+#define P145_SKIN(percent) ((uint32_t)(percent) << 8)   /* beside look, in one number */
+/* MC7_FC_SKIN: 0 to 20 (from 23 on the curve falls); anything else the default */
+static inline uint32_t p145_skin_percent(const char *s) {
+    if (!s || !*s) return P145_SKIN_DEFAULT;
+    char *end; const long v = strtol(s, &end, 10);
+    return *end || v < 0 ? (uint32_t)P145_SKIN_DEFAULT : v > 20 ? 20u : (uint32_t)v;
+}
 /* For the tests, in C. m: the largest part; a colour above 1 ends where white does */
 static inline float p122_factor(float m) {
     const float c = m < 1.0f ? m : 1.0f, d = 1.0f - c;
@@ -39,11 +57,18 @@ static inline float p145_lead(float r, float g, float b, float full) {
     const float y = g > 0.004f ? g : 0.004f, w = (y - (r > b ? r : b)) / (y * full);
     return w > 0.0f ? w < 1.0f ? w : 1.0f : 0.0f;
 }
+/* how much of it is skin: 0 to 1 */
+static inline float p145_skin(float r, float g, float b) {
+    const float y = g > 0.004f ? g : 0.004f, x = (r - b) / y, p = (r - g < g - b ? r - g : g - b) / y, a = (p - P145_SKIN_LOW) / (P145_SKIN_FULL - P145_SKIN_LOW), z = (P145_SKIN_HIGH - x) / (P145_SKIN_HIGH - P145_SKIN_FROM), v = a < z ? a : z;
+    return v > 0.0f ? v < 1.0f ? v : 1.0f : 0.0f;
+}
+/* what bright skin keeps, m as above */
+static inline float p145_skin_factor(float skin, float m, uint32_t percent) { const float c = m < 1.0f ? m : 1.0f; return 1.0f - (float)percent / 100.0f * skin * c * c; }
 static inline float p122_red(float r, float g, float b, uint32_t look) { return 1.0f - P122_RED * (float)look / 100.0f * p145_lead(r, g, b, P122_GREEN); }
 
 /* The words. s: where they go (room is the caller's), id: the next free id */
-struct p145 { uint32_t *o; size_t k; uint32_t id, flt, vec, boolean, ext, percent, look, c[24]; };
-enum { P145_CONSTS = 24 * 4, P145_WORDS = 360 };   /* at most, before the functions and before each return */
+struct p145 { uint32_t *o; size_t k; uint32_t id, flt, vec, boolean, ext, percent, look, skin; bool two; uint32_t c[26]; };
+enum { P145_CONSTS = 26 * 4, P145_WORDS = 460 };   /* at most, before the functions and before each return */
 static inline uint32_t p145_op(struct p145 *s, uint32_t op, uint32_t type, uint32_t a, uint32_t b) {
     uint32_t *w = s->o + s->k; w[0] = 5u << 16 | op; w[1] = type; w[2] = s->id; w[3] = a; w[4] = b; s->k += 5; return s->id++;
 }
@@ -63,11 +88,12 @@ static inline uint32_t p145_load(struct p145 *s, uint32_t p) { uint32_t *w = s->
 static inline void p145_store(struct p145 *s, uint32_t p, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     const uint32_t w[10] = {7u << 16 | 80u, s->vec, s->id, r, g, b, a, 3u << 16 | 62u, p, s->id}; memcpy(s->o + s->k, w, sizeof w); s->k += 10; s->id++;
 }
-enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_N };
+enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_SX, P145_SA, P145_SB, P145_SC, P145_SKINPART, P145_N };
 static inline void p145_consts(struct p145 *s, float zlo, float zhi) {
     const float share = (float)s->look / 100.0f;
     const float v[P145_N] = {0.0f, 1.0f, 0.2126f, 0.7152f, 0.0722f, zlo, zhi, 0.004f, 1.0f / P145_LEAD, 1.0f / P122_GREEN, P122_RED * share, P145_MID, P145_DARK - P145_MID, P122_TOP - P145_MID,
-                             P122_MID, P122_DARK - P122_MID, P122_TOP - P122_MID, (float)s->percent / 100.0f, share, 1.0f - share};
+                             P122_MID, P122_DARK - P122_MID, P122_TOP - P122_MID, (float)s->percent / 100.0f, share, 1.0f - share,
+                             1.0f / (P145_SKIN_FULL - P145_SKIN_LOW), -P145_SKIN_LOW / (P145_SKIN_FULL - P145_SKIN_LOW), 1.0f / (P145_SKIN_HIGH - P145_SKIN_FROM), P145_SKIN_HIGH / (P145_SKIN_HIGH - P145_SKIN_FROM), (float)s->skin / 100.0f};
     for (unsigned j = 0; j < P145_N; j++) { uint32_t *w = s->o + s->k; w[0] = 4u << 16 | 43u; w[1] = s->flt; w[2] = s->c[j] = s->id++; memcpy(w + 3, &v[j], 4); s->k += 4; }
 }
 /* P119's factor for the largest part m, at most 1 */
@@ -83,13 +109,21 @@ static inline void p145_tail(struct p145 *s, uint32_t var, uint32_t coord, uint3
     { const uint32_t w[7] = {3u << 16 | 247u, on, 0u, 4u << 16 | 250u, in, play, s->percent ? menu : on}; memcpy(s->o + s->k, w, sizeof w); s->k += 7; }
     p145_label(s, play);
     {
-        const uint32_t e = p145_part(s, level, 0), k = p145_mul(s, e, e);                                                               /* P106: s s/(1+(s s-1) l) */
+        const uint32_t rb = P145_MAX(r, b), y = P145_MAX(g, c[P145_TINY]), iy = p145_div(s, c[P145_1], y), lead = p145_mul(s, p145_sub(s, y, rb), iy);
+        const uint32_t w = P145_MIN(P145_MAX(p145_mul(s, lead, c[P145_ILEAD]), c[P145_0]), c[P145_1]);
+        uint32_t e = p145_part(s, level, 0);
+        if (s->two) e = p145_add(s, e, p145_mul(s, p145_sub(s, p145_part(s, level, 1), e), w));                                        /* P147: the pitch's own */
+        const uint32_t k = p145_mul(s, e, e);                                                                                           /* P106: s s/(1+(s s-1) l) */
         const uint32_t l = p145_add(s, p145_add(s, p145_mul(s, r, c[P145_LR]), p145_mul(s, g, c[P145_LG])), p145_mul(s, b, c[P145_LB]));
-        const uint32_t q = p145_add(s, p145_mul(s, p145_sub(s, k, c[P145_1]), l), c[P145_1]), rb = P145_MAX(r, b), y = P145_MAX(g, c[P145_TINY]);
-        const uint32_t one = p145_div(s, c[P145_1], p145_mul(s, q, y)), f1 = p145_mul(s, p145_mul(s, k, y), one), lead = p145_mul(s, p145_mul(s, p145_sub(s, y, rb), q), one);
+        const uint32_t f1 = p145_div(s, k, p145_add(s, p145_mul(s, p145_sub(s, k, c[P145_1]), l), c[P145_1]));
         const uint32_t top = p145_mul(s, P145_MAX(rb, y), f1), m = P145_MIN(top, c[P145_1]), d = p145_sub(s, c[P145_1], m), d2 = p145_mul(s, d, d), d4 = p145_mul(s, d2, d2);
-        const uint32_t m3 = p145_mul(s, p145_mul(s, m, m), m), w = P145_MIN(P145_MAX(p145_mul(s, lead, c[P145_ILEAD]), c[P145_0]), c[P145_1]);
-        const uint32_t fn = p145_add(s, p145_add(s, p145_mul(s, d4, c[P145_ND]), c[P145_NA]), p145_mul(s, m3, c[P145_NT]));
+        const uint32_t m2 = p145_mul(s, m, m), m3 = p145_mul(s, m2, m);
+        uint32_t fn = p145_add(s, p145_add(s, p145_mul(s, d4, c[P145_ND]), c[P145_NA]), p145_mul(s, m3, c[P145_NT]));
+        if (s->skin) {
+            const uint32_t rg = p145_sub(s, r, g), gb = p145_sub(s, g, b), p = p145_mul(s, P145_MIN(rg, gb), iy), x = p145_mul(s, p145_sub(s, r, b), iy), up = p145_add(s, p145_mul(s, p, c[P145_SX]), c[P145_SA]), down = p145_sub(s, c[P145_SC], p145_mul(s, x, c[P145_SB]));
+            const uint32_t skin = P145_MIN(P145_MAX(P145_MIN(up, down), c[P145_0]), c[P145_1]);
+            fn = p145_mul(s, fn, p145_sub(s, c[P145_1], p145_mul(s, p145_mul(s, skin, m2), c[P145_SKINPART])));
+        }
         const uint32_t fg = p145_add(s, p145_add(s, p145_mul(s, p145_mul(s, d4, d), c[P145_GD]), c[P145_GA]), p145_mul(s, m3, c[P145_GT]));
         uint32_t f = p145_add(s, fn, p145_mul(s, p145_sub(s, fg, fn), w));
         f = p145_div(s, f, P145_MAX(top, c[P145_1]));                                                                                  /* above 1 only where the level raised it */

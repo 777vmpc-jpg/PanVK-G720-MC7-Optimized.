@@ -1,7 +1,7 @@
-name: MC7 211 all games driver policy
+name: MC7 212 pitch light driver policy
 on:
   push:
-    branches: [mali/mc7-211-all-games]
+    branches: [mali/mc7-212-pitch-light]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

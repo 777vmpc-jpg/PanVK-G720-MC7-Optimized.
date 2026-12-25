@@ -109,10 +109,10 @@ static inline uint32_t *p119_shade(const uint32_t *w, size_t n, uint32_t percent
     o[3] = id; *on = k; return o;
 }
 /* The host's last pixel shader with P106's level (its vertex shader hands it on; no bend for the whites), P122's light with P145's for what is not green (look), and P119's lighter dark
- * tones: in menus, and for the share P122 leaves. 211: in one piece (mc7_p145_people.h). */
-static inline uint32_t *p119_last(const uint32_t *w, size_t n, uint64_t state, uint32_t percent, uint32_t look, size_t *on) {
-    if (look) return p103_tone(w, n, 0, 0, true, state, percent, look, on);
-    size_t k = 0; uint32_t *a = p103_curve_level(w, n, 0, 0, true, state, &k);
+ * tones: in menus, and for the share P122 leaves. 211: in one piece (mc7_p145_people.h). level: p103_tone's; look: with P145_SKIN(percent) */
+static inline uint32_t *p119_last(const uint32_t *w, size_t n, unsigned level, uint64_t state, uint32_t percent, uint32_t look, size_t *on) {
+    if (look & 255u) return p103_tone(w, n, 0, 0, level, state, percent, look, on);
+    size_t k = 0; uint32_t *a = p103_curve_level(w, n, 0, 0, level, state, &k);
     if (!a || !percent) { *on = k; return a; }
     uint32_t *b = p119_shade(a, k, percent, on); free(a);
     return b;
