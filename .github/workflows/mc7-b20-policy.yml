@@ -1,7 +1,7 @@
-name: MC7 216 one if driver policy
+name: MC7 217 eye driver policy
 on:
   push:
-    branches: [mali/mc7-216-one-if]
+    branches: [mali/mc7-217-eye]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

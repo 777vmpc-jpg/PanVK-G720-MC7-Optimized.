@@ -1,6 +1,16 @@
 #version 450
 // P97, tile average (stands for a1181f933d1a660e): one workgroup averages a 32x32 block of a half-size target.
 // 256 threads take four samples each; the group's mean colour and mean natural log of luminance go to its tile.
+// EYE (P156, 118.40.217): what the driver puts in this module's place at vkCreateShaderModule (mc7_p156_eye.h); it knows it by MARK. The first thread also
+// leaves the frame's exposure (one over what the luminance weights are multiplied by) in the driver's memory.
+#ifdef EYE
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(constant_id=2) const uint LOW=0u;    // the address, written in the words
+layout(constant_id=3) const uint HIGH=0u;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Eye { float want,pre; };
+#endif
+#define MARK 1.90742639e-06   // 0x36000156, for 0x36000000
 layout(local_size_x=256) in;
 layout(set=0,binding=3,std140) uniform C3 { vec4 c3[4096]; };
 layout(set=0,binding=5,std140) uniform C0 { vec4 c0[4096]; };
@@ -14,7 +24,7 @@ vec3 fetch(float x,float y){
   c=mix(max(c,vec3(0.0)),vec3(0.0),isnan(c));
   return min(c,c3[0].xyz);
 }
-float lum(vec3 c){ precise float l=fma(c.z,c3[1].z,fma(c.y,c3[1].y,c.x*c3[1].x)); return log2(max(l,1.9073486328125e-06)); }
+float lum(vec3 c){ precise float l=fma(c.z,c3[1].z,fma(c.y,c3[1].y,c.x*c3[1].x)); return log2(max(l,MARK)); }
 void main(){
   uint i=gl_LocalInvocationID.x,l=i&63u;
   // 8x8 blocks of 2x2 quads, two blocks across and two down, sixteen pixels apart in the source
@@ -31,6 +41,9 @@ void main(){
     if((i&(2u*k-1u))==0u){ precise vec4 s=sums[i]+sums[i+k]; sums[i]=s; }
   }
   if(i!=0u)return;
+#ifdef EYE
+  if(gl_WorkGroupID.xy==uvec2(0u))Eye(uvec2(LOW,HIGH)).pre=-log(max(c3[1].x+c3[1].y+c3[1].z,1e-30));
+#endif
   uint base=floatBitsToUint(c0[49].x);
   uint at=((gl_WorkGroupID.y*floatBitsToUint(c3[4].x)+gl_WorkGroupID.x)<<4)+(base&63u);
   precise vec4 m=sums[0]*(1.0/256.0);

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.216-ONE-IF-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.217-EYE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -870,6 +870,8 @@ static bool p68_hold_on(void){
 #include "mc7_draw_diag.h"
 #include "mc7_narrow_rt.h"
 #include "mc7_p119_shade.h"
+#include "mc7_p156_eye.h"
+#include "mc7_p157_scene_frames.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -3414,6 +3416,19 @@ static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint p106_kinds;   /* play to replay or close shot, or back */
 static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
 static atomic_uint p103_top, p103_replay, p103_made, p103_plain;   /* percent, 0 off; host shaders with the curve; those left as they are (195) */
+static void p156_kind(int scene);
+/* P157 (118.40.217): see mc7_p157_scene_frames.h. Once for each of the game's pictures, on the thread that records them. */
+static void p157_say(const char *s) { LOGI("%s", s); }
+static void p157_shown(int scene, uint64_t now) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p157_run run;
+    pthread_mutex_lock(&mu);
+    if (!run.state && !run.pictures) { const char *e = getenv("MC7_FC_GEN"); if (e && !strcmp(e, "0")) { run.state = -1; LOGI("P157 frames between in cutscenes: off (MC7_FC_GEN=0)"); } }
+    if (run.state >= 0) {
+        p157_picture(&run, scene == P101_SCENE_MENU ? P157_MENU : scene == P101_SCENE_PLAY ? P157_PLAY : P157_CLOSE, now, p157_say);
+        if (run.pictures && !(run.pictures % 3000)) LOGI("P157 frames between: asked for in %u of %u pictures, %u changes", run.filled, run.pictures, run.changes);
+    }
+    pthread_mutex_unlock(&mu);
+}
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
@@ -3431,6 +3446,8 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     pthread_mutex_unlock(&p103_mu);
     if (p101_cb.cb != cb) { p101_cb.cb = cb; p101_cb.vp = false; }
     p101_cb.show = true; p101_cb.scene = scene; p101_cb.present = false;
+    p156_kind(scene);
+    p157_shown(scene, now);
 }
 /* The host's picture on its way to the swapchain image: one colour target cleared to opaque black (the bars), nothing else. */
 static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
@@ -3471,6 +3488,7 @@ static _Thread_local bool p106_lit;   /* 190: that module only hands on what the
 static atomic_bool p106_can;   /* the device was made with both features */
 static atomic_bool p106_can_light;   /* with bufferDeviceAddress, all that the compute shader needs */
 static pthread_mutex_t p106_mu = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic(float *) p156_seen;   /* P156's state, after the slots: mc7_p156_eye.h */
 static VkDevice p106_dev; static uint64_t p106_at; static float *p106_seen; static unsigned p106_used;
 static void p106_features(const VkDeviceCreateInfo *ci) {
     bool store = ci->pEnabledFeatures && ci->pEnabledFeatures->fragmentStoresAndAtomics, address = false;
@@ -3494,7 +3512,7 @@ static bool p106_memory(VkDevice dev) {   /* p106_mu held */
     VkPhysicalDevice pd = VK_NULL_HANDLE; (void)r32_etc_device(dev, &pd);
     if (!cb || !gr || !am || !bm || !mm || !ga || !db || !fm || !mp || !pd) return false;
     VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
-    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = P106_SLOTS * P106_EACH, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
+    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = P106_SLOTS * P106_EACH + P156_BYTES, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
     if (cb(dev, &bi, NULL, &b) != VK_SUCCESS) return false;
     VkMemoryRequirements r; gr(dev, b, &r);
     VkPhysicalDeviceMemoryProperties t; mp(pd, &t);
@@ -3508,8 +3526,9 @@ static bool p106_memory(VkDevice dev) {   /* p106_mu held */
         at = ga(dev, &di);
     }
     if (!at || at & 15u) { db(dev, b, NULL); if (m) fm(dev, m, NULL); return false; }
-    memset(p, 0, P106_SLOTS * P106_EACH);
+    memset(p, 0, P106_SLOTS * P106_EACH + P156_BYTES);
     p106_dev = dev; p106_at = at; p106_seen = p; p106_used = 0;
+    atomic_store_explicit(&p156_seen, p106_seen + P106_SLOTS * P106_EACH / 4, memory_order_release);
     return true;
 }
 /* The next free P106_EACH bytes, or 0: then the level is measured afresh for each picture. */
@@ -3520,6 +3539,48 @@ static uint64_t p106_state(VkDevice dev, unsigned *slot) {
     if ((p106_dev == dev || p106_memory(dev)) && p106_used < P106_SLOTS) { *slot = p106_used++; at = p106_at + (uint64_t)P106_EACH * *slot; }
     pthread_mutex_unlock(&p106_mu);
     return at;
+}
+/* P156 (118.40.217): see mc7_p156_eye.h. What the driver takes the scene for, which only decides where play's light is learned and used. */
+static void p156_kind(int scene) {
+    float *e = atomic_load_explicit(&p156_seen, memory_order_acquire);
+    if (e) ((volatile float *)e)[P156_KIND] = scene == P101_SCENE_PLAY ? 1.0f : scene == P101_SCENE_MENU ? 2.0f : 0.0f;
+}
+/* The module to make in the place of w (malloc'd), NULL to make w. */
+static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *on) {
+    static atomic_int off; static atomic_uint made[P156_PICTURE + 1];
+    if (atomic_load_explicit(&off, memory_order_relaxed)) return NULL;
+    p156_parts parts; int what = p156_what(w, n, &parts);
+    if (!what || !p99_on()) return NULL;
+    const char *e = getenv("MC7_FC_EYE"); char err[160] = "";
+    if (e && !strcmp(e, "0")) { atomic_store(&off, 1); LOGI("P156 FC exposure: the game's own, with its delay (MC7_FC_EYE=0)"); return NULL; }
+    const bool store = atomic_load(&p106_can); uint64_t at = 0;
+    if (atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
+    uint32_t *o = at ? p156_eye(w, n, at, store, &what, on) : NULL;
+    const int ok = o ? mc7_spv_validate(o, *on, err, sizeof err) : 0;
+    if (o && ok != 1) { free(o); o = NULL; }
+    const unsigned k = atomic_fetch_add(&made[what], 1) + 1;
+    static const char *const name[] = {"", "what measures a tile", "what adds the tiles up", "what adds the tiles up", "a picture shader"};
+    if (k <= 8) LOGI("P156 FC exposure without the game's delay: %s, no. %u: %s (%zu -> %zu words)%s%s%s", name[what], k, o ? "in place" : "left as it is", n, o ? *on : n, store ? "" : "; the game's last factor not read", *err ? ", " : "", err);
+    return o;
+}
+/* For the log, from the present thread: how often the game's exposure jumped inside a shot, and how often what is shown did. */
+static void p156_watch(unsigned total) {
+    static float last[3]; static unsigned game, ours, cuts, seen; static float most;
+    const volatile float *e = atomic_load_explicit(&p156_seen, memory_order_acquire);
+    if (!e || !(e[P156_VALID] >= 3)) return;
+    const float now[3] = { e[P156_EXPOSURE], e[P156_WANT], e[P156_AGE] };
+    if (now[2] != last[2]) {
+        seen++;
+        if (now[2] < last[2]) cuts++;
+        else if (now[2] > last[2] && now[2] - last[2] < 3) {
+            const float g = fabsf(now[0] - last[0]), o = fabsf(now[1] - last[1]);
+            if (g > 0.1f) { game++; if (g > most) most = g; }
+            if (o > 0.1f * (now[2] - last[2])) ours++;
+        }
+        memcpy(last, now, sizeof last);
+    }
+    if (!(total % 1500) && seen) LOGI("P156 exposure: in %u pictures and %u cuts the game's jumped %u times inside a shot (by up to %.0f %%), what is shown %u times; now %.2f by the game, %.2f shown, play %.2f, light %.2f, factor %.2f",
+        seen, cuts, game, 100.0 * (exp(most) - 1.0), ours, now[0], now[1], e[P156_PLAYS] >= 10 ? e[P156_PLAY] : 0.0f, e[P156_LIGHT], e[P156_POST]);
 }
 /* At each picture, the present thread, one or two pictures late: the changes of light inside a shot that an eye may take for a flash. */
 static void p106_watch(unsigned total) {
@@ -3639,6 +3700,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
     PFN_vkCreateShaderModule f = atomic_load_explicit(&p103_n_sm, memory_order_relaxed);
     if (!f) return VK_ERROR_INITIALIZATION_FAILED;
     const bool measured = p106_measured, lit = p106_lit; const unsigned slot = p106_slot; p106_measured = p106_lit = false;
+    if (ci && ci->pCode && !(ci->codeSize % 4)) {
+        size_t en = 0; uint32_t *eye = p156_module(dev, ci->pCode, ci->codeSize / 4, &en);
+        if (eye) { VkShaderModuleCreateInfo m = *ci; m.pCode = eye; m.codeSize = en * 4; const VkResult r = f(dev, &m, a, out); free(eye); if (r == VK_SUCCESS) return r; }
+    }
     const char *what = ci && ci->pCode && !(ci->codeSize % 4) ? p103_present(ci->pCode, ci->codeSize / 4) : NULL;
     if (!what && ci && ci->pCode && !(ci->codeSize % 4) && atomic_load_explicit(&p106_open, memory_order_relaxed) && p99_on()) {
         const uint32_t percent = p197_level(), scene = p197_scene();
@@ -3722,6 +3787,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
         const unsigned as = d == 0 ? 0u : w > 0 ? 2u : 1u, k = atomic_fetch_add_explicit(&shown[as], 1, memory_order_relaxed) + 1, t = atomic_fetch_add_explicit(&all, 1, memory_order_relaxed) + 1;
         if (k == 1 || !(t % 3000)) LOGI("P103 pictures put on the screen so far: menus and videos as they were %u, play's curve %u, replays' and close shots' %u", atomic_load(&shown[0]), atomic_load(&shown[1]), atomic_load(&shown[2]));
         p106_watch(t);
+        p156_watch(t);
         if (d == 0) { f(cb, vc, ic, fv, fi); return; }
         z.minDepth = rest ? 0 : d; z.maxDepth = d;   /* which curve; no depth image here */
         /* the first instance, 0 in the host and not read by its shaders, says replay or close shot to P106's */

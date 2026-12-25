@@ -1233,6 +1233,14 @@ Descartado: o passo final (ampliador + luz) custa perto de 1 ms, a nossa parte 0
 Falta ver: os shaders de vértice do passe principal (`472157e32a9befa7`, `d74d4f668f8d50c2`, `e1266d3b80593cbd`, `4549f771f6f8ebd1`...). `MC7_SHADER_DUMP=1` grava todos em `Download/MC7/dump`.
 Ler no próximo log: `P154 geometry` (quantos shaders, leituras em quantas linhas), GPU ms nas mesmas cenas.
 Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar para todos os jogos.
+## 118.40.217 — exposição sem atraso no HDR (P156), quadros gerados só em cenas e replays (P157)
+216 no aparelho: usuário ainda vê luz errada e fps ruim nas cenas; pediu para só mandar build com os dois tratados.
+Causa da luz, nos dados do próprio aparelho (log do host da 174, 680 quadros seguidos): o jogo lê a medida 2 a 3 quadros depois. Após um corte até 3 quadros com a exposição da cena anterior (até 11x), 6 a 10 para sair do escuro; dentro da cena 148 saltos > 0,1. As correções P103–P153 agiam na imagem pronta, tarde demais.
+P156 (`mc7_p156_eye.h`, `test_p97/mean.comp -DEYE`, `MC7_FC_EYE`): `tile` guarda a exposição do quadro, `mean` decide a certa no mesmo quadro, os 6 shaders de pixel luz->imagem multiplicam pela razão. Estado: 1088 bytes depois dos slots do P106. Na partida termina na exposição do jogo (visual da 214). Simulado nos 680 quadros: 0 saltos, máximo 0,05. `P95_MAGIC` mudou (biblioteca refeita uma vez).
+P157 (`mc7_p157_scene_frames.h`, `MC7_FC_GEN`): chama `nxhost_framegen_*` do host pelo nome. Cena/replay `set(1,2,0,50)`, partida/menu `set(1,2,40,50)` (nenhum gerado acima de 40). Não ligar/desligar entre cenas (refaz a cadeia, ~200 ms). Respeita a escolha feita no app. Custo por quadro gerado na G720 NÃO medido (estimado 5 a 7 ms); os quadros do jogo não aumentam, caem 2 a 5 por segundo nas cenas.
+Ler no próximo log: `P156 exposure` (saltos do jogo e mostrados), `P156 FC exposure without` (3 de computação + até 6 de pixel), `P157`, e no log do host `frame generation: first ... generated frame(s)` e o tempo da GPU nas cenas.
+Testes: `test_p156_run.c` (lavapipe, 17 cenas), `test_p157_scene_frames.c` (host de mentira). Não testado em aparelho.
+
 ## 118.40.216 — shaders de vértice com um só "se", mesa da torcida, clarão após o corte
 215 no aparelho (12:40), com o dump de todos os shaders (269 de vértice, 298 de pixel). Usuário: um bug de luz (sem print), torcida com falhas; pediu para otimizar todos os shaders.
 P155 (`mc7_p155_one_if.h`, `MC7_FC_ONE_IF`): o host escreve cada instrução condicional do console como um "se" próprio (até mais de cem por shader, quase todos a mesma pergunta). O shader é lido como grafo e reescrito com um if/else por pergunta grande. Só vértice do FC com 40 "se" ou mais, com buffers, sem laços nem gravações; o que não é entendido fica como veio. Nenhuma leitura é feita que o original não faça (o jogo lê fora dos buffers).

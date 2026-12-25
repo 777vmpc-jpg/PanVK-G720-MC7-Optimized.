@@ -1,4 +1,8 @@
 #version 450
+#ifdef EYE
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 // P97, mean of the tiles (stands for 595d7a47ad27b74b): one workgroup reduces up to 256 tiles to one texel.
 // GRASS (118.40.183): exposure follows the pitch, not the picture. In play nearly every tile is grass and the picture's mean is the
 // grass's own; a close shot, a stand or the sky pulls that mean away and the same grass comes out brighter or darker. So the mean handed
@@ -36,6 +40,64 @@ vec4 metered(vec4 m,vec3 g,float r,float expo){
   return vec4(m.xyz*exp2(ev),m.w+evlog*0.69314718056);
 }
 #endif
+// EYE (P156, 118.40.217): the exposure the frame should have, see mc7_p156_eye.h, which puts this module in the other's place. It is known by MARK.
+#define MARK 1.90742662e-06   // 0x36000157
+#ifdef EYE
+layout(constant_id=2) const uint AT_LOW=0u;    // the address, written in the words
+layout(constant_id=3) const uint AT_HIGH=0u;
+// all of it natural logs, but the counts. want: the exposure this picture gets; pre: what the game drew it with; ref: the usual size of the game's last factor
+// (post, left there by the picture shader); valid: 1 once the rest means something. light: exposure plus the scene's own light where the game has settled;
+// play: the exposure of this match's play, plays: pictures that say so; age: pictures since the last cut. exposure, scene: the last picture's; still: pictures
+// the game's exposure has stood for; motion: how much the tiles change from one picture to the next. kind: 1 play, 2 a menu, 0 other, from the driver; cuts: share of
+// pictures that are cuts; menus: how many menu pictures in a row
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Eye {
+  float want,pre,ref,valid, light,play,plays,age, exposure,scene,still,motion, post,kind,cuts,menus; float was[256]; };
+const float LOWEST=-7.80;    // the game goes no lower (174 and 175 device logs: a white screen for hundreds of pictures at 0.00041)
+const float USUAL=-1.35;     // exposure plus the scene's own light, before the game has shown it
+const float FULL=0.30;       // what of a shot's difference from play is taken out: a replay from a dark stand keeps 70 % of it
+const float CUT=0.35;        // mean change of a tile's log of light that is a cut, where it is three times the usual
+const float QUICK=0.05;      // the most a picture may differ from the last inside a shot, just after the game has settled
+const float DOWN=0.03,UP=0.02;   // and later: too bright is mended sooner than too dark; what is less than NEAR off hardly at all
+const float NEAR=0.30;
+shared float moved[256];
+// before the game's exposure has settled after a cut: what it is going to be
+float law(float light,float w){ return max(light-w,LOWEST); }
+void adapt(Eye e,float w,float change){
+  float pre=e.pre,post=e.post>0.0?log(e.post):0.0;
+  if(!(e.valid>0.0)){ e.light=USUAL; e.ref=post; e.play=0.0; e.plays=0.0; e.age=0.0; e.still=0.0; e.motion=0.05; e.cuts=0.0; e.menus=0.0; e.exposure=pre; e.scene=w; }
+  bool first=!(e.valid>0.0)||e.valid<3.0;      // the picture shader's factor is known from the second picture on
+  if(first)e.ref=post;
+  float ours=clamp(post-e.ref,-1.0,1.0),game=pre+ours;   // of this picture; the last factor as the picture before had it
+  float dark=w-e.scene;
+  bool cut=first||(change>CUT&&change>3.0*e.motion)||abs(dark)>0.6;
+  e.motion+=(min(change,0.5)-e.motion)*0.1;
+  e.cuts+=((cut?1.0:0.0)-e.cuts)*0.05;
+  float age=cut?0.0:min(e.age+1.0,1e6);
+  float still=abs(game-e.exposure)<0.03&&age>=3.0?min(e.still+1.0,1e6):0.0;
+  bool rests=still>=3.0||age>=14.0;
+  if(still>=3.0){
+    float shows=game+w;                        // a white screen, at the least the game goes to, says nothing about it
+    if(abs(dark)<0.05&&game>LOWEST+0.15&&shows>-2.2&&shows<-0.4)e.light+=(shows-e.light)*0.04;
+    e.ref+=clamp(post-e.ref,-1.0,1.0)*0.02;
+  }
+  e.menus=e.kind==2.0?min(e.menus+1.0,1e6):0.0;
+  if(e.menus>90.0)e.plays=0.0;                 // another match, stadium or hour
+  if(e.kind==1.0&&rests){ e.plays=min(e.plays+1.0,1e6); e.play=e.plays<2.0?game:e.play+(game-e.play)*max(0.02,1.0/e.plays); }
+  float to=rests?game:law(e.light,w);
+  if(e.plays>=10.0&&e.kind==0.0){ float d=to-e.play; to=e.play+d*mix(1.0-FULL,1.0,smoothstep(1.2,2.5,abs(d))); }
+  float want=to;
+  if(!cut){
+    float d=to-e.want,step=0.01*d;               // before the game has settled: next to nothing
+    if(rests&&age<40.0)step=clamp(0.1*d,-QUICK,QUICK);
+    else if(rests)step=clamp(d*(0.015+0.04*smoothstep(0.05,NEAR,abs(d))),-DOWN,UP);
+    want=e.want+step;
+  }
+  if(e.cuts>0.4)want=game;                     // two views measured in turns: not for this
+  want=clamp(want,game-3.0,game+3.0);
+  bool fine=abs(want)<50.0&&abs(pre)<50.0&&abs(w)<50.0;   // false for what is not a number
+  e.want=fine?want:0.0; e.exposure=fine?game:0.0; e.scene=fine?w:0.0; e.age=age; e.still=still; e.valid=fine?min(e.valid+1.0,1e6):0.0;
+}
+#endif
 layout(local_size_x=256) in;
 layout(set=0,binding=3,std140) uniform C3 { vec4 c3[4096]; };
 layout(set=0,binding=4,std140) uniform C0 { vec4 c0[4096]; };
@@ -54,6 +116,11 @@ void main(){
   vec4 v=vec4(0.0);
   if(take)v=uintBitsToFloat(uvec4(tiles[at],tiles[at+1u],tiles[at+2u],tiles[at+3u]));
   sums[i]=v; count[i]=take?1.0:0.0;
+#ifdef EYE
+  Eye eye=Eye(uvec2(AT_LOW,AT_HIGH));
+  moved[i]=0.0;
+  if(take){ float d=abs(v.w-eye.was[i]); moved[i]=d<1.0?d:1.0; eye.was[i]=v.w; }
+#endif
 #ifdef GRASS
   float k0=take?grass(v.xyz):0.0,l0=dot(v.xyz,Y);
   green[i]=vec4(k0>0.0?k0*vec3(l0,v.w,1.0):vec3(0.0),take&&l0>1e-4&&v.w>-13.0?log(l0)-v.w:100.0);
@@ -61,12 +128,18 @@ void main(){
   for(uint k=1u;k<256u;k<<=1){
     barrier();
     if((i&(2u*k-1u))==0u){ precise vec4 s=sums[i]+sums[i+k]; sums[i]=s; count[i]=count[i]+count[i+k];
+#ifdef EYE
+      moved[i]+=moved[i+k];
+#endif
 #ifdef GRASS
       green[i]=vec4(green[i].xyz+green[i+k].xyz,min(green[i].w,green[i+k].w));
 #endif
     }
   }
-  if(i==0u){ precise float r=1.0/count[0]; precise vec4 m=r*sums[0];
+  if(i==0u){ precise float r=1.0/max(count[0],MARK); precise vec4 m=r*sums[0];
+#ifdef EYE
+    adapt(eye,m.w,moved[0]*r);
+#endif
 #ifdef GRASS
     m=metered(m,green[0].xyz,r,green[0].w);
 #endif
