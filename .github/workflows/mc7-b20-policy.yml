@@ -1,7 +1,7 @@
-name: MC7 224 expo driver policy
+name: MC7 225 scene driver policy
 on:
   push:
-    branches: [mali/mc7-224-expo]
+    branches: [mali/mc7-225-scene]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

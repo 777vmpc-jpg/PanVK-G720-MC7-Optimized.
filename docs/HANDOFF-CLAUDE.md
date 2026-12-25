@@ -1237,6 +1237,16 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.225 — FC: cenas e replays com a cor calculada em blocos de 2 x 2 (P166)
+Pedido (depois da 224, sem log novo): "Otimiza também as cenas e replays, quero ganho garantido, mesmo que use o padrão das texturas apenas nas cenas e replays". O 720p e os 30 fps da partida das 20:25 foram escolha do usuário no painel, não são defeito.
+P166 (`mc7_p166_scene_shade.h`, `MC7_FC_SCENE_SHADE` 0/1/2, padrão 2): `VK_KHR_fragment_shading_rate` nos pixel shaders de 4000 palavras ou mais (190 de 230 no dump), só no passe colorido das cenas (P101, no mesmo quadro) e até 8 quadros depois. Contorno, profundidade e tamanho da imagem ficam em 1080p. Partida: 1 x 1.
+Fora: torcida (a P151 da 213 só fez isso nela: não rendeu, 28,9 -> 29,7 ms, e ficou desfocada) e os 40 shaders que descartam pixel por conta própria (o passe das cenas é EQUAL sobre o pré-passe; bloco descartado vira buraco). Entre eles `f3c0793a` e `461619b8`, ~8 % das cenas.
+Conta, não medida: 22 quadros de cena dos perfis da 218/219 têm 79 % no passe principal; os shaders pegos com chave conhecida somam ~45 %. Mesma partida em 720p x 1080p: ~19,5 x ~25 ms. Espera-se 20 a 25 % menos GPU nas cenas.
+O sinal de cena da P101 está certo: nos 80 quadros da 219, os sem pré-passe são partida (16 a 19 ms), os com pré-passe são cenas (20 a 36).
+O estado dinâmico novo muda os pipelines grandes: compilam de novo na primeira partida.
+Ler no próximo log: `P166 players, pitch and stadium ...: on`, `P166 N pipelines`; GPU busy das cenas contra 24 a 26 ms a 1080p. Se reclamarem de borrado: `MC7_FC_SCENE_SHADE=1`. Se não render nada, retirar (como a P151).
+Testes: `test_p166.sh` (driver de mentira; o Vulkan de software não tem a extensão). Não testado em aparelho.
+
 ## 118.40.224 — FC: a proteção da exposição volta (defeito da P163, 222 e 223)
 Partida do FC na 223 (20:25): "algumas imagens e cenas, replays não estão certas. A iluminação, cor". Sem foto.
 Defeito nosso: a P163 reescrevia também os três shaders da exposição (`ab543bf09715a930`, `00784bd07a9ca2bf`, `15891cd642177a6f`). `fc169_target` os reconhece pelas palavras exatas e deixou de reconhecer: as linhas `FC169 half exposure guard`, nas duas partidas da 221, somem na 223. Valor acima de 65504 vira infinito numa tabela 256x1 que o jogo guarda de um quadro para o outro.

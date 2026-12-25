@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.224-EXPO-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.225-SCENE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -730,6 +730,7 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     return m; /* Vulkan requires external synchronization for this memory. */
 }
 #include "mc7_p126_free_constants.h"
+#include "mc7_p166_scene_shade.h"
 static bool nx_compat_mode(void);
 static atomic_bool p140_records;   /* the device was made with scalarBlockLayout by us (P140) */
 /* P5: report native extension availability and actual enablement separately.
@@ -1026,7 +1027,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(strip){info=&vtx_info;LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics kept from the vendor device");}
     }
     bool ahb=false, dma=false, fd=false, map2=false, push_desc=false,feedback=false;
-    bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false, have_rule=false;
+    bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false, have_rule=false, have_rate=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
         const char *n=info->ppEnabledExtensionNames[i];
         if (!strcmp(n,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) ahb=true;
@@ -1055,6 +1056,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
                 if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
                 if (!strcmp(ex[i].extensionName,P126_EXT)) have_rule=true;
+                if (!strcmp(ex[i].extensionName,P166_EXT)) have_rate=true;
                 if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
                     if(!strcmp(ex[i].extensionName,p8_extensions[j]))p8_available[j]=true;
             }
@@ -1073,8 +1075,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const bool free_title=fc_title||p1_title("/010035F022078000");   /* 201: Sparking! ZERO too, whose buffer checks are the driver's own doing as well */
     bool rule=!p8_has_ext(info,P126_EXT)&&p126_ask(pd,free_title,have_rule,atomic_load(&native_features2),getenv("MC7_FC_UB_FREE")),ruled=false;   /* P126 */
     VkPhysicalDevicePipelineRobustnessFeaturesEXT rule_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT,.pipelineRobustness=VK_TRUE};
-    if ((add_ahb||add_dma||add_astc||p8||rule) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+5+P8_EXT_COUNT,sizeof(*names));
+    bool rate=!p8_has_ext(info,P166_EXT)&&p166_ask(pd,fc_title,have_rate,atomic_load(&native_features2),getenv("MC7_FC_SCENE_SHADE")),rated=false;   /* P166 (118.40.225) */
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR rate_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR,.pipelineFragmentShadingRate=VK_TRUE};
+    if ((add_ahb||add_dma||add_astc||p8||rule||rate) && info->enabledExtensionCount<4096) {
+        names=calloc(info->enabledExtensionCount+6+P8_EXT_COUNT,sizeof(*names));
         if (names) {
             for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
             if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -1082,6 +1086,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if (add_ahb) names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
             if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             if (rule) names[ci.enabledExtensionCount++]=P126_EXT;
+            if (rate) names[ci.enabledExtensionCount++]=P166_EXT;
             ci.ppEnabledExtensionNames=names;
             if(p8)p8_add_exts(&ci,names,p8_available);
         }
@@ -1205,11 +1210,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             c13.textureCompressionASTC_HDR|=s13.textureCompressionASTC_HDR;
         if(!host_robust)c13.robustImageAccess |= s13.robustImageAccess;
         if(rule&&names&&(fc_buf_robust||!fc_title)&&c2.features.robustBufferAccess){rule_f.pNext=c13.pNext;c13.pNext=&rule_f;ruled=true;}
+        if(rate&&names&&!p8_has_feature(original_chain,rate_f.sType)){rate_f.pNext=c13.pNext;c13.pNext=&rate_f;rated=true;}
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
     }
     const VkDeviceCreateInfo *accepted=&ci;
     VkResult r=create(pd,&ci,alloc,out);
+    if(rated&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){   /* P166 alone given up first: it is the head of what c13 names */
+        LOGE("P166 the device was refused with it (%d): without",r);
+        c13.pNext=rate_f.pNext;rated=false;
+        for(uint32_t i=0;i<ci.enabledExtensionCount;i++)if(!strcmp(names[i],P166_EXT)){names[i]=names[--ci.enabledExtensionCount];break;}
+        r=create(pd,&ci,alloc,out);
+    }
     if(ruled&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){   /* P126 alone given up first */
         LOGE("P126 the device was refused with it (%d): without",r);
         c13.pNext=rule_f.pNext;ruled=false;
@@ -1236,6 +1248,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     if(fc_title&&r==VK_SUCCESS)atomic_store(&p140_records,robust&&accepted==&ci&&ci.pNext==&c2&&c12.scalarBlockLayout);   /* P140 reads records of any size */
     if(free_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
+    if(fc_title&&r==VK_SUCCESS)p166_result(rated&&robust&&accepted==&ci&&ci.pNext==&c2);
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
@@ -3077,10 +3090,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(le);free(nb);free(oi);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&out&&original&&original->pCode&&!(original->codeSize%4))p166_module(*out,original->pCode,original->codeSize/4);   /* P166: as the host made it */
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    p84_forget(dev,m);
+    p84_forget(dev,m);p166_forget(m);
     mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
@@ -3447,13 +3461,16 @@ static atomic_uint p103_top, p103_replay, p103_made, p103_plain;   /* percent, 0
 static void p156_kind(int scene);
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
+    p166_pass(cb, false);
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q; static struct p166_state coarse;
     const uint32_t kind = mc7_nr_rp_kind(bi->renderPass);
     if (!kind) return;
     pthread_mutex_lock(&mu);
     const int k = p101_step(&q, kind, bi->renderArea.extent.width), scene = q.shown;
+    const bool far = p166_step(&coarse, k == P101_SCENE_CLOSE ? 2 : k == P101_SCENE_PLAY || k == P101_SCENE_MENU ? 1 : 0, k == P101_OTHER && (kind & P101_HDR) && !(kind & P101_NO_COLOR));   /* P166: this scene, and what is drawn over it */
     pthread_mutex_unlock(&mu);
+    if (far) p166_pass(cb, true);
     if (k != P101_SHOW) return;
     const uint64_t now = p99_now_ms();
     pthread_mutex_lock(&p103_mu);
@@ -4736,6 +4753,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = p126_route(name,vendor_device_proc(dev, name));
+    if(real&&atomic_load_explicit(&p166_on,memory_order_relaxed))real=p166_route(name,real,vendor_device_proc(dev,"vkCmdSetFragmentShadingRateKHR"));   /* P166 (118.40.225) */
     if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
