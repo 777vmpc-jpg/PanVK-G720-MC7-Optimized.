@@ -22,24 +22,30 @@
  * P152 (118.40.213): only grass is a pitch, and it is greener. Whatever green led in took the pitch's level and curve, the teal and pure green clothes in the stands and the green of the
  * boards as well: other colours than the people beside them. Grass has blue at 0.29 to 0.56 of green (washed out by the game: 0.65) and red at 0.55 to 0.87; from 0.66 to 0.80 of blue, and
  * from 0.50 down to 0.35 of red, a colour now goes over to the others'. The pitch itself: 0.78 for its middle tones (0.75 until 212), and red down by 15 % (10 %), more where the pitch
- * is held back, for what the game washed out is yellow. In the 212 video its median goes from 68 94 33 to 67 98 34; captures of the Switch 2 version have 62 103 42. */
+ * is held back, for what the game washed out is yellow. In the 212 video its median goes from 68 94 33 to 67 98 34; captures of the Switch 2 version have 62 103 42.
+ *
+ * P153 (118.40.214): the pitch keeps the colour the game gives it. By day it has red at 0.81 and blue at 0.35 of green, late in the afternoon 0.77 and 0.44, at night 0.66 and 0.51: that is what tells
+ * the hours apart, and 213's 15 % less red made one deep green of them ("too strong"). Now 5 %, and 12 % (25 %) of the part it is held back by; its colours come 8 % (P153_SOFT) nearer to
+ * their own grey, as in captures of the Switch 2 version, whose blue is at 0.33 to 0.50 of green. Middle tones at 0.80. What is not green: 0.92 and 2.2 (1.0 and 2.5), a little less light in
+ * faces, kits and stands and deeper dark tones: a morning's scenes were too bright, with a middle tone of 90 of 255 where those captures have 57. White as before. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #define P122_DARK 2.2f     /* the pitch: at black (199 to 201: 1.8) */
-#define P122_MID 0.78f
+#define P122_MID 0.80f
 #define P122_TOP 0.88f     /* white, for both */
-#define P122_RED 0.15f
-#define P152_WASHED 0.25f  /* and this much more of the part the pitch is held back by */
+#define P122_RED 0.05f
+#define P153_SOFT 0.08f
+#define P152_WASHED 0.12f  /* and this much more of the part the pitch is held back by */
 #define P152_BLUE 0.80f    /* blue over green: not grass from here on, */
 #define P152_BLUE_IN 0.14f
 #define P152_RED 0.35f     /* red over green: not grass below */
 #define P152_RED_IN 0.15f
 #define P122_GREEN 0.18f   /* how far green must lead for all of red's part */
-#define P145_DARK 2.5f     /* what is not green */
-#define P145_MID 1.0f
+#define P145_DARK 2.2f     /* what is not green */
+#define P145_MID 0.92f
 #define P145_LEAD 0.08f    /* from this lead on: the pitch */
 #define P145_SKIN_LOW 0.10f   /* red over green, green over blue, of green: from here */
 #define P145_SKIN_FULL 0.20f
@@ -81,10 +87,15 @@ static inline float p145_skin(float r, float g, float b) {
 static inline float p145_skin_factor(float skin, float m, uint32_t percent) { const float c = m < 1.0f ? m : 1.0f; return 1.0f - (float)percent / 100.0f * skin * c * c; }
 /* level: the pitch's */
 static inline float p122_red(float r, float g, float b, uint32_t look, float level) { return 1.0f - (P122_RED + P152_WASHED * (level < 1.0f ? 1.0f - level : 0.0f)) * (float)look / 100.0f * p145_lead(r, g, b, P122_GREEN) * p152_grass(r, g, b); }
+/* and its colours nearer to their grey: c as shown, r g b as the game has them */
+static inline void p153_soften(float *c, float r, float g, float b, uint32_t look) {
+    const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2], s = P153_SOFT * (float)look / 100.0f * p152_grass(r, g, b);
+    for (int i = 0; i < 3; i++) c[i] += (l - c[i]) * s;
+}
 
 /* The words. s: where they go (room is the caller's), id: the next free id */
 struct p145 { uint32_t *o; size_t k; uint32_t id, flt, vec, boolean, ext, percent, look, skin; bool two; uint32_t c[32]; };
-enum { P145_CONSTS = 32 * 4, P145_WORDS = 540 };   /* at most, before the functions and before each return */
+enum { P145_CONSTS = 32 * 4, P145_WORDS = 640 };   /* at most, before the functions and before each return */
 static inline uint32_t p145_op(struct p145 *s, uint32_t op, uint32_t type, uint32_t a, uint32_t b) {
     uint32_t *w = s->o + s->k; w[0] = 5u << 16 | op; w[1] = type; w[2] = s->id; w[3] = a; w[4] = b; s->k += 5; return s->id++;
 }
@@ -104,13 +115,13 @@ static inline uint32_t p145_load(struct p145 *s, uint32_t p) { uint32_t *w = s->
 static inline void p145_store(struct p145 *s, uint32_t p, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     const uint32_t w[10] = {7u << 16 | 80u, s->vec, s->id, r, g, b, a, 3u << 16 | 62u, p, s->id}; memcpy(s->o + s->k, w, sizeof w); s->k += 10; s->id++;
 }
-enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_SX, P145_SA, P145_SB, P145_SC, P145_SKINPART, P145_BA, P145_BX, P145_RA, P145_RX, P145_WASHED, P145_N };
+enum { P145_0, P145_1, P145_LR, P145_LG, P145_LB, P145_ZLO, P145_ZHI, P145_TINY, P145_ILEAD, P145_IGREEN, P145_REDPART, P145_NA, P145_ND, P145_NT, P145_GA, P145_GD, P145_GT, P145_SHADE, P145_SHARE, P145_REST, P145_SX, P145_SA, P145_SB, P145_SC, P145_SKINPART, P145_BA, P145_BX, P145_RA, P145_RX, P145_WASHED, P145_SOFTPART, P145_N };
 static inline void p145_consts(struct p145 *s, float zlo, float zhi) {
     const float share = (float)s->look / 100.0f;
     const float v[P145_N] = {0.0f, 1.0f, 0.2126f, 0.7152f, 0.0722f, zlo, zhi, 0.004f, 1.0f / P145_LEAD, 1.0f / P122_GREEN, P122_RED * share, P145_MID, P145_DARK - P145_MID, P122_TOP - P145_MID,
                              P122_MID, P122_DARK - P122_MID, P122_TOP - P122_MID, (float)s->percent / 100.0f, share, 1.0f - share,
                              1.0f / (P145_SKIN_FULL - P145_SKIN_LOW), -P145_SKIN_LOW / (P145_SKIN_FULL - P145_SKIN_LOW), 1.0f / (P145_SKIN_HIGH - P145_SKIN_FROM), P145_SKIN_HIGH / (P145_SKIN_HIGH - P145_SKIN_FROM), (float)s->skin / 100.0f,
-                             P152_BLUE / P152_BLUE_IN, 1.0f / P152_BLUE_IN, -P152_RED / P152_RED_IN, 1.0f / P152_RED_IN, P152_WASHED * share};
+                             P152_BLUE / P152_BLUE_IN, 1.0f / P152_BLUE_IN, -P152_RED / P152_RED_IN, 1.0f / P152_RED_IN, P152_WASHED * share, P153_SOFT * share};
     for (unsigned j = 0; j < P145_N; j++) { uint32_t *w = s->o + s->k; w[0] = 4u << 16 | 43u; w[1] = s->flt; w[2] = s->c[j] = s->id++; memcpy(w + 3, &v[j], 4); s->k += 4; }
 }
 /* P119's factor for the largest part m, at most 1 */
@@ -148,7 +159,9 @@ static inline void p145_tail(struct p145 *s, uint32_t var, uint32_t coord, uint3
         if (s->look < 100) f = p145_add(s, p145_mul(s, f, c[P145_SHARE]), p145_mul(s, p145_shade(s, m), c[P145_REST]));
         f = p145_mul(s, f, f1);
         const uint32_t less = p145_mul(s, P145_MIN(P145_MAX(p145_mul(s, lead, c[P145_IGREEN]), c[P145_0]), c[P145_1]), p145_mul(s, w, p145_add(s, c[P145_REDPART], p145_mul(s, p145_sub(s, c[P145_1], P145_MIN(field, c[P145_1])), c[P145_WASHED]))));
-        const uint32_t red = p145_mul(s, r, p145_mul(s, f, p145_sub(s, c[P145_1], less))), green = p145_mul(s, g, f), blue = p145_mul(s, b, f);
+        uint32_t red = p145_mul(s, r, p145_mul(s, f, p145_sub(s, c[P145_1], less))), green = p145_mul(s, g, f), blue = p145_mul(s, b, f);
+        const uint32_t soft = p145_mul(s, w, c[P145_SOFTPART]), grey = p145_mul(s, p145_add(s, p145_add(s, p145_mul(s, red, c[P145_LR]), p145_mul(s, green, c[P145_LG])), p145_mul(s, blue, c[P145_LB])), soft), keep = p145_sub(s, c[P145_1], soft);   /* P153 */
+        red = p145_add(s, p145_mul(s, red, keep), grey); green = p145_add(s, p145_mul(s, green, keep), grey); blue = p145_add(s, p145_mul(s, blue, keep), grey);
         p145_store(s, var, red, green, blue, a);
     }
     p145_go(s, on);

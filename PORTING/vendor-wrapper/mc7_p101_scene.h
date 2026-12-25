@@ -75,9 +75,15 @@ static inline VkViewport p101_zoom(VkViewport v,uint32_t percent){
  * recording one may have written shown_ms after the present read its clock: the difference was then below zero, so huge, and one
  * picture of the match went out bright, as the game made it. Without the count a stall of the game did the same to the picture after it. */
 #define P103_PICTURES 12u
+static inline bool p103_lapsed(uint64_t shown_ms,uint64_t now_ms,unsigned pictures){return now_ms>shown_ms&&now_ms-shown_ms>500&&pictures>P103_PICTURES;}
 static inline float p103_depth(int scene,float weight,uint64_t shown_ms,uint64_t now_ms,unsigned pictures){
- if((scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)||(now_ms>shown_ms&&now_ms-shown_ms>500&&pictures>P103_PICTURES))return 0;
+ if((scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)||p103_lapsed(shown_ms,now_ms,pictures))return 0;
  return P101_Z_PLAY+(weight<0?0:weight>1?1:weight)*P101_Z_SPAN;
+}
+/* 214: what level.vert's compute shader is told of the picture before it is put on the screen (its kind_); since: the pictures put there since the last scene, this one not */
+static inline uint32_t p103_is(int scene,uint64_t shown_ms,uint64_t now_ms,unsigned since){
+ if(scene!=P101_SCENE_PLAY&&scene!=P101_SCENE_CLOSE)return 8u;
+ return (scene==P101_SCENE_CLOSE?1u:0u)|(!since?2u:0u)|(p103_lapsed(shown_ms,now_ms,since+1u)?4u:0u);
 }
 /* How much of the replays' curve the shown scene gets, 0 to 1: all of it at once, gone over eight frames, so that a
  * shot whose prepass comes and goes does not flicker. */

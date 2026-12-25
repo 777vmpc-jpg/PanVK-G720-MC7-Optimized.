@@ -8,9 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
-#define P101_SCENE_CLOSE 2
+#include "mc7_p101_scene.h"
 static struct { VkCommandBuffer cb; bool present; } p101_cb;
-static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER; static int p103_scene;
+static pthread_mutex_t p103_mu = PTHREAD_MUTEX_INITIALIZER; static int p103_scene; static uint64_t p103_ms, clock_ = 100000; static unsigned p103_since;
+static uint64_t p99_now_ms(void) { return clock_; }
 static struct { VkPipelineLayout layout; VkPipeline pipe; PFN_vkCmdBindPipeline bind; PFN_vkCmdBindDescriptorSets sets; PFN_vkCmdPushConstants push; PFN_vkCmdDispatch dispatch; PFN_vkCmdPipelineBarrier barrier; } p106_cs;
 static atomic_bool p106_cs_on;
 #include "p106_order.inc"
@@ -43,8 +44,14 @@ int main(void) {
     atomic_store(&p106_n_sets, t_sets);
     IS("BSDE", a, true, true, false);         /* no compute shader: as the host has it */
     atomic_store(&p106_cs_on, true);
-    IS("pskdbBSDE", a, true, true, false); if (close_) return 1;
-    p103_scene = P101_SCENE_CLOSE; IS("pskdbBSDE", b, true, true, false); if (close_ != 1) return 1;
+    /* 214: what it is told of the picture: 8 a menu; 2 a scene was drawn for it; 1 and that a replay; 4 none for half a second and a dozen pictures (a stall alone is nothing) */
+    IS("pskdbBSDE", a, true, true, false); if (close_ != 8) return 1;
+    p103_scene = P101_SCENE_PLAY; p103_ms = clock_; IS("pskdbBSDE", b, true, true, false); if (close_ != 2) return 1;
+    p103_scene = P101_SCENE_CLOSE; IS("pskdbBSDE", b, true, true, false); if (close_ != 3) return 1;
+    p103_since = 20; IS("pskdbBSDE", b, true, true, false); if (close_ != 1) return 1;
+    clock_ += 501; IS("pskdbBSDE", b, true, true, false); if (close_ != 5) return 1;
+    p103_since = 3; IS("pskdbBSDE", b, true, true, false); if (close_ != 1) return 1;
+    p103_since = 20; clock_ = p103_ms - 1; IS("pskdbBSDE", b, true, true, false); if (close_ != 1) return 1;   /* the scene's clock read after the present's */
     IS("BSDE", a, false, true, false);        /* the overlay, the game's passes */
     IS("BDE", a, true, false, false);         /* a picture with nothing to show */
     IS("BSDE", a, true, true, true);          /* a structure that could not be kept */

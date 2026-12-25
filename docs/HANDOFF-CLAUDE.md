@@ -1210,3 +1210,15 @@ P149 retirada (respondida: o driver do aparelho oferece).
 Se `P151 ... draws` não aparecer no log, a assinatura da torcida não bateu nesta versão do jogo: ver `p151_crowd`. Se aparecer e o fps não subir, o custo não é a torcida.
 Ler no próximo log: `P150`, `P151`, fps e GPU ms em escanteio e replay.
 Testes: `test_p150_run.c` (lavapipe), `test_p151_far.c`, `test_p103_lvp.c` (P152). Não testado em aparelho.
+
+## 118.40.214 — cada partida com o seu gramado e a sua luz
+213 no aparelho (08:28): usuário achou o verde muito forte e igual em toda partida, luz ainda forte de manhã, gramado piscando para outra cor, sombra sem diferença ("já remova"), torcida desfocada. Pediu cada horário e cada estádio com a sua luz.
+Retiradas: P148, P149, P150, P151 (não refazer: rejeitadas pelo usuário).
+P153 (`test_p106/level.vert`, compute): aprende a luz do gramado na câmera de jogo (média de até 600 quadros, zera no menu) e leva o gramado a `AIM * (luz/OWN)^0,7`, preso entre `AIM_LOW` e `AIM_HIGH`. Outras câmeras chegam perto (`VIEW` 0,2). Torcida acompanha pela raiz.
+Piscada 1: ao sair da partida o jogo segura a última imagem sem desenhar; após 500 ms o driver soltava a luz. Agora o shader compara com a assinatura da última cena (`unlike`) e só solta quando a imagem é outra. O viewport vai de 0 a d e o vértice escolhe a ponta (`x.z`).
+Piscada 2: fechando o menu de pausa. Sem gramado à vista o nível do gramado fica parado; dentro de um plano nada sobe sem gramado à vista.
+Estado por par de módulos agora tem 64 bytes (`P106_EACH`). Push do compute: bits 1 replay, 2 cena nova, 4 parado há 500 ms, 8 menu (`p103_is`).
+Tom: `P122_MID` 0,80, `P122_RED` 0,05, `P152_WASHED` 0,12, `P153_SOFT` 0,08, `P145_MID` 0,92, `P145_DARK` 2,2.
+Referência: quadros de 77 vídeos públicos do Switch 2; nenhuma lista por estádio encontrada, por isso a regra mede em vez de ter tabela.
+Ler no próximo log: `P153 this match's pitch` (luz do jogo e nível), um valor por partida.
+Testes: `test_p103_lvp.c` (`hours`, `last_picture`). Não testado em aparelho.

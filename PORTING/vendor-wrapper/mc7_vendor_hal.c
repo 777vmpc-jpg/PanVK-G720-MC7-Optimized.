@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.213-SHADOW-CROWD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.214-OWN-LIGHT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -529,11 +529,10 @@ static unsigned memory_bucket(VkDevice dev, VkDeviceMemory mem)
     return (unsigned)(h & 4095u);
 }
 
-#include "mc7_p150_shadow_size.h"
 static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
 {
     PFN_vkGetDeviceProcAddr fn = atomic_load(&native_gdpa);
-    return fn ? p150_route(name, fn(device, name), p1_title("/0100C49025D3E000")) : NULL;   /* P150 (118.40.213): below everything, the driver's own calls too */
+    return fn ? fn(device, name) : NULL;
 }
 /* Cache only internal calls with static string literals. Device destruction
  * invalidates all thread-local entries before a handle can be reused.
@@ -731,7 +730,6 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
     return m; /* Vulkan requires external synchronization for this memory. */
 }
 #include "mc7_p126_free_constants.h"
-#include "mc7_p151_far_shade.h"
 static bool nx_compat_mode(void);
 static atomic_bool p140_records;   /* the device was made with scalarBlockLayout by us (P140) */
 /* P5: report native extension availability and actual enablement separately.
@@ -1025,7 +1023,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(strip){info=&vtx_info;LOGI("P40 Hogwarts vertexPipelineStoresAndAtomics kept from the vendor device");}
     }
     bool ahb=false, dma=false, fd=false, map2=false, push_desc=false,feedback=false;
-    bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false, have_rule=false, have_rate=false;
+    bool have_ahb=false, have_dma=false, have_fd=false, have_astc=false, astc_ext=false, have_rule=false;
     for (uint32_t i=0;i<info->enabledExtensionCount;i++) {
         const char *n=info->ppEnabledExtensionNames[i];
         if (!strcmp(n,VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME)) ahb=true;
@@ -1054,7 +1052,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
                 if (!strcmp(ex[i].extensionName,VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) have_fd=true;
                 if (!strcmp(ex[i].extensionName,VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME)) have_astc=true;
                 if (!strcmp(ex[i].extensionName,P126_EXT)) have_rule=true;
-                if (!strcmp(ex[i].extensionName,P151_EXT)) have_rate=true;
                 if(p8)for(size_t j=0;j<P8_EXT_COUNT;j++)
                     if(!strcmp(ex[i].extensionName,p8_extensions[j]))p8_available[j]=true;
             }
@@ -1073,10 +1070,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const bool free_title=fc_title||p1_title("/010035F022078000");   /* 201: Sparking! ZERO too, whose buffer checks are the driver's own doing as well */
     bool rule=!p8_has_ext(info,P126_EXT)&&p126_ask(pd,free_title,have_rule,atomic_load(&native_features2),getenv("MC7_FC_UB_FREE")),ruled=false;   /* P126 */
     VkPhysicalDevicePipelineRobustnessFeaturesEXT rule_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT,.pipelineRobustness=VK_TRUE};
-    bool rate=!p8_has_ext(info,P151_EXT)&&p151_ask(pd,fc_title,have_rate,atomic_load(&native_features2),getenv("MC7_FC_FAR_SHADE")),rated=false;   /* P151 (118.40.213) */
-    VkPhysicalDeviceFragmentShadingRateFeaturesKHR rate_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR,.pipelineFragmentShadingRate=VK_TRUE};
-    if ((add_ahb||add_dma||add_astc||p8||rule||rate) && info->enabledExtensionCount<4096) {
-        names=calloc(info->enabledExtensionCount+6+P8_EXT_COUNT,sizeof(*names));
+    if ((add_ahb||add_dma||add_astc||p8||rule) && info->enabledExtensionCount<4096) {
+        names=calloc(info->enabledExtensionCount+5+P8_EXT_COUNT,sizeof(*names));
         if (names) {
             for (uint32_t i=0;i<info->enabledExtensionCount;i++) names[i]=info->ppEnabledExtensionNames[i];
             if (add_fd) names[ci.enabledExtensionCount++]=VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -1084,7 +1079,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             if (add_ahb) names[ci.enabledExtensionCount++]=VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
             if (add_astc) names[ci.enabledExtensionCount++]=VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
             if (rule) names[ci.enabledExtensionCount++]=P126_EXT;
-            if (rate) names[ci.enabledExtensionCount++]=P151_EXT;
             ci.ppEnabledExtensionNames=names;
             if(p8)p8_add_exts(&ci,names,p8_available);
         }
@@ -1208,18 +1202,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             c13.textureCompressionASTC_HDR|=s13.textureCompressionASTC_HDR;
         if(!host_robust)c13.robustImageAccess |= s13.robustImageAccess;
         if(rule&&names&&(fc_buf_robust||!fc_title)&&c2.features.robustBufferAccess){rule_f.pNext=c13.pNext;c13.pNext=&rule_f;ruled=true;}
-        if(rate&&names&&!p8_has_feature(original_chain,rate_f.sType)){rate_f.pNext=c13.pNext;c13.pNext=&rate_f;rated=true;}
         c2.pNext=&c11;c11.pNext=&c12;c12.pNext=&c13;ci.pNext=&c2;
         robust=true;
     }
     const VkDeviceCreateInfo *accepted=&ci;
     VkResult r=create(pd,&ci,alloc,out);
-    if(rated&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){   /* P151 alone given up first: it is the head of what c13 names */
-        LOGE("P151 the device was refused with it (%d): without",r);
-        c13.pNext=rate_f.pNext;rated=false;
-        for(uint32_t i=0;i<ci.enabledExtensionCount;i++)if(!strcmp(names[i],P151_EXT)){names[i]=names[--ci.enabledExtensionCount];break;}
-        r=create(pd,&ci,alloc,out);
-    }
     if(ruled&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){   /* P126 alone given up first */
         LOGE("P126 the device was refused with it (%d): without",r);
         c13.pNext=rule_f.pNext;ruled=false;
@@ -1246,7 +1233,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     }
     if(fc_title&&r==VK_SUCCESS)atomic_store(&p140_records,robust&&accepted==&ci&&ci.pNext==&c2&&c12.scalarBlockLayout);   /* P140 reads records of any size */
     if(free_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
-    if(fc_title&&r==VK_SUCCESS)p151_result(rated&&robust&&accepted==&ci&&ci.pNext==&c2);
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
@@ -2464,7 +2450,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p140_wide_reads.h"
-#include "mc7_p148_shadow_edge.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2825,16 +2810,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 / Sparking float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
     }
-    /* P150 (118.40.213): the materials' grid in the shadow map, asked of the map (mc7_p150_shadow_size.h). Before P140, which joins reads of the constants */
-    uint32_t *sg=NULL;
-    static atomic_int sg_on=-1;int sgo=atomic_load(&sg_on);
-    if(sgo<0&&nx_compat_mode()&&getenv("DM_TEMP")){sgo=p1_title("/0100C49025D3E000")&&p150_size()!=P150_SIDE;atomic_store(&sg_on,sgo);}
-    if(sgo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
-        size_t sn=0;unsigned reads=0;sg=p150_lookup(ci->pCode,ci->codeSize/4,&sn,&reads);
-        if(sg){m=*ci;m.pCode=sg;m.codeSize=sn*4;ci=&m;
-            static atomic_uint mods;const unsigned k=atomic_fetch_add(&mods,1)+1;
-            if(k==1||!(k&(k-1)))LOGI("P150 shadow map: %u pixel shaders ask it for its size (%u reads in this one)",k,reads);}
-    }
     /* P138 (118.40.207): FC 27's pixel shaders read their textures without a test in front (mc7_p138_coords.h) */
     uint32_t *pc=NULL;
     static atomic_int pc_on=-1;int pco=atomic_load(&pc_on);
@@ -2862,19 +2837,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
             static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
             if(k==1||!(k&(k-1)))LOGI("P140 buffer reads: %u pixel shaders, %u reads made %u",k,t,l);}
-    }
-    /* P148 (118.40.212): the edge of the game's shadows, less blurred (mc7_p148_shadow_edge.h) */
-    uint32_t *ed=NULL;
-    static atomic_int ed_on=-1;int edo=atomic_load(&ed_on);
-    if(edo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
-        const bool fc=p1_title("/0100C49025D3E000");const char *e=getenv("MC7_FC_SHADOW_EDGE");
-        edo=!fc?0:(!e||!*e)&&p150_size()>P150_SIDE?P148_EDGE_LARGER:(int)p148_percent(e);atomic_store(&ed_on,edo);
-        if(fc)LOGI("P148 edge of FC's shadows: contrast %d %% (MC7_FC_SHADOW_EDGE, 100 to 300, 0 off)",edo?edo:100);}
-    if(edo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
-        size_t en=0;unsigned sums=0;ed=p148_edge(ci->pCode,ci->codeSize/4,(uint32_t)edo,&en,&sums);
-        if(ed){m=*ci;m.pCode=ed;m.codeSize=en*4;ci=&m;
-            static atomic_uint mods,all;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,sums)+sums;
-            if(k==1||!(k&(k-1)))LOGI("P148 shadow edges: %u pixel shaders, %u sums",k,t);}
     }
     uint32_t *nb=NULL;
     if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
@@ -3047,7 +3009,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             LOGI("CV2P11 accepted %s %016llx",witcher_patch,(unsigned long long)h);
         }
     }
-    if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))p151_module(*out,ci->pCode,ci->codeSize/4);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_nr_remember(*out,ci->pCode,ci->codeSize);
     if(r==VK_SUCCESS&&out&&ci&&ci->pCode&&!(ci->codeSize%4))mc7_ds_remember(*out,ci->pCode,ci->codeSize);
     /* P69 (118.40.123): the stretch kept for the pipelines that draw into the 8-bit frame */
@@ -3056,13 +3017,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(nb);free(ed);free(wr);free(pc);free(sg);
+    free(nb);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
-    p84_forget(dev,m);p151_forget(m);
+    p84_forget(dev,m);
     mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
@@ -3427,18 +3388,14 @@ static atomic_uint p106_kinds;   /* play to replay or close shot, or back */
 static float p103_weight; static int p103_scene; static uint64_t p103_ms; static unsigned p103_since;   /* pictures since the last scene */
 static atomic_uint p103_top, p103_replay, p103_made, p103_plain;   /* percent, 0 off; host shaders with the curve; those left as they are (195) */
 static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
-    p151_pass(cb, false);
     if (p101_cb.cb == cb) p101_cb.show = p101_cb.present = false;
     if (!bi || !p99_scene(bi->renderArea.extent.width, bi->renderArea.extent.height) || !p99_on()) return;
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static p101_seq q;
     const uint32_t kind = mc7_nr_rp_kind(bi->renderPass);
     if (!kind) return;
     pthread_mutex_lock(&mu);
-    static bool close; const int k = p101_step(&q, kind, bi->renderArea.extent.width), scene = q.shown;
-    if (k != P101_OTHER) close = k == P101_SCENE_CLOSE;
-    const bool far = close && (kind & P101_HDR) && !(kind & P101_NO_COLOR);   /* P151: this scene, and what is drawn over it */
+    const int k = p101_step(&q, kind, bi->renderArea.extent.width), scene = q.shown;
     pthread_mutex_unlock(&mu);
-    if (far) p151_pass(cb, true);
     if (k != P101_SHOW) return;
     const uint64_t now = p99_now_ms();
     pthread_mutex_lock(&p103_mu);
@@ -3479,9 +3436,9 @@ static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
 static _Atomic(PFN_vkCreateDescriptorSetLayout) p106_n_dsl;
 static atomic_uint p106_open;
 static _Thread_local bool p106_measured;   /* the vertex module made last here gives the level */
-/* 188: where the level is left between pictures. 16 bytes, 32 since 207, for each pair of modules, in one small buffer the pixel shader writes and the
+/* 188: where the level is left between pictures. 16 bytes, 32 since 207, 64 since 214, for each pair of modules, in one small buffer the pixel shader writes and the
  * vertex shader reads, by address. Host visible, so the log can say how steady it was. Kept until the process ends. */
-enum { P106_SLOTS = 64, P106_EACH = 32, P106_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT };
+enum { P106_SLOTS = 64, P106_EACH = 64, P106_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT };
 static _Thread_local unsigned p106_slot;
 static _Thread_local bool p106_lit;   /* 190: that module only hands on what the compute shader left */
 static atomic_bool p106_can;   /* the device was made with both features */
@@ -3539,7 +3496,7 @@ static uint64_t p106_state(VkDevice dev, unsigned *slot) {
 }
 /* At each picture, the present thread, one or two pictures late: the changes of light inside a shot that an eye may take for a flash. */
 static void p106_watch(unsigned total) {
-    static float last[P106_SLOTS][4], field[P106_SLOTS]; static unsigned moved, cuts, slot, logged, blazes;
+    static float last[P106_SLOTS][4], field[P106_SLOTS]; static float own[2]; static unsigned moved, cuts, slot, logged, blazes;
     pthread_mutex_lock(&p106_mu);
     const float *all = p106_seen; const unsigned used = p106_used;
     pthread_mutex_unlock(&p106_mu);
@@ -3555,12 +3512,14 @@ static void p106_watch(unsigned total) {
         /* 212: a pitch far above play's light, so that the log tells whether it was seen */
         const float pitch = asked[2]; if (pitch > 0 && pitch < 0.6f && !(field[i] < 0.6f) && blazes < 60) { blazes++; LOGI("P147 a pitch far too bright: it at %.2f, players and stands at %.2f", pitch, v[0]); }
         field[i] = pitch;
+        /* 214 (P153): the pitch's light in this match, as the game made it; and the last picture of a match, held by the game while it draws nothing */
+        if (asked[5] >= 90) { own[0] = asked[4]; own[1] = pitch; }
         if (v[1] < 2) { cuts++; continue; }
         if (!(was > 0) || fabsf(v[0] - was) <= 0.03f * was) continue;
         moved++;
         if (logged < 200) { logged++; const unsigned n = (unsigned)(v[1] * 0.5f); LOGI("P106 light inside a shot: %.3f -> %.3f, %u pictures after the cut, %.0f %% replay or close shot", was, v[0], n, 100.0 * (v[1] - 2.0f * n)); }
     }
-    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u quick changes inside a shot, about %u cuts, %u changes between play and close shots", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds));
+    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u quick changes inside a shot, about %u cuts, %u changes between play and close shots; P153 this match's pitch: light %.3f by the game, level %.2f", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds), own[0], own[1]);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
@@ -3636,10 +3595,10 @@ static VKAPI_ATTR void VKAPI_CALL p106_sets(VkCommandBuffer cb, VkPipelineBindPo
     PFN_vkCmdBindDescriptorSets f = atomic_load_explicit(&p106_n_sets, memory_order_relaxed);
     if (p106_wait.cb && p106_wait.cb == cb) {
         if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && !first && n == 1 && !dn && sets) {
-            pthread_mutex_lock(&p103_mu); const uint32_t close = p103_scene == P101_SCENE_CLOSE; pthread_mutex_unlock(&p103_mu);
+            const uint64_t now = p99_now_ms(); pthread_mutex_lock(&p103_mu); const uint32_t is = p103_is(p103_scene, p103_ms, now, p103_since); pthread_mutex_unlock(&p103_mu);
             p106_cs.bind(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p106_cs.pipe);
             p106_cs.sets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p106_cs.layout, 0, 1, sets, 0, NULL);
-            p106_cs.push(cb, p106_cs.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &close);
+            p106_cs.push(cb, p106_cs.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &is);
             p106_cs.dispatch(cb, 1, 1, 1);
             const VkMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT };
             p106_cs.barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, NULL, 0, NULL);
@@ -3726,14 +3685,17 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
         if (!atomic_load_explicit(&p103_made, memory_order_relaxed)) { f(cb, vc, ic, fv, fi); return; }
         pthread_mutex_lock(&p103_mu);
         const int scene = p103_scene;
-        const float w = p103_weight, d = p103_depth(p103_scene, w, p103_ms, now, p103_since < 1000000u ? ++p103_since : p103_since);
+        const float w = p103_weight; if (p103_since < 1000000u) p103_since++;
+        /* 214: nothing drawn for half a second: the compute shader has seen whether the picture is still the last scene's, the vertex shader takes one end of the two depths by it */
+        const bool rest = atomic_load_explicit(&p106_cs_on, memory_order_acquire) && p103_lapsed(p103_ms, now, p103_since);
+        const float d = p103_depth(p103_scene, w, p103_ms, rest ? p103_ms : now, p103_since);
         pthread_mutex_unlock(&p103_mu);
         static atomic_uint shown[3], all;
         const unsigned as = d == 0 ? 0u : w > 0 ? 2u : 1u, k = atomic_fetch_add_explicit(&shown[as], 1, memory_order_relaxed) + 1, t = atomic_fetch_add_explicit(&all, 1, memory_order_relaxed) + 1;
         if (k == 1 || !(t % 3000)) LOGI("P103 pictures put on the screen so far: menus and videos as they were %u, play's curve %u, replays' and close shots' %u", atomic_load(&shown[0]), atomic_load(&shown[1]), atomic_load(&shown[2]));
         p106_watch(t);
         if (d == 0) { f(cb, vc, ic, fv, fi); return; }
-        z.minDepth = z.maxDepth = d;   /* which curve; no depth image here */
+        z.minDepth = rest ? 0 : d; z.maxDepth = d;   /* which curve; no depth image here */
         /* the first instance, 0 in the host and not read by its shaders, says replay or close shot to P106's */
         s(cb, 0, 1, &z); f(cb, vc, ic, fv, !fi && scene == P101_SCENE_CLOSE ? 1u : fi); s(cb, 0, 1, &was);
         return;
@@ -4624,7 +4586,6 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
     PFN_vkVoidFunction real = p126_route(name,vendor_device_proc(dev, name));
-    if(real&&atomic_load_explicit(&p151_on,memory_order_relaxed))real=p151_route(name,real,vendor_device_proc(dev,"vkCmdSetFragmentShadingRateKHR"));   /* P151 (118.40.213) */
     if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
