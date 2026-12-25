@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.207-FLASH-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.208-READS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -731,6 +731,7 @@ static struct tracked_memory *lookup_memory(VkDevice dev, VkDeviceMemory mem)
 }
 #include "mc7_p126_free_constants.h"
 static bool nx_compat_mode(void);
+static atomic_bool p140_records;   /* the device was made with scalarBlockLayout by us (P140) */
 /* P5: report native extension availability and actual enablement separately.
  * Never add a name to the advertised extension list. Only query once per
  * successful reviewed-host device; an unavailable inventory is not support. */
@@ -1137,6 +1138,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         if(p8&&p8_has_ext(&ci,"VK_KHR_maintenance6")){m6.pNext=s13.pNext;s13.pNext=&m6;}
         if(p8&&p8_has_ext(&ci,"VK_EXT_extended_dynamic_state3")){ds3.pNext=s13.pNext;s13.pNext=&ds3;}
         query(pd,&supported);
+        if(fc_title)c12.scalarBlockLayout|=s12.scalarBlockLayout;
         if(p8){
             /* Native feature enablement does not change the host's choice
              * of rendering or semaphore APIs; no new rendering commands. */
@@ -1229,6 +1231,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         fd |= add_fd;
         astc_ext |= add_astc;
     }
+    if(fc_title&&r==VK_SUCCESS)atomic_store(&p140_records,robust&&accepted==&ci&&ci.pNext==&c2&&c12.scalarBlockLayout);   /* P140 reads records of any size */
     if(free_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
@@ -2446,7 +2449,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
-#include "mc7_p139_costs.h"
+#include "mc7_p140_wide_reads.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2819,6 +2822,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             static atomic_uint mods,all;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,reads)+reads;
             if(k==1||!(k&(k-1)))LOGI("P138 texture reads: %u pixel shaders, %u reads",k,t);}
     }
+    /* P140 (118.40.208): and their buffers four values at a time (mc7_p140_wide_reads.h) */
+    uint32_t *wr=NULL;
+    static atomic_int wr_on=-1;int wro=atomic_load(&wr_on);
+    if(wro<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const char *e=getenv("MC7_FC_READS");wro=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&wr_on,wro);
+        if(p1_title("/0100C49025D3E000"))LOGI("P140 buffer reads of FC's pixel shaders: %s, records %s (MC7_FC_READS=0 off)",wro?"neighbours joined":"as the host made them",atomic_load(&p140_records)?"too":"not");}
+    if(wro>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        /* two materials need the registers more than the reads (counted offline: 345 -> 360 and 723 -> 855 with their records joined, 327 and 688 without) */
+        const bool tight=h==UINT64_C(0xb430be65e675fe4e)||h==UINT64_C(0xc4dad15c68193bc0);
+        size_t wn=0;unsigned was=0,now=0;wr=p140_wide_reads(ci->pCode,ci->codeSize/4,atomic_load(&p140_records)&&!tight,&wn,&was,&now);
+        if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
+            static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
+            if(k==1||!(k&(k-1)))LOGI("P140 buffer reads: %u pixel shaders, %u reads made %u",k,t,l);}
+    }
     uint32_t *nb=NULL;
     if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
         size_t on_words=0;unsigned rw=0;
@@ -2998,7 +3015,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(nb);free(pc);
+    free(nb);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
@@ -3119,7 +3136,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
-    if(dr==VK_SUCCESS&&out&&p139_on()&&mc7_dd_init()<=0)for(uint32_t i=0;i<n;i++)mc7_dd_note(out[i],&ci[i]);   /* P139's names */
     return dr;
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
@@ -3380,7 +3396,6 @@ static void p101_begin(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi) {
     pthread_mutex_unlock(&mu);
     if (k != P101_SHOW) return;
     const uint64_t now = p99_now_ms();
-    p139_picture(scene == P101_SCENE_CLOSE, now);
     pthread_mutex_lock(&p103_mu);
     if ((scene == P101_SCENE_CLOSE) != (p103_scene == P101_SCENE_CLOSE)) atomic_fetch_add_explicit(&p106_kinds, 1, memory_order_relaxed);
     p103_weight = p101_weight(p103_weight, scene); p103_scene = scene; p103_ms = now; p103_since = 0;
@@ -3714,7 +3729,6 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRende
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     if (bi) p99_area(bi->renderArea);
     p101_begin(cb, bi);
-    if (bi) p139_pass(bi->renderArea.extent.width);
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
 }
@@ -3731,7 +3745,6 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkR
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     p103_begin(cb, ri);
-    if (ri) p139_pass(ri->renderArea.extent.width);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (p106_later(cb, ri, f)) return;
     if (f) f(cb, ri);
@@ -3739,7 +3752,6 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRen
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
     p103_begin(cb, ri);
-    if (ri) p139_pass(ri->renderArea.extent.width);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (p106_later(cb, ri, f)) return;
     if (f) f(cb, ri);
@@ -3772,7 +3784,6 @@ static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
     if (f) f(cb);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
-    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS) p139_me.pipe = pipe;
     if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
         VkPipeline twin = p68_twin_find(pipe);
         if (twin) {
@@ -4563,7 +4574,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
     if (!name) return NULL;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)bridge_gdpa;
-    PFN_vkVoidFunction real = p139_wrap(dev,vendor_device_proc,name,p126_route(name,vendor_device_proc(dev, name)));
+    PFN_vkVoidFunction real = p126_route(name,vendor_device_proc(dev, name));
     if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));

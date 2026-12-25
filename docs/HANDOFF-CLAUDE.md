@@ -1139,3 +1139,15 @@ P139 (`mc7_p139_costs.h`, `MC7_FC_COSTS`): três quadros de cena com contagem de
 Ler no próximo log: `P139`, `P138 texture reads`, `P106 light inside a shot`, `P106 the game's picture`.
 Testes: `test_p138_p139.c`, `test_p138.frag`, casos novos em `test_p103_lvp.c`.
 Não testado em aparelho.
+
+## 118.40.208 — leituras de buffer de 4 em 4 nos pixel shaders do FC
+207 no aparelho (FC, 180 s). Usuário: melhorar mais o fps e os gargalos; dá para passar para a CPU? cache ajuda?
+Medido na 207: partida 47 a 54 fps (GPU 15 a 18 ms); cenas pesadas 20 a 27 fps (GPU p50 33 a 47 ms); outras 37 a 41. CPU: replay 9 a 15 ms, encoder 3 a 7 ms por quadro, ou seja, limite da GPU. Travadas de 259 a 818 ms na carga e na entrada de replay = 1.000 a 10.000 páginas voltando do swap. Nenhum aviso de clarão do P106.
+P139 respondeu e saiu: quase não há sobreposição (passe principal cobre 0,7 a 0,8 da tela); o custo está em cada pixel.
+P140 (`mc7_p140_wide_reads.h`, `MC7_FC_READS`): junta leituras vizinhas (mesmo vec4) de buffer constante (vec4[]) e de storage (uint[] com endereço `elemento*tamanho + campo + b - (b & -64)`). Storage passa por uma segunda visão do mesmo binding; registros que não são múltiplos de 16 (292) pedem `scalarBlockLayout`, ligado na criação do device (`p140_records`). Supõe que o buffer do jogo começa em múltiplo de 16.
+Decidido com a conta do Mesa: vale juntar em todo o shader (limitar por distância ou por quantos ficam abertos foi pior na maioria); compute fica fora (perde threads); os registros de `c07e20de` e `da640ad3` (nomes do host) ficam como eram (faltam registradores; no driver pelo hash do módulo `b430be65e675fe4e` e `c4dad15c68193bc0`).
+Igualdade: 20 pixel shaders do jogo desenhados no lavapipe com buffers aleatórios antes e depois, iguais bit a bit (os que descartam quase tudo, também sem o descarte), e o endereço de cada leitura comparado (55 mil, nenhuma diferença). Só local; no repositório fica `test_p140.c` com shaders sintéticos.
+Ideia examinada e deixada: tirar as barreiras ALL_COMMANDS do host entre quadros (talvez 2 a 5 ms, mas exige rastrear cada recurso).
+Ler no próximo log: `P140 buffer reads` (records too / not), fps e GPU das mesmas cenas.
+Testes: `test_p140.c`, `test_p140.vert`, `test_p140.frag`; `test_p138.c` separado do P139.
+Não testado em aparelho.
