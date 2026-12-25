@@ -45,7 +45,7 @@ static void begin(void){VkCommandBufferBeginInfo b={.sType=VK_STRUCTURE_TYPE_COM
 static int run(void){CK(vkEndCommandBuffer(cb));VkSubmitInfo s={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};if(vkQueueSubmit(queue,1,&s,fence))return 0;if(vkWaitForFences(dev,1,&fence,VK_TRUE,5000000000ull))return 0;CK(vkResetFences(dev,1,&fence));return 1;}
 static int cmp(const void *a,const void *b){const double x=*(const double *)a,y=*(const double *)b;return x<y?-1:x>y;}
 enum{DRAWS=6,MAXB=64};
-static int rule,stats;static VkQueryPool lit,ran;
+static int rule,stats,exact;static VkQueryPool lit,ran;
 typedef struct{char name[40];int cost,drv;int n;struct{int b,t;}b[MAXB];}item;
 static VkRenderPass rp[2];static VkFramebuffer fb[2];static VkBuffer ub,sb;static VkSampler smp,cmps;static VkDescriptorPool pool;
 typedef struct{VkPipeline p;VkPipelineLayout l;VkDescriptorSetLayout sl;VkDescriptorSet ds;double made;}pipe_t;
@@ -74,7 +74,7 @@ static int make(const char *dir,const item *it,int targets,int ours,pipe_t *o){
 static void count(const pipe_t *p,int targets,uint64_t *o){o[0]=o[1]=0;
  begin();vkCmdResetQueryPool(cb,lit,0,1);if(stats)vkCmdResetQueryPool(cb,ran,0,1);
  VkRenderPassBeginInfo b={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=rp[targets-1],.framebuffer=fb[targets-1],.renderArea={{0,0},{(uint32_t)W,(uint32_t)H}}};vkCmdBeginRenderPass(cb,&b,VK_SUBPASS_CONTENTS_INLINE);
- vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p->p);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p->l,0,1,&p->ds,0,NULL);vkCmdBeginQuery(cb,lit,0,0);if(stats)vkCmdBeginQuery(cb,ran,0,0);vkCmdDraw(cb,3,1,0,0);if(stats)vkCmdEndQuery(cb,ran,0);vkCmdEndQuery(cb,lit,0);vkCmdEndRenderPass(cb);
+ vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p->p);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p->l,0,1,&p->ds,0,NULL);vkCmdBeginQuery(cb,lit,0,exact?VK_QUERY_CONTROL_PRECISE_BIT:0);if(stats)vkCmdBeginQuery(cb,ran,0,0);vkCmdDraw(cb,3,1,0,0);if(stats)vkCmdEndQuery(cb,ran,0);vkCmdEndQuery(cb,lit,0);vkCmdEndRenderPass(cb);
  if(!run())return;if(stats)vkGetQueryPoolResults(dev,ran,0,1,8,o,8,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT);vkGetQueryPoolResults(dev,lit,0,1,8,o+1,8,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT);}
 /* the middle of several draws, each a render pass of its own so that none hides another; ms, or below 0 */
 static double draw(const pipe_t *p,int targets,int draws){
@@ -102,7 +102,7 @@ int main(int argc,char **argv){
  VkQueueFamilyProperties qf[8];uint32_t qn=8,q=0;vkGetPhysicalDeviceQueueFamilyProperties(pd,&qn,qf);while(q<qn&&!(qf[q].queueFlags&VK_QUEUE_GRAPHICS_BIT))q++;if(q==qn||!qf[q].timestampValidBits){say("ERRO: a GPU nao da o tempo\n");return 1;}
  if(qf[q].timestampValidBits<64)tmask=(1ull<<qf[q].timestampValidBits)-1;
  VkPhysicalDeviceFeatures have,fe={0};vkGetPhysicalDeviceFeatures(pd,&have);fe.robustBufferAccess=VK_TRUE;fe.imageCubeArray=have.imageCubeArray;fe.shaderImageGatherExtended=have.shaderImageGatherExtended;fe.shaderStorageImageExtendedFormats=have.shaderStorageImageExtendedFormats;fe.fragmentStoresAndAtomics=have.fragmentStoresAndAtomics;fe.samplerAnisotropy=have.samplerAnisotropy;fe.sampleRateShading=have.sampleRateShading;
- float one=1;VkDeviceQueueCreateInfo qi={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=q,.queueCount=1,.pQueuePriorities=&one};fe.pipelineStatisticsQuery=stats=have.pipelineStatisticsQuery;
+ float one=1;VkDeviceQueueCreateInfo qi={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=q,.queueCount=1,.pQueuePriorities=&one};fe.pipelineStatisticsQuery=stats=have.pipelineStatisticsQuery;fe.occlusionQueryPrecise=exact=have.occlusionQueryPrecise;
  uint32_t en=0;vkEnumerateDeviceExtensionProperties(pd,NULL,&en,NULL);VkExtensionProperties *ex=calloc(en+1,sizeof *ex);vkEnumerateDeviceExtensionProperties(pd,NULL,&en,ex);for(uint32_t i=0;i<en;i++)rule|=!strcmp(ex[i].extensionName,VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME);free(ex);
  static const char *const want[]={VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME};VkPhysicalDevicePipelineRobustnessFeaturesEXT rf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT,.pipelineRobustness=VK_TRUE};
  VkPhysicalDeviceVulkan12Features v12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,.pNext=rule?&rf:NULL,.scalarBlockLayout=VK_TRUE};
@@ -146,7 +146,7 @@ int main(int argc,char **argv){
    for(int i=0;i<4&&!fail;i++)if(turn[i]<kinds){const double m=draw(&pp[turn[i]],targets,DRAWS);if(m<0)fail=1;ms[turn[i]][k[turn[i]]++]=m;}
    uint64_t c[2];if(!fail)count(&pp[0],targets,c);
    if(fail){say("%d %s dado %d: a GPU nao terminou\nFALHOU %d\n",no,it.name,d,no);_exit(3);}
-   say("%d %s %d %d %.3f %.3f %.1f %d %d %.0f %.0f\n",no,it.name,targets,d,(ms[0][0]+ms[0][1])/2,kinds>1?(ms[1][0]+ms[1][1])/2:0,it.cost/100.0,stats?(int)(c[0]*100/(uint64_t)(W*H)):-1,(int)(c[1]*100/(uint64_t)(W*H)),pp[0].made,kinds>1?pp[1].made:0);
+   say("%d %s %d %d %.3f %.3f %.1f %d %d %.0f %.0f\n",no,it.name,targets,d,(ms[0][0]+ms[0][1])/2,kinds>1?(ms[1][0]+ms[1][1])/2:0,it.cost/100.0,stats?(int)(c[0]*100/(uint64_t)(W*H)):-1,exact?(int)(c[1]*100/(uint64_t)(W*H)):c[1]?100:0,pp[0].made,kinds>1?pp[1].made:0);
   }
   for(int i=0;i<kinds;i++){vkDestroyPipeline(dev,pp[i].p,NULL);vkDestroyPipelineLayout(dev,pp[i].l,NULL);vkDestroyDescriptorSetLayout(dev,pp[i].sl,NULL);}CK(vkResetDescriptorPool(dev,pool,0));
  }

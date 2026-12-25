@@ -17,7 +17,7 @@ echo "Teste MC7 numero 2: uns 2 minutos. Deixe a tela ligada e o jogo fechado."
   [ -n "$f" ] || f=$(grep -aE '^[0-9]+ ' parte.txt | tail -1 | cut -d' ' -f1)
   [ -n "$f" ] || { echo "parou sem dizer onde, codigo $r" >> saida.txt; break; }
   n=$((f+1)); v=$((v+1)); sleep 2; done; exit $r) & p=$!
-while kill -0 $p 2>/dev/null; do printf '\r%s linhas prontas ' "$(wc -l < saida.txt)"; sleep 1; done; wait $p; r=$?
+while kill -0 $p 2>/dev/null; do printf '\r%s linhas prontas ' "$(cat saida.txt parte.txt 2>/dev/null | wc -l)"; sleep 1; done; wait $p; r=$?
 { echo; echo "codigo $r"; echo "$(getprop ro.product.model) Android $(getprop ro.build.version.release)"
   for c in /sys/devices/system/cpu/cpufreq/policy*; do echo "$(basename "$c") max $(cat "$c/scaling_max_freq" 2>/dev/null) de $(cat "$c/cpuinfo_max_freq" 2>/dev/null)"; done
   grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo; } >> saida.txt 2>/dev/null
