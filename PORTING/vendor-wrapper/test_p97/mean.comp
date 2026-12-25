@@ -1,5 +1,5 @@
 #version 450
-#ifdef EYE
+#if defined(EYE)||defined(STEADY)
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #endif
@@ -99,6 +99,41 @@ void adapt(Eye e,float w,float change){
   e.want=fine?want:0.0; e.exposure=fine?game:0.0; e.scene=fine?w:0.0; e.age=age; e.still=still; e.valid=fine?min(e.valid+1.0,1e6):0.0;
 }
 #endif
+// STEADY (P159, 118.40.220): what is handed on holds still inside a shot, see mc7_p159_steady.h. The exposure stays the game's, both numbers of it.
+#ifdef STEADY
+layout(constant_id=2) const uint AT_LOW=0u;
+layout(constant_id=3) const uint AT_HIGH=0u;
+// natural logs, but the counts. held: what was handed on last; scene: what was measured; valid: pictures since the start; age: since the last cut; cuts: share of pictures that are
+// cuts; kind: from the driver, 2 a menu; stay, like: this picture's share of tiles that stayed, and how far its tiles go up and down with the last one's
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Meter {
+  float held,scene,valid,age, cuts,stay,like,spare0, spare1,spare2,spare3,spare4, spare5,kind,spare6,spare7; float was[256]; };
+// In 97 s of the 219 run's videos, in tiles like these: at the 13 cuts looked at, like was 0.32 at the most and stay 0.29; inside shots like was 0.84 and more in 99 of 100
+// pictures; where the advertising boards change all at once, 0.29 to 0.97 with stay 0.46 at the least when it was under 0.45.
+const float SAME=0.08,STAY=0.40,LIKE=0.45,LOT=0.5,LOTS=0.55;
+const float MIDDLE=5.0;            // about where the logs are, so that the squares keep their digits
+const float MOST=0.12;              // what one tile's change counts for at most, inside a shot
+const float MIXES=0.3;              // the same while the whole picture turns into another one, which a board that changes in one step is not
+const float DRIFT=0.006,FAR=0.02;   // how much of what is left between the two is closed a picture; more when it is a lot
+shared vec4 moved[256];             // stayed; moved a lot; change, held within MOST; the last one's log
+shared vec4 both[256];              // this picture's log, squared, times the last one's; the last one's, squared (its mean is kept)
+float steady(Meter e,float w,vec4 m,vec4 b,float last){
+  bool first=!(e.valid>0.0);
+  if(first){ e.cuts=0.0; e.held=w; }
+  float va=b.w-last*last,vb=b.y-b.x*b.x,like=min(va,vb)>1e-3?(b.z-last*b.x)/sqrt(va*vb):0.0;
+  bool cut=first||(like<LIKE&&m.x<STAY)||m.y>LOTS;
+  e.cuts+=((cut?1.0:0.0)-e.cuts)*0.05;
+  float age=cut?0.0:min(e.age+1.0,1e6),to=w;
+  if(first)e.like=1.0;
+  if(!cut&&e.kind!=2.0&&e.cuts<=0.4){                         // more cuts than that: two views measured in turns
+    to=e.held+m.z; float d=w-to,by=age<4.0?0.5:age<12.0?0.12:DRIFT+FAR*smoothstep(0.9,1.8,abs(d));
+    by=max(by,MIXES*(1.0-smoothstep(0.8,0.98,max(like,e.like))));   // two pictures running: one shot dissolves into another, or a wipe
+    to+=by*d;
+  }
+  bool fine=abs(w)<50.0&&abs(to)<50.0;                        // false for what is not a number: as measured
+  e.held=fine?to:0.0; e.scene=fine?w:0.0; e.age=age; e.stay=fine?m.x:0.0; e.like=fine?like:0.0; e.valid=fine?min(e.valid+1.0,1e6):0.0;
+  return fine?to-w:0.0;
+}
+#endif
 layout(local_size_x=256) in;
 layout(set=0,binding=3,std140) uniform C3 { vec4 c3[4096]; };
 layout(set=0,binding=4,std140) uniform C0 { vec4 c0[4096]; };
@@ -122,6 +157,11 @@ void main(){
   moved[i]=0.0;
   if(take){ float d=abs(v.w-eye.was[i]); moved[i]=d<1.0?d:1.0; eye.was[i]=v.w; }
 #endif
+#ifdef STEADY
+  Meter meter=Meter(uvec2(AT_LOW,AT_HIGH));
+  moved[i]=vec4(0.0); both[i]=vec4(0.0);
+  if(take){ float was=meter.was[i],d=v.w-was,x=v.w-MIDDLE,y=was-MIDDLE; moved[i]=vec4(abs(d)<SAME?1.0:0.0,abs(d)<LOT?0.0:1.0,d>-MOST?d<MOST?d:MOST:-MOST,y); both[i]=vec4(x,x*x,x*y,y*y); meter.was[i]=v.w; }
+#endif
 #ifdef GRASS
   float k0=take?grass(v.xyz):0.0,l0=dot(v.xyz,Y);
   green[i]=vec4(k0>0.0?k0*vec3(l0,v.w,1.0):vec3(0.0),take&&l0>1e-4&&v.w>-13.0?log(l0)-v.w:100.0);
@@ -132,6 +172,9 @@ void main(){
 #ifdef EYE
       moved[i]+=moved[i+k];
 #endif
+#ifdef STEADY
+      moved[i]+=moved[i+k]; both[i]+=both[i+k];
+#endif
 #ifdef GRASS
       green[i]=vec4(green[i].xyz+green[i+k].xyz,min(green[i].w,green[i+k].w));
 #endif
@@ -140,6 +183,9 @@ void main(){
   if(i==0u){ precise float r=1.0/max(count[0],MARK); precise vec4 m=r*sums[0];
 #ifdef EYE
     adapt(eye,m.w,moved[0]*r);
+#endif
+#ifdef STEADY
+    float by=steady(meter,m.w,moved[0]*r,both[0]*r,moved[0].w*r); m=vec4(m.xyz*exp(by),m.w+by);
 #endif
 #ifdef GRASS
     m=metered(m,green[0].xyz,r,green[0].w);

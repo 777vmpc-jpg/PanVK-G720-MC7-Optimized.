@@ -1237,6 +1237,13 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.220 — luz parada quando as placas mudam (P159) e devolução de memória sem esperar a GPU (P160)
+219-CUT no aparelho (17:10 e 17:37, 4 vídeos): o clarão de 3 quadros nos cortes sumiu. Sobrou a luz que sobe/desce DENTRO da tomada: o jogo mede a tela inteira, com as placas de publicidade (vídeo 5a051a51 aos 33,5 s e 22,1 s).
+P159: módulo `mean.comp -DSTEADY` no lugar do da P97 (só ele, comparação exata); a exposição continua a do jogo, muda só a medida entregue. Corte = correlação dos blocos < 0,45 e < 40 % parados, ou > 55 % mudaram muito. `MC7_FC_STEADY=0` desliga. `P95_MAGIC` não muda (o módulo não vai para a biblioteca).
+P160: o endereço de um pool devolvido fica reservado (PROT_NONE), o que permite `DM_VK_DEFER_FREE=1` do próprio app (sem espera pela GPU); `dm-giveback` com nice -8. `MC7_POOL_ROOM=0` desliga. Nenhuma cerca é forjada.
+Ler no próximo log: `P159 FC exposure: what the game measures holds still`, `P159 exposure: in N pictures`, `P160 memory the game gives back`; no log do app: `the driver keeps a pool's range reserved after vkFreeMemory`, `DM_VK_DEFER_FREE=1`, e `waited for give-backs` nos [longframe] (antes 46 em 142 s, 1690 ms).
+Aberto: quadros de ~30 ms a cada 5 a 14 no jogo (thread de apresentação esperando na fila); `DM_VK_PRESENT_PREWAIT=0` nunca foi medido no aparelho. FPS de cenas: GPU 22 a 31 ms, sem ganho nesta versão.
+
 ## 118.40.219 — a luz no corte volta a ser a do jogo (P156 desligada)
 218-WHITE2 no aparelho (15:33 e 16:28, com vídeo). Defeito real no vídeo: jogo -> cena, 3 quadros ~3x claros demais; começo da fusão cena -> jogo, 3 quadros a ~0,3 da luz, inclusive a imagem antiga congelada. Em ~120 cortes de vídeos anteriores à 217 não existe.
 Causa: a exposição do jogo são dois números (o da cena e `c3[4].x`); a 174 só gravou o primeiro, que atrasa; o segundo compensa. A P156 desfazia a compensação (limite de e^1, o resto vazava). Não voltar a mexer na exposição no HDR sem gravar os DOIS números quadro a quadro.

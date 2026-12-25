@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.219-CUT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.220-STEADY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -871,6 +871,8 @@ static bool p68_hold_on(void){
 #include "mc7_narrow_rt.h"
 #include "mc7_p119_shade.h"
 #include "mc7_p156_eye.h"
+#include "mc7_p159_steady.h"
+#include "mc7_p160_room.h"
 #include "mc7_denorm.h"
 #include "mc7_defer_destroy.h"
 #include "mc7_tbuf_refresh.h"
@@ -2217,10 +2219,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_unmap2(
         struct timespec t0={0},t1={0},t2={0};
         clock_gettime(CLOCK_MONOTONIC,&t0);
         size_t released=m->alias_size;
-        const bool keep_room = (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) != 0;
+        const bool keep_room = (info->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) != 0 || (nx_compat_mode() && p160_on());   /* P160 */
+        const int helper = p160_on() ? p160_thread() : 0;
+        if (helper) LOGI("P160 memory the game gives back: its address stays reserved, the host need not wait for the GPU (DM_VK_DEFER_FREE=%s); the thread that copies it %s", getenv("DM_VK_DEFER_FREE") ? getenv("DM_VK_DEFER_FREE") : "unset", helper > 0 ? "has the priority of those that wait" : "keeps its priority");
         mc7_hr_close_begin();   /* P118: not under a direct copy of it */
-        const bool closed = keep_room ? mmap(m->alias, m->alias_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED
-                                      : !munmap(m->alias, m->alias_size);
+        const bool closed = p160_close(m->alias, m->alias_size, keep_room);
         mc7_hr_close_end(m->alias, m->alias_size, true);
         if (!closed) return VK_ERROR_MEMORY_MAP_FAILED;
         if (keep_room) p18_note_reservation((uintptr_t)m->alias,m->alias_size);
@@ -3540,6 +3543,16 @@ static unsigned p158_white(void) {
     }
     return (unsigned)k;
 }
+/* P159 (118.40.220): see mc7_p159_steady.h. */
+static uint32_t *p159_module(VkDevice dev, const uint32_t *w, size_t n, size_t *on) {
+    static atomic_uint made; const char *e = getenv("MC7_FC_STEADY"); char err[160] = ""; uint64_t at = 0;
+    const bool want = !(e && !strcmp(e, "0"));
+    if (want && atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
+    uint32_t *o = at ? p159_steady(w, n, at, on) : NULL;
+    if (o && mc7_spv_validate(o, *on, err, sizeof err) != 1) { free(o); o = NULL; }
+    if (atomic_fetch_add(&made, 1) < 4) LOGI("P159 FC exposure: what the game measures %s (MC7_FC_STEADY=0 off)%s%s", o ? "holds still inside a shot, boards that change count for little; the exposure stays the game's" : want ? "is left as it is: not possible here" : "is left as it is", *err ? ", " : "", err);
+    return o;
+}
 /* The module to make in the place of w (malloc'd), NULL to make w. */
 static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *on) {
     static atomic_int told; static atomic_uint made[P156_PICTURE + 1];
@@ -3548,6 +3561,7 @@ static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *
     const char *e = getenv("MC7_FC_EYE"); char err[160] = "";
     const bool eye = e && !strcmp(e, "1");   /* 219: off unless asked for, see mc7_p156_eye.h */
     if (!eye && !atomic_exchange(&told, 1)) LOGI("P156 FC exposure: the game's own, untouched (219); P158 whites in the sun held back by %u (MC7_FC_WHITE)", p158_white());
+    if (!eye && what == P156_MEAN) return p159_module(dev, w, n, on);
     if (!eye && (what != P156_PICTURE || !p158_white())) return NULL;
     const bool store = atomic_load(&p106_can); uint64_t at = 0;
     if (eye && atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
@@ -3559,10 +3573,29 @@ static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *
     if (k <= 8) LOGI("%s: %s, no. %u: %s (%zu -> %zu words)%s%s%s", eye ? "P156 FC exposure without the game's delay" : "P158 FC whites", name[what], k, o ? "in place" : "left as it is", n, o ? *on : n, eye && !store ? "; the game's last factor not read" : "", *err ? ", " : "", err);
     return o;
 }
+/* For the log, from the present thread: how often what was measured jumped inside a shot, and how often what the game was told did. */
+static void p159_watch(const volatile float *e, unsigned total) {
+    static float last[3]; static unsigned seen, cuts, jumps, told; static float most;
+    if (!e || !(e[P159_VALID] >= 3)) return;
+    const float now[3] = { e[P159_SCENE], e[P159_HELD], e[P159_AGE] };
+    if (now[2] != last[2]) {
+        seen++;
+        if (now[2] < last[2]) cuts++;
+        else if (now[2] - last[2] < 2) {
+            const float g = fabsf(now[0] - last[0]);
+            if (g > 0.1f) { jumps++; if (g > most) most = g; }
+            if (fabsf(now[1] - last[1]) > 0.1f) told++;
+        }
+        memcpy(last, now, sizeof last);
+    }
+    if (!(total % 1500) && seen) LOGI("P159 exposure: in %u pictures and %u cuts the light measured jumped %u times inside a shot (by up to %.2f), what the game was told %u times; now %.2f measured, %.2f told", seen, cuts, jumps, most, told, now[0], now[1]);
+}
 /* For the log, from the present thread: how often the game's exposure jumped inside a shot, and how often what is shown did. */
 static void p156_watch(unsigned total) {
     static float last[3]; static unsigned game, ours, cuts, seen; static float most;
     const volatile float *e = atomic_load_explicit(&p156_seen, memory_order_acquire);
+    static int eye = -1; if (eye < 0) { const char *x = getenv("MC7_FC_EYE"); eye = x && !strcmp(x, "1"); }
+    if (!eye) { p159_watch(e, total); return; }
     if (!e || !(e[P156_VALID] >= 3)) return;
     const float now[3] = { e[P156_EXPOSURE], e[P156_WANT], e[P156_AGE] };
     if (now[2] != last[2]) {
@@ -5931,6 +5964,7 @@ static void mc7_performance_defaults(void)
         if(!getenv("DM_VK_BAR_NARROW"))setenv("DM_VK_BAR_NARROW","1",0);
         if(!getenv("DM_VK_WORKER"))setenv("DM_VK_WORKER","1",0);
         if(!getenv("DM_VK_WORKER_FRAMES"))setenv("DM_VK_WORKER_FRAMES","1",0);
+        if(p160_on())setenv("DM_VK_DEFER_FREE","1",0);   /* P160 (118.40.220) */
         if(!getenv("DM_VK_PREWARM_OVERLAP"))setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(!getenv("DM_VK_PREWARM_MEM_MB"))setenv("DM_VK_PREWARM_MEM_MB",p1_new_host(build)?"2560":"2048",0);
         if(p1_new_host(build)){

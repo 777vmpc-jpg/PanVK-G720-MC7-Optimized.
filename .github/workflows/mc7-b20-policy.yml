@@ -1,7 +1,7 @@
-name: MC7 219 cut driver policy
+name: MC7 220 steady driver policy
 on:
   push:
-    branches: [mali/mc7-219-cut]
+    branches: [mali/mc7-220-steady]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
