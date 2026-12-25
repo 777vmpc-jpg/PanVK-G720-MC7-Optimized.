@@ -379,10 +379,10 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
  printf("P106 %s held: a dissolve and a wipe, measured %.4f from one picture to the next, shown %.4f\n",name,m,jump);WANT(jump<fast&&m>2*STEP);
  for(int i=0;i<90;i++)held_draw(b,0);
  WANT(NEAR(k[at_],due(cs,.7),4e-3));shot(20,.62f,.2f);held_draw(b,0);WANT(AGE==0&&NEAR(k[at_],due(cs,.7),2e-3));shot(0,0,.75f);held_draw(b,0);held_draw(b,0);for(int i=0;i<90;i++)held_draw(b,0);}
- /* 207: the pitch twice as bright while the picture still moves, so no cut is seen: a white blaze of some 35 pictures before, over in 8 now; and a wiped card alone is no reason for anything */
+ /* 207: the pitch twice as bright while the picture still moves, so no cut is seen: a white blaze of some 35 pictures before, over in 8 now (the stand darker, so that it is not the same picture lighter all over: that is met at once, 216, settles()); and a wiped card alone is no reason for anything */
  if(cs){
   shot(20,.40f,.25f);for(int i=0;i<90;i++)held_draw(b,0);
-  const double from=k[at_];shot(20,.50f,.25f);held_draw(b,0);shot(20,.80f,.40f);int n=0;held_draw(b,0);const double want=due(cs,.7);WANT(AGE==0&&k[at_]-want>.08);
+  const double from=k[at_];shot(20,.50f,.25f);held_draw(b,0);shot(20,.80f,.10f);int n=0;held_draw(b,0);const double want=due(cs,.7);WANT(AGE==0&&k[at_]-want>.08);
   while(n<40&&k[at_]>want*1.08){held_draw(b,0);n++;}
   printf("P106 %s held: a brighter pitch seen moving, %.3f to %.3f: within 8 %% after %d more pictures\n",name,from,want,n);WANT(n<=10);
   for(int i=0;i<90;i++)held_draw(b,0);
@@ -475,6 +475,20 @@ static int last_picture(const char *name,const uint32_t *hv,size_t hvn,const uin
  light_cs=VK_NULL_HANDLE;if(bad)printf("FAIL P153 the last picture (%d)\n",bad);
  return bad;
 }
+/* 216: a cut, and the game's exposure finding its place over the next pictures, up or down: the level is what each of them asks for, so that nothing blinks. The picture moves a little. */
+static int settles(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
+ size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;const double tone=P119_EVEN/100.0;
+ uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);told=2;lift_=P124_RAISE/100.0;
+ for(int r=0;r<4;r++){static const float way[2][8]={{.74f,.96f,1.08f,1.14f,1.16f,1.16f,1.16f,1.16f},{1.25f,1.08f,.99f,.95f,.94f,.94f,.94f,.94f}};double far=0,wide=0;
+  memset(kept+16,0,64);shot(18,.40f,.55f);for(int i=0;i<20;i++)held_draw(b,1);
+  for(int i=0;i<8;i++){const float g=way[r&1][i];shot(r<2?11:0,.52f*g,(r<2?.30f:.45f)*(g+.006f*(float)(i%3-1)));held_draw(b,1);own_light=k[8];own_n=k[9];(void)level_of(tone);own_light=.155;own_n=0;
+   if(!i)bad+=k[1]>=2;
+   far=fmax(far,k[0]-others_);wide=fmax(wide,others_-k[0]);if(r<2){far=fmax(far,k[PITCH_AT]-field_);wide=fmax(wide,field_-k[PITCH_AT]);}}
+  printf("P106 %s, after a cut%s, the game's exposure going %s: at most %.3f over what each picture asks for, %.3f under\n",name,r<2?"":" (no pitch)",r&1?"down":"up",far,wide);
+  bad+=far>.035||((r&1)&&r<2&&wide>.06);}
+ light_cs=VK_NULL_HANDLE;lift_=0;if(bad)printf("FAIL 216 after a cut (%d)\n",bad);return bad;
+}
 int main(int c,char **v){
  assert(c==5||c==13);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
  passes();
@@ -540,9 +554,9 @@ int main(int c,char **v){
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
   assert(p119_even(NULL)==115&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==115);

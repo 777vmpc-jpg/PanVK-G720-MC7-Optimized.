@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Test of mc7_tbuf_mirror.h for two live images of one shape (118.40.201). In the 199 and 200 runs a second 16384x16 image of 8-byte texels, written by the GPU every few
  * frames, was offered the first one's storage as a guess, refused it after three uploads and was offered it again, 978 times in 236 s: its own storage was never looked
- * for, so it was drawn from the host's late bytes. usage: test-tbuf-twins [q]   (q: the second one's first uploads say nothing at all, as in the 196 run) */
+ * for, so it was drawn from the host's late bytes. In the 214 and 215 runs it had 6 uploads in five minutes, too few for it to refuse anything (118.40.216).
+ * usage: test-tbuf-twins [q|l|r]   (q: the second one's first uploads say nothing at all, as in the 196 run; l: it is made after the first one's last upload, as one that
+ * takes its place would be, and may be offered that storage once; r: its uploads are rare) */
 #define main tbuf_mirror_main
 #include "test_tbuf_mirror.c"
 #undef main
 int main(int argc,char **argv){
-    const int quiet=argc>1&&argv[1][0]=='q';
+    const int quiet=argc>1&&argv[1][0]=='q',later=argc>1&&argv[1][0]=='l',rare=argc>1&&argv[1][0]=='r';
     setenv("MC7_TBUF_MIRROR","1",1);
     CHECK(mc7_tm_on()==1);
     PFN_vkMapMemory map=(PFN_vkMapMemory)wrap("vkMapMemory",f_map);
@@ -39,6 +41,7 @@ int main(int argc,char **argv){
     fill(pool+SRC,SZ,5);VkBufferCopy all={SRC,A,SZ};cbuf(cb,PB,PB,1,&all);memcpy(pool+A,pool+SRC,SZ);
     memcpy(scr+0x100,pool+A,SZ);up(cb,SC,first,VK_IMAGE_LAYOUT_GENERAL,1,&host);up(cb,SC,first,VK_IMAGE_LAYOUT_GENERAL,1,&host);
     CHECK(IM(first)->base==pool+A&&!IM(first)->weak);
+    if(later)IM(second)->made=++mc7_tm_turn;
     /* the second one: a ring of four slots, one written by the GPU before each of the host's uploads, which are one slot behind */
     uint8_t *late=calloc(1,SZ);CHECK(late);
     unsigned known_at=0,took=0;const uint8_t *was=NULL;
@@ -49,6 +52,7 @@ int main(int argc,char **argv){
         memcpy(scr+0x100,late,SZ);up(cb,SC,second,VK_IMAGE_LAYOUT_GENERAL,1,&host);
         memcpy(pool+B+o,pool+SRC,N);memcpy(late,pool+B,SZ);
         struct mc7_tm_img *im=IM(second);
+        if(rare)im->asked-=im->asked>1000?1000:im->asked;                 /* a second goes by */
         if(im->base==pool+A&&was!=pool+A)took++;
         was=im->base;
         if(im->base==pool+B&&!known_at)known_at=f+1;
@@ -56,8 +60,8 @@ int main(int argc,char **argv){
         for(int q=up0;q<n_up&&q<1024;q++)if(up_log[q].img==second)CHECK(up_log[q].buf==PB&&up_log[q].r[0].bufferOffset>=B&&up_log[q].r[0].bufferOffset<B+SZ);   /* never the first one's bytes */
     }
     printf("offered the first one's storage %u times, its own known at upload %u%s\n",took,known_at,quiet?" (24 quiet ones first)":"");
-    CHECK(took<=1);
-    CHECK(known_at&&known_at<=(quiet?36u:12u));
+    CHECK(took==(later?1u:0u));
+    CHECK(known_at&&known_at<=(quiet?36u:rare?3u:12u));
     CHECK(IM(second)->base==pool+B&&IM(first)->base==pool+A);
     /* a copy into its storage is in its rows at the next pass */
     VkBufferCopy c={SRC,B+N,N};cbuf(cb,PB,PB,1,&c);

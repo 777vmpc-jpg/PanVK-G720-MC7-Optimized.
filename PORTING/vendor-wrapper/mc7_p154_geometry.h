@@ -1,22 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* P154 (118.40.215): FC 27's vertex and compute shaders reach their buffers in fewer steps.
+/* P154 (118.40.215, 216): FC 27's vertex shaders, and the two that move its players, reach their buffers in fewer steps.
  *
  * A close scene or a replay costs almost the same at 1000x568 as at 1920x1080: its weight is not the pixels but the players and the crowd, up to 1.3 million indices in
  * each of three passes. Before that two compute shaders move every vertex by its four bones: 3883 groups of 64 in a heavy picture, 2.7 ms, which is what their 73
  * reads and writes a vertex take when the memory unit does nothing else. ARM's compiler for this GPU counts 73 -> 25 for them, 18 -> 9 for a mesh with its matrix in
  * a buffer (that is every pass of it: depth, shadow, picture), and a fifth to a third off their arithmetic, most of which works out addresses.
  *
- *  1. What the console reads from them as four values is read as four values: P140, which until now looked at pixel shaders only. (Constant buffers stay as they are.)
- *  2. Everything else that stands side by side (a position of three values, a tangent of two, and what is written back) says so. The host writes the address of every
- *     value on its own, (x + 4 - (b & -64)) >> 2 beside (x - (b & -64)) >> 2, and a compiler may not know that one follows the other. Here the second becomes the
- *     first + 1; the compiler then makes one access of them. Nothing is moved and nothing is assumed about where a buffer begins: the same places as before are read
- *     and written, in the same order.
+ * What stands side by side (a row of a matrix, a position of three values, a tangent of two, and what is written back) says so. The host writes the address of every
+ * value on its own, (x + 4 - (b & -64)) >> 2 beside (x - (b & -64)) >> 2, and a compiler may not know that one follows the other. Here the second becomes the
+ * first + 1; the compiler then makes one access of them. Nothing is moved and nothing is assumed about where a buffer begins: the same places as before are read
+ * and written, in the same order.
+ *
+ * 216: the user saw glitches in the crowd with 215. Nothing in the run points here, but two things of 215 rested on more than this and are gone. Rows of four were read
+ * through a second view of the buffer as P140 does it for pixel shaders, which needs the buffer to begin at a multiple of 16 and says nothing of what is written in between
+ * (offline the rows alone give 97 % of the gain: 14374 -> 8139 cycles of the memory unit over 228 vertex shaders, 7924 with both). And every compute shader went through here,
+ * the lists of what is drawn among them: now only those with P154_MOVES or more reads and writes in rows, the two that move the players (73 and 67).
  *
  * The values are the same to the bit, and positions stay the same between the passes (P82's Invariant is kept). MC7_FC_GEOMETRY=0 off. */
 #ifndef MC7_P154_GEOMETRY_H
 #define MC7_P154_GEOMETRY_H
 #include "mc7_p140_wide_reads.h"
-enum { P154_GROUPS=512,P154_USES=2048,P154_SPAN=12,P154_TERMS=8 };
+enum { P154_MOVES=60,P154_GROUPS=512,P154_USES=2048,P154_SPAN=12,P154_TERMS=8 };
 struct p154_sum { uint32_t t[P154_TERMS],by[P154_TERMS];unsigned n;uint32_t k; };                  /* each t times its by, added up, and k: all of it modulo 2^32, as the shader counts */
 struct p154_group { uint32_t var,blk,fn,lane;struct p154_sum s;uint32_t lo,hi;unsigned uses;size_t at;uint32_t base;bool twice; };   /* lane: the id of the first one's number; lo, hi: bytes */
 struct p154_use { size_t at;uint32_t group,k; };
@@ -107,11 +111,11 @@ done:
     if(!out)*uses=*groups=0;
     free(todo);free(seen);free(g);free(u);p140_free(p);free(p);return out;
 }
-/* Both, for a vertex (0) or compute (5) shader; NULL: it stays as it is. reads, wide: P140's; uses, rows: the second part's */
-static uint32_t *p154_geometry(const uint32_t *w,size_t n,uint32_t stage,size_t *on,unsigned *reads,unsigned *wide,unsigned *uses,unsigned *rows){
-    *on=0;*reads=*wide=*uses=*rows=0;if(stage!=0&&stage!=5)return NULL;
-    size_t an,bn;uint32_t *a=p140_join(w,n,stage,false,true,&an,reads,wide),*b=p154_rows(a?a:w,a?an:n,stage,&bn,uses,rows);
-    if(b){free(a);*on=bn;return b;}
-    *on=an;return a;
+/* For a vertex (0) or compute (5) shader; NULL: it stays as it is. */
+static uint32_t *p154_geometry(const uint32_t *w,size_t n,uint32_t stage,size_t *on,unsigned *uses,unsigned *rows){
+    *on=0;*uses=*rows=0;if(stage!=0&&stage!=5)return NULL;
+    uint32_t *o=p154_rows(w,n,stage,on,uses,rows);
+    if(o&&stage==5&&*uses<P154_MOVES){free(o);*on=0;*uses=*rows=0;return NULL;}
+    return o;
 }
 #endif

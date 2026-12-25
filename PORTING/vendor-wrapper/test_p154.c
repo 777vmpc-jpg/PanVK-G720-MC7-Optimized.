@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * P154 (118.40.215). argv: out-prefix, then modules (vertex or compute, test_p154.comp's bindings). Each runs as it is and as P154 leaves it, on a software driver, over
- * random buffers that begin at any multiple of 4 past a multiple of 64 (the matrices at multiples of 16): every buffer must be the same to the bit afterwards. Matrices
- * that begin 4 bytes past must show in the joined reads and must not in the rows alone. Modules cut short or with random words in them are never read outside. */
+ * random buffers that begin at any multiple of 4 past a multiple of 64: every buffer must be the same to the bit afterwards. (216: rows alone; a compute shader with few of
+ * them, as this one, is left as it is by p154_geometry.) Modules cut short or with random words in them are never read outside. */
 #include <assert.h>
 #include <stdio.h>
 #include <vulkan/vulkan.h>
@@ -52,26 +52,23 @@ static void run(VkPipeline p,bool compute,uint32_t turn,uint32_t rest,uint8_t *o
     for(int i=1;i<BUFS;i++)memcpy(out+(size_t)(i-1)*SB,map[i],SB);
 }
 static void hurt(const uint32_t *w,size_t n,uint32_t stage){                              /* cut short or with random words in it: never read outside */
-    size_t on;unsigned r,q,u,g;
-    for(size_t k=0;k<n;k+=k<400?1:7){uint32_t *s=malloc(k?k*4:4);memcpy(s,w,k*4);free(p154_geometry(s,k,stage,&on,&r,&q,&u,&g));free(s);}
+    size_t on;unsigned u,g;
+    for(size_t k=0;k<n;k+=k<400?1:7){uint32_t *s=malloc(k?k*4:4);memcpy(s,w,k*4);free(p154_rows(s,k,stage,&on,&u,&g));free(s);}
     uint32_t *s=malloc(n*4);srand(1);
-    for(int t=0;t<3000;t++){memcpy(s,w,n*4);for(int j=0;j<3;j++)s[3+(size_t)rand()%(n-3)]=t&1?(uint32_t)rand():w[5+(size_t)rand()%(n-5)];free(p154_geometry(s,n,stage,&on,&r,&q,&u,&g));}
-    free(s);assert(!p154_geometry(w,n,5-stage,&on,&r,&q,&u,&g)&&!on&&!r&&!q&&!u&&!g&&!p154_geometry(w,n,4,&on,&r,&q,&u,&g)&&!p154_geometry(NULL,9,stage,&on,&r,&q,&u,&g)&&!p154_rows(w,4,stage,&on,&u,&g));
+    for(int t=0;t<3000;t++){memcpy(s,w,n*4);for(int j=0;j<3;j++)s[3+(size_t)rand()%(n-3)]=t&1?(uint32_t)rand():w[5+(size_t)rand()%(n-5)];free(p154_rows(s,n,stage,&on,&u,&g));}
+    free(s);assert(!p154_rows(w,n,5-stage,&on,&u,&g)&&!on&&!u&&!g&&!p154_geometry(w,n,4,&on,&u,&g)&&!p154_geometry(NULL,9,stage,&on,&u,&g)&&!p154_rows(w,4,stage,&on,&u,&g));
 }
 int main(int c,char **v){
     assert(c>2);setup();const size_t all=(size_t)SB*(BUFS-1);uint8_t *a=malloc(all),*b=malloc(all);
     for(int i=2;i<c;i++){
-        size_t n,on,nn;unsigned r,q,u,g,u2,g2;uint32_t *w=load(v[i],&n),stage=9;for(size_t k=5;k<n;k+=w[k]>>16)if((w[k]&65535u)==S140_ENTRY)stage=w[k+1];
-        uint32_t *was=malloc(n*4);memcpy(was,w,n*4);uint32_t *o=p154_geometry(w,n,stage,&on,&r,&q,&u,&g),*rows=p154_rows(w,n,stage,&nn,&u2,&g2);
-        assert(o&&rows&&!memcmp(w,was,n*4));printf("P154 %s: %u reads made %u; %u reads and writes in %u rows (%u in %u without the joined reads)\n",v[i],r,q,u,g,u2,g2);
-        assert(r>=24&&q*4==r&&u>=12&&g>=4&&u2>=r&&g2>=6);
-        for(int k=0;k<2;k++){char nm[512];snprintf(nm,sizeof nm,"%s%d-%d.spv",v[1],i-2,k);FILE *f=fopen(nm,"wb");assert(f&&fwrite(k?rows:o,4,k?nn:on,f)==(k?nn:on));fclose(f);}
-        const bool cs=stage==5;const VkPipeline p0=pipeline(w,n,cs),p1=pipeline(o,on,cs),p2=pipeline(rows,nn,cs);bool shows=false;
-        for(uint32_t t=0;t<12;t++){
-            run(p0,cs,t,t%4*16,a);run(p1,cs,t,t%4*16,b);assert(!memcmp(a,b,all));run(p2,cs,t,t%4*16,b);assert(!memcmp(a,b,all));
-            run(p0,cs,t,4,a);run(p1,cs,t,4,b);shows=shows||memcmp(a,b,all);run(p2,cs,t,4,b);assert(!memcmp(a,b,all));
-        }
-        assert(shows);hurt(w,n,stage);free(o);free(rows);free(w);free(was);
+        size_t n,on,nn;unsigned u,g,u2,g2;uint32_t *w=load(v[i],&n),stage=9;for(size_t k=5;k<n;k+=w[k]>>16)if((w[k]&65535u)==S140_ENTRY)stage=w[k+1];
+        uint32_t *was=malloc(n*4);memcpy(was,w,n*4);uint32_t *o=p154_geometry(w,n,stage,&on,&u,&g),*rows=p154_rows(w,n,stage,&nn,&u2,&g2);
+        assert(rows&&!memcmp(w,was,n*4));printf("P154 %s: %u reads and writes in %u rows\n",v[i],u2,g2);const bool cs=stage==5;
+        assert(u2>=24&&u2<P154_MOVES&&g2>=6&&(cs?!o&&!on&&!u&&!g:o&&on==nn&&u==u2&&g==g2&&!memcmp(o,rows,nn*4)));
+        char nm[512];snprintf(nm,sizeof nm,"%s%d.spv",v[1],i-2);FILE *f=fopen(nm,"wb");assert(f&&fwrite(rows,4,nn,f)==nn);fclose(f);
+        const VkPipeline p0=pipeline(w,n,cs),p2=pipeline(rows,nn,cs);
+        for(uint32_t t=0;t<24;t++){const uint32_t rest=t%8*4+t%4*16;run(p0,cs,t,rest,a);run(p2,cs,t,rest,b);assert(!memcmp(a,b,all));}
+        hurt(w,n,stage);free(o);free(rows);free(w);free(was);
     }
     free(a);free(b);puts("P154 PASS");return 0;
 }

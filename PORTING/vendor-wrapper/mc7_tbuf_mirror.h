@@ -52,7 +52,7 @@ struct mc7_tm_buf { uint64_t h, mem, off; };
 struct mc7_tm_range { uint64_t buf, boff, io, n; uint8_t once; };
 struct mc7_tm_img {
     uint64_t h; VkImageLayout layout; VkImageAspectFlags aspect;
-    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad, quiet; const uint8_t *no;
+    uint32_t bpt, rows, tries, skip, upl, cand_upl; uint64_t sbuf, soff, sn, born; const uint8_t *base, *cand; uint8_t weak, weakbad, quiet; const uint8_t *no; uint64_t asked, made, last;
     unsigned nr, next, nsp; uint64_t spio[4], spn[4]; uint8_t pending[MC7_TM_RANGES]; struct mc7_tm_range r[MC7_TM_RANGES];
 };
 /* storages found for an image that was destroyed: the host makes the image of a texture again when it is drawn after a while, over the same storage */
@@ -483,6 +483,17 @@ static void mc7_tm_full(struct mc7_tm_img *im){
  * what the GPU is writing now), so one of its probes is enough: it must be what the pool holds at the same place, in exactly one of the
  * storages known for that shape. 1 = yes (the image is mapped now), 0 = not known (or nothing in the upload to tell by, or two fit alike).
  * Caller holds mc7_tm_mu. */
+/* 118.40.216: a storage that a living image has proved its own is not offered to one made before that image was last uploaded: the game still uses it, so this one does
+ * not take its place. In the 214 and 215 runs the second 16384x16 image, made 67 ms before the first, was given the first one's as a guess; with 6 uploads in five minutes
+ * it was never checked nor let go (201 waits for eight), and its own was not looked for at all. Caller holds mc7_tm_mu. */
+static uint64_t mc7_tm_turn;                       /* images made and uploads seen, counted */
+static int mc7_tm_spoken(const struct mc7_tm_img *im,const struct mc7_tm_known *kn){
+    for(unsigned i=0;i<mc7_tm_nimg;i++){
+        const struct mc7_tm_img *o=&mc7_tm_imgs[i];
+        if(o!=im&&o->base==kn->base&&!o->weak&&o->rows==kn->rows&&o->bpt==kn->bpt&&o->last>im->made)return 1;
+    }
+    return 0;
+}
 static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn,uint64_t io0){
     unsigned any=0;
     for(unsigned k=0;k<mc7_tm_nkn;k++)if(mc7_tm_kn[k].rows==im->rows&&mc7_tm_kn[k].bpt==im->bpt){any=1;break;}
@@ -494,7 +505,7 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         const struct mc7_tm_known *one=NULL;unsigned cnt=0;
         for(unsigned k=0;k<mc7_tm_nkn;k++){
             const struct mc7_tm_known *kn=&mc7_tm_kn[k];
-            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;   /* 201: not one it has refused */
+            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no||mc7_tm_spoken(im,kn))continue;   /* 201: not one it has refused */
             const uint8_t *p0=mc7_tm_ptr(kn->buf,kn->soff,1,NULL);
             if(!p0||p0!=kn->base)continue;
             if(!one||one->base!=kn->base)cnt++;
@@ -525,7 +536,7 @@ static int mc7_tm_try_known(struct mc7_tm_img *im,const uint8_t *scr,uint64_t hn
         const struct mc7_tm_known *one=NULL;unsigned cnt=0;
         for(unsigned k=0;k<mc7_tm_nkn;k++){
             const struct mc7_tm_known *kn=&mc7_tm_kn[k];
-            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no)continue;
+            if(kn->rows!=im->rows||kn->bpt!=im->bpt||kn->base==im->no||mc7_tm_spoken(im,kn))continue;
             if(!one||one->base!=kn->base)cnt++;
             one=kn;
         }
@@ -675,7 +686,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_cimg(VkDevice dev,const VkImageCrea
             if(mc7_tm_nimg<MC7_TM_IMGS){
                 struct mc7_tm_img *im=&mc7_tm_imgs[mc7_tm_nimg++];
                 memset(im,0,sizeof(*im));
-                im->h=(uint64_t)(uintptr_t)*out;im->bpt=bpt;im->rows=ci->extent.height;im->layout=VK_IMAGE_LAYOUT_GENERAL;im->born=mc7_tm_now_ms();
+                im->h=(uint64_t)(uintptr_t)*out;im->bpt=bpt;im->rows=ci->extent.height;im->layout=VK_IMAGE_LAYOUT_GENERAL;im->born=mc7_tm_now_ms();im->made=++mc7_tm_turn;
             }
             pthread_mutex_unlock(&mc7_tm_mu);
         }
@@ -824,15 +835,16 @@ static VKAPI_ATTR void VKAPI_CALL mc7_tm_up(VkCommandBuffer cb,VkBuffer buf,VkIm
             unsigned long long nup=atomic_fetch_add_explicit(&mc7_tm_st_uploads,1,memory_order_relaxed)+1;
             if(nup<=4)LOGI("P47 mirror: host upload into image 16384x%u: %u region(s), first at row %d with %u rows, row length %u, buffer %s",im->rows,n,r[0].imageOffset.y,
                            r[0].imageExtent.height,r[0].bufferRowLength,mc7_tm_ptr(bh,r[0].bufferOffset,1,NULL)?"readable":"has no CPU mapping");
-            im->layout=l;im->aspect=r[0].imageSubresource.aspectMask;im->upl++;
+            im->layout=l;im->aspect=r[0].imageSubresource.aspectMask;im->upl++;im->last=++mc7_tm_turn;
             for(uint32_t k=0;k<n&&!im->base&&mc7_tm_nkn;k++){      /* a storage found for an image of this shape before: the same one? */
                 const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
                 if(mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows)&&scr&&mc7_tm_try_known(im,scr,(uint64_t)rows*MC7_TM_ROW*im->bpt,(uint64_t)row0*MC7_TM_ROW*im->bpt))mc7_tm_learned(im,1);
             }
             if(!im->base&&(mc7_tm_nrecent||mc7_tm_ndst)){
-                if(im->skip)im->skip--;
+                const uint64_t ms=mc7_tm_now_ms();
+                if(im->skip&&ms<im->asked+1000)im->skip--;            /* 216: the uploads passed over are those of an image that has many */
                 else{
-                    int searched=0;
+                    int searched=0;im->asked=ms;
                     for(uint32_t k=0;k<n&&!im->base;k++){
                         const uint8_t *scr=NULL;uint32_t row0=0,rows=0;
                         if(!mc7_tm_scratch(bh,&r[k],im,&scr,&row0,&rows))continue;

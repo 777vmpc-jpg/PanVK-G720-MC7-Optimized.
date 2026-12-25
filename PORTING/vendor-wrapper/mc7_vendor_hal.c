@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.215-GEOMETRY-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.216-ONE-IF-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2450,6 +2450,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p154_geometry.h"
+#include "mc7_p155_one_if.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2838,17 +2839,31 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
             if(k==1||!(k&(k-1)))LOGI("P140 buffer reads: %u pixel shaders, %u reads made %u",k,t,l);}
     }
-    /* P154 (118.40.215): FC 27's vertex and compute shaders reach their buffers in fewer steps (mc7_p154_geometry.h) */
+    /* P154 (118.40.215, 216): FC 27's vertex shaders, and the two that move its players, reach their buffers in fewer steps (mc7_p154_geometry.h) */
     static atomic_int ge_on=-1;int geo=atomic_load(&ge_on);
     if(geo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
         const char *e=getenv("MC7_FC_GEOMETRY");geo=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&ge_on,geo);
-        if(p1_title("/0100C49025D3E000"))LOGI("P154 buffers of FC's vertex and compute shaders: %s (MC7_FC_GEOMETRY=0 off)",geo?"neighbours in one step":"as the host made them");}
+        if(p1_title("/0100C49025D3E000"))LOGI("P154 buffers of FC's vertex shaders and the two that move the players: %s (MC7_FC_GEOMETRY=0 off)",geo?"neighbours in one step":"as the host made them");}
     if(geo>0&&!wr&&ci&&ci->pCode&&!(ci->codeSize%4)){
-        const int stage=mc7_spv_stage(ci->pCode,ci->codeSize/4);size_t wn=0;unsigned was=0,now=0,uses=0,rows=0;
-        if(stage==0||stage==5)wr=p154_geometry(ci->pCode,ci->codeSize/4,(uint32_t)stage,&wn,&was,&now,&uses,&rows);
+        const int stage=mc7_spv_stage(ci->pCode,ci->codeSize/4);size_t wn=0;unsigned uses=0,rows=0;
+        if(stage==0||stage==5)wr=p154_geometry(ci->pCode,ci->codeSize/4,(uint32_t)stage,&wn,&uses,&rows);
         if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
             static atomic_uint mods[2],all,left;const unsigned k=atomic_fetch_add(&mods[stage==5],1)+1,t=atomic_fetch_add(&all,uses)+uses,l=atomic_fetch_add(&left,rows)+rows;
             if(k==1||!(k&(k-1)))LOGI("P154 geometry: %u vertex and %u compute shaders, %u reads and writes in %u rows",atomic_load(&mods[0]),atomic_load(&mods[1]),t,l);}
+    }
+    /* P155 (118.40.216): and the heavy vertex shaders ask each question once (mc7_p155_one_if.h) */
+    uint32_t *oi=NULL;
+    static atomic_int oi_on=-1;int oio=atomic_load(&oi_on);
+    if(oio<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const char *e=getenv("MC7_FC_ONE_IF");oio=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&oi_on,oio);
+        if(p1_title("/0100C49025D3E000"))LOGI("P155 ifs of FC's vertex shaders: %s (MC7_FC_ONE_IF=0 off)",oio?"one for each question":"as the host made them");}
+    if(oio>0&&ci&&ci->pCode&&!(ci->codeSize%4)&&mc7_spv_stage(ci->pCode,ci->codeSize/4)==0){
+        size_t wn=0;unsigned was=0,now=0;oi=p155_one_if(ci->pCode,ci->codeSize/4,&wn,&was,&now);
+        if(oi){char err[160]={0};
+            if(mc7_spv_validate(oi,wn,err,sizeof err)!=1){LOGI("P155 module %016llx stays as it was: %s",(unsigned long long)h,err);free(oi);oi=NULL;}
+            else{m=*ci;m.pCode=oi;m.codeSize=wn*4;ci=&m;
+                static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,was)+was,l=atomic_fetch_add(&left,now)+now;
+                if(k==1||!(k&(k-1)))LOGI("P155 one if: %u vertex shaders, %u ifs made %u",k,t,l);}}
     }
     uint32_t *nb=NULL;
     if(on>0&&ci&&ci->pCode&&ci->codeSize>=20&&!(ci->codeSize%4)){
@@ -3029,7 +3044,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(nb);free(wr);free(pc);
+    free(nb);free(oi);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;
@@ -3527,11 +3542,12 @@ static void p106_watch(unsigned total) {
         /* 214 (P153): the pitch's light in this match, as the game made it; and the last picture of a match, held by the game while it draws nothing */
         if (asked[5] >= 90) { own[0] = asked[4]; own[1] = pitch; }
         if (v[1] < 2) { cuts++; continue; }
-        if (!(was > 0) || fabsf(v[0] - was) <= 0.03f * was) continue;
+        /* 216: a level that goes with the game's exposure is no flash; one that this picture asks to be lower is */
+        if (!(was > 0) || !(asked[0] > 0) || v[0] - asked[0] <= 0.05f) continue;
         moved++;
-        if (logged < 200) { logged++; const unsigned n = (unsigned)(v[1] * 0.5f); LOGI("P106 light inside a shot: %.3f -> %.3f, %u pictures after the cut, %.0f %% replay or close shot", was, v[0], n, 100.0 * (v[1] - 2.0f * n)); }
+        if (logged < 200) { logged++; const unsigned n = (unsigned)(v[1] * 0.5f); LOGI("P106 too light inside a shot: level %.3f, asked for %.3f, %u pictures after the cut, %.0f %% replay or close shot", v[0], asked[0], n, 100.0 * (v[1] - 2.0f * n)); }
     }
-    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u quick changes inside a shot, about %u cuts, %u changes between play and close shots; P153 this match's pitch: light %.3f by the game, level %.2f", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds), own[0], own[1]);
+    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u pictures too light inside a shot, about %u cuts, %u changes between play and close shots; P153 this match's pitch: light %.3f by the game, level %.2f", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds), own[0], own[1]);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);

@@ -56,6 +56,9 @@ layout(constant_id=3) const uint HIGH=0u;
 // stood at 102 141 81 and came down to 70 108 61 over a third of a second. Without a pitch in view its level now stays, and nothing else goes up inside a shot. And half a second after the
 // last scene the driver took its hands off the picture (a video, a loading screen): the game holds the last picture while it leaves a match, and that one stood there as the game made it, 146 178 100.
 // kind_ now says when no scene has come for that long (LAPSED); while the picture is still the last scene's, darkened or not (six parts in the same proportions), all stays as it was.
+// 216: a blink after a cut. The game's own exposure needs some pictures to find its place there: the first is dark, the next ones lighter by up to a half, and the level, which had met the first
+// one, came down by halves behind them (1.09, 1.00, 0.95 in the 215 run): two to four pictures too bright, seen but gone before a finger is on the screenshot. The same picture as the last one, lighter
+// all over (six parts in the same proportions), is the game's exposure and nothing else: the level goes with it at once. Within SETTLE pictures of a cut it goes up with it too.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint is; } kind_;   // 1 replay, cutscene or close shot; 2 a scene was drawn since the last picture; 4 none for half a second; 8 a menu
@@ -119,11 +122,12 @@ const float STAND=0.0713,STAND_LOW=0.85,STAND_TOP=1.25;   // times TONE (0.082 w
 const float OWN=0.155,AIM=0.150,AIM_BY=0.7,AIM_LOW=0.105,AIM_HIGH=0.21,VIEW=0.2,VIEW_STAND=0.3;   // a day's pitch in play as the game has it; what it is brought to, all three with a TONE of 1.15 (EVEN)
 const float MID_OWN=0.110,DIM_OWN=0.087,PITCH_TOP=1.35,PLAIN_TOP=1.3;
 const float EVEN=1.15,LEARN=600.0,SURE=90.0;       // pictures
-// how far six parts are from the last scene's in the same proportions
-float unlike(float a,float b,vec2 was){
+// how far six parts are from the last scene's in the same proportions, and how much lighter
+vec2 again(float a,float b,vec2 was){
   vec3 p=parts(a),q=parts(b),r=parts(was.x),s=parts(was.y);float k=(dot(p,r)+dot(q,s))/max(dot(r,r)+dot(s,s),1.0);
-  return dot(abs(p-k*r)+abs(q-k*s),vec3(1.0))/max(dot(p+q,vec3(1.0)),30.0);
+  return vec2(dot(abs(p-k*r)+abs(q-k*s),vec3(1.0))/max(dot(p+q,vec3(1.0)),30.0),k);
 }
+const float SETTLE=8.0;
 bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
 shared vec4 sums[108];shared vec3 part[108][2];shared vec4 high[108];
 #endif
@@ -191,7 +195,7 @@ void main(){
   if(!(own_.x>=0.01&&own_.x<=1.0&&own_.y>=0.0&&own_.y<=LEARN))own_=vec4(OWN,0.0,0.0,0.0);
   if((kind_.is&2u)!=0u)then.xy=vec2(a,b);
   bool lapsed=(kind_.is&4u)!=0u,off=false;
-  if(lapsed){float u=unlike(a,b,then.xy);off=u>0.25||(cut&&u>0.20)||(own_.z==1.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
+  if(lapsed){float u=again(a,b,then.xy).x;off=u>0.25||(cut&&u>0.20)||(own_.z==1.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
   float over=weight/1296.0,view=smoothstep(0.03,0.10,over);
   if((kind_.is&8u)!=0u)own_.y=0.0;
   else if(off)own_.y=max(own_.y-4.0,0.0);
@@ -218,12 +222,18 @@ void main(){
   even=max(even,mix(min(now,STAND_LOW),now,smoothstep(0.48,0.58,over)));
   now=clamp(mix(now,even,smoothstep(0.12,0.26,sides/1296.0)),FLOOR,RISE);
   vec4 last=State(uvec2(LOW,HIGH)).w;bool two=have&&last.z>=FLOOR_PITCH&&last.z<=RISE;
-  if(have&&!cut)now=mix(min(now,max(was.x,1.0)),now,view);                        // 214: inside a shot nothing goes up without a pitch in view, or while less and less of it is seen
-  if(two&&!cut&&over<0.97*then.z)grass=min(grass,last.z);
+  float down=0.0,back=0.0;                                                         // 216: the same picture, lighter all over; or darker, just after a cut
+  if(have&&!cut){
+    vec2 e=again(a,b,was.zw);float same=1.0-smoothstep(0.05,0.10,e.x);
+    down=same*smoothstep(1.04,1.06,e.y);if(was.y<2.0*SETTLE)back=same*(1.0-smoothstep(0.94,0.96,e.y))*smoothstep(0.4,0.6,e.y);
+  }
+  if(have&&!cut)now=mix(min(now,max(was.x,1.0)),now,max(view,back));                        // 214: inside a shot nothing goes up without a pitch in view, or while less and less of it is seen
+  if(two&&!cut&&back<0.5&&over<0.97*then.z)grass=min(grass,last.z);
   then.z=over;
   float field_now=clamp(mix(two&&!cut?last.z:mix(two?last.z:now,now,seen),grass,view),FLOOR_PITCH,RISE);
   float to=now,field_to=field_now;
   if(have&&!cut){to=clamp(go(was.x,now,last.x),FLOOR,RISE);if(two)field_to=clamp(go(last.z,field_now,last.w),FLOOR_PITCH,RISE);}
+  to+=down*min(now-to,0.0)+back*max(now-to,0.0);if(two)field_to+=down*min(field_now-field_to,0.0)+back*max(field_now-field_to,0.0);
   if(lapsed&&have){to=was.x;if(two)field_to=last.z;}
 #else
   float own=hold(mid,MID*tone)*rise(mid,DIM*up,RISE_PLAIN),grass=hold(pitch,PITCH*tone)*rise(pitch,PITCH*up,RISE);

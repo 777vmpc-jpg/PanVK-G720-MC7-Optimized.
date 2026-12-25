@@ -1,7 +1,7 @@
-name: MC7 215 geometry driver policy
+name: MC7 216 one if driver policy
 on:
   push:
-    branches: [mali/mc7-215-geometry]
+    branches: [mali/mc7-216-one-if]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,8 +20,9 @@ jobs:
         run: |
           set -euo pipefail
           # FC 27's crowd (the P47 buffer-texture mirror, its refresh / bits / atom helpers and their tests) is build 114's (2862aa70), as the user asked;
-          # P164 is only an exact candidate-search optimization; 201 stops offering an image a storage it has refused (the cards lying across the hands).
-          # Reverse the two recorded patches to prove the original 114 source; all other crowd blobs remain identical.
+          # P164 is only an exact candidate-search optimization; 201 stops offering an image a storage it has refused (the cards lying across the hands), 216 one that a living image made
+          # no earlier has proved its own.
+          # Reverse the three recorded patches to prove the original 114 source; all other crowd blobs remain identical.
           # The deferred destroy of small image resources (P41: the crowd flicker fix, 16 submits) is b5's.
           cd PORTING/vendor-wrapper
           bad=0
@@ -29,9 +30,10 @@ jobs:
             while read -r want f; do
               if [ "$f" = mc7_tbuf_mirror.h ]; then
                 tmp="$(mktemp)"
-                patch --batch -s -R -o "$tmp.201" "$f" < CROWD201-twins.patch
+                patch --batch -s -R -o "$tmp.216" "$f" < CROWD216-owner.patch
+                patch --batch -s -R -o "$tmp.201" "$tmp.216" < CROWD201-twins.patch
                 patch --batch -s -R -o "$tmp" "$tmp.201" < CROWD164-search.patch
-                rm "$tmp.201"
+                rm "$tmp.201" "$tmp.216"
                 got="$(git hash-object "$tmp")"
                 rm "$tmp"
               else
