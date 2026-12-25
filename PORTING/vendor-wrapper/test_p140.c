@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <vulkan/vulkan.h>
 #include "mc7_p140_wide_reads.h"
+#ifndef T_FILL
+#define T_FILL(b,turn) (void)(b),(void)(turn)      /* test_p163.c draws with this file too */
+#endif
 #define CK(x) do{const VkResult r_=(x);if(r_){printf("%s = %d\n",#x,r_);exit(1);}}while(0)
 enum { N=64,OUTS=2,PIX=N*N*16,CB=4096,SB=1u<<21 };
 static VkPhysicalDevice pd;static VkDevice dev;static VkQueue queue;static VkCommandPool pool;static VkDescriptorSet set;static VkPipelineLayout lay;
@@ -50,6 +53,7 @@ static uint32_t seed;static uint32_t rnd(void){seed=seed*1664525u+1013904223u;re
 static void draw(VkPipeline p,uint32_t turn,uint32_t rest,uint8_t *out){        /* fresh buffers, the picture, and what the shader left in V */
     seed=turn*7919u+3u;
     for(int i=0;i<4;i++)for(uint32_t k=0;k<(i?SB:CB)/4u;k++){const float f=(float)(rnd()&0xffff)/32768.f-.7f;memcpy((uint32_t *)map[i]+k,&f,4);}
+    T_FILL((float *)map[0],turn);
     ((uint32_t *)map[0])[5*4]=0x7a5c0000u+rest;((uint32_t *)map[0])[6*4]=0x115000c0u+rest;
     VkCommandBufferAllocateInfo a={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=pool,.commandBufferCount=1};VkCommandBuffer c;CK(vkAllocateCommandBuffers(dev,&a,&c));
     VkCommandBufferBeginInfo b={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};CK(vkBeginCommandBuffer(c,&b));VkRenderingAttachmentInfo at[OUTS];

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.221-SOFT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.222-LEAN-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2455,6 +2455,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p138_coords.h"
 #include "mc7_p154_geometry.h"
 #include "mc7_p155_one_if.h"
+#include "mc7_p163_lean.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2878,6 +2879,27 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             unsigned k=atomic_fetch_add(&mods,1)+1;uint64_t t=atomic_fetch_add(&tests,rw)+rw;
             if(k<=2||!(k&255u))LOGI("P40 NaN bit tests: %u modules, %llu tests rewritten",k,(unsigned long long)t);}
     }
+    /* P163 (118.40.222): FC 27's pixel shaders without the resolution scale nobody uses, and what hangs on it (mc7_p163_lean.h) */
+    uint32_t *le=NULL;
+    static atomic_int le_on=-1,le_dir=-1;int leo=atomic_load(&le_on);
+    if(leo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;pthread_mutex_lock(&mu);leo=atomic_load(&le_on);
+        if(leo<0){
+            const char *e=getenv("MC7_FC_LEAN");const bool fc=p1_title("/0100C49025D3E000"),one=p163_native(getenv("DM_RES_SCALE"));leo=fc&&one&&!(e&&!strcmp(e,"0"));
+            if(leo)atomic_store(&le_dir,r64_open_cache_named("mc7-p163-v1"));
+            if(fc)LOGI("P163 FC's pixel shaders: %s (MC7_FC_LEAN=0 off)%s",leo?"without the resolution scale nobody uses":one?"as the host made them":"as the host made them, DM_RES_SCALE is in use",
+                leo?atomic_load(&le_dir)>=0?", kept for the next start":", not kept":"");
+            atomic_store(&le_on,leo);}
+        pthread_mutex_unlock(&mu);}
+    if(leo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        size_t ln=0;unsigned reads=0;int from=0;struct timespec t0,t1;clock_gettime(CLOCK_MONOTONIC,&t0);
+        le=p163_lean(atomic_load(&le_dir),ci->pCode,ci->codeSize/4,&ln,&reads,&from);
+        if(le){m=*ci;m.pCode=le;m.codeSize=ln*4;ci=&m;clock_gettime(CLOCK_MONOTONIC,&t1);
+            static atomic_uint mods,read;static atomic_uint_fast64_t us;const unsigned k=atomic_fetch_add(&mods,1)+1,q=atomic_fetch_add(&read,from)+(unsigned)from;
+            const uint64_t d=(uint64_t)((t1.tv_sec-t0.tv_sec)*1000000ll+(t1.tv_nsec-t0.tv_nsec)/1000),all=atomic_fetch_add(&us,d)+d;
+            if(k==1||!(k&(k-1)))LOGI("P163 lean: %u pixel shaders, %u of them as kept, %llu ms in all",k,q,(unsigned long long)(all/1000));}
+        else if(reads&&!from)LOGI("P163 module %016llx stays as it was",(unsigned long long)h);
+    }
     /* P41 (118.40.74): float texel buffers read only as integer bits,
      * retyped uint (mc7_tbuf_bits.h). Opt-in: MC7_TBUF_BITS=1. */
     static atomic_int tb_on=-1;
@@ -3048,7 +3070,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(nb);free(oi);free(wr);free(pc);
+    free(le);free(nb);free(oi);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;

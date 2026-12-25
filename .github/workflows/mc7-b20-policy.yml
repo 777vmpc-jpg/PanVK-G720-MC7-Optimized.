@@ -1,7 +1,7 @@
-name: MC7 221 soft driver policy
+name: MC7 222 lean driver policy
 on:
   push:
-    branches: [mali/mc7-221-soft]
+    branches: [mali/mc7-222-lean]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

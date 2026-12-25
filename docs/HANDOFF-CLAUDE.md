@@ -1237,6 +1237,13 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.222 — shaders pesados mais leves, mesma imagem (P163)
+221 no aparelho (18:48 e 19:08): luz aprovada ("Iluminação tá boa"), NÃO MEXER MAIS. P160 confirmada (espera nas devoluções 1971 -> 9 ms). Sobra o FPS de cenas e replays: GPU 25 ms, 33 fps.
+P163 (`mc7_p163_lean.h`, `mc7_p163_optimize`): `render_scale[]` do `support_buffer` (membro no byte 192) vale sempre 1,0 sem `DM_RES_SCALE` (`vka_bind.c`); vira constante e o SPIRV-Tools tira o resto. Roda por último, depois de P138/P140/P40. 178 de 298 pixel shaders mudam; 10 a 15 % menos GPU nas cenas por conta (malioc), não medido. `MC7_FC_LEAN=0` desliga; desliga sozinho com `DM_RES_SCALE` diferente de 1.
+Guardado em `cache/mc7-p163-v1` do app; trocar `P163_KEPT` sempre que o resultado mudar. Tirar também o `NoContraction` renderia só mais ~4 % das contas (não das leituras) e muda arredondamento: ficou de fora.
+Sessão longa (19:08, 22 min): mesma jogada vai de 14 para 26 ms de GPU e 60 para 30 fps; margem de calor 0,28 -> 0,68, núcleos em 1,2 GHz. É o aparelho se protegendo; comparar versões só no mesmo minuto da sessão.
+Ler no próximo log: `P163 FC's pixel shaders: without the resolution scale`, `P163 lean: N pixel shaders, M of them as kept`; GPU busy das cenas contra 24,6 ms (18:48, primeiros 3 minutos).
+
 ## 118.40.221 — cenas e replays mais suaves (P161), P160 ligada de verdade, quadros mais regulares (P162)
 220 no aparelho (18:02, com o extra `DM_VK_PRESENT_PREWAIT=0`): P159 em uso (34 cortes; saltos medidos 22, entregues 11). ERRO da 220: `DM_VK_DEFER_FREE` ficou "unset" porque o setenv estava no bloco `p1_reviewed_host`, e a 0.2.3 não passa por ali: 92 travadas com espera, 3,7 s. A reserva do endereço funcionou ("keeps a pool's range reserved"). Agora em `p59_gpu_prof` (todo host, todo jogo); `test_p162_env.sh` roda essas linhas. Regra: ajuste novo só vale com a linha do log e o teste do ponto onde é chamado.
 P162: `DM_VK_PRESENT_PREWAIT=0` medido (219 sem x 220 com): fps igual (49,6/49,3 partida; 33,5/33,4 cenas), p95 do quadro 31,9 -> 23,4 ms na partida e 48,0 -> 35,9 nas cenas. Padrão só no FC; `=1` volta. São duas partidas diferentes.

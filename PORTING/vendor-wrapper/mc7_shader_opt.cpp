@@ -79,6 +79,42 @@ extern "C" int mc7_r63_optimize(const uint32_t *words,size_t n,uint32_t **out,si
     }catch(const std::bad_alloc&){return -1;}
 }
 
+/* P163 (118.40.222): a pixel shader mc7_p163_lean.h has been through, without what can no longer happen in it. 1 and malloc'd words, or 0 (it stays as it is).
+ * Bindings and specialisation constants stay; nothing in the list changes what is computed. */
+extern "C" int mc7_p163_optimize(const uint32_t *words,size_t n,uint32_t **out,size_t *out_n){
+    *out=nullptr;*out_n=0;
+    if(!words||n<5||words[0]!=0x07230203u)return 0;
+    try {
+        spvtools::Optimizer opt(SPV_ENV_UNIVERSAL_1_6);
+        opt.RegisterPass(spvtools::CreateDeadBranchElimPass())      /* no block nobody reaches, or the next but one gives up */
+           .RegisterPass(spvtools::CreateUnifyConstantPass())
+           .RegisterPass(spvtools::CreateMergeReturnPass())
+           .RegisterPass(spvtools::CreateInlineExhaustivePass())
+           .RegisterPass(spvtools::CreateEliminateDeadFunctionsPass())
+           .RegisterPass(spvtools::CreateLocalMultiStoreElimPass())
+           .RegisterPass(spvtools::CreateCCPPass())
+           .RegisterPass(spvtools::CreateSimplificationPass())
+           .RegisterPass(spvtools::CreateDeadBranchElimPass())
+           .RegisterPass(spvtools::CreateBlockMergePass())
+           .RegisterPass(spvtools::CreateRedundancyEliminationPass())
+           .RegisterPass(spvtools::CreateIfConversionPass())
+           .RegisterPass(spvtools::CreateCFGCleanupPass())
+           .RegisterPass(spvtools::CreateLoopInvariantCodeMotionPass())
+           .RegisterPass(spvtools::CreateAggressiveDCEPass(true));
+        spvtools::OptimizerOptions options;
+        options.set_preserve_bindings(true);
+        options.set_preserve_spec_constants(true);
+        options.set_run_validator(false);      /* the caller validates what comes out */
+        std::vector<uint32_t> result;
+        if(!opt.Run(words,n,&result,options)||result.size()<5)return 0;
+        auto *copy=static_cast<uint32_t*>(std::malloc(result.size()*sizeof(uint32_t)));
+        if(!copy)return 0;
+        std::memcpy(copy,result.data(),result.size()*sizeof(uint32_t));
+        *out=copy;*out_n=result.size();
+        return 1;
+    }catch(const std::bad_alloc&){return 0;}
+}
+
 /* P37: explicit set-0 binding contract, uniform texel buffers only.
  * Validate both modules. Never infer the runtime numeric format from SPIR-V. */
 extern "C" uint32_t *vka_spv_img_retype(const uint32_t *,size_t,uint32_t,uint64_t,uint64_t,size_t *,char *,size_t);
