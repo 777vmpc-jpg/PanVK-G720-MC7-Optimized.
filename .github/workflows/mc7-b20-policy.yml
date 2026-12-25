@@ -1,7 +1,7 @@
-name: MC7 212 pitch light driver policy
+name: MC7 213 shadow crowd driver policy
 on:
   push:
-    branches: [mali/mc7-212-pitch-light]
+    branches: [mali/mc7-213-shadow-crowd]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

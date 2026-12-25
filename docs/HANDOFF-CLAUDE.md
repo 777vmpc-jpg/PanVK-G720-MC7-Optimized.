@@ -1200,3 +1200,13 @@ Varredura: 28 gravações, 14.929 imagens, regra antiga e nova (números em `MC7
 Revisados: Peanuts Native 0.2.3 e `hotfix-0.2.3.1`, MaliPeanutGPT CP3.1, Valhall Native 2.4.0, Cherry Native 352. Nada que dê fps no FC ou DB e que falte aqui.
 Ler no próximo log: `P147`, `P148`, `P149`, fps e a frequência máxima da CPU.
 Testes: `test_p103_lvp.c`, `test_p148_edge.c`. Não testado em aparelho.
+
+## 118.40.213 — sombra no campo, torcida mais leve nas cenas, torcida igual entre câmeras
+212 no aparelho (07:45, fora do Wild Boost, 4,8 a 5,6 W): partida 53 fps e GPU 15,3 ms, escanteio 26 fps e GPU 34,5 ms. P147 funcionou (gramado igual em todas as cenas). Usuário: aceitou aliviar o fundo das cenas (continua 1080p); sombra feia é a do jogador e da trave no campo, jogando, e quer "só mais um pouquinho", não o dobro; torcida com cores diferentes entre cenas; não quer nem o gramado estourado nem o apagado.
+P150 (`mc7_p150_shadow_size.h`, `MC7_FC_SHADOW_SIZE`): mapa de sombra D16 1024 vira 1536 no driver, por baixo de tudo (`vendor_device_proc`). Passe, viewport, scissor e clears crescem; framebuffer imageless ganha um gêmeo maior. Os materiais trocam as constantes de tamanho por `textureSize`. Contraste da P148 cai para 1,2 com o mapa maior.
+P151 (`mc7_p151_far_shade.h`, `MC7_FC_FAR_SHADE`): `VK_KHR_fragment_shading_rate` 2x2 só em draws com 16 instâncias ou mais de VS que lê InstanceIndex e buffer texture (a torcida), só nos passes coloridos HDR de plano fechado (P101 avisa). Pipeline ganha estado dinâmico, então compila de novo na primeira vez.
+P152 (`level.vert`, `mc7_p145_people.h`): soma própria do que não é gramado nem brilho, levada a um alvo (`STAND`), de 0,85 a 1,45; com gramado em mais da metade da tela nada desce. Peso de gramado só para matiz de grama (`p152_grass`). `P122_MID` 0,78 e vermelho 15 % (mais onde o jogo lavou o verde).
+P149 retirada (respondida: o driver do aparelho oferece).
+Se `P151 ... draws` não aparecer no log, a assinatura da torcida não bateu nesta versão do jogo: ver `p151_crowd`. Se aparecer e o fps não subir, o custo não é a torcida.
+Ler no próximo log: `P150`, `P151`, fps e GPU ms em escanteio e replay.
+Testes: `test_p150_run.c` (lavapipe), `test_p151_far.c`, `test_p103_lvp.c` (P152). Não testado em aparelho.

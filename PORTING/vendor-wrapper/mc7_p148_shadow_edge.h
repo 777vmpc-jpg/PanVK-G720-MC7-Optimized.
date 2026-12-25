@@ -3,21 +3,22 @@
  *
  * Every material of the game looks a shadow up the same way: four gathers with a depth test on a map of 1024 x 1024, sixteen answers weighted by where the point lies
  * between them, the sum times 1/15, kept between 0 and 1. An edge is 2.2 texels wide that way (10 to 90 %): arms and legs of a player's shadow are little wider than
- * that and run together in a grey patch. A larger map would cost memory and GPU time in every scene, and the materials take its size from the game's constants.
+ * that and run together in a grey patch. (213 has a larger map as well: P150.)
  *
  * Here the same sum gets more contrast about its middle before it is kept between 0 and 1: r k + (1 - k)/2. With k = 1.7 an edge is 1.1 texels wide; what is wholly lit
  * or wholly shaded stays so, the middle of the edge stays where it was (its stairs, 0.14 texel, are the game's own), and the weights' slight self shading on slanted
  * cloth goes with the rest. It is a multiply-add in place of a multiply: no cycle more by ARM's compiler.
  *
  * Only this very shape is touched: a pixel shader with a gather that tests depth, a product with exactly 1/15 (0x3d888889) that goes straight into a clamp to 0 and 1.
- * MC7_FC_SHADOW_EDGE=<k in percent, 100 to 300>, 170 unless set; 0 or 100 off. */
+ * 213: on the map of 1024 that contrast made the map's stairs plain to see (a wavy post, a player as a blob). With P150's larger map an edge is a third narrower by itself, and k is 1.2.
+ * MC7_FC_SHADOW_EDGE=<k in percent, 100 to 300>, 120 unless set, 170 with MC7_FC_SHADOW_SIZE=0; 0 or 100 off. */
 #ifndef MC7_P148_SHADOW_EDGE_H
 #define MC7_P148_SHADOW_EDGE_H
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-enum { P148_EDGE = 170, P148_MOST = 8 };
+enum { P148_EDGE = 170, P148_EDGE_LARGER = 120, P148_MOST = 8 };   /* the second: on P150's larger map */
 static inline uint32_t p148_percent(const char *s) {
     if (!s || !*s) return P148_EDGE;
     char *end; const long v = strtol(s, &end, 10);
