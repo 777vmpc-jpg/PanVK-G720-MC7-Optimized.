@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.208-READS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.209-UNREAD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -588,6 +588,7 @@ static int p76_open_dir(void){
     }
     return -1;
 }
+#include "mc7_p142_clock.h"
 static void p83_pressure_observe(unsigned available);
 static bool p76_memory_ok(void){
     unsigned available=r105_available_mib();p83_pressure_observe(available);
@@ -1417,6 +1418,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
     d->heap_telemetry=p1_reviewed_host(host_build)&&(!heap_opt||strcmp(heap_opt,"0"));
     if(nx_compat_mode())p76_start_device(d);
+    if(nx_compat_mode()&&single_queue&&p1_title("/0100C49025D3E000")&&p1_host_recognized(host_build)){
+        const char *clock=getenv("MC7_FC_CLOCK");PFN_vkGetPhysicalDeviceProperties p142_props=atomic_load(&p35_native_props);VkPhysicalDeviceProperties real={0};
+        if(p142_props)p142_props(pd,&real);
+        if(!(clock&&!strcmp(clock,"0"))&&real.vendorID==0x13b5u)p142_start(d->device,d->probe_family,real.limits.timestampPeriod,&d->memory,vendor_device_proc);
+    }
     pthread_mutex_lock(&memory_lock);
     d->next = devices;
     devices = d;
@@ -1444,6 +1450,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
     bc_destroy_device(dev);
+    p142_stop(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
@@ -2446,10 +2453,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_p111_overlap.h"
+#include "mc7_p141_unread.h"
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p140_wide_reads.h"
+#include "mc7_p143_unknown.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2744,6 +2753,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     size_t bytes=0;uint64_t h=0;
     const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
+    if(ci&&ci->pCode&&p143_wanted(h)&&p1_title("/0100C49025D3E000"))p143_dump(h,ci->pCode,ci->codeSize/4);
     const char *witcher_patch=NULL;
     uint32_t *w18_previous=NULL;
     VkShaderModuleCreateInfo w18_retry={0};
@@ -2816,7 +2826,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(pco<0&&nx_compat_mode()&&getenv("DM_TEMP")){
         const char *e=getenv("MC7_FC_COORDS");pco=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&pc_on,pco);
         if(p1_title("/0100C49025D3E000"))LOGI("P138 texture reads of FC's pixel shaders: %s (MC7_FC_COORDS=0 off)",pco?"no test for a number before each":"as the host made them");}
-    if(pco>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+    /* 209: three materials whose registers it pushes past 32, which halves how many pixels are in flight at once (counted offline: the arithmetic stays the same) */
+    const bool as_made=h==UINT64_C(0xe8168b95c6eede16),reads_as_made=as_made||h==UINT64_C(0x02a38d2de8db3a9c)||h==UINT64_C(0x42216138837f0759);
+    if(pco>0&&!as_made&&ci&&ci->pCode&&!(ci->codeSize%4)){
         unsigned reads=0;pc=p138_coords(ci->pCode,ci->codeSize/4,&reads);
         if(pc){m=*ci;m.pCode=pc;ci=&m;
             static atomic_uint mods,all;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,reads)+reads;
@@ -2828,7 +2840,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     if(wro<0&&nx_compat_mode()&&getenv("DM_TEMP")){
         const char *e=getenv("MC7_FC_READS");wro=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&wr_on,wro);
         if(p1_title("/0100C49025D3E000"))LOGI("P140 buffer reads of FC's pixel shaders: %s, records %s (MC7_FC_READS=0 off)",wro?"neighbours joined":"as the host made them",atomic_load(&p140_records)?"too":"not");}
-    if(wro>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+    if(wro>0&&!reads_as_made&&ci&&ci->pCode&&!(ci->codeSize%4)){
         /* two materials need the registers more than the reads (counted offline: 345 -> 360 and 723 -> 855 with their records joined, 327 and 688 without) */
         const bool tight=h==UINT64_C(0xb430be65e675fe4e)||h==UINT64_C(0xc4dad15c68193bc0);
         size_t wn=0;unsigned was=0,now=0;wr=p140_wide_reads(ci->pCode,ci->codeSize/4,atomic_load(&p140_records)&&!tight,&wn,&was,&now);
@@ -4578,11 +4590,12 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     if(nx_compat_mode()){
         if(real&&!strcmp(name,"vkCreateGraphicsPipelines")){
             atomic_store(&p40_io_pipes_next,(PFN_vkCreateGraphicsPipelines)intercept_device(name,real));
+            PFN_vkVoidFunction pipes=(PFN_vkVoidFunction)p40_io_pipelines;
             if(p40_fbl_emu()){
                 atomic_store(&p40_fbl_pipes_next,p40_io_pipelines);
-                return (PFN_vkVoidFunction)p40_fbl_pipelines;
+                pipes=(PFN_vkVoidFunction)p40_fbl_pipelines;
             }
-            return (PFN_vkVoidFunction)p40_io_pipelines;
+            return p1_title("/0100C49025D3E000")?p141_route(name,pipes):pipes;
         }
         if(real&&!strcmp(name,"vkDestroyShaderModule"))return (PFN_vkVoidFunction)p40_io_destroy_module;
     }else if(p40_fbl_emu()&&real&&!strcmp(name,"vkCreateGraphicsPipelines")){
@@ -4596,7 +4609,9 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
         LOGI("R118 GDPA route %s native=%p", name, (void *)real);
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
-    base=mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base)))))));
+    base=mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))));
+    if(p1_title("/0100C49025D3E000"))base=p142_route(name,p141_route(name,base));   /* below P68 and P101, which must see every pass begin */
+    base=mc7_p68_wrap(name,base);
     if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p132_wrap(name,base));
     return p1_title("/010035F022078000")?p131_wrap(name,p132_wrap(name,base)):base;
 }

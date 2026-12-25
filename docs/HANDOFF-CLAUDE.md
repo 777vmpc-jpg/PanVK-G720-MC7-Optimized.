@@ -1151,3 +1151,15 @@ Ideia examinada e deixada: tirar as barreiras ALL_COMMANDS do host entre quadros
 Ler no próximo log: `P140 buffer reads` (records too / not), fps e GPU das mesmas cenas.
 Testes: `test_p140.c`, `test_p140.vert`, `test_p140.frag`; `test_p138.c` separado do P139.
 Não testado em aparelho.
+
+## 118.40.209 — imagem que ninguém lê não é desenhada; relógio da GPU
+208 no aparelho (FC, Bilinear). Usuário: fps ainda ruim, nem com o Bilinear melhorou.
+Medido na 208: partida 50 a 53 fps (GPU p50 16 a 17,6 ms), menu 58 a 60, cenas pesadas 19 a 28 (GPU 32 a 43 ms), fim da sessão com o jogo voltando do swap. P140 funcionou (leituras pela metade) e não deu fps: a estimativa do malioc para LS é o pior caso. Bilinear economiza uns 0,8 ms.
+P141 (`mc7_p141_unread.h`, `MC7_FC_UNREAD`): `ab2b6579` (1,1 ms por quadro) desenha a imagem sem interface; `6c1b0704` monta a final direto da cena HDR. Depois de 240 sem leitura o passe sai. Fica abaixo de P68/P101 em `bridge_gdpa_inner`; `vkCreateGraphicsPipelines` sai antes dali e tem o seu próprio `p141_route`.
+P138/P140 por shader: `02a38d2de8db3a9c` e `42216138837f0759` sem P140, `e8168b95c6eede16` sem os dois (passavam de 32 registradores = metade dos pixels ao mesmo tempo).
+P142 (`mc7_p142_clock.h`, `MC7_FC_CLOCK`, `MC7_FC_BOOST`): clock da GPU e velocidade da memória, com o pedido `APerformanceHint_notifyWorkloadIncrease` (API 36) testado em ABBA; só fica se render 4 % de clock.
+P143 (`mc7_p143_unknown.h`, `MC7_FC_DUMP`): os 11 shaders pesados sem arquivo local vão uma vez para o log (zstd, base64). Tirar quando tiverem chegado.
+Calibração: 128 FMA por ciclo por núcleo; a 1300 MHz x 7 núcleos, 1 ciclo por pixel em 1080p = 0,228 ms.
+Ler no próximo log: `P141`, `P142 GPU clock`, `P143`, fps e GPU das mesmas cenas.
+Testes: `test_p141_unread.c`, `test_p142_clock.c`, `test_p143.c`.
+Não testado em aparelho.

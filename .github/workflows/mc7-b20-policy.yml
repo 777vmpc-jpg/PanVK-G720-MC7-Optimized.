@@ -1,7 +1,7 @@
-name: MC7 208 reads driver policy
+name: MC7 209 unread driver policy
 on:
   push:
-    branches: [mali/mc7-208-reads]
+    branches: [mali/mc7-209-unread]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
