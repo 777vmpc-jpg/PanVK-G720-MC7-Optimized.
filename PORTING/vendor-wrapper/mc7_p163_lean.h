@@ -19,6 +19,11 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
+/* 118.40.224: only the big ones, the materials of the players, the pitch and the stadium. In 222 and 223 the small ones were done too, and with them the three that work out the
+ * game's exposure: mc7_fc169_half.h, which keeps their results inside what a 16-bit float holds, knows them by their exact words and no longer did. What they wrote was then
+ * infinite now and then, and stays in the game's own tables from one picture to the next. All eight below this gave back 2 of 2254 cycles, so nothing is lost. */
+#define P163_LEAST 4000u   /* words */
+static inline bool p163_wanted(size_t n) { return n >= P163_LEAST; }
 /* DM_RES_SCALE: is it 1 (or not set)? */
 static inline bool p163_native(const char *scale) {
     if (!scale || !*scale) return true;

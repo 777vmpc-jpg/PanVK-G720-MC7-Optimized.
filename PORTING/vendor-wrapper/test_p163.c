@@ -22,6 +22,8 @@ static void hurt163(const uint32_t *w,size_t n){
 static int near(const uint8_t *a,const uint8_t *b,size_t n){const float *x=(const float *)a,*y=(const float *)b;for(size_t i=0;i<n/4;i++)if(memcmp(x+i,y+i,4)&&!(fabsf(x[i]-y[i])<=1e-6f*fabsf(x[i])))return 0;return 1;}
 int main(int c,char **v){
     assert(c>5&&p163_native(NULL)&&p163_native("")&&p163_native("1")&&p163_native("1.0")&&!p163_native("0.75")&&!p163_native("2")&&!p163_native("1x")&&!p163_native("nada"));
+    /* 224: never the three of the exposure (mc7_fc169_half.h knows them by their exact words, of these lengths), always the materials */
+    assert(!p163_wanted(1039)&&!p163_wanted(1294)&&!p163_wanted(2034)&&!p163_wanted(P163_LEAST-1)&&p163_wanted(P163_LEAST)&&p163_wanted(11191));
     setup();size_t n,on,m;unsigned r;int from;uint32_t *w=load(v[1],&n);const VkShaderModule vs=module(w,n);assert(!p163_plain(w,n,&on,&r));free(w);
     const int dir=open(v[2],O_RDONLY|O_DIRECTORY);assert(dir>=0);w=load(v[4],&n);assert(!p163_lean(dir,w,n,&on,&r,&from)&&!r);free(w);
     const size_t all=PIX*OUTS+SB;uint8_t *a=malloc(all),*b=malloc(all);

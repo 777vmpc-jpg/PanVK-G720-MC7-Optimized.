@@ -1,7 +1,7 @@
-name: MC7 223 pools driver policy
+name: MC7 224 expo driver policy
 on:
   push:
-    branches: [mali/mc7-223-pools]
+    branches: [mali/mc7-224-expo]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

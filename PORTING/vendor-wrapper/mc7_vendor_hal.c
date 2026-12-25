@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.223-POOLS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.224-EXPO-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2891,11 +2891,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(leo<0){
             const char *e=getenv("MC7_FC_LEAN");const bool fc=p1_title("/0100C49025D3E000"),one=p163_native(getenv("DM_RES_SCALE"));leo=fc&&one&&!(e&&!strcmp(e,"0"));
             if(leo)atomic_store(&le_dir,r64_open_cache_named("mc7-p163-v1"));
-            if(fc)LOGI("P163 FC's pixel shaders: %s (MC7_FC_LEAN=0 off)%s",leo?"without the resolution scale nobody uses":one?"as the host made them":"as the host made them, DM_RES_SCALE is in use",
+            if(fc)LOGI("P163 FC's pixel shaders: %s (MC7_FC_LEAN=0 off)%s",leo?"the big ones without the resolution scale nobody uses, those of the exposure as they are":one?"as the host made them":"as the host made them, DM_RES_SCALE is in use",
                 leo?atomic_load(&le_dir)>=0?", kept for the next start":", not kept":"");
             atomic_store(&le_on,leo);}
         pthread_mutex_unlock(&mu);}
-    if(leo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+    if(leo>0&&ci&&ci->pCode&&!(ci->codeSize%4)&&p163_wanted(ci->codeSize/4)){
         size_t ln=0;unsigned reads=0;int from=0;struct timespec t0,t1;clock_gettime(CLOCK_MONOTONIC,&t0);
         le=p163_lean(atomic_load(&le_dir),ci->pCode,ci->codeSize/4,&ln,&reads,&from);
         if(le){m=*ci;m.pCode=le;m.codeSize=ln*4;ci=&m;clock_gettime(CLOCK_MONOTONIC,&t1);

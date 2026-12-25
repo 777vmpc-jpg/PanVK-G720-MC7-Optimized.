@@ -1237,6 +1237,16 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.224 — FC: a proteção da exposição volta (defeito da P163, 222 e 223)
+Partida do FC na 223 (20:25): "algumas imagens e cenas, replays não estão certas. A iluminação, cor". Sem foto.
+Defeito nosso: a P163 reescrevia também os três shaders da exposição (`ab543bf09715a930`, `00784bd07a9ca2bf`, `15891cd642177a6f`). `fc169_target` os reconhece pelas palavras exatas e deixou de reconhecer: as linhas `FC169 half exposure guard`, nas duas partidas da 221, somem na 223. Valor acima de 65504 vira infinito numa tabela 256x1 que o jogo guarda de um quadro para o outro.
+No log: a luz medida saltou até 7,16 dentro de uma tomada (221: 2,15 e 3,02); gramado do jogo 0,17 -> 0,238 por 50 s com a mesma medição (6,7), volta quando a imagem é refeita (volta a 1080p); `P147 ... 0.59`. Combina com o defeito, não é prova.
+Correção: `p163_wanted`, só módulos de 4000 palavras ou mais. Os 8 menores davam 2 de 2254 ciclos. Teste em `test_p163.c`.
+Conferido aqui: 567 shaders do dump, tudo que reconhece módulo depois da P163 (hold, FC169, NonUniform, trunc, dual): só esses três perdiam algo. 171 shaders desenhados com valores extremos (0, 1e12, 1e-7): 16,1 milhões de valores, nenhum diferente.
+REGRA: passo novo que muda palavras de um shader -> rodar antes os reconhecedores do que vem depois, e comparar os TIPOS de linha do log com os da versão anterior.
+Na mesma partida, pelo painel do app: modo portátil (720p) de 1:40 a 5:04 e limite de 30 fps de 4:12 a ~7:15. Não comparar imagem nem FPS com as da 221 nesses trechos.
+Ler no próximo log: três linhas `FC169 half exposure guard`; `P163 ... the big ones`; `P159 exposure ... by up to`.
+
 ## 118.40.223 — Dragon Ball: pools fora do arquivo (P164), núcleo livre para a `vk-enc` (P165)
 Partida do DB na 221 (19:32, 22 min), aparelho quente desde o início (margem 0,66; núcleos 1,0 a 1,5 GHz). Luta ~40 fps nos 2 primeiros minutos, 27 a 35 depois, 18 a 25 a partir do minuto 13 (GPU de 23 para 40 a 50 ms com os mesmos desenhos = calor).
 Aos 17,5 min o usuário ligou os quadros gerados do app: "display backpressure", espera da imagem 30 a 50 ms; GPU 26 ms e só 23 fps. Recomendar desligado.
