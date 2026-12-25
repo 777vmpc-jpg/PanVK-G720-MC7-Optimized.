@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.205-FPS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.206-LEAN-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -138,38 +138,15 @@ static void bridge_log(int priority,const char *fmt,...)
 #define LOGE(...) bridge_log(ANDROID_LOG_ERROR,__VA_ARGS__)
 #define LOGI(...) bridge_log(ANDROID_LOG_INFO,__VA_ARGS__)
 #include "mc7_host_pool.h"
-#include "mc7_p109_stall.h"
-#include "mc7_p136_floor.h"
-#include "mc7_p137_ram.h"
 #include "mc7_p108_host_scan.h"
 #include "mc7_p118_host_paths.h"
-#include "mc7_thermal_log.h"
 #include "mc7_env_log.h"
-/* R118: preserve vendor dispatch and sample already intercepted allocations. */
 static uint64_t r101_now_us(void)
 {
     struct timespec t={0};
     if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;
     return (uint64_t)t.tv_sec*1000000u+(uint64_t)t.tv_nsec/1000u;
 }
-static void r101_alloc_sample(uint64_t start,uint64_t bytes,int result)
-{
-    static _Thread_local uint64_t last,count,total,max_us,requested,errors;
-    uint64_t now=r101_now_us();
-    if(!start||now<start)return;
-    uint64_t elapsed=now-start;
-    count++;total+=elapsed;requested+=bytes;errors+=result!=0;
-    if(elapsed>max_us)max_us=elapsed;
-    if(last&&now-last<15000000&&result==VK_SUCCESS)return;
-    struct rusage ru={0};
-    getrusage(RUSAGE_SELF,&ru);
-    LOGI("R118 alloc tid=%ld samples=%llu avg_us=%llu max_us=%llu requested_bytes=%llu errors=%llu process_majflt=%ld process_minflt=%ld maxrss_kib=%ld",
-        (long)gettid(),(unsigned long long)count,(unsigned long long)(total/count),
-        (unsigned long long)max_us,(unsigned long long)requested,(unsigned long long)errors,
-        ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss);
-    last=now;count=total=max_us=requested=errors=0;
-}
-
 #define EXPORT __attribute__((visibility("default")))
 
 extern EXPORT hwvulkan_module_t HAL_MODULE_INFO_SYM;
@@ -458,7 +435,6 @@ struct tracked_device {
     uint64_t allocation_calls;
     unsigned r54_export_known,r54_export_ok;
     bool r58_push_enabled;
-    bool thermal_user;
     bool heap_telemetry;
     bool pipeline_feedback;
     uint64_t heap_used[VK_MAX_MEMORY_HEAPS],heap_samples,heap_untracked;
@@ -591,7 +567,6 @@ static inline PFN_vkVoidFunction r56_cached_proc(VkDevice dev,const char *litera
 }
 #include "mc7_p93_malisx2.h"
 #include "mc7_p76_pipeline_cache.h"
-#include "mc7_p121_gpu_clock.h"
 /* Only known NXNative application directories, private owner-checked.
  * Never use arbitrary game paths or storage permissions. */
 static int p76_open_dir(void){
@@ -624,9 +599,6 @@ static void p76_start_device(struct tracked_device *d){
     if(!temp||temp[0]!='/'||!build||!*build||!props)return;
     VkPhysicalDeviceProperties real={0};props(d->physical,&real);
     if(real.vendorID!=0x13b5u||!strstr(real.deviceName,"G720"))return;
-#define P121_F(n) (PFN_##n)vendor_device_proc(d->device,#n)
-    p121_start(d->device,real.limits.timestampPeriod,P121_F(vkCreateQueryPool),P121_F(vkDestroyQueryPool),P121_F(vkGetQueryPoolResults),P121_F(vkCmdResetQueryPool),P121_F(vkCmdWriteTimestamp));
-#undef P121_F
     if(!p76_memory_ok()){LOGI("P76 pipeline cache skipped under memory pressure");return;}
     int dir=p76_open_dir();
     if(dir<0){LOGI("P76 private pipeline cache unavailable (original calls preserved)");return;}
@@ -1006,28 +978,8 @@ static VKAPI_ATTR void VKAPI_CALL p40_features2(VkPhysicalDevice pd,VkPhysicalDe
 }
 
 static void p106_features(const VkDeviceCreateInfo *ci);   /* what P106 may keep, below */
-#include "mc7_p117_present_queue.h"
 #include "mc7_tex_probe_guard.h"
 static _Atomic(PFN_vkGetPhysicalDeviceQueueFamilyProperties) r31_queue_props;   /* mc7_etc_probe.h */
-/* P117 (118.40.194): the second queue asked for, for the two titles. 196: only with MC7_PRESENT_QUEUE=1; the 195 run measured 25.2 ms between frames with it and 22.3
- * as the host does it. Returns whether q (two queues of the host's family) is to be used. */
-static bool p117_ask(VkPhysicalDevice pd,const VkDeviceCreateInfo *info,VkDeviceQueueCreateInfo *q,float prio[2]){
-    const char *e=getenv("MC7_PRESENT_QUEUE");
-    PFN_vkGetPhysicalDeviceQueueFamilyProperties qp=atomic_load(&r31_queue_props);
-    VkQueueFamilyProperties fam[8];uint32_t n=8;memset(fam,0,sizeof fam);
-    if(qp)qp(pd,&n,fam);else n=0;
-    p117.off=!e||strcmp(e,"1");p117.asked=p1_title("/0100C49025D3E000")||p1_title("/010035F022078000");
-    const bool can=p117_two(info,fam,n,q,prio);
-    const uint32_t f=info->queueCreateInfoCount&&info->pQueueCreateInfos?info->pQueueCreateInfos[0].queueFamilyIndex:0;
-    bool use=can&&!p117.off;const char *why=!can?"one queue only":p117.off?p1_title("/0100C49025D3E000")?"as the host does it, which was faster in the 195 run; the wait before the lock (P123) off, slower in the 198 run":"as the host does it, which was faster in the 195 run (P121 tries P123, the wait before the lock)":"asked for";
-    if(use&&p117_try.dir<0){
-        p117_try.dir=p63_app_cache_dir();
-        if(!p117_mark(p117_try.dir)){use=false;why="two runs ended early with it: this one without";}
-        if(!use&&p117_try.dir>=0){close(p117_try.dir);p117_try.dir=-1;}
-    }
-    LOGI("P117 a queue of its own for the copy to the window: %s (family %u of %u has %u queues, flags %#x; MC7_PRESENT_QUEUE=1 on)",why,f,n,f<n?fam[f].queueCount:0u,f<n?fam[f].queueFlags:0u);
-    return use;
-}
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     VkPhysicalDevice pd, const VkDeviceCreateInfo *info,
     const VkAllocationCallbacks *alloc, VkDevice *out)
@@ -1252,15 +1204,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         robust=true;
     }
     const VkDeviceCreateInfo *accepted=&ci;
-    VkDeviceQueueCreateInfo own_q;float own_prio[2];
-    const bool p117_title=fc_title||p1_title("/010035F022078000");
-    bool own=p117_title&&p117_ask(pd,info,&own_q,own_prio);
-    if(own)ci.pQueueCreateInfos=&own_q;
     VkResult r=create(pd,&ci,alloc,out);
-    if(own&&r!=VK_SUCCESS&&r!=VK_ERROR_FEATURE_NOT_PRESENT&&r!=VK_ERROR_EXTENSION_NOT_PRESENT){
-        LOGE("P117 the device was refused with two queues (%d): with one, as the host asks",r);
-        own=false;ci.pQueueCreateInfos=info->pQueueCreateInfos;r=create(pd,&ci,alloc,out);
-    }
     if(ruled&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){   /* P126 alone given up first */
         LOGE("P126 the device was refused with it (%d): without",r);
         c13.pNext=rule_f.pNext;ruled=false;
@@ -1277,7 +1221,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     if(names&&(r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)){
         LOGE("R118 external-memory extension enable failed: %d; retry original create info",r);
         robust=false;
-        accepted=info;own=false;
+        accepted=info;
         r=create(pd,info,alloc,out);
     }else if(names&&r==VK_SUCCESS){
         ahb |= add_ahb;
@@ -1411,9 +1355,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
             getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
     }
-    if(r==VK_SUCCESS&&p117_title&&info->queueCreateInfoCount==1){
-        p117_proc=vendor_device_proc;p117_device(*out,info->pQueueCreateInfos[0].queueFamilyIndex,own);
-    }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
     if (!d) return r;
@@ -1472,9 +1413,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     props(pd, &d->memory);
     const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
     d->heap_telemetry=p1_reviewed_host(host_build)&&(!heap_opt||strcmp(heap_opt,"0"));
-    const char *thermal_opt=getenv("MC7_THERMAL_LOG");
-    d->thermal_user=!thermal_opt||strcmp(thermal_opt,"0");
-    if(d->thermal_user)r115_telemetry_get();
     if(nx_compat_mode())p76_start_device(d);
     pthread_mutex_lock(&memory_lock);
     d->next = devices;
@@ -1502,8 +1440,6 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     if(atomic_load(&r44_astc_device)==dev){atomic_store(&r44_astc_device,VK_NULL_HANDLE);atomic_store(&r45_astc_modes,0);atomic_store(&r45_astc_inplace,0);}
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
-    p117_forget(dev);
-    p121_stop(dev);
     bc_destroy_device(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
@@ -1521,10 +1457,8 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     }
     struct tracked_device **d = &devices;
     while (*d && (*d)->device != dev) d = &(*d)->next;
-    bool thermal_user=false;
-    if (*d) { struct tracked_device *old = *d; *d = old->next; thermal_user=old->thermal_user; free(old); }
+    if (*d) { struct tracked_device *old = *d; *d = old->next; free(old); }
     pthread_mutex_unlock(&memory_lock);
-    if(thermal_user)r115_telemetry_put();
     atomic_fetch_add_explicit(&r56_proc_epoch,1,memory_order_release);
     if (destroy) destroy(dev, alloc);
     VkDevice probe_owner=dev;
@@ -1758,7 +1692,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
 {
     PFN_vkAllocateMemory fn = (PFN_vkAllocateMemory)r56_cached_proc(dev,"vkAllocateMemory");
     if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
-    const uint64_t r101_start=r101_now_us();
     const VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     bool track=false, ahb=false, first=false,account=false;
     uint32_t heap_index=UINT32_MAX;
@@ -1822,7 +1755,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
             r==VK_ERROR_FORMAT_NOT_SUPPORTED))
             r=fn(dev,info,alloc,out);
     }
-    r101_alloc_sample(r101_start,info->allocationSize,r);
     if(r!=VK_SUCCESS){free(m);return r;}
     p40_zero_new_memory(dev,info,*out);
     if(m||account){
@@ -2323,7 +2255,6 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 }
 #include "mc7_desc_batch.h"
 #include "mc7_p114_free_cores.h"
-#include "mc7_p115_sampler.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -2409,31 +2340,6 @@ static void p22_thread_policy(void){
          name,nice,nice_err,before,after,complete,applied,err);
     errno=saved;
 }
-/* Record each hot thread independently, using the existing command-end
- * timestamp. No sampling in draw wrappers, no background sampler. */
-static void p24_thread_sample(uint64_t now){
-    static _Thread_local uint64_t last;
-    static _Thread_local struct rusage prior;
-    static _Thread_local bool valid;
-    if(!p24_record_name[0]||!now||now<last||now-last<5000000u)return;
-    struct rusage ru={0};
-    if(getrusage(RUSAGE_THREAD,&ru))return;
-    uint64_t interval=last?now-last:0;
-    long long cpu=(long long)ru.ru_utime.tv_sec*1000000ll+ru.ru_utime.tv_usec+
-                  (long long)ru.ru_stime.tv_sec*1000000ll+ru.ru_stime.tv_usec;
-    long long old=(long long)prior.ru_utime.tv_sec*1000000ll+prior.ru_utime.tv_usec+
-                  (long long)prior.ru_stime.tv_sec*1000000ll+prior.ru_stime.tv_usec;
-    cpu_set_t mask;CPU_ZERO(&mask);
-    unsigned count=0;unsigned long long low=0;
-    int affinity_ok=sched_getaffinity(0,sizeof(mask),&mask)==0;
-    if(affinity_ok)for(unsigned i=0;i<CPU_SETSIZE;i++)if(CPU_ISSET(i,&mask)){count++;if(i<64)low|=1ull<<i;}
-    LOGI("P24 thread sample role=%s interval_us=%llu delta_valid=%d cpu_us=%lld major_delta=%ld minor_delta=%ld voluntary_delta=%ld involuntary_delta=%ld affinity_valid=%d allowed=%u mask=%llx cpu_now=%d",
-         p24_record_name,(unsigned long long)interval,valid,valid?cpu-old:0ll,
-         valid?ru.ru_majflt-prior.ru_majflt:0l,valid?ru.ru_minflt-prior.ru_minflt:0l,
-         valid?ru.ru_nvcsw-prior.ru_nvcsw:0l,valid?ru.ru_nivcsw-prior.ru_nivcsw:0l,
-         affinity_ok,count,low,sched_getcpu());
-    last=now;prior=ru;valid=true;
-}
 /* P26: consume the existing five-second memory sample, no procfs I/O
  * or locks in the scratch reset path. 0=normal/unknown, 1=low, 2=critical.
  * Hysteresis prevents oscillating retention on successive summaries. */
@@ -2462,7 +2368,7 @@ static void p26_sample_pressure(unsigned available){
     }
 #endif
 }
-static void p23_cmd_sample(uint64_t elapsed,VkResult result);
+static void p23_cmd_sample(void);
 #include "mc7_texel_probe.h"
 #include "mc7_lgrid_dump.h"
 #include "mc7_diag75.h"
@@ -2482,52 +2388,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_alloc_desc(VkDevice dev,const VkDescri
     return r;
 }
 #include "mc7_fbl_emu.h"
-static atomic_uint_fast64_t p23_last_summary,p23_cmd_count,p23_cmd_us,p23_cmd_errors,p23_wait_count,p23_wait_us,p23_wait_errors;
+static atomic_uint_fast64_t p23_last_summary,p23_wait_count,p23_wait_us,p23_wait_errors;
 static atomic_uint_fast64_t p40_timeline_calls,p40_timeline_us,p40_timeline_replay_us;
-static void p23_cmd_sample(uint64_t elapsed,VkResult result){
+/* Every 5 s, at a command buffer's end: the memory that is left, for the upload scratch and Bionic's free pages (P26); every 30 s a line. */
+static void p23_cmd_sample(void){
     if(!atomic_load_explicit(&p22_thread_audit,memory_order_relaxed))return;
-    atomic_fetch_add_explicit(&p23_cmd_count,1,memory_order_relaxed);
-    atomic_fetch_add_explicit(&p23_cmd_us,elapsed,memory_order_relaxed);
-    if(result<0)atomic_fetch_add_explicit(&p23_cmd_errors,1,memory_order_relaxed);
-    uint64_t now=r101_now_us();
-    p24_thread_sample(now);
+    const uint64_t now=r101_now_us();
     uint64_t last=atomic_load_explicit(&p23_last_summary,memory_order_relaxed);
     if(!now||now<last||now-last<5000000u||
        !atomic_compare_exchange_strong_explicit(&p23_last_summary,&last,now,memory_order_relaxed,memory_order_relaxed))return;
-    struct rusage ru={0};
-    int ok=getrusage(RUSAGE_SELF,&ru)==0;
-    unsigned available=r105_available_mib();
+    const unsigned available=r105_available_mib();
     p26_sample_pressure(available);
-    LOGI("P23 summary game=%s totals cmd_end=%llu end_cpu_wall_us=%llu errors=%llu fence_wait_calls=%llu fence_wait_wall_us=%llu fence_errors=%llu",
-      p1_title("/0100F2C0115B6000")?"TOTK":"FC",
-      (unsigned long long)atomic_load_explicit(&p23_cmd_count,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p23_cmd_us,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p23_cmd_errors,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p23_wait_count,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p23_wait_us,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p23_wait_errors,memory_order_relaxed));
-    if(p40_totk_upload_host(getenv("DM_BUILD_COMMIT")))
-        LOGI("P40 TIMELINE wait_calls=%llu wait_wall_us=%llu replay_wait_wall_us=%llu",
-             (unsigned long long)atomic_load_explicit(&p40_timeline_calls,memory_order_relaxed),
-             (unsigned long long)atomic_load_explicit(&p40_timeline_us,memory_order_relaxed),
-             (unsigned long long)atomic_load_explicit(&p40_timeline_replay_us,memory_order_relaxed));
-    LOGI("P23 memory available_mib=%u rusage_valid=%d major_faults=%ld minor_faults=%ld maxrss_kib=%ld user_cpu_s=%ld system_cpu_s=%ld maps_scans=%llu maps_bytes=%llu maps_reads=%llu",
-      available,ok,ru.ru_majflt,ru.ru_minflt,ru.ru_maxrss,(long)ru.ru_utime.tv_sec,(long)ru.ru_stime.tv_sec,
-      (unsigned long long)atomic_load_explicit(&p14_vma_scans,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p14_vma_read_bytes,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p14_vma_read_calls,memory_order_relaxed));
-    LOGI("P23 texture totals bc_uploads=%llu etc_uploads=%llu etc_images=%llu etc_rejected=%llu etc_copy_fallback_images=%llu etc_decode_blits=%llu scratch_live_mib=%llu scratch_new=%llu scratch_reuse=%llu retained=%llu errors=%u",
-      (unsigned long long)atomic_load_explicit(&bc_uploads,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&r32_etc_images,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&r32_etc_rejected,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p40_fc_etc_decoded_images,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&p40_fc_etc_decode_blits,memory_order_relaxed),
-      (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),
-      (unsigned long long)atomic_load_explicit(&bc_new,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&bc_reuse,memory_order_relaxed),
-      (unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed),
-      atomic_load_explicit(&bc_errors,memory_order_relaxed));
+    static atomic_uint n;
+    if(atomic_fetch_add_explicit(&n,1,memory_order_relaxed)%6u)return;
+    struct rusage ru={0};(void)getrusage(RUSAGE_SELF,&ru);
+    LOGI("P23 memory available_mib=%u major_faults=%ld maxrss_kib=%ld; texture uploads converted=%llu, scratch_mib=%llu, errors=%u",available,ru.ru_majflt,ru.ru_maxrss,
+        (unsigned long long)(atomic_load_explicit(&bc_uploads,memory_order_relaxed)+atomic_load_explicit(&r32_etc_uploads,memory_order_relaxed)),
+        (unsigned long long)(atomic_load_explicit(&bc_bytes,memory_order_relaxed)>>20),atomic_load_explicit(&bc_errors,memory_order_relaxed));
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p23_wait_fences(VkDevice dev,uint32_t n,const VkFence *fences,VkBool32 all,uint64_t timeout){
     PFN_vkWaitForFences fn=(PFN_vkWaitForFences)r56_cached_proc(dev,"vkWaitForFences");
@@ -2566,8 +2443,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_p111_overlap.h"
-#include "mc7_p129_crowd.h"
-#include "mc7_p130_rows.h"
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p110_upload_group.h"
@@ -2621,7 +2496,6 @@ static VKAPI_ATTR void VKAPI_CALL p40_get_device_queue(VkDevice dev,
     if(!get){*queue=VK_NULL_HANDLE;return;}
     get(dev,family,index,queue);
     if(index||!*queue)return;
-    p117_queue(dev,family,*queue,get);
 
     pthread_mutex_lock(&memory_lock);
     struct tracked_device *d=devices;
@@ -3509,21 +3383,19 @@ static void p103_begin(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p101_cb.show = false; p101_cb.present = true;
 }
 /* P105 (118.40.184): long gaps between two pictures of FC 27, with what the process did meanwhile: pages read back from storage or zram,
- * images made. The display log alone then says where a stutter came from. MC7_FC_LONG=0 off. */
-static atomic_uint p105_images, p105_image_us;
+ * nothing else. The display log alone then says where a stutter came from. MC7_FC_LONG=0 off. */
 static void p105_picture(uint64_t now) {   /* the present thread only */
-    static int on = -1; static uint64_t last; static long faults; static unsigned images, us, logged, n, over[3]; static uint64_t sum;
+    static int on = -1; static uint64_t last, sum; static long faults; static unsigned logged, n, over[3];
     if (on < 0) { const char *e = getenv("MC7_FC_LONG"); on = !(e && !strcmp(e, "0")); }
     if (!on) return;
     struct rusage ru; if (getrusage(RUSAGE_SELF, &ru)) return;
-    const unsigned i = atomic_load_explicit(&p105_images, memory_order_relaxed), u = atomic_load_explicit(&p105_image_us, memory_order_relaxed);
     if (last) {
         const uint64_t gap = now - last; n++; sum += gap;
         over[0] += gap >= 50; over[1] += gap >= 100; over[2] += gap >= 250;
-        if (gap >= 150 && logged < 400) { logged++; LOGI("P105 long frame: %llu ms; %ld pages read back, %u images made (%.0f ms in the driver)", (unsigned long long)gap, ru.ru_majflt - faults, i - images, (u - us) / 1000.0); }
+        if (gap >= 150 && logged < 200) { logged++; LOGI("P105 long frame: %llu ms; %ld pages read back", (unsigned long long)gap, ru.ru_majflt - faults); }
         if (n == 1500) { LOGI("P105 last 1500 pictures: %.1f a second; %u took 50 ms or more, %u 100, %u 250", sum ? 1500000.0 / (double)sum : 0.0, over[0], over[1], over[2]); n = over[0] = over[1] = over[2] = 0; sum = 0; }
     }
-    last = now; faults = ru.ru_majflt; images = i; us = u;
+    last = now; faults = ru.ru_majflt;
 }
 static _Atomic(PFN_vkCreateShaderModule) p103_n_sm;
 /* P106 (118.40.185): see mc7_p103_present.h. The host's present sets hold one image at binding 0, for the pixel shader only: opened to
@@ -4519,7 +4391,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_create_framebuffer(
 }
 
 
-#include "mc7_slow_calls.h"
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
@@ -4578,19 +4449,19 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkResetDescriptorPool,r60_reset_desc_pool);
         BC_ROUTE(vkDestroyDescriptorPool,r60_destroy_desc_pool);
         BC_ROUTE(vkDestroyDescriptorSetLayout,r60_destroy_desc_layout);
-        BC_ROUTE(vkCreateImage,p57_create_image);
-        BC_ROUTE(vkDestroyImage,p57_destroy_image);
-        BC_ROUTE(vkGetImageMemoryRequirements,p57_img_req);
-        BC_ROUTE(vkCreateBufferView,p57_create_bview);
+        BC_ROUTE(vkCreateImage,bc_create_image);
+        BC_ROUTE(vkDestroyImage,bc_destroy_image);
+        BC_ROUTE(vkGetImageMemoryRequirements,mc7_img_req);
+        BC_ROUTE(vkCreateBufferView,mc7_bview_log);
         BC_ROUTE(vkBindBufferMemory,mc7_lg_bind1);
         BC_ROUTE(vkBindBufferMemory2,mc7_lg_bind2);
         BC_ROUTE(vkBindBufferMemory2KHR,mc7_lg_bind2);
-        BC_ROUTE(vkDestroyBufferView,p57_destroy_bview);
-        BC_ROUTE(vkUpdateDescriptorSets,p57_update_sets);
+        BC_ROUTE(vkDestroyBufferView,mc7_tw_destroy_view);
+        BC_ROUTE(vkUpdateDescriptorSets,p48_update_sets);
         BC_ROUTE(vkDestroyImageView,p48_destroy_view);
-        BC_ROUTE(vkGetImageMemoryRequirements2,p57_img_req2);
-        BC_ROUTE(vkGetImageMemoryRequirements2KHR,p57_img_req2);
-        BC_ROUTE(vkCreateImageView,p57_create_view);
+        BC_ROUTE(vkGetImageMemoryRequirements2,mc7_img_req2);
+        BC_ROUTE(vkGetImageMemoryRequirements2KHR,mc7_img_req2);
+        BC_ROUTE(vkCreateImageView,bc_create_view);
         BC_ROUTE(vkAllocateCommandBuffers,bc_alloc_cmd);
         BC_ROUTE(vkFreeCommandBuffers,bc_free_cmd);
         BC_ROUTE(vkBeginCommandBuffer,p48_begin);
@@ -4625,14 +4496,9 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
             BC_RECORD(vkCmdDispatchBase,mc7_sd_base,mc7_sd_native_base)
             if(!strcmp(name,"vkCmdDispatchBaseKHR")){atomic_store(&mc7_sd_native_base,(PFN_vkCmdDispatchBase)real);return (PFN_vkVoidFunction)mc7_sd_base;}
         }
-        if(real){   /* P57 (118.40.109): image binds timed */
-            BC_RECORD(vkBindImageMemory,p57_bind_image,p57_native_bind_image)
-            if(!strcmp(name,"vkBindImageMemory2")||!strcmp(name,"vkBindImageMemory2KHR")){
-                atomic_store(&p57_native_bind_image2,(PFN_vkBindImageMemory2)real);return (PFN_vkVoidFunction)p57_bind_image2;}
-        }
-        BC_RECORD(vkCmdCopyBufferToImage,p57_copy_b2i,bc_native_copy)
+        BC_RECORD(vkCmdCopyBufferToImage,bc_copy,bc_native_copy)
         BC_RECORD(vkCmdCopyImageToBuffer,r32_readback,r32_native_readback)
-        BC_RECORD(vkCmdCopyImage,p57_copy_i2i,r32_native_copy_image)
+        BC_RECORD(vkCmdCopyImage,r32_copy_image,r32_native_copy_image)
         BC_RECORD(vkCmdBlitImage,r32_blit,r32_native_blit)
         BC_RECORD(vkCmdClearColorImage,r32_clear,r32_native_clear)
         if(!strcmp(name,"vkCmdCopyBufferToImage2")||!strcmp(name,"vkCmdCopyBufferToImage2KHR")){
@@ -4649,26 +4515,25 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
     if (!strcmp(name, "vkCreateBuffer")) return (PFN_vkVoidFunction)bridge_create_buffer;
     if (!strcmp(name, "vkGetBufferMemoryRequirements")) return (PFN_vkVoidFunction)bridge_buffer_req;
     if (!strcmp(name, "vkDestroyBuffer")) return (PFN_vkVoidFunction)bridge_destroy_buffer;
-    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)p57_allocate;
+    if (!strcmp(name, "vkAllocateMemory")) return (PFN_vkVoidFunction)bridge_allocate;
     if(nx_compat_mode()&&(!strcmp(name,"vkGetBufferDeviceAddress")||!strcmp(name,"vkGetBufferDeviceAddressKHR")))return (PFN_vkVoidFunction)bridge_bda;
-    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)p57_free;
+    if (!strcmp(name, "vkFreeMemory")) return (PFN_vkVoidFunction)bridge_free;
     if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)bridge_destroy_device;
     if (!strcmp(name, "vkUnmapMemory")) return (PFN_vkVoidFunction)bridge_unmap;
     if (!strcmp(name, "vkMapMemory2KHR") || !strcmp(name, "vkMapMemory2"))
-        return (PFN_vkVoidFunction)p57_map2;
+        return (PFN_vkVoidFunction)bridge_map2;
     if (!strcmp(name, "vkUnmapMemory2KHR") || !strcmp(name, "vkUnmapMemory2"))
         return (PFN_vkVoidFunction)bridge_unmap2;
     return real;
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name);
-#include "mc7_p81_slow_cmds.h"
 #include "mc7_p88_upload_route.h"
 /* P42 (118.40.78): the ultrawide squeeze sits in front of whatever the
  * bridge returns for pipeline and swapchain creation; 118.40.79: also for
  * the pipeline binds and rendering scopes that pick the 2D twins (mc7_uw.h). */
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bridge_gdpa(VkDevice dev, const char *name)
 {
-    return p125_route(name,p110_route(dev,name,p111_route(name,p81_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,p117_route(dev,name,bridge_gdpa_inner(dev,name)))))))),p1_title("/0100C49025D3E000"));   /* P125 (118.40.200) */   /* P110 (118.40.192) sees every command first, P111 (118.40.193) what it records */
+    return p125_route(name,p110_route(dev,name,p111_route(name,p77_route(dev,name,p76_route(dev,name,mc7_uw_route(name,bridge_gdpa_inner(dev,name)))))),p1_title("/0100C49025D3E000"));   /* P125 (118.40.200) */   /* P110 (118.40.192) sees every command first, P111 (118.40.193) what it records */
 }
 static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
 {
@@ -4697,7 +4562,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_p68_wrap(name,mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base)))))));
-    if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p129_wrap(name,p130_wrap(name,p132_wrap(name,base))));
+    if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p132_wrap(name,base));
     return p1_title("/010035F022078000")?p131_wrap(name,p132_wrap(name,base)):base;
 }
 /* P41 (118.40.74): MC7_SG32 (opt-in). The host's Hogwarts shader library is
@@ -5392,46 +5257,8 @@ static void p78_host_pool(const char *build){
 /* P108 (118.40.191): the host's look for data in every new texture's storage, 8 uncached bytes at a time, held Sparking! ZERO's replay thread for 16.3 s of the 190 log
  * and FC 27's for 2.6 s; mc7_p108_host_scan.h puts a faster one with the same answer in its place. Both titles, reviewed hosts; MC7_HOST_SCAN=0 leaves the host alone. */
 static void p108_line(const char *s){LOGI("%s",s);}
-/* 194: on the log's thread (mc7_p113_cores.h), every 5 s and every 30 s: the cores (P114), the samples (P115), the live measurements (P116). */
-static void p194_tick(void){
-    static int tids[2];static unsigned long long ran;static uint64_t at;
-    static const char *const who[2]={"vk-replay","vk-enc"};
-    const bool db=p1_title("/010035F022078000");
-    char s[96];bool all=true;
-    for(unsigned i=0;i<2;i++){
-        if(tids[i]&&(!p113_file(tids[i],"comm",s,sizeof s)||strncmp(s,who[i],strlen(who[i]))))tids[i]=0;
-        all=all&&tids[i];
-    }
-    if(!all){
-        DIR *d=opendir("/proc/self/task");
-        for(struct dirent *e;d&&(e=readdir(d));){
-            const int tid=atoi(e->d_name);if(tid<=0||!p113_file(tid,"comm",s,sizeof s))continue;
-            s[strcspn(s,"\r\n")]=0;
-            for(unsigned i=0;i<2;i++)if(!strcmp(s,who[i])){if(!i&&tids[i]!=tid)ran=0;tids[i]=tid;}
-        }
-        if(d)closedir(d);
-    }
-    const uint64_t now=p113_now();unsigned long long run=0;double pct=0;
-    if(tids[0]&&p113_file(tids[0],"schedstat",s,sizeof s)&&sscanf(s,"%llu",&run)==1&&ran&&run>ran&&now>at)pct=(double)(run-ran)/(double)(now-at)/1e4;
-    ran=run;at=now;
-    const bool busy=pct>=(db?55.0:38.0);   /* 193: DB fights 58-81 % of a core, FC 27's match 45-50 */
-    p114_ask();
-    /* 195: a match of FC 27 has no measuring hitches any more; 205: nor has a fight. The samples (a signal every 4 ms to 'vk-replay'), the frame timed draw by draw and the
-     * encoder's wait tried for 80 s are asked for: MC7_SAMPLE=1, MC7_TRY=1. */
-    { static int more=-1;if(more<0){const char *a=getenv("MC7_SAMPLE"),*b=getenv("MC7_TRY");more=(a&&!strcmp(a,"1")?1:0)|(b&&!strcmp(b,"1")?2:0);}
-      if(db&&more&1)p115_tick(tids,busy);
-      if(db&&more&2)p116_tick(busy,1u,true); }
-    (void)p117_tick(busy);
-    p137_tick(busy);
-    const bool floor=p136_tick(tids[0],tids[1],atomic_load_explicit(&r115_hot,memory_order_relaxed))&&!getenv("MC7_SCHED_FLOOR");
-    /* What a change is worth here, one after the other over the first minutes of a match or a fight; each keeps the better way */
-    if(!busy)return;
-    if(!db&&p130_all>256)p121_ab_start(P121_ROWS);
-    if(floor){p121_t[P121_FLOOR].set=p136_set;p121_ab_start(P121_FLOOR);}
-    {const char *t=getenv("MC7_PRESENT_TRY");if(db&&p117.off&&!getenv("MC7_PRESENT_EARLY")&&!(t&&!strcmp(t,"0"))){p121_t[P121_EARLY].set=p117_early_set;p121_ab_start(P121_EARLY);}}
-}
-static void p194_window(const struct p113_t *t,unsigned n,uint64_t ms){(void)p114_window(t,n,ms);p117_log();char s[640];if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);}
-static void p115_log(uint64_t key,const uint32_t *w,size_t n);
+/* On the thread of mc7_p114_free_cores.h, every 30 s. */
+static void p194_window(void){char s[640];if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);if(mc7_hs_format(s,sizeof s)>0)LOGI("%s",s);}
 /* P118 (118.40.196): see mc7_p118_host_paths.h. The question and the walk are Sparking! ZERO's: FC 27's records are in memory the CPU caches, and it has few stores. */
 static void p118_host_paths(void){
     static const struct{const char *env;unsigned bit;bool db;}k[]={{"MC7_HOST_READ",MC7_HX_WANT_READ,false},{"MC7_HOST_PENDING",MC7_HX_WANT_PENDING,true},{"MC7_HOST_WALK",MC7_HX_WANT_WALK,true},{"MC7_HOST_HASH",MC7_HX_WANT_HASH,false}};
@@ -5442,8 +5269,7 @@ static void p118_host_paths(void){
 static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
-    mc7_sw_say=p108_line;   /* P109, for the same two titles (mc7_p81_slow_cmds.h) */
-    p113_say=p108_line;p113_tick=p194_tick;p116_on_frame=p121_frame;p113_window=p194_window;p115_out=p115_log;p113_log_start();
+    p114_say=p108_line;p114_every=p194_window;p114_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
@@ -5479,67 +5305,14 @@ static uint32_t *p127_picture(const uint32_t *w,size_t n,uint64_t hash,size_t *o
     return s;
 }
 /* P97 (mc7_p97_exposure.h) for the two shaders it knows, else P96 (mc7_p96_warp32.h); the validator has the last word, as for P91. */
-static uint32_t *p96_fc_why(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added,bool *known,char *why,size_t wn){
-    const char *e=NULL;char err[160]="";
+static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){
+    const char *e=NULL;char err[160]="";bool sky;
     const uint64_t hash=p95_hash((const uint8_t *)w,n*4);
     uint32_t *d=p97_exposure(hash,n,on,shared,added);
-    bool sky;if(!d)d=p127_picture(w,n,hash,on,&sky,&e);
-    *known=d!=NULL;
+    if(!d)d=p127_picture(w,n,hash,on,&sky,&e);
     if(!d)d=p96_warp(w,n,on,shared,added,&e);
-    if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){free(d);d=NULL;e=err;}
-    snprintf(why,wn,"%s",e?e:"");
+    if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){LOGI("P96 FC shader %016llx left as it was: %s",(unsigned long long)hash,err);free(d);d=NULL;}
     return d;
-}
-static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t shared,uint32_t *added){
-    char why[160];bool known;return p96_fc_why(w,n,on,shared,added,&known,why,sizeof why);
-}
-/* One line for each FC compute shader that the host would run as one-lane subgroups: replaced, or what P96 says of it. MC7_FC_WARP32_DUMP=1
- * adds the original modules that were not replaced to the log (zstd, base64), to study them. */
-static const uint64_t p96_fc_watch[]={P96_KEY_HIST,P96_KEY_REDUCE,UINT64_C(0x6aa3af31831910f6),UINT64_C(0xc22e98a6160841e8),
-    UINT64_C(0xb0f8f9d1248d8af4),P98_KEY_BINS};
-/* a module's words in the log (zstd, base64), to study them */
-static void fc_module_dump(const char *tag,uint64_t key,const uint32_t *w,size_t n){
-    size_t cap=ZSTD_compressBound(n*4);uint8_t *z=malloc(cap);size_t zn=z?ZSTD_compress(z,cap,w,n*4,19):0;
-    if(z&&!ZSTD_isError(zn)&&zn&&zn<=96u*1024u){
-        static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for(size_t at=0,part=0;at<zn;at+=450,part++){
-            char line[604];size_t o=0;const size_t end=at+450<zn?at+450:zn;
-            for(size_t i=at;i<end;i+=3){
-                const unsigned k=(unsigned)(end-i>3?3:end-i);
-                const uint32_t v=(uint32_t)z[i]<<16|(k>1?(uint32_t)z[i+1]<<8:0)|(k>2?z[i+2]:0);
-                line[o++]=b64[v>>18];line[o++]=b64[v>>12&63];line[o++]=k>1?b64[v>>6&63]:'=';line[o++]=k>2?b64[v&63]:'=';
-            }
-            line[o]=0;LOGI("%s %016llx.zst %zu/%zu %s",tag,(unsigned long long)key,part+1,(zn+449)/450,line);
-        }
-    }
-    free(z);
-}
-static void p115_log(uint64_t key,const uint32_t *w,size_t n){fc_module_dump("P115",key,w,n);}
-/* What P112 and P127 make of their shaders in this pack. */
-static void p112_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;const char *why="not the reviewed module";char err[160]="";
-    const uint64_t hash=p95_hash((const uint8_t *)w,n*4);bool sky=false;const bool cut=p112_on&&p112_known(hash,n);
-    uint32_t *d=p127_picture(w,n,hash,&on,&sky,&why);
-    if(d&&mc7_spv_validate(d,on,err,sizeof err)!=1){free(d);d=NULL;why=err;}
-    LOGI("P112, P127 FC picture shader %016llx: %zu words%s%s%s%s",(unsigned long long)e->key,n,d&&cut?", with the short way":"",d&&sky?", a white sky keeps its colour":"",d?"":", left as it was: ",d?"":why);
-    free(d);
-}
-/* Shaders that take much of a frame: their words once a run, to study them. */
-static void p103_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    LOGI("P103 shader %016llx: stage %u, %zu words",(unsigned long long)e->key,(unsigned)e->stage,n);
-    fc_module_dump("P103",e->key,w,n);
-}
-static void p96_fc_say(const p91_entry *e,const uint32_t *w,size_t n){
-    size_t on=0;uint32_t added=0;char why[160];bool known;
-    uint32_t *d=p96_fc_why(w,n,&on,e->shared,&added,&known,why,sizeof why);
-    const bool pair=e->key==P96_KEY_HIST||e->key==P96_KEY_REDUCE;
-    LOGI("%s FC compute shader %016llx (group %ux%ux%u, shared %u): %s%s, %zu -> %zu words, shared +%u",known?"P97":"P96",(unsigned long long)e->key,
-        e->local[0],e->local[1],e->local[2],e->shared,known&&d?(e->key==P98_KEY_BINS?"histogram counts each pixel once":"exposure averaged over the whole screen"):
-        !d?"left as it was: ":pair?"32-lane warps kept":"could keep its 32-lane warps (MC7_FC_WARP32=all)",why,n,on,added);
-    free(d);
-    if(known)return;
-    const char *dump=getenv("MC7_FC_WARP32_DUMP");if(!dump||strcmp(dump,"1"))return;
-    fc_module_dump("P96",e->key,w,n);
 }
 static void p91_fc_prepare(const char *build){
     static atomic_int once;
@@ -5587,41 +5360,14 @@ static void p95_fc_prepare(const char *build){
     LOGI("P97 FC shaders without one-lane subgroups: %s, %u modules replaced, those of P112 and P127 with them (MC7_FC_WARP32=0 off, all = every one)",
         mode==0?"off":mode==2?"all":"exposure pair and histogram",r==1?warped:0u);
     LOGI("P97 FC exposure: %s (MC7_FC_LIGHT=1 with MC7_FC_DIM=1 changes it)",mode&&p97_grass?"metered on the pitch in every shot that shows it; without grass, darker by up to 1.2 stops in high-contrast shots outdoors":"as metered");
-    if(mode&&p96_visit(src,p96_fc_watch,sizeof p96_fc_watch/sizeof *p96_fc_watch,p96_fc_say)==0)LOGI("P96 FC exposure shaders: not in this pack");
     LOGI("P112 FC picture shaders: %s (MC7_FC_PIC=0 off)",p112_on?"without the contrast and colour filter steps while both are off":"as the game has them");
     LOGI("P127 FC sky: %s (MC7_FC_SKY=0 off)",p127_on?"its own blue where the game's table ends at white":"as the game has it");
-    static const uint64_t last[]={P112_KEY_PLAY,P112_KEY_OTHER,P112_KEY_EARLY};
-    if(p96_visit(src,last,3,p112_fc_say)<=0)LOGI("P112 FC picture shaders: not in this pack");
-    /* 193: the full-screen passes and dispatches that take the most of a match frame (GPU profile of the 192 run), to study them */
-    static const uint64_t dear[]={UINT64_C(0xc84d3d1b260dcfcc),UINT64_C(0xab2b6579dacf38a0),UINT64_C(0xa844ac1b13008b37),UINT64_C(0x7938df36d82bb116),UINT64_C(0x37b6309907deb286),
-        UINT64_C(0x78a4bb98082402a4),UINT64_C(0xae1e490686acc612),UINT64_C(0x594a1be58fa01c94),UINT64_C(0x0e6704d7af8d6ee0),UINT64_C(0x4a37bb2eab2903b8),UINT64_C(0xbd0e5a7a6cfa9332),
-        UINT64_C(0x7b5f4966f12f0d08),UINT64_C(0x1e258193e8f8da87),UINT64_C(0xccd8e318307ae702),UINT64_C(0xcdac1bbec6924f49),UINT64_C(0x659f921de92f984e),
-        /* 194: the pixel shaders of the scene pass in the match, and the compute steps a replay adds */
-        UINT64_C(0x40c8d8f0e1ae9757),UINT64_C(0xc07e20deed009486),UINT64_C(0x57d7c32f2dfe2cde),UINT64_C(0x961d1f27a17f3932),UINT64_C(0xda640ad3939d6834),UINT64_C(0x3bf2c6a12971fbb7),
-        UINT64_C(0x6959fc410c799407),UINT64_C(0xece7ecda4e6565b3),UINT64_C(0xe98448af9b660680),UINT64_C(0xdfd6e41b4c6a5d88),UINT64_C(0x284f49a8fb3c67c5),UINT64_C(0xb13f30cc6f3e5640),
-        UINT64_C(0x1ea833150f0d011f),UINT64_C(0x916db1497dc3442b),UINT64_C(0x7c3ad56185b46f10),UINT64_C(0x0772a043da36cc1f),UINT64_C(0xa1181f933d1a660e),UINT64_C(0x595d7a47ad27b74b),
-        UINT64_C(0x54c82a51ef7d042a),UINT64_C(0xeada2049f27d2eda),UINT64_C(0xb0f0ae4c07f2950c)};
-    if(p96_visit(src,dear,sizeof dear/sizeof *dear,p103_fc_say)<=0)LOGI("P103 FC shaders to study: not in this pack");
-}
-/* 193: the same for Sparking! ZERO: the passes that take most of a fight's frame (45 profiled frames of the 192 run). Only read; once a run. MC7_DB_DUMP=0 off. */
-static void p103_db_study(const char *build){
-    static atomic_int once;
-    const char *temp=getenv("DM_TEMP"),*e=getenv("MC7_DB_DUMP");
-    if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/010035F022078000")||!temp||temp[0]!='/'||(e&&!strcmp(e,"0"))||atomic_exchange(&once,1))return;
-    char src[4096];const int a=snprintf(src,sizeof src,"%s/../../packs/010035F022078000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
-    if(a<0||(size_t)a>=sizeof src)return;
-    static const uint64_t dear[]={UINT64_C(0x721151ec1561911e),UINT64_C(0x3f8530fed280d7a5),UINT64_C(0x222c5c31e22f9998),UINT64_C(0x0b58fdee0fe6da61),UINT64_C(0xb62084cfbc7a5281),
-        UINT64_C(0x1f989c9644740d6f),UINT64_C(0xfaf725bdf0f7dc98),UINT64_C(0x82247998e7c55444),UINT64_C(0x8f392f636d39b7b3),UINT64_C(0x58457d1702120f23),UINT64_C(0x6ebe5aed8ed0ef1d),
-        UINT64_C(0x05b25b6e37f06040),UINT64_C(0x41317100956e1729),UINT64_C(0x8557439330d69351),UINT64_C(0xc9088374f10398bf)};
-    const int seen=p96_visit_game(src,"010035F022078000",dear,sizeof dear/sizeof *dear,p103_fc_say);   /* 193 asked for FC 27's pack here and got none */
-    if(seen<=0)LOGI("P103 DB shaders to study: %s",seen<0?"the pack cannot be read":"not in this pack");
 }
 static void p59_gpu_prof(const char *build){
     p78_host_pool(build);
     p108_host_scan(build);
     p95_fc_prepare(build);
     p91_fc_prepare(build);
-    p103_db_study(build);
     if(mc7_p92_db_defaults(build,r105_available_mib()))
         LOGI("P92 DB: texel GPU visibility=%s SSBO=%s fileback=%s chunk=%s encoder=%s/%s",
             getenv("DM_VK_TBUF_GW"),getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host",
@@ -5634,11 +5380,10 @@ static void p59_gpu_prof(const char *build){
     bool on=nx_compat_mode()&&o&&atoi(o)>0&&
         ((p1_is_0111(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
          (p1_host_recognized(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))));
-    if(on)setenv("DM_VK_GPUPROF",o,0);
-    /* 194: with every step of the profiled frame, not only its longest ones (P116 turns it off for its draw-by-draw frame) */
-    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))setenv("DM_VK_GPUPROF_LIST","1",0);
-    /* 191: Sparking! ZERO's fights are held by the GPU (21 to 25 ms a frame) and nothing says by which passes. One frame in 600 (192; the run of 191 ended before its first at 2400). */
-    if(!o&&nx_compat_mode()&&p1_host_0221(build)&&p1_title("/010035F022078000"))setenv("DM_VK_GPUPROF","600",0);
+    if(on){setenv("DM_VK_GPUPROF",o,0);setenv("DM_VK_GPUPROF_LIST","1",0);}
+    /* 206: Sparking! ZERO's one frame in 600 is off too (it is recorded without the encoder and with full barriers: a hitch every ten seconds or so), and with it the host's
+     * reading of every thread's time four times a second and its timing of one draw in 16. */
+    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))){setenv("DM_LONGFRAME_THREADS","0",0);setenv("DM_VK_PACE_PROF","0",0);}
     /* 192: the host closes the game when one submission takes 6 s. The one that did (1961 uploads, P110) was slow, not stuck: 20 s before that. */
     if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))setenv("DM_VK_HANG_S","20",0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",getenv("DM_VK_GPUPROF")?"on":"off",

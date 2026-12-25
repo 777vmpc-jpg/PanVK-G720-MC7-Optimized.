@@ -14,12 +14,12 @@ int main(void) { setvbuf(stdout, NULL, _IONBF, 0);
     assert(p114_choice("0x100a Pthread_", ff, f0, ff, 28) == f0 && !p114_choice("0x100a Pthread_", ff, f0, ff, 24) && !p114_choice("x", ff, f0, ff, 3));   /* back, and no flapping in between */
     assert(!p114_choice("vk-replay", f0, f0, ff, 1) && !p114_choice("vk-enc", f0, f0, ff, 1) && p114_choice("vk-encx", f0, f0, ff, 1) == ff);
     assert(!p114_choice("a", 0x30, f0, ff, 1) && !p114_choice("a", 0, f0, ff, 1) && !p114_choice("a", f0, f0, f0, 1) && !p114_choice("a", f0, f0, 0x7f, 1) && !p114_choice("a", f0, f0, 0x0f, 1));
-    p113_say = say; const unsigned long long me = p114_mask((int)gettid()); assert(me);
+    p114_say = say; const unsigned long long me = p114_mask((int)gettid()); assert(me);
     if (me & (me - 1)) {   /* two cores or more: the case of the phone, the process on one of them, a light thread widened by the window */
         const unsigned long long one = me & -me; assert(p114_set((int)gettid(), one) && p114_mask((int)gettid()) == one);
         pthread_t t[2]; assert(!pthread_create(&t[0], NULL, idle, "light") && !pthread_create(&t[1], NULL, idle, "vk-replay")); usleep(30000);
-        static struct p113_t a[P113_MAX], b[P113_MAX]; const unsigned na = p113_take(a, P113_MAX); usleep(200000); unsigned nb = p113_take(b, P113_MAX); char l[1000];
-        p113_line(l, sizeof l, a, na, b, nb, 200);
+        static struct p113_t a[P113_MAX], b[P113_MAX]; const unsigned na = p113_take(a, P113_MAX); usleep(200000); unsigned nb = p113_take(b, P113_MAX);
+        p113_since(a, na, b, nb);
         p114_ask(); assert(p114.asked && p114.had == one && strstr(said, "P114 cores: the main thread has "));
         assert(p114.on && p114.had == one && (p114.all & one) && p114.all != one);   /* the main thread asked here, so it is wide already */
         said[0] = 0; assert(p114_window(b, nb, 200) == 1 && strstr(said, "1 light threads now on"));

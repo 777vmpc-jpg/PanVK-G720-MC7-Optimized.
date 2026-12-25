@@ -1,7 +1,7 @@
-name: MC7 205 clean memory and clock floor policy
+name: MC7 206 lean driver policy
 on:
   push:
-    branches: [mali/mc7-205-clean-floor]
+    branches: [mali/mc7-206-lean]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

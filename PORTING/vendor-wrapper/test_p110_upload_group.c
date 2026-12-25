@@ -42,9 +42,8 @@ static bool p93_astc_narrow(const char *a,bool b,bool c,bool d){(void)a;(void)b;
 static int mc7_dt_on(void){return 0;}
 static uint64_t mc7_dt_now(void){return 0;}
 static void mc7_dt_call(int a,uint64_t b){(void)a;(void)b;}
-static uint64_t r101_now_us(void){return 0;}
 static void p22_thread_policy(void){}
-static void p23_cmd_sample(uint64_t a,VkResult r){(void)a;(void)r;}
+static void p23_cmd_sample(void){}
 static void mc7_d75_props(VkDevice d){(void)d;}
 static void mc7_lg_tick(VkDevice d){(void)d;}
 static void mc7_sd_init(VkDevice d){(void)d;}
@@ -173,9 +172,6 @@ int main(int argc,char **argv){
     PFN_vkCmdPushConstants push=(PFN_vkCmdPushConstants)get(dev,"vkCmdPushConstants");
     PFN_vkCmdDispatch disp=(PFN_vkCmdDispatch)get(dev,"vkCmdDispatch");
     PFN_vkBeginCommandBuffer begin=(PFN_vkBeginCommandBuffer)get(dev,"vkBeginCommandBuffer");PFN_vkEndCommandBuffer end=(PFN_vkEndCommandBuffer)get(dev,"vkEndCommandBuffer");
-    /* P121: the GPU's times of the groups, which change nothing */
-    VkPhysicalDeviceProperties lim;vkGetPhysicalDeviceProperties(pd,&lim);
-    p121_start(dev,lim.limits.timestampPeriod,vkCreateQueryPool,vkDestroyQueryPool,vkGetQueryPoolResults,vkCmdResetQueryPool,vkCmdWriteTimestamp);CHECK(atomic_load(&p121_ready));
     CHECK(get(dev,"vkCmdDraw")&&get(dev,"vkCmdSetViewport")&&!atomic_load(&p110_off));
     /* T_NAMES: every vkCmd* there is, one a line. The phone's Vulkan loader asks for all of them (192 turned itself off at the first one it did not know). */
     const char *nf=getenv("T_NAMES");
@@ -311,8 +307,6 @@ int main(int argc,char **argv){
     CHECK(fwrite(game_p,1,4096,out)==4096);fclose(out);
     printf("%s seed %s %s%s: %lu uploads into %u images, %lu copies between them, %u game dispatches; device barriers %lu, dispatches %lu, uploads %lu, copies %lu; groups %llu, largest %llu, alone %llu\n",
         getenv("MC7_UP_GROUP"),argv[2],t_db?"DB":"FC",fail?" without group scratch":"",uploads,shown,copies,game_n,n_bar,n_disp,n_b2i,n_i2i,(unsigned long long)atomic_load(&p110_groups),(unsigned long long)atomic_load(&p110_largest),(unsigned long long)atomic_load(&p110_alone));
-    uint64_t timed=0,spent=0;for(uint32_t i=0;i<p121.nrec;i++){timed+=p121.rec[i].uploads;spent+=p121.rec[i].g[0]+p121.rec[i].g[1]+p121.rec[i].g[2];CHECK(p121.rec[i].t1>=p121.rec[i].t0);}
-    timed+=p121.uploads;spent+=p121.g[0]+p121.g[1]+p121.g[2];CHECK(p110_on()?timed&&spent:!timed);p121_stop(dev);CHECK(!atomic_load(&p121_ready));
     if(atomic_load(&bc_errors)){printf("FAIL %u rejected\n",atomic_load(&bc_errors));return 1;}
     bc_free_cmd(dev,pool,1,&cb);CHECK(!atomic_load(&bc_bytes));
     return 0;

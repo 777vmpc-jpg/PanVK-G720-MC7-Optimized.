@@ -46,13 +46,13 @@ struct bc_push { VkPipelineLayout layout; VkShaderStageFlags stages; uint32_t of
 struct bc_set_bind { VkPipelineLayout layout; uint32_t first,count,ndyn; VkDescriptorSet sets[16]; uint32_t offsets[64]; };
 struct bc_device;
 #include "mc7_csf_state.h"
-struct bc_cmd { bool p13_compute_elide,p13_compute_known; uint64_t p13_compute_seen,p13_compute_repeat,p13_compute_skipped; struct bc_device *decoder; VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
+struct bc_cmd { bool p13_compute_elide,p13_compute_known; struct bc_device *decoder; VkDevice dev; VkCommandPool pool; VkCommandBuffer cb; VkPipeline compute;
     struct bc_push *pushes; struct bc_set_bind *sets; uint32_t np,ns,pcap,scap; bool overflow,simultaneous;
     VkResult error; struct bc_temp *temps; struct bc_cmd *next;
     struct p110_group *p110;   /* P110 (mc7_p110_upload_group.h): uploads not recorded yet */
     bool r58_push_tracking; struct r58_journal r58_journal;
     PFN_vkCmdPushDescriptorSetKHR r59_native_push;
-    struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline; uint64_t pool_seen,pool_skipped;
+    struct mc7_pool_bind_state graphics_pool; bool pool_dedup,pool_keep_pipeline;
     PFN_vkBeginCommandBuffer native_begin; PFN_vkResetCommandBuffer native_reset;
     VkDescriptorPool p40_pools[64]; uint32_t p40_npools,p40_cur;
     /* P40 feedback loop emulation (mc7_fbl_emu.h): the open dynamic or classic pass */
@@ -89,7 +89,6 @@ static pthread_mutex_t r47_image_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct bc_image *bc_images[BC_IMAGE_BUCKETS];
 static atomic_uint_fast64_t r67_image_epochs[BC_IMAGE_BUCKETS];
 static _Thread_local struct mc7_image_memo_entry r67_image_cache[MC7_IMAGE_MEMO_SLOTS];
-static _Thread_local uint64_t r67_img_hits,r67_img_misses;
 static unsigned bc_image_bucket(VkImage img){return mc7_image_memo_bucket((uint64_t)(uintptr_t)img);}
 static struct bc_cmd *bc_cmds[1024];
 /* Occupancy mask under bc_mu: pool resets need not walk empty buckets. */
@@ -100,7 +99,6 @@ static atomic_uint_fast64_t r69_decoder_epoch=1;
 static _Thread_local struct {VkDevice dev;struct bc_device *d;uint64_t epoch;} r69_decoder_memo;
 static atomic_uint_fast64_t bc_bytes,bc_uploads,bc_new,bc_reuse,bc_split;
 static atomic_uint bc_errors;
-static atomic_uint_fast64_t r52_scratch_retained;
 static atomic_uint_fast64_t r32_etc_images,r32_etc_uploads,r32_etc_blocks,r32_etc_rejected;
 static atomic_uint_fast64_t p40_fc_etc_decoded_images,p40_fc_etc_decode_blits;
 static _Atomic(PFN_vkGetPhysicalDeviceFormatProperties) bc_native_format;
@@ -119,7 +117,6 @@ static _Atomic(PFN_vkCmdExecuteCommands) r48_native_execute;
 static atomic_bool r48_other_descriptor_api;
 /* R54 measured zero skips in 2.69M binds. Enable only for explicit A/B. */
 static atomic_bool r55_graphics_dedup;
-static atomic_uint_fast64_t r48_pool_seen,r48_pool_skipped,r48_pool_reports;
 #define BC_FN(type,var,name,dev) type var=(type)r56_cached_proc(dev,name)
 /* Command buffers are externally synchronized by Vulkan. Cache only a
  * positive lookup on the calling thread; a generation change invalidates
@@ -150,10 +147,7 @@ static struct bc_cmd *bc_find_cmd(VkCommandBuffer cb){
 static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
     uint64_t key=(uint64_t)(uintptr_t)img;
     uint32_t fmt,ef;
-    if(mc7_image_memo_get(r67_image_cache,r67_image_epochs,key,&fmt,&ef)){
-        ++r67_img_hits;
-    }else{
-        ++r67_img_misses;
+    if(!mc7_image_memo_get(r67_image_cache,r67_image_epochs,key,&fmt,&ef)){
         pthread_mutex_lock(&r47_image_mu);struct bc_image *i=bc_images[bc_image_bucket(img)];
         while(i&&(i->image!=img||i->format==VK_FORMAT_UNDEFINED))i=i->next;
         fmt=i?i->format:VK_FORMAT_UNDEFINED;
@@ -161,9 +155,6 @@ static VkFormat bc_find_image_pair(VkImage img,VkFormat *etc){
         mc7_image_memo_put(r67_image_cache,r67_image_epochs,key,fmt,ef);
         pthread_mutex_unlock(&r47_image_mu);
     }
-    uint64_t total=r67_img_hits+r67_img_misses;
-    if(total==256||!(total&32767u))LOGI("R114 image metadata TLS hits=%llu misses=%llu (per thread)",
-        (unsigned long long)r67_img_hits,(unsigned long long)r67_img_misses);
     if(etc)*etc=(VkFormat)ef;
     return (VkFormat)fmt;
 }
@@ -297,15 +288,14 @@ static struct bc_temp *bc_detach_temps(struct bc_cmd *c,bool retain){
         struct bc_temp **best=NULL;
         for(struct bc_temp **p=&c->temps;*p;p=&(*p)->next)
             if((*p)->capacity<=limit&&(!best||(*p)->capacity>(*best)->capacity))best=p;
-        if(best){keep=*best;*best=keep->next;keep->next=NULL;
-            atomic_fetch_add_explicit(&r52_scratch_retained,1,memory_order_relaxed);}
+        if(best){keep=*best;*best=keep->next;keep->next=NULL;}
     }
     struct bc_temp *release=c->temps;c->temps=keep;
     if(keep)keep->used=false;
     r58_journal_clear(&c->r58_journal);
     c->compute=VK_NULL_HANDLE;c->np=0;c->ns=0;c->overflow=false;c->simultaneous=false;c->error=VK_SUCCESS;
-    c->p13_compute_known=false;c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
-    mc7_pool_bind_clear(&c->graphics_pool);c->pool_seen=0;c->pool_skipped=0;
+    c->p13_compute_known=false;
+    mc7_pool_bind_clear(&c->graphics_pool);
     c->fbl_in=c->fbl_classic=c->fbl_drawn=false;c->fbl_aspects=0;
     return release;
 }
@@ -1024,12 +1014,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
     if(r){free(i);return r;}
     if(fc_copy_fallback){
         uint64_t n=atomic_fetch_add_explicit(&p40_fc_etc_decoded_images,1,memory_order_relaxed)+1;
-        if(n<=16||n%256==0)LOGI("P40 FC ETC copy fallback images=%llu guest=%d native=%d %ux%u mips=%u layers=%u",
+        if(n<=4)LOGI("P40 FC ETC copy fallback images=%llu guest=%d native=%d %ux%u mips=%u layers=%u",
             (unsigned long long)n,ci->format,mod.format,ci->extent.width,ci->extent.height,ci->mipLevels,ci->arrayLayers);
     }
     if(etc){
         uint64_t count=atomic_fetch_add(&r32_etc_images,1)+1;
-        if(count<=16||count%256==0)LOGI("R42 compressed image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
+        if(count<=4)LOGI("R42 compressed image=%llu fmt=%d native=%d %ux%u mips=%u caps_hits=%llu caps_misses=%llu",
           (unsigned long long)count,ci->format,etc,ci->extent.width,ci->extent.height,ci->mipLevels,
           (unsigned long long)atomic_load(&bc_caps_hits),(unsigned long long)atomic_load(&bc_caps_misses));
     }
@@ -1179,27 +1169,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_reset(VkCommandBuffer cb,VkCommandBuffe
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bc_end(VkCommandBuffer cb){
     PFN_vkEndCommandBuffer fn=atomic_load(&bc_native_end);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    struct bc_cmd *c=bc_find_cmd(cb);uint64_t start=r101_now_us();VkResult r=fn(cb);
-    uint64_t stop=r101_now_us();
-    if(c&&c->pool_seen){
-        uint64_t seen=atomic_fetch_add_explicit(&r48_pool_seen,c->pool_seen,memory_order_relaxed)+c->pool_seen;
-        uint64_t skipped=atomic_fetch_add_explicit(&r48_pool_skipped,c->pool_skipped,memory_order_relaxed)+c->pool_skipped;
-        uint64_t reports=atomic_fetch_add_explicit(&r48_pool_reports,1,memory_order_relaxed)+1;
-        if(reports<=4||reports%128==0)LOGI("R62 graphics pool binds seen=%llu skipped=%llu",(unsigned long long)seen,(unsigned long long)skipped);
-        c->pool_seen=c->pool_skipped=0;
-    }
-    if(c&&c->p13_compute_seen){
-        static atomic_uint_fast64_t seen,repeat,skipped,reports;
-        uint64_t ns=atomic_fetch_add_explicit(&seen,c->p13_compute_seen,memory_order_relaxed)+c->p13_compute_seen;
-        uint64_t nr=atomic_fetch_add_explicit(&repeat,c->p13_compute_repeat,memory_order_relaxed)+c->p13_compute_repeat;
-        uint64_t nk=atomic_fetch_add_explicit(&skipped,c->p13_compute_skipped,memory_order_relaxed)+c->p13_compute_skipped;
-        uint64_t k=atomic_fetch_add_explicit(&reports,1,memory_order_relaxed)+1;
-        if(k<=4||!(k&255u))LOGI("P13 CSF compute binds seen=%llu repeat=%llu skipped=%llu",
-            (unsigned long long)ns,(unsigned long long)nr,(unsigned long long)nk);
-        c->p13_compute_seen=c->p13_compute_repeat=c->p13_compute_skipped=0;
-    }
+    struct bc_cmd *c=bc_find_cmd(cb);VkResult r=fn(cb);
     VkResult result=r?r:c?c->error:VK_SUCCESS;
-    p23_cmd_sample(stop>=start?stop-start:0,result);
+    p23_cmd_sample();
     return result;
 }
 static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline p){
@@ -1211,8 +1183,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_bind(VkCommandBuffer cb,VkPipelineBindPoint
             bool repeat=mc7_csf_compute_repeat((uint64_t)(uintptr_t)c->compute,(uint64_t)(uintptr_t)p,
                 c->p13_compute_known&&!c->overflow&&c->error==VK_SUCCESS,
                 atomic_load_explicit(&r48_other_descriptor_api,memory_order_relaxed));
-            c->p13_compute_seen++;if(repeat)c->p13_compute_repeat++;
-            if(fn&&repeat&&c->p13_compute_elide){c->p13_compute_skipped++;return;}
+            if(fn&&repeat&&c->p13_compute_elide)return;
             if(fn){fn(cb,point,p);c->compute=p;c->p13_compute_known=p!=VK_NULL_HANDLE;}
             else c->p13_compute_known=false;
             return;
@@ -1247,8 +1218,7 @@ static VKAPI_ATTR void VKAPI_CALL bc_sets(VkCommandBuffer cb,VkPipelineBindPoint
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&atomic_load_explicit(&r55_graphics_dedup,memory_order_relaxed)&&!atomic_load_explicit(&r48_other_descriptor_api,memory_order_relaxed)){
         struct bc_cmd *c=bc_find_cmd(cb);
         if(c&&c->pool_dedup){
-            if(first==0||first==1)c->pool_seen++;
-            if(mc7_pool_bind_repeat(&c->graphics_pool,l,first,n,sets,ndyn)){c->pool_skipped++;return;}
+            if(mc7_pool_bind_repeat(&c->graphics_pool,l,first,n,sets,ndyn))return;
         }
     }
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&mc7_dt_on()>0){   /* P42 (mc7_draw_time.h) */
@@ -1404,7 +1374,7 @@ static bool bc_restore_compute(VkCommandBuffer cb,struct bc_cmd *c,struct bc_dev
     if(c->r58_push_tracking){
         if(!r58_journal_replay(&c->r58_journal,cb,d->sets,host_push)){bc_record_error(c,VK_ERROR_FEATURE_NOT_PRESENT,fmt);return false;}
         if(c->r58_journal.count){uint64_t k=atomic_fetch_add_explicit(&r58_compute_restores,1,memory_order_relaxed)+1;
-            if(k<=4||k%256==0)LOGI("R62 compute descriptor restores=%llu pushes=%llu journal_ops=%u bytes=%zu",(unsigned long long)k,(unsigned long long)atomic_load(&r58_compute_pushes),c->r58_journal.count,c->r58_journal.bytes);}
+            if(k<=4)LOGI("R62 compute descriptor restores=%llu pushes=%llu journal_ops=%u bytes=%zu",(unsigned long long)k,(unsigned long long)atomic_load(&r58_compute_pushes),c->r58_journal.count,c->r58_journal.bytes);}
     }else for(uint32_t i=0;i<c->ns;i++){struct bc_set_bind *p=&c->sets[i];d->sets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,p->layout,p->first,p->count,p->sets,p->ndyn,p->offsets);}
     for(uint32_t i=0;i<c->np;i++){struct bc_push *p=&c->pushes[i];d->push(cb,p->layout,p->stages,p->off,p->size,p->data);}
     c->p13_compute_known=c->compute!=VK_NULL_HANDLE&&!c->overflow&&c->error==VK_SUCCESS;
@@ -1578,7 +1548,7 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         uint64_t a=atomic_fetch_add(&r44_astc_uploads,1)+1;
         unsigned m=r45_astc_codec(fmt);
         uint64_t per=atomic_fetch_add(&r45_astc_per_mode[m],1)+1;
-        if(per<=4||per%128==0)LOGI("R62 PR112 ASTC mode=%u uploads=%llu mode_uploads=%llu blocks_this_batch=%llu inplace_regions=%llu",m,(unsigned long long)a,(unsigned long long)per,(unsigned long long)etc_blocks,(unsigned long long)inplace_regions);
+        if(per<=4)LOGI("R62 PR112 ASTC mode=%u uploads=%llu mode_uploads=%llu blocks_this_batch=%llu inplace_regions=%llu",m,(unsigned long long)a,(unsigned long long)per,(unsigned long long)etc_blocks,(unsigned long long)inplace_regions);
     }
     if(etc){
         atomic_fetch_add_explicit(&r32_etc_blocks,etc_blocks,memory_order_relaxed);
@@ -1587,21 +1557,18 @@ static void bc_copy_batch(VkCommandBuffer cb,VkBuffer src,VkImage img,VkImageLay
         atomic_fetch_add_explicit(&bc_inplace_regions,inplace_regions,memory_order_relaxed);
         atomic_fetch_add_explicit(&bc_inplace_bytes,inplace_bytes,memory_order_relaxed);
         uint64_t done=atomic_fetch_add_explicit(&r32_etc_uploads,1,memory_order_relaxed)+1;
-        if(done<=8||done%1024==0)LOGI("R42 %s runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",cv7_astc_only()?"ASTC-only":"compressed (ASTC/ETC)",
+        if(done<=8)LOGI("R42 %s runtime uploads=%llu blocks=%llu images=%llu staging=%llu MiB rejected=%llu inplace_regions=%llu scratch_avoided_total_MiB=%llu",cv7_astc_only()?"ASTC-only":"compressed (ASTC/ETC)",
             (unsigned long long)done,(unsigned long long)atomic_load(&r32_etc_blocks),
             (unsigned long long)atomic_load(&r32_etc_images),(unsigned long long)(atomic_load(&bc_bytes)>>20),
             (unsigned long long)atomic_load(&r32_etc_rejected),
             (unsigned long long)atomic_load(&bc_inplace_regions),(unsigned long long)(atomic_load(&bc_inplace_bytes)>>20));
-        if(done%1024==0)LOGI("R62 scratch retained on completed resets=%llu",(unsigned long long)atomic_load_explicit(&r52_scratch_retained,memory_order_relaxed));
-        if(done<=8||done%1024==0)LOGI("P75 upload layer merges=%llu repeated source decodes avoided=%llu",
+        if(done<=8)LOGI("P75 upload layer merges=%llu repeated source decodes avoided=%llu",
             (unsigned long long)atomic_load_explicit(&p75_layer_merges,memory_order_relaxed),
             (unsigned long long)atomic_load_explicit(&p75_decode_reuses,memory_order_relaxed));
-        if(done%1024==0)LOGI("R62 merged upload copy regions cumulative=%llu",
-            (unsigned long long)atomic_load_explicit(&r47_copy_regions_saved,memory_order_relaxed));
         return;
     }
     uint64_t done=atomic_fetch_add_explicit(&bc_uploads,1,memory_order_relaxed)+1;
-    if(done<=8||done%1024==0)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
+    if(done<=8)LOGI("R42 BC GPU decode recorded fmt=%d uploads=%llu staging=%llu MiB new=%llu reused=%llu errors=%u splits=%llu",fmt,(unsigned long long)done,(unsigned long long)(atomic_load(&bc_bytes)>>20),(unsigned long long)atomic_load(&bc_new),(unsigned long long)atomic_load(&bc_reuse),atomic_load(&bc_errors),(unsigned long long)atomic_load(&bc_split));
 }
 /* Keep small batches intact. Large regions are decomposed along the
  * original compressed block rows and array/depth slices. The source

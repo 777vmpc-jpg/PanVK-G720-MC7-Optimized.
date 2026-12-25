@@ -1118,3 +1118,14 @@ P137 (`mc7_p137_ram.h`, `MC7_RAM_LOG`): uma vez, depois de um minuto de partida,
 Ler no próximo log: `P136`, `P121 measured`, `P137`. FC em cena custa 29 a 41 ms de GPU em 1080p: 60 ali não sai sem baixar qualidade.
 Testes: `test_p136_floor.c`.
 Não testado em aparelho.
+
+## 118.40.206 — sem medição e sem trabalho repetido
+205 no aparelho (FC, 420 s). Usuário: parece 48 fps, travadinhas, lento nas cenas e replays; prioridade às cenas do FC; "remova todas as cores duplicadas" (entendido como coisas duplicadas) e o diagnóstico.
+Medido na 205: 47,9 fps no meio (204: 28), cenas 35 a 42, RAM 2287 MB (204: 3041), aparelho frio. Cena é limite da GPU: 28 a 30 ms em 1080p, passe principal 9,7 a 12,4. GPU parada 3 a 8 %. Travadas de 150 a 788 ms na carga da partida = páginas do jogo voltando do swap.
+Removido: P57, P81, P109, P115, P116, P117 com P123, P121, P128, P129, P130, P136, P137, amostras de alocação e de threads (R118, P24), sensor térmico, leituras extras da biblioteca de shaders no início (P96, P103, P112) e contadores do caminho de gravação. Ficou uma varredura de threads a cada 30 s só para o P114 (`mc7_p114_free_cores.h`).
+Host: no DB acabou o quadro cronometrado a cada 600; nos dois jogos `DM_LONGFRAME_THREADS=0` e `DM_VK_PACE_PROF=0`. Para medir de novo: `MC7_GPU_PROF=<n>`; o código das partes está na 205 (`e9eaff7`).
+Respostas que ficam: P136 = EPERM no kernel do aparelho. P130 sem ganho em duas medições. P129 = nenhuma linha da torcida mudada por fora. P123 no DB: 27,18 -> 25,40 ms numa sessão e 25,45 -> 25,59 na outra.
+Descartado agora: meia precisão nos pixel shaders do passe principal (análise de intervalos: só 3 a 10 % das contas têm faixa segura); juntar as duas passadas de cor `ab2b6579` e `6c1b0704` (uns 0,7 ms, exige trocar descritor no meio do quadro).
+A torcida (P47) não foi tocada; sem o P130 os envios são os da 202.
+Testes: `test_p113_cores.c` e `test_p114_free_cores.c` refeitos, `test_p132_aniso.c` separado do teste do P130.
+Não testado em aparelho.

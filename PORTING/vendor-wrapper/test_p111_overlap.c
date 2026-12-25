@@ -288,8 +288,6 @@ static void setup(char **files_){
     const char *ext[]={"VK_KHR_push_descriptor","VK_KHR_pipeline_library","VK_EXT_graphics_pipeline_library"};
     VkDeviceCreateInfo dc={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&f,.queueCreateInfoCount=1,.pQueueCreateInfos=&qi,.enabledExtensionCount=3,.ppEnabledExtensionNames=ext};
     CK(vkCreateDevice(pd,&dc,NULL,&dev));
-    VkPhysicalDeviceProperties lim;vkGetPhysicalDeviceProperties(pd,&lim);
-    p121_start(dev,lim.limits.timestampPeriod,vkCreateQueryPool,vkDestroyQueryPool,vkGetQueryPoolResults,vkCmdResetQueryPool,vkCmdWriteTimestamp);
 #define G(n) f_##n=(PFN_##n)get(#n);
     FNS(G)
     files(files_);
@@ -391,12 +389,6 @@ int main(int argc,char **argv){
         (unsigned long long)p120_query,(unsigned long long)p120_qfree,(unsigned long long)p120_other,(unsigned long long)p120_read);
     CHECK(p120_qfree<=p120_query);
     if(p120_on())CHECK(p120_merged&&p120_other&&(calm||getenv("T_NO_OWN")||(p120_split&&p120_read)));else CHECK(!p120_held);
-    /* P121: every command buffer but those recorded last was timed, with its passes */
-    uint64_t cbs=p121.nrec,passes=0;for(int k=0;k<4;k++)cbs+=p121.count[k];
-    for(uint32_t i=0;i<p121.nrec;i++){passes+=p121.rec[i].passes;CHECK(p121.rec[i].t1>=p121.rec[i].t0);}
-    CHECK(p111_on()?atomic_load(&p121_ready)&&cbs&&passes:!cbs);
-    if(p121.nrec){p121.said=1;p121_work(UINT64_MAX,p121_now()+31000000000ull);CHECK(!p121.nrec&&!p121.count[0]);}
-    p121_stop(dev);
     CHECK(!p111_off);if(p111_on()){CHECK(p111_narrowed);if(queries!=2)CHECK(!p111_late);}else CHECK(!p111_narrowed);
     return 0;
 }
