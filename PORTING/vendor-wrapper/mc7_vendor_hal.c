@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.222-LEAN-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.223-POOLS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2318,6 +2318,10 @@ static void p22_thread_policy(void){
         if(after&&!CPU_EQUAL(&preferred,&allowed)){
             rc=sched_setaffinity(0,sizeof(preferred),&preferred);err=rc?errno:0;
             applied=rc==0;
+        }
+        if(after){   /* P165: the second of them may get the other cores too while these are full */
+            const char *ec=getenv("MC7_ENC_CORES");
+            if(!ec||strcmp(ec,"0"))atomic_store(encoder?&p165_enc:&p165_rec,(int)gettid());
         }
     }else if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
         unsigned threshold=max*80u/100u,non_max=0;
@@ -5583,7 +5587,7 @@ static void p59_gpu_prof(const char *build){
     if(mc7_p92_db_defaults(build,r105_available_mib()))
         LOGI("P92 DB: texel GPU visibility=%s SSBO=%s fileback=%s chunk=%s encoder=%s/%s",
             getenv("DM_VK_TBUF_GW"),getenv("DM_VK_SB_GW")?getenv("DM_VK_SB_GW"):"host",
-            getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host",
+            getenv("DM_MEM_FILEBACK")&&!strcmp(getenv("DM_MEM_FILEBACK"),"0")?"none (P164; MC7_DB_FILEBACK_KINDS=shader as before)":getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host",
             getenv("DM_VK_CHUNK"),getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"));
     /* Profiling disables encoder overlap and adds full barriers. Default off
      * after the 143 capture; explicit MC7_GPU_PROF remains available. */

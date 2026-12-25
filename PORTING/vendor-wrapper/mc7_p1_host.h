@@ -183,9 +183,14 @@ static inline bool mc7_p92_db_defaults(const char *build,unsigned avail){
     if(!mc7_db_gpu_visibility(build))return false;
     const char *back=getenv("MC7_DB_FILEBACK_KINDS");
     if(back&&*back)setenv("DM_MEM_FILEBACK_KINDS",back,1);
-    else if(avail>=2560u&&!mc7_db114_tex()){
+    else{
+        /* P164 (118.40.223): the shader-code pools are not moved to a file. The host does it to save RAM on a phone under 9 GiB. In the 221 run the game made 1451
+         * such pools; each was copied to the file when it was made (8 ms on the game's thread, 660 of them in the first minute), the GPU then needed nearly all, which
+         * copied them back out, and 4 MiB were left in the file. The host's own note on another Dragon Ball game says the same and leaves it off on bigger phones.
+         * What the launcher's RAM saver does with big texture pools stays when little memory is free. */
         const char *prev=getenv("DM_MEM_FILEBACK_KINDS");
-        if(!prev||!strcmp(prev,"shader,texture"))setenv("DM_MEM_FILEBACK_KINDS","shader",1);
+        if(prev&&strstr(prev,"texture")&&(avail<2560u||mc7_db114_tex()))setenv("DM_MEM_FILEBACK_KINDS","texture",1);
+        else setenv("DM_MEM_FILEBACK","0",1);
     }
     /* 187, from 163: smaller draw chunks and encoder batches, and no P94 FP32 variants for this title (some fail validation on b208).
      * 193: 128 draws instead of 256 (the host's own value is 150). The game waits for the end of each frame, and the GPU got its first work only after 256 draws

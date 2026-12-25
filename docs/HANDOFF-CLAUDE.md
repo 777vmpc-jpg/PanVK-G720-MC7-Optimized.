@@ -1237,6 +1237,15 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.223 — Dragon Ball: pools fora do arquivo (P164), núcleo livre para a `vk-enc` (P165)
+Partida do DB na 221 (19:32, 22 min), aparelho quente desde o início (margem 0,66; núcleos 1,0 a 1,5 GHz). Luta ~40 fps nos 2 primeiros minutos, 27 a 35 depois, 18 a 25 a partir do minuto 13 (GPU de 23 para 40 a 50 ms com os mesmos desenhos = calor).
+Aos 17,5 min o usuário ligou os quadros gerados do app: "display backpressure", espera da imagem 30 a 50 ms; GPU 26 ms e só 23 fps. Recomendar desligado.
+P164 (`mc7_p92_db_defaults`): `DM_MEM_FILEBACK=0` no DB. 1451 pools de shader copiados para um arquivo (~8 ms cada, ~11 s na thread do jogo por estimativa de 22 amostras, 660 no 1º minuto) e 4 MiB no arquivo no fim. `MC7_DB_FILEBACK_KINDS=shader` volta. Com pouca RAM e o "RAM saver" do app: só os pools grandes de textura.
+P165 (`mc7_p165_enc_cores.h`): `vk-enc` trabalhava 6 a 7 ms por quadro e esperava núcleo 7 a 8 (2,5 com o aparelho frio). Espera >= 90 % do trabalho por 10 s -> seis turnos de 5 s (rápidos / todos), fica com o que for 10 % melhor por 3 min. `MC7_ENC_CORES=0` desliga. Todos os jogos da 0.2.2 em diante.
+Os quadros de 150 a 200 ms com milhares de "major faults" não são desses pools (sem colocação de pool neles): memória voltando do swap. Não resolvido.
+P163 testada nos 20 shaders do DB que temos: no máximo -5 % em um (721151ec); não usada lá. Faltam os pixel shaders pesados do DB: pedir `MC7_SHADER_DUMP=1` e `MC7_GPU_PROF=600` numa partida curta.
+Ler no próximo log: `P92 DB: ... fileback=none (P164`, nenhuma linha "file-backed pools", `P165 vk-enc waited`, "encoder ... waited for a core" no pace cost. Só testado aqui, não no aparelho.
+
 ## 118.40.222 — shaders pesados mais leves, mesma imagem (P163)
 221 no aparelho (18:48 e 19:08): luz aprovada ("Iluminação tá boa"), NÃO MEXER MAIS. P160 confirmada (espera nas devoluções 1971 -> 9 ms). Sobra o FPS de cenas e replays: GPU 25 ms, 33 fps.
 P163 (`mc7_p163_lean.h`, `mc7_p163_optimize`): `render_scale[]` do `support_buffer` (membro no byte 192) vale sempre 1,0 sem `DM_RES_SCALE` (`vka_bind.c`); vira constante e o SPIRV-Tools tira o resto. Roda por último, depois de P138/P140/P40. 178 de 298 pixel shaders mudam; 10 a 15 % menos GPU nas cenas por conta (malioc), não medido. `MC7_FC_LEAN=0` desliga; desliga sozinho com `DM_RES_SCALE` diferente de 1.

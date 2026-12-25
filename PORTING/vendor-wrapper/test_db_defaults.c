@@ -67,7 +67,13 @@ int main(void){
     mc7_peanut_gpt_apply_defaults(false);
     assert(mc7_p92_db_defaults("b208b0cc8ca4",3000));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"1")&&!strcmp(getenv("DM_VK_SB_GW"),"1"));
-    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader"));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));                 /* P164: no pool goes to a file ... */
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));                 /* ... and a later call for the defaults leaves it so */
+    assert(!unsetenv("DM_MEM_FILEBACK")&&!unsetenv("DM_MEM_FILEBACK_KINDS")&&mc7_p92_db_defaults("b208b0cc8ca4",1000));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK"),"0"));                 /* little memory, no RAM saver: the same */
+    assert(!unsetenv("DM_MEM_FILEBACK")&&!setenv("MC7_DB_FILEBACK_KINDS","shader",1)&&mc7_p92_db_defaults("b208b0cc8ca4",3000));
+    assert(!getenv("DM_MEM_FILEBACK")&&!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader")&&!unsetenv("MC7_DB_FILEBACK_KINDS"));   /* asked for: as before 223 */
     assert(!strcmp(getenv("DM_VK_CHUNK"),"128")&&!strcmp(getenv("DM_VK_ENC_BATCH"),"4096")&&!strcmp(getenv("MC7_TRUNC_OPT"),"0"));
     assert(!strcmp(getenv("DM_VK_UPLOAD_MT"),"4")&&!strcmp(getenv("DM_VK_UPLOAD_MT_MIN"),"131072"));
     reset("/t/010035F022078000");
@@ -75,7 +81,8 @@ int main(void){
     assert(!setenv("DM_MEM_FILEBACK_KINDS","shader,texture",1));
     mc7_peanut_gpt_apply_defaults(false);
     assert(mc7_p92_db_defaults("b208b0cc8ca4",1000));
-    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"shader,texture"));
+    assert(!strcmp(getenv("DM_MEM_FILEBACK_KINDS"),"texture"));     /* little memory with the RAM saver: big texture pools only */
+    assert(!getenv("DM_MEM_FILEBACK")||strcmp(getenv("DM_MEM_FILEBACK"),"0"));
     assert(!strcmp(getenv("DM_VK_TBUF_GW"),"0")&&!getenv("DM_VK_SB_GW"));
     reset("/t/0100C49025D3E000");
     assert(!mc7_p92_db_defaults("b208b0cc8ca4",4000));
