@@ -70,9 +70,15 @@ int main(int argc,char **argv){
     uint32_t *plain=p156_eye(fw,fn,at,false,0,&k,&on);CHECK(plain&&k==P156_PICTURE);const size_t pn=on;
     uint32_t *pic=p156_eye(fw,fn,at,true,0,&k,&on);CHECK(pic&&k==P156_PICTURE);const size_t fnn=on;
     uint32_t *white=p156_eye(fw,fn,at,true,40,&k,&on);CHECK(white&&on>fnn);const size_t wn=on;
+    /* 219: without a state only the whites: no address, no capability, nothing stored; the two that measure are left as they are */
+    CHECK(!p156_eye(p97_tile_spv,sizeof p97_tile_spv/4,0,true,40,&k,&on)&&!p156_eye(p97_mean_spv,sizeof p97_mean_spv/4,0,true,40,&k,&on)&&!p156_eye(p97_grass_spv,sizeof p97_grass_spv/4,0,true,40,&k,&on));
+    uint32_t *only=p156_eye(fw,fn,0,true,40,&k,&on);CHECK(only&&k==P156_PICTURE&&on<wn);const size_t yn=on;
+    for(size_t i=5;i<yn;i+=only[i]>>16){const uint32_t op=only[i]&0xffffu;CHECK(!(op==17&&only[i+1]==5347u)&&!(op==14&&only[i+1])&&op!=124);}
+    for(size_t c=0;c<fn;c+=c<64?1:3){uint32_t *q=malloc(c*4+4);memcpy(q,fw,c*4);uint32_t *r=p156_eye(q,c,0,true,40,&k,&on);free(r);free(q);}
+    for(int c=0;c<4000;c++){uint32_t *q=malloc(fn*4);memcpy(q,fw,fn*4);q[5+(size_t)(rf()*(float)(fn-5))]=(uint32_t)(rf()*65536.f)*(c&1?1u:65537u);uint32_t *r=p156_eye(q,fn,0,true,40,&k,&on);free(r);free(q);}
     for(size_t c=0;c<fn;c+=c<64?1:3){uint32_t *q=malloc(c*4+4);memcpy(q,fw,c*4);uint32_t *r=p156_eye(q,c,at,true,40,&k,&on);free(r);free(q);}   /* cut short: never a crash */
     for(int c=0;c<4000;c++){uint32_t *q=malloc(fn*4);memcpy(q,fw,fn*4);q[5+(size_t)(rf()*(float)(fn-5))]=(uint32_t)(rf()*65536.f)*(c&1?1u:65537u);uint32_t *r=p156_eye(q,fn,at,true,40,&k,&on);free(r);free(q);}   /* nor with a word that is wrong */
-    if(argc>4){const struct{const char *n;const uint32_t *w;size_t c;}o[5]={{"tile",tile,tn},{"mean",mean,mn},{"pic",pic,fnn},{"plain",plain,pn},{"white",white,wn}};for(int i=0;i<5;i++){char p[600];snprintf(p,sizeof p,"%s/p156-%s.spv",argv[4],o[i].n);FILE *f=fopen(p,"wb");CHECK(f&&fwrite(o[i].w,4,o[i].c,f)==o[i].c);fclose(f);}}
+    if(argc>4){const struct{const char *n;const uint32_t *w;size_t c;}o[6]={{"tile",tile,tn},{"mean",mean,mn},{"pic",pic,fnn},{"plain",plain,pn},{"white",white,wn},{"only",only,yn}};for(int i=0;i<6;i++){char p[600];snprintf(p,sizeof p,"%s/p156-%s.spv",argv[4],o[i].n);FILE *f=fopen(p,"wb");CHECK(f&&fwrite(o[i].w,4,o[i].c,f)==o[i].c);fclose(f);}}
     VkImageView v[4];VkImage im[4]={image((VkExtent3D){W,H,1},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,&v[0]),image((VkExtent3D){32,32,32},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,&v[1]),
         image((VkExtent3D){1,1,1},VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,&v[2]),image((VkExtent3D){V,V,1},VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,&v[3])};
     VkSamplerCreateInfo sc={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,.magFilter=VK_FILTER_LINEAR,.minFilter=VK_FILTER_LINEAR,.addressModeU=2,.addressModeV=2,.addressModeW=2};VkSampler sm;CK(vkCreateSampler(dev,&sc,NULL,&sm));
@@ -81,14 +87,14 @@ int main(int argc,char **argv){
     const struct{uint32_t b;VkDescriptorType t;VkBuffer u;int i;}bd[4][5]={{{1,B,tb,0},{2,C,0,0},{3,U,b3,0},{4,U,b1,0},{5,U,b0,0}},{{1,B,tb,0},{2,I,0,2},{3,U,b3n,0},{4,U,b0,0},{5,U,b1,0}},
         {{256,U,b1,0},{257,C,0,0},{258,C,0,1},{259,U,bp,0},{260,U,b1,0}},{{256,U,b1,0},{257,C,0,0},{258,C,0,1},{259,U,bq,0},{260,U,b1,0}}};
     VkDescriptorPoolSize ps[4]={{C,8},{U,16},{B,4},{I,2}};VkDescriptorPoolCreateInfo dp={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=4,.poolSizeCount=4,.pPoolSizes=ps};VkDescriptorPool pool;CK(vkCreateDescriptorPool(dev,&dp,NULL,&pool));
-    VkPipelineLayout pl[4];VkDescriptorSet ds[4];VkPipeline pp[7];
+    VkPipelineLayout pl[4];VkDescriptorSet ds[4];VkPipeline pp[8];
     for(int s=0;s<4;s++){VkDescriptorSetLayoutBinding lb[5];for(int i=0;i<5;i++)lb[i]=(VkDescriptorSetLayoutBinding){bd[s][i].b,bd[s][i].t,1,VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,NULL};
         VkDescriptorSetLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=5,.pBindings=lb};VkDescriptorSetLayout sl;CK(vkCreateDescriptorSetLayout(dev,&lc,NULL,&sl));
         VkPipelineLayoutCreateInfo pc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl};CK(vkCreatePipelineLayout(dev,&pc,NULL,&pl[s]));
         VkDescriptorSetAllocateInfo sa={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&sl};CK(vkAllocateDescriptorSets(dev,&sa,&ds[s]));
         for(int i=0;i<5;i++){VkDescriptorBufferInfo b={bd[s][i].u,0,VK_WHOLE_SIZE};VkDescriptorImageInfo m={sm,v[bd[s][i].i],VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet w={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,NULL,ds[s],bd[s][i].b,0,1,bd[s][i].t,bd[s][i].u?NULL:&m,bd[s][i].u?&b:NULL,NULL};vkUpdateDescriptorSets(dev,1,&w,0,NULL);}}
-    pp[0]=compute(module(tile,tn),pl[0]);pp[1]=compute(module(mean,mn),pl[1]);const VkShaderModule vm=module(vw,vn);pp[2]=graphics(vm,module(pic,fnn),pl[2]);pp[3]=graphics(vm,module(fw,fn),pl[3]);pp[4]=graphics(vm,module(plain,pn),pl[2]);pp[5]=graphics(vm,module(white,wn),pl[2]);pp[6]=graphics(vm,module(hw,hn),pl[3]);
+    pp[0]=compute(module(tile,tn),pl[0]);pp[1]=compute(module(mean,mn),pl[1]);const VkShaderModule vm=module(vw,vn);pp[2]=graphics(vm,module(pic,fnn),pl[2]);pp[3]=graphics(vm,module(fw,fn),pl[3]);pp[4]=graphics(vm,module(plain,pn),pl[2]);pp[5]=graphics(vm,module(white,wn),pl[2]);pp[6]=graphics(vm,module(hw,hn),pl[3]);pp[7]=graphics(vm,module(only,yn),pl[2]);
     VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};VkCommandPool cp;CK(vkCreateCommandPool(dev,&cpi,NULL,&cp));
     VkCommandBufferAllocateInfo ca={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=cp,.commandBufferCount=1};CK(vkAllocateCommandBuffers(dev,&ca,&cb));
     const uint32_t base=0x12340000u,tilesn=TX*TY,width=TX;for(int i=0;i<3;i++)c3m[i]=65504.f;c3m[12]=1.0f/W;c3m[13]=1.0f/H;c3m[14]=.5f/W;c3m[15]=.5f/H;memcpy(&c3m[16],&width,4);memcpy((uint32_t *)c0+196,&base,4);c1[0]=0.69314718f;memcpy(&c3n[3],&tilesn,4);
@@ -140,13 +146,14 @@ int main(int argc,char **argv){
     printf("P156: the first picture of a shot within %.2f of the light the shot ends with; play within %.3f of the game's own; a dark replay keeps %.0f %% of its difference; the shader within %.6f of the rule\n",late,off,100*rest,worst);
     CHECK(jumps>40&&big>.8&&!ours&&late<.45&&off<.08&&worst<2e-3);CHECK(rest>.6&&rest<.95);
     /* P158: whites held back, from a tenth of the usual light to thirty times it, against the same rule in the stand-in's own words */
-    double held=0,most=0;eye[P156_VALID]=0;
-    for(float f=.1f;f<32;f*=1.6f){
+    double held=0,most=0;
+    for(int alone=0;alone<2;alone++)for(float f=.1f;f<32;f*=1.6f){
+        eye[P156_VALID]=alone?100:0;eye[P156_WANT]=eye[P156_PRE]+(alone?2:0);   /* alone: a state that would show, were it read */
         float got[2][V*V*4];c3p[16]=c3q[16]=f;
         for(int pass=0;pass<2;pass++){VkCommandBufferBeginInfo bi={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};CK(vkBeginCommandBuffer(cb,&bi));
             VkRenderingAttachmentInfo ra={.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,.imageView=v[3],.imageLayout=VK_IMAGE_LAYOUT_GENERAL,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp=VK_ATTACHMENT_STORE_OP_STORE};
             VkRenderingInfo ri={.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,.renderArea={{0,0},{V,V}},.layerCount=1,.colorAttachmentCount=1,.pColorAttachments=&ra};vkCmdBeginRendering(cb,&ri);
-            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pp[5+pass]);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl[2+pass],0,1,&ds[2+pass],0,NULL);vkCmdDraw(cb,3,1,0,0);vkCmdEndRendering(cb);full();
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pp[pass?6:alone?7:5]);vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl[2+pass],0,1,&ds[2+pass],0,NULL);vkCmdDraw(cb,3,1,0,0);vkCmdEndRendering(cb);full();
             const VkBufferImageCopy o={0,0,0,{1,0,0,1},{0,0,0},{V,V,1}};vkCmdCopyImageToBuffer(cb,im[3],VK_IMAGE_LAYOUT_GENERAL,ro,1,&o);full();CK(vkEndCommandBuffer(cb));
             VkSubmitInfo si={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cb};CK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));CK(vkQueueWaitIdle(queue));memcpy(got[pass],out,sizeof got[pass]);}
         for(int i=0;i<V*V*4;i++){held=fmax(held,fabs((double)got[0][i]-got[1][i]));most=fmax(most,(i&3)<3?got[0][i]:0);}

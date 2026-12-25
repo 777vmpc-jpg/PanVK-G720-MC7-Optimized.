@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.218-WHITE2-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.219-CUT-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3542,20 +3542,21 @@ static unsigned p158_white(void) {
 }
 /* The module to make in the place of w (malloc'd), NULL to make w. */
 static uint32_t *p156_module(VkDevice dev, const uint32_t *w, size_t n, size_t *on) {
-    static atomic_int off; static atomic_uint made[P156_PICTURE + 1];
-    if (atomic_load_explicit(&off, memory_order_relaxed)) return NULL;
+    static atomic_int told; static atomic_uint made[P156_PICTURE + 1];
     p156_parts parts; int what = p156_what(w, n, &parts);
     if (!what || !p99_on()) return NULL;
     const char *e = getenv("MC7_FC_EYE"); char err[160] = "";
-    if (e && !strcmp(e, "0")) { atomic_store(&off, 1); LOGI("P156 FC exposure: the game's own, with its delay (MC7_FC_EYE=0)"); return NULL; }
+    const bool eye = e && !strcmp(e, "1");   /* 219: off unless asked for, see mc7_p156_eye.h */
+    if (!eye && !atomic_exchange(&told, 1)) LOGI("P156 FC exposure: the game's own, untouched (219); P158 whites in the sun held back by %u (MC7_FC_WHITE)", p158_white());
+    if (!eye && (what != P156_PICTURE || !p158_white())) return NULL;
     const bool store = atomic_load(&p106_can); uint64_t at = 0;
-    if (atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
-    uint32_t *o = at ? p156_eye(w, n, at, store, p158_white(), &what, on) : NULL;
+    if (eye && atomic_load(&p106_can_light)) { pthread_mutex_lock(&p106_mu); if (p106_dev == dev || p106_memory(dev)) at = p106_at + (uint64_t)P106_SLOTS * P106_EACH; pthread_mutex_unlock(&p106_mu); }
+    uint32_t *o = at || !eye ? p156_eye(w, n, at, store, p158_white(), &what, on) : NULL;
     const int ok = o ? mc7_spv_validate(o, *on, err, sizeof err) : 0;
     if (o && ok != 1) { free(o); o = NULL; }
     const unsigned k = atomic_fetch_add(&made[what], 1) + 1;
     static const char *const name[] = {"", "what measures a tile", "what adds the tiles up", "what adds the tiles up", "a picture shader"};
-    if (k <= 8) LOGI("P156 FC exposure without the game's delay: %s, no. %u: %s (%zu -> %zu words)%s%s%s", name[what], k, o ? "in place" : "left as it is", n, o ? *on : n, store ? "" : "; the game's last factor not read", *err ? ", " : "", err);
+    if (k <= 8) LOGI("%s: %s, no. %u: %s (%zu -> %zu words)%s%s%s", eye ? "P156 FC exposure without the game's delay" : "P158 FC whites", name[what], k, o ? "in place" : "left as it is", n, o ? *on : n, eye && !store ? "; the game's last factor not read" : "", *err ? ", " : "", err);
     return o;
 }
 /* For the log, from the present thread: how often the game's exposure jumped inside a shot, and how often what is shown did. */

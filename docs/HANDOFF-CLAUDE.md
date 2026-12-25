@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.219 — a luz no corte volta a ser a do jogo (P156 desligada)
+218-WHITE2 no aparelho (15:33 e 16:28, com vídeo). Defeito real no vídeo: jogo -> cena, 3 quadros ~3x claros demais; começo da fusão cena -> jogo, 3 quadros a ~0,3 da luz, inclusive a imagem antiga congelada. Em ~120 cortes de vídeos anteriores à 217 não existe.
+Causa: a exposição do jogo são dois números (o da cena e `c3[4].x`); a 174 só gravou o primeiro, que atrasa; o segundo compensa. A P156 desfazia a compensação (limite de e^1, o resto vazava). Não voltar a mexer na exposição no HDR sem gravar os DOIS números quadro a quadro.
+P156 agora só com `MC7_FC_EYE=1`. P158 (brancos no sol) fica, sem ler memória. `P95_MAGIC` novo.
+Detectores usados: vídeo -> luz por quadro com a curva P145 desfeita, comparando os 3 primeiros quadros após o corte com 0,3 s depois.
+Ler no próximo log: `P156 FC exposure: the game's own`, `P158 FC whites` (6 "in place"), `P147 a pitch far too bright` (deve sumir nas fusões).
+Perfil `gpu prof split` da 218: cenas 29 ms acima do piso (mediana de 38 quadros); maiores: `aae31b52` 1 desenho 3,7 ms, `52b2e035` 3,0, `70d3eb46` 2,4, `30cc6b91` 1,9, `b31c5905` 1,7, interface `cfa9e861` 1,6. Falta ligar as chaves aos arquivos do dump.
+
 ## 118.40.218 — sem quadros gerados, erro da 217 na abertura, brancos no sol (P158), teste no Termux
 217 no aparelho (14:36): P157 (ZeroFG) custou 9 a 14 ms por quadro, não 4 a 10; quadros do jogo com a mesma carga de GPU: 47,6 -> 36,4 / 35,4 -> 24,1 / 29,7 -> 21,2. O painel caiu para 60 Hz e sobraram ~200 MB a menos. Removido a pedido do usuário; não tentar de novo.
 Erro da P156: aprendeu a "partida" em 49 quadros da tela de carregamento (exposição -5,63) e clareou a abertura inteira. Agora só tomada de 90 quadros conta como partida e as outras câmeras só podem descer (45 % do que têm a mais). Piso da exposição lido do jogo (-8,03).
