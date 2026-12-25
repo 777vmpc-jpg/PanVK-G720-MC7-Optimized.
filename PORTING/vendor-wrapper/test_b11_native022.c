@@ -2,12 +2,14 @@
 #include <assert.h>
 #include "mc7_display.h"
 int main(int argc,char **argv){
+    /* An argument: the host. Without a second one, revisions not known are refused (MC7_HOST_NEW=0); with one, they are taken for later versions. */
     const char *host=argc>1?argv[1]:"7ee9f0c957e9",*old="8d8214e74b60",*unknown="7ee9f0c957e8";
-    assert(p1_host_0221("b208b0cc8ca4")&&!p1_host_0221("7ee9f0c957e9"));
-    assert(!p1_host_portable("b208b0cc8ca5")&&!p1_host_portable("b208b0cc8ca"));
+    if(argc>2)unknown="unknown";else assert(!setenv("MC7_HOST_NEW","0",1));
+    assert(p1_host_0221("b208b0cc8ca4")&&p1_host_0221("7ee9f0c957e9")&&p1_host_0221("cd676cc6d68d"));
+    assert(p1_host_portable("b208b0cc8ca5")==(argc>2)&&!p1_host_portable("b208b0cc8ca"));
     assert(p1_host_022(host)&&!p1_host_021(host)&&p1_host_portable(host));
     assert(p1_host_021(old)&&!p1_host_022(old)&&p1_host_portable(old));
-    assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&!p1_host_022("7ee9f0c957e9d"));
+    assert(!p1_host_portable(unknown)&&!p1_host_portable(NULL)&&p1_host_022("7ee9f0c957e9d")==(argc>2));
     const char *titles[]={"/t/0100C49025D3E000","/t/01003D100E9C6000","/t/0100F7E00C70E000","/t/0100F2C0115B6000","/t/010035F022078000","/t/0000000000000000"};
     const char *keys[]={"DM_VK_UPLOAD_MT","DM_VK_UPLOAD_MT_MIN","DM_VK_PCACHE","DM_VK_PREWARM_FILE","DM_VK_PREWARM_MEM_MB","DM_VK_PSO_PREP_MIN_AVAIL_MB","DM_VK_PREWARM","DM_VK_PSO_PREP_THREADS","DM_VK_TEX_SOFT","DM_RES_SCALE","MC7_NAN_KEEP","MC7_NAN_BITS","MC7_NAN_GUARD","MC7_TBUF_ATOMIC","DM_VK_REUP_SAME","DM_VK_IMG_GPU_ONCE","DM_VK_GAR_MEMO","DM_VK_IMG_DEAD","DM_VK_RT_LOG","DM_VK_RT_LOG_LINES","DM_VK_TEX_PEEK","DM_VK_SB_PEEK","DM_VK_SB_WATCH","DM_VK_UB_PEEK","DM_VK_LOG_FROM","DM_VK_LOG_LINES","DM_VK_FRAME_RATE","DM_VK_ZSHARE","MC7_NAN_HOLD","DM_VK_POOL_FB","DM_VK_TABLE_PREMAKE","DM_VK_PRUNE_MS","DM_VK_SB_GW","DM_VK_UBM_HASH","DM_VK_GMEM_BYPASS","MC7_TBUF_GW"};
     for(unsigned i=0;i<6;i++){

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * P143 (118.40.209): eleven pixel shaders of FC 27 that fill much of the screen (profile of the 207 run) are known by number only. The first time the game makes one, its
- * module goes to the log (zstd, base64, 450 bytes a line), once in a run: with it the next build can make it cheaper. Read only. MC7_FC_DUMP=0: not. */
+ * P143 (118.40.209): eleven pixel shaders of FC 27 that fill much of the screen (profile of the 207 run) were known by number only. The first time the game makes one, its
+ * module goes to the log (zstd, base64, 450 bytes a line), once in a run: with it a later build can make it cheaper. Read only. MC7_FC_DUMP=0: not.
+ * 210: the 209 run gave eight of them; the three it did not meet are left. */
 #ifndef MC7_P143_UNKNOWN_H
 #define MC7_P143_UNKNOWN_H
 #include <stdatomic.h>
@@ -12,8 +13,7 @@
 #ifndef P143_LOG
 #define P143_LOG(...) LOGI(__VA_ARGS__)
 #endif
-static const uint64_t p143_key[]={UINT64_C(0x618079a72c8cf1d2),UINT64_C(0x021a26dd10ffbdda),UINT64_C(0x0e09992859d1573c),UINT64_C(0x25847b9f4e6e7779),UINT64_C(0x3601c464fe619678),UINT64_C(0xc1c7809c10ec4096),
-    UINT64_C(0x8d81d5aaa575e66b),UINT64_C(0x202e173355703ebb),UINT64_C(0x7ff836a3de6fa5a2),UINT64_C(0x40d7a867f14737a2),UINT64_C(0xc073cfaf50fc03e0)};
+static const uint64_t p143_key[]={UINT64_C(0x7ff836a3de6fa5a2),UINT64_C(0x40d7a867f14737a2),UINT64_C(0xc073cfaf50fc03e0)};
 static atomic_uint p143_seen;
 static bool p143_wanted(uint64_t h){                                   /* true once for each */
     for(uint32_t i=0;i<sizeof p143_key/sizeof *p143_key;i++)if(p143_key[i]==h)return !(atomic_fetch_or(&p143_seen,1u<<i)>>i&1);

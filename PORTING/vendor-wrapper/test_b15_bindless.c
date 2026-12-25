@@ -79,7 +79,7 @@ int main(int argc,char **argv){
     assert(!setenv("DM_TEMP","/t/0100F7E00C70E000",1));run(3,w,2);
     assert(!setenv("DM_TEMP","/t/0100C49025D3E000",1));
     assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));run(3,w,2);
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));run(3,w,2);
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1)&&!setenv("MC7_HOST_NEW","0",1));run(3,w,2);assert(!unsetenv("MC7_HOST_NEW"));run(3,w,0);
     /* All valid image views, including the explicit zero view, should
      * reach the same downstream call without temporary copies or heap. */
     assert(!setenv("DM_BUILD_COMMIT",host,1));
@@ -103,7 +103,7 @@ int main(int argc,char **argv){
     image[0].imageView=H(VkImageView,311);
     expect_original=true;run(17,w,0);expect_original=false;
     assert(p48_slot[0][0]==311&&p48_slot[2][4]==311);
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1));run(3,w,2);
+    assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));run(3,w,2);
     bypass=true;expect_original=true;run(1,w+2,0); /* non-bindless writes forwarded unchanged */
     free(p48_slot[0]);free(p48_slot[2]);
     puts("B16 P48 exact FC 0.2.2: original valid writes forwarded; null, small/large, other-title, registry and copy equivalence PASS");

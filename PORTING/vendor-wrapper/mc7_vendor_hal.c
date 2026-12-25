@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.209-UNREAD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.210-UNIVERSAL-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1510,7 +1510,7 @@ static void init_android(void)
     const bool aw=p30_process_matches(name,"dev.asterwake.android")||aw_path;
     core2_candidate=mc7_core2_candidate(name);
     nx_process=(strstr(name,"peanuts")||strstr(name,"nxnative")||aw)&&!p30_mali_process&&!core2_candidate;
-    p1_mc7_host=p30_mc7_process;
+    p1_mc7_host=p30_mc7_process;p1_fork_host=p30_mali_process||aw;
     LOGI("CV2P11 dispatch process=%s Asterwake=%d path=%d legacy_nx=%d proposed_shell=%d",name,aw,aw_path,nx_process,core2_candidate);
 }
 static bool nx_compat_mode(void)
@@ -2453,7 +2453,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 }
 #include "mc7_etc_copy_guard.h"
 #include "mc7_p111_overlap.h"
-#include "mc7_p141_unread.h"
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
@@ -4595,7 +4594,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
                 atomic_store(&p40_fbl_pipes_next,p40_io_pipelines);
                 pipes=(PFN_vkVoidFunction)p40_fbl_pipelines;
             }
-            return p1_title("/0100C49025D3E000")?p141_route(name,pipes):pipes;
+            return pipes;
         }
         if(real&&!strcmp(name,"vkDestroyShaderModule"))return (PFN_vkVoidFunction)p40_io_destroy_module;
     }else if(p40_fbl_emu()&&real&&!strcmp(name,"vkCreateGraphicsPipelines")){
@@ -4610,7 +4609,7 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))));
-    if(p1_title("/0100C49025D3E000"))base=p142_route(name,p141_route(name,base));   /* below P68 and P101, which must see every pass begin */
+    if(p1_title("/0100C49025D3E000"))base=p142_route(name,base);   /* below P68 and P101, which must see every pass begin */
     base=mc7_p68_wrap(name,base);
     if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p132_wrap(name,base));
     return p1_title("/010035F022078000")?p131_wrap(name,p132_wrap(name,base)):base;
@@ -5334,6 +5333,7 @@ static void p108_host_scan(const char *build){
         l.fn?(unsigned long long)((uintptr_t)l.fn-l.base):0ull,err,l.id[0]?l.id:"none",(double)(mc7_hs_now()-t0)/1e6);
 }
 #include "mc7_p95_dual_all.h"
+#include "mc7_p144_pack.h"
 #include "mc7_p96_warp32.h"
 #include "mc7_p97_exposure.h"
 static uint32_t *p91_fc_transform(const uint32_t *w,size_t n,size_t *on){
@@ -5364,6 +5364,15 @@ static uint32_t *p96_fc_transform(const uint32_t *w,size_t n,size_t *on,uint32_t
     if(d&&mc7_spv_validate(d,*on,err,sizeof err)!=1){LOGI("P96 FC shader %016llx left as it was: %s",(unsigned long long)hash,err);free(d);d=NULL;}
     return d;
 }
+/* Where FC 27's shader library is (P144). */
+static bool p144_fc_pack(const char *temp,char *src,size_t cap){
+    char dir[4096],v[24]="";const int a=snprintf(dir,sizeof dir,"%s/../../packs/0100C49025D3E000/shaders",temp);
+    if(a<0||(size_t)a>=sizeof dir)return false;
+    const int n=p144_pack(dir,"0100C49025D3E000",src,cap,v);
+    if(n)LOGI("P144 FC shader library: version %s, of %d that can be read here",v,n);
+    else LOGI("P144 FC shader library: none in the pack that can be read here: the light stays the game's");
+    return n>0;
+}
 static void p91_fc_prepare(const char *build){
     static atomic_int once;
     const char *temp=getenv("DM_TEMP"),*off=getenv("MC7_FC_DUAL_LIB");
@@ -5372,9 +5381,8 @@ static void p91_fc_prepare(const char *build){
        
        atomic_exchange(&once,1))return;
     char src[4096],dst[4096];
-    int a=snprintf(src,sizeof src,"%s/../../packs/0100C49025D3E000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
     int b=snprintf(dst,sizeof dst,"%s/mc7-fc-p91-dual.lib",temp);
-    if(a<0||b<0||(size_t)a>=sizeof src||(size_t)b>=sizeof dst)return;
+    if(b<0||(size_t)b>=sizeof dst||!p144_fc_pack(temp,src,sizeof src))return;
     int r=p91_rewrite(src,dst,p91_fc_transform);
     if(r==1&&setenv("DM_VK_SHLIB",dst,0)==0)LOGI("P91 FC exact missing SRC1 variant bb5a9abd45b6e603 supplied in private library");
     else LOGI("P91 FC SRC1 original pack retained, status=%d",r);
@@ -5387,10 +5395,9 @@ static void p95_fc_prepare(const char *build){
     if(!nx_compat_mode()||!p1_host_0221(build)||!p1_title("/0100C49025D3E000")||
        !temp||temp[0]!='/'||getenv("DM_VK_SHLIB")||(e&&!strcmp(e,"0"))||atomic_exchange(&once,1))return;
     char src[4096],dst[4096],old[4096];
-    int a=snprintf(src,sizeof src,"%s/../../packs/0100C49025D3E000/shaders/v-cbe3ef255d8a/dmsh_vk.lib",temp);
     int b=snprintf(dst,sizeof dst,"%s/mc7-fc-p95-dual.lib",temp);
     int c=snprintf(old,sizeof old,"%s/mc7-fc-p91-dual.lib",temp);
-    if(a<0||b<0||c<0||(size_t)a>=sizeof src||(size_t)b>=sizeof dst||(size_t)c>=sizeof old)return;
+    if(b<0||c<0||(size_t)b>=sizeof dst||(size_t)c>=sizeof old||!p144_fc_pack(temp,src,sizeof src))return;
     struct timespec t0,t1;uint32_t made=0,refused=0,warped=0;bool fresh=false;
     const char *q=getenv("MC7_FC_WARP32");   /* 0 off, all = every compute shader with subgroup operations */
     const uint32_t mode=q&&!strcmp(q,"0")?0u:q&&!strcmp(q,"all")?2u:1u;
@@ -5490,8 +5497,10 @@ static void mc7_performance_defaults(void)
         }
         setenv("DM_THERMAL_CAP","1",0);
         setenv("DM_VK_PACE_LOG","5000",0);
-        LOGI("P25 compatibility fallback revision=%.64s; native forwarding; no version-specific optimizations; balanced power=%d",
-             build?build:"unknown",!profile||strcmp(profile,"performance"));
+        LOGI("P25 host revision=%.64s: %s; balanced power=%d",build?build:"unknown",
+             p1_host_newer(build)?"not one known here, taken for a version after 0.2.3: the newest version's profile (MC7_HOST_NEW=0: without it)":
+             p1_host_0221(build)?"0.2.2 or later, the newest version's profile":p1_host_portable(build)?"an older one with its own profile":"no profile for it",
+             !profile||strcmp(profile,"performance"));
         if(boost&&p1_host_portable(build)){
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");

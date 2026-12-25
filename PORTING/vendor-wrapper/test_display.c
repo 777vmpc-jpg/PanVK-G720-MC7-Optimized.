@@ -51,8 +51,11 @@ int main(void){
     setenv("DM_VK_PICTURE_ASPECT","4:3",1);
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"4:3"));
     unsetenv("DM_VK_PICTURE_ASPECT");
-    setenv("DM_BUILD_COMMIT","ffffffffffff",1);
+    setenv("DM_BUILD_COMMIT","ffffffffffff",1);setenv("MC7_HOST_NEW","0",1);
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!getenv("DM_VK_PICTURE_ASPECT"));
+    unsetenv("MC7_HOST_NEW");   /* 210: taken for a later version */
+    assert(mc7_display_prepare()==MC7_DISPLAY_SHADER&&!strcmp(getenv("DM_VK_PICTURE_ASPECT"),"20:9"));
+    unsetenv("DM_VK_PICTURE_ASPECT");
     setenv("DM_BUILD_COMMIT",old,1);
     setenv("MC7_AUTO_20_9","0",1);
     assert(mc7_display_prepare()==MC7_DISPLAY_HOST&&!getenv("DM_VK_PICTURE_ASPECT"));

@@ -21,7 +21,9 @@
  *
  * As P108: each function is found by its whole machine code (every word, only the addresses of calls and pages left open), changed only when exactly one place fits,
  * else left alone, and the log says which. 197: exec names 108 strings and tables, whose places in the page are different in the published build (it was left alone
- * in the 196 run): its hash leaves the numbers in instructions open, not the instructions, registers and branches, and its jump table is compared too. MC7_HOST_READ=0, MC7_HOST_PENDING=0, MC7_HOST_WALK=0, MC7_HOST_HASH=0 leave the one or the other as the host has it. */
+ * in the 196 run): its hash leaves the numbers in instructions open, not the instructions, registers and branches, and its jump table is compared too.
+ * 210: 0.2.3's exec is known as well (one command's code is another, OP_FENCE_SYNC; the commands, their numbers and records are the same, its jump table to the
+ * number), and its vka_tex_gw_tbuf_pending answers "everything" by itself: nothing to do there. MC7_HOST_READ=0, MC7_HOST_PENDING=0, MC7_HOST_WALK=0, MC7_HOST_HASH=0 leave the one or the other as the host has it. */
 #pragma once
 #include <pthread.h>
 #include <sys/syscall.h>
@@ -268,6 +270,7 @@ static const struct { const char *name; uint32_t words, w0, w1; uint64_t hash; }
     {"vka_tex_gw_tbuf_pending", 130, 0xa9bd7bfd, 0xa90157f6, 0x91cb9ab802c9996bull}, {"exec", 4102, 0xfc190fe8, 0xa9017bfd, 0xe34d19b08315af9cull},
     {"ft_hash", 41, 0xd28f82a9, 0xcb000028, 0xeafdcf16fb602206ull}, {"img_edges_take", 126, 0xb4000080, 0xf940e008, 0x4f182fa717fc0787ull},
 };
+#define MC7_HX_EXEC_023 0xe8f55eb0e69dc522ull   /* host 0.2.3 (cd676cc6d68d), NDK r28c: as many words, the same places */
 static uint32_t mc7_hx_mask(uint32_t w) { return (w & 0xfc000000u) == 0x94000000u ? 0x94000000u : (w & 0x9f000000u) == 0x90000000u ? w & 0x9f00001fu : w; }
 /* 197, for exec: the numbers in add and sub, in loads and stores and in moves open as well */
 static uint32_t mc7_hx_shape(uint32_t w) {
@@ -310,7 +313,7 @@ static void mc7_hx_find(struct mc7_hx_lib *l, uint32_t *w, size_t n) {
         for (unsigned f = 0; f < MC7_HX_FNS; f++) {
             if (x != mc7_hx_sig[f].w0 || w[i + 1] != mc7_hx_sig[f].w1 || n - i < mc7_hx_sig[f].words) continue;
             const uint64_t h = f == MC7_HX_EXEC ? mc7_hx_shape_hash(w + i, mc7_hx_sig[f].words) : mc7_hx_code_hash(w + i, mc7_hx_sig[f].words);
-            if (h != mc7_hx_sig[f].hash || (f == MC7_HX_EXEC && !mc7_hx_exec_same(w + i, l->ro_lo, l->ro_hi))) { if (f == MC7_HX_EXEC) l->odd = w + i; continue; }
+            if ((h != mc7_hx_sig[f].hash && !(f == MC7_HX_EXEC && h == MC7_HX_EXEC_023)) || (f == MC7_HX_EXEC && !mc7_hx_exec_same(w + i, l->ro_lo, l->ro_hi))) { if (f == MC7_HX_EXEC) l->odd = w + i; continue; }
             if (!l->hits[f]++) l->fn[f] = w + i;
         }
     }

@@ -35,16 +35,36 @@ static inline bool p1_host_20(const char *build){
 static inline bool p1_host_021(const char *build){
     return build&&!strcmp(build,"8d8214e74b60");
 }
-/* Official v0.2.2-1 tag, Gradle records --short=12 HEAD.
- * Exact release only; no wildcard admission of dev or future revisions.
- * Portable policies are not the old revision-specific replay ABI. */
-/* Official v0.2.2.1-1 hotfix. Backend Vulkan sources are unchanged
- * from v0.2.2-1; only exact release IDs enter this family. */
-static inline bool p1_host_0221(const char *build){
-    return build&&!strcmp(build,"b208b0cc8ca4");
+/* 118.40.210: 0.2.2 and everything after it. Until 209 only the revisions named here were let in, so 0.2.3 (cd676cc6d68d) took all of FC 27's light and speed away
+ * until the next build of this driver. 0.2.3 was compared with 0.2.2.1 file by file: the same shader library version and ABI (cbe3ef255d8a, 288a138fa7d1), the same 59
+ * commands, every environment switch used here read as before, the renderer moved from dm/ to engine/ and little else. So a revision that is none of the releases before
+ * 0.2.2 is taken for the newest one known. What could still differ looks for itself, and leaves the host as it is if it does not find what it knows: the functions
+ * replaced in the host's library (their code is compared word for word, P108, P118), its imports (P78), the shader library (P144; a shader is only changed if its own
+ * words are the known ones). MC7_HOST_NEW=0: a revision not named here runs without any of it, as before.
+ * p1_host_0221 is this family (its name is from when it was one release); 0.2.2's Vulkan sources are those of 0.2.2.1. */
+static inline bool p1_host_before_022(const char *build){
+    static const char *const old[]={"0f4aecf611e7","adc1aea7b414","c9a89a14086d","0552f848679f","20d058a34b63","04cad56b9165","fd018617eb96","719d4f7b6ffd","6eb10e52955e","21d8242068b9",   /* 0.1.0 to 0.1.9 */
+        "ee7947e016f6","e446caefbb24","663e598b3c93","24f42e1b109d","8d8214e74b60"};                                                                                                 /* 0.1.10, 0.1.11, 0.2.0, 0.2.1 */
+    for(size_t i=0;i<sizeof old/sizeof *old;i++)if(!strncmp(build,old[i],12))return true;
+    return false;
 }
-static inline bool p1_host_022(const char *build){
-    return (build&&!strcmp(build,"7ee9f0c957e9"))||p1_host_0221(build);
+static inline bool p1_host_named(const char *build){                   /* 0.2.2, 0.2.2.1, 0.2.3 */
+    return !strcmp(build,"7ee9f0c957e9")||!strcmp(build,"b208b0cc8ca4")||!strcmp(build,"cd676cc6d68d");
+}
+/* The app is a fork with a renderer of its own (set by the bridge from the process name): its revisions are not Peanuts Native's. */
+static bool p1_fork_host;
+static inline bool p1_host_newer(const char *build){
+    if(!build||p1_mc7_host||p1_fork_host||p1_host_named(build))return false;
+    const size_t n=strspn(build,"0123456789abcdef");                    /* git's 12 digits or more, "-dirty" or the like after them */
+    if(n<12||n>40||(build[n]&&build[n]!='-'&&build[n]!='+')||p1_host_before_022(build))return false;
+    const char *e=getenv("MC7_HOST_NEW");
+    return !(e&&!strcmp(e,"0"));
+}
+static inline bool p1_host_0221(const char *build){
+    return build&&(p1_host_named(build)||p1_host_newer(build));
+}
+static inline bool p1_host_022(const char *build){                     /* the same since 210 */
+    return p1_host_0221(build);
 }
 static inline bool p1_host_portable(const char *build){
     return p1_host_021(build)||p1_host_022(build);

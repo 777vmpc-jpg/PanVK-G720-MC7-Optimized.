@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Test of mc7_p118_host_paths.h (118.40.196) with the host's own code, on ARM or qemu-aarch64: a libnxhost.so with its symbol table (the first argument; none is
  * kept here) is loaded by hand, its functions run on made-up input, the changes are installed by the driver's own installer, and the same input has to leave the
- * whole of the library's memory as it was left before: the command walk over random lists, the texel buffer question, the edge hashes, the guarded read. */
+ * whole of the library's memory as it was left before: the command walk over random lists, the texel buffer question, the edge hashes, the guarded read.
+ * 210: with 0.2.3's library too, whose texel buffer question is its own (left alone) and whose look for data is a function (P108: replaced as a whole). */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <signal.h>
@@ -124,8 +125,8 @@ int main(int argc, char **argv) {
     if (argc < 2) { puts("P118 lib: no library given, nothing tested"); return 0; }
     setvbuf(stdout, NULL, _IONBF, 0); { struct sigaction a = {.sa_sigaction = fault, .sa_flags = SA_SIGINFO}; sigaction(SIGSEGV, &a, NULL); sigaction(SIGBUS, &a, NULL); } mc7_hs_say = say; load(argv[1]); ram_find();
     struct mc7_hx_lib l; memset(&l, 0, sizeof l); lib_cb(&l);
-    assert(l.libs == 1 && l.slots[0] == 1 && l.slots[1] == 1); for (unsigned f = 0; f < MC7_HX_FNS; f++) assert(l.hits[f] == 1);
-    assert((void *)l.fn[MC7_HX_EXEC] == sym("exec") && (void *)l.fn[MC7_HX_PENDING] == sym("vka_tex_gw_tbuf_pending"));
+    assert(l.libs == 1 && l.slots[0] == 1 && l.slots[1] == 1); const bool pend = l.hits[MC7_HX_PENDING]; for (unsigned f = 0; f < MC7_HX_FNS; f++) assert(l.hits[f] == 1 || (f == MC7_HX_PENDING && !pend));
+    assert((void *)l.fn[MC7_HX_EXEC] == sym("exec") && (!pend || (void *)l.fn[MC7_HX_PENDING] == sym("vka_tex_gw_tbuf_pending")));
     ram_slots[0] = (void *)l.slot[0]; ram_slots[1] = (void *)l.slot[1];
     int (*walk)(const uint8_t *, int) = (int (*)(const uint8_t *, int))(uintptr_t)sym("exec"); int (*ask)(uint64_t, uint64_t) = (int (*)(uint64_t, uint64_t))(uintptr_t)sym("vka_tex_gw_tbuf_pending");
     void (*tb)(uint64_t, uint64_t) = (void (*)(uint64_t, uint64_t))(uintptr_t)sym("vka_tex_gw_tbuf"), (*op)(uint64_t, uint64_t) = (void (*)(uint64_t, uint64_t))(uintptr_t)sym("vka_tex_gw_opaque");
@@ -179,8 +180,8 @@ int main(int argc, char **argv) {
         /* the driver's installer */
         mc7_hr_swap = im_writev; for (size_t i = 0; i < nmali; i += (size_t)2 << 20) mc7_hr_add(mali + i, (size_t)2 << 20);
         assert(!mc7_hx_reads(&l) && mc7_hr_guarded); assert(!mprotect((void *)((uintptr_t)ram & ~(uintptr_t)4095), ((uintptr_t)ram & 4095) + nram, PROT_READ | PROT_WRITE));   /* (the slots' pages were closed again: put() writes there) */
-        for (unsigned f = 0; f < MC7_HX_FNS; f++) assert(!mc7_hx_set(&l, f));
-        assert(mc7_hp.stores == (void *)stores && mc7_hp.done == (void *)done);
+        for (unsigned f = 0; f < MC7_HX_FNS; f++) assert((f == MC7_HX_PENDING && !pend) || !mc7_hx_set(&l, f));
+        assert(!pend || (mc7_hp.stores == (void *)stores && mc7_hp.done == (void *)done));
         assert(gread(got, (uintptr_t)mali + 5, 30000) == 0 && !memcmp(got, mali + 5, 30000));
         assert(gread(got, (uintptr_t)mali, nmali) == 0 && !memcmp(got, mali, nmali) && atomic_load(&mc7_hr_n[0]) == 1 && atomic_load(&mc7_hr_n[1]) == 1);
         uint8_t *up = mali + (8u << 20); memset(up, 0, 300000);   /* an upload buffer in the GPU's memory */
@@ -193,20 +194,37 @@ int main(int argc, char **argv) {
     unsigned long long r2 = 0, w2 = 0; for (unsigned i = 0; i < MC7_HW_SLOTS; i++) { r2 += atomic_load(&mc7_hw[i].records); w2 += atomic_load(&mc7_hw[i].windows); }
     assert(r2 > recs && w2 < r2 / 3);
 
+    /* the look for data (P108), before and after: inside mem_any_mapped, or a function of its own */
+    {
+        struct mc7_hs_lib q; memset(&q, 0, sizeof q); struct dl_phdr_info i = {.dlpi_addr = (ElfW(Addr))(uintptr_t)base, .dlpi_name = "/x/libnxhost.so", .dlpi_phdr = phs, .dlpi_phnum = (ElfW(Half))nph}; mc7_hs_lib_cb(&i, sizeof i, &q);
+        assert(q.hits + q.any_hits == 1); const bool whole = q.any_hits; assert(q.hits ? (void *)q.fn == sym("mem_any_mapped") : (void *)q.any == sym("mem_any"));
+        int (*look)(const uint8_t *, const void *) = (int (*)(const uint8_t *, const void *))(uintptr_t)sym("mem_any_mapped"); uint8_t *z = walled(1u << 20); memset(z, 0, 1u << 20);
+        for (unsigned pass = 0; pass < 2; pass++) {
+            for (unsigned k = 0; k < 900; k++) {
+                const size_t len = k < 400 ? k : k % 30 ? rnd() % 9000 : rnd() % (1u << 20); uint8_t *p = z + (1u << 20) - len; const bool data = len && k % 3; uint64_t t[12] = {0}; t[6] = len; t[11] = k & 1 ? (uint64_t)(uintptr_t)p : 1;
+                uint8_t *at = data ? p + rnd() % len : NULL; if (at) *at = 5;
+                assert(look(p, t) == data); if (whole) assert(((int (*)(const uint8_t *, uint64_t))(uintptr_t)q.any)(p, len) == data); if (at) *at = 0;
+            }
+            const unsigned long long c = atomic_load(&mc7_hs_calls); assert(pass ? c > 100 : !c); if (!pass) assert(!mc7_hs_patch(whole ? q.any : q.fn, whole));
+        }
+        printf("P118 lib: the look for data %s: the same answers\n", whole ? "is a function of its own" : "is inside mem_any_mapped");
+    }
+
     /* handles in placed memory: the host reads the ones that are there now, where the system refused and it kept the recorded ones */
     { int (*mem_read)(uint64_t, void *, size_t) = (int (*)(uint64_t, void *, size_t))(uintptr_t)sym("plat_mem_read"); uint32_t h[32]; assert(!mem_read((uint64_t)(uintptr_t)mali + 400, h, sizeof h) && !memcmp(h, mali + 400, sizeof h)); }
 
     /* the question: the host's own index, asked through the change and straight */
     put(clean); for (unsigned k = 0; k < 2; k++) *l.slot[k] = k ? (void *)mc7_hr_sys : (void *)mc7_hr_readv;
     uint64_t fence = 0; unsigned yes = 0, n = 0; atomic_store(&mc7_hp_at, UINT64_MAX);
-    for (unsigned i = 0; i < 60000; i++) {
+    if (!pend) puts("P118 lib: this host answers the texel buffer question by itself");
+    for (unsigned i = 0; pend && i < 60000; i++) {
         const unsigned w = (unsigned)(rnd() % 100);
         if (w < 80) { const int a = ask(0, UINT64_MAX), b = mc7_hp.orig(0, UINT64_MAX); assert(a == b); yes += (unsigned)a; n++; const uint64_t at = rnd() % 60 << 14; assert(ask(at, 4096) == mc7_hp.orig(at, 4096)); }
         else if (w < 86 && i < 50000) { if (rnd() % 3) op(rnd() % 60 << 14, 1 + rnd() % 60000); else tb(rnd() % 60 << 14, 1 + rnd() % 60000); }
         else if (w < 95) commit(++fence);
         else if (*done < fence) *done = rnd() % 4 ? *done + 1 : fence;
     }
-    assert(yes > n / 10 && yes < n && *stores > 100);
+    assert(!pend || (yes > n / 10 && yes < n && *stores > 100));
     const unsigned long long kept = atomic_load(&mc7_hp_n[0]);
     printf("P118 lib PASS: %lu records of the host's walk (%zu words of its memory changed the same way), %llu read in %llu windows; %u questions, %u yes, %llu answered without a search; %u edges\n", recs, moved, r2, w2, n, yes, kept, (unsigned)TRIES);
     (void)mc7_tm_scan178; (void)mc7_tm_cached182; (void)mc7_hs_install; (void)mc7_hs_format; (void)mc7_hx_install; (void)mc7_hx_format;

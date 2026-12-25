@@ -21,7 +21,7 @@ static void scope(void){
     assert(mc7_witcher_plain_fb(&ci,&out)&&!out.flags&&!out.pNext);
     assert(ci.flags==VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT&&ci.pNext==&fa);
     assert(!mc7_witcher_plain_fb(&out,&ci));
-    setenv("DM_BUILD_COMMIT","8d8214e74b61",1);
+    setenv("DM_BUILD_COMMIT","8d8214e74b61",1);setenv("MC7_HOST_NEW","0",1);
     assert(!mc7_witcher_plain_fb(&ci,&out));
     setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
     assert(mc7_witcher_plain_fb(&ci,&out));
@@ -29,6 +29,8 @@ static void scope(void){
     assert(mc7_witcher_plain_fb(&ci,&out));
     setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1);
     assert(!mc7_witcher_plain_fb(&ci,&out));
+    unsetenv("MC7_HOST_NEW");   /* 210: a revision not known is a later version */
+    assert(mc7_witcher_plain_fb(&ci,&out));
     setenv("DM_BUILD_COMMIT","7ee9f0c957e9",1);
     setenv("DM_TEMP","/temp/0100C49025D3E000",1);
     assert(!mc7_witcher_plain_fb(&ci,&out));

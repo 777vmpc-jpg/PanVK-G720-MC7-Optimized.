@@ -1163,3 +1163,16 @@ Calibração: 128 FMA por ciclo por núcleo; a 1300 MHz x 7 núcleos, 1 ciclo po
 Ler no próximo log: `P141`, `P142 GPU clock`, `P143`, fps e GPU das mesmas cenas.
 Testes: `test_p141_unread.c`, `test_p142_clock.c`, `test_p143.c`.
 Não testado em aparelho.
+
+## 118.40.210 — driver universal: 0.2.2 em diante, sem esperar build nova
+209 no aparelho com Peanuts 0.2.3 (`cd676cc6d68d`). Usuário: iluminação e fps não funcionaram; quer o driver universal.
+Causa: as regras aceitavam só revisões exatas. No log: `P25 compatibility fallback`, P78/P108/P118 `host revision not known`, luz 0, sem P95/P97/P106/P142.
+`mc7_p1_host.h`: `p1_host_0221()` agora é a família 0.2.2 e tudo que veio depois (`p1_host_newer`: 12 a 40 dígitos hex, fora da lista das versões antigas, fora dos forks). `MC7_HOST_NEW=0` volta a recusar revisões desconhecidas. 0.2.0, 0.2.1 e 0.1.x continuam com o perfil próprio. NULL e "unknown" não entram.
+P144 (`mc7_p144_pack.h`): acha `packs/<título>/shaders/v-*/dmsh_vk.lib` como o host: a versão que o `libnxhost` cita, senão a mais nova com o mesmo ABI (`288a138fa7d1`). `p91_known()` aceita a versão conhecida ou esse ABI.
+P108: `mem_any` da 0.2.3 (18 palavras, função própria). P118: `exec` da 0.2.3 (`MC7_HX_EXEC_023`, mesma tabela de comandos); `vka_tex_gw_tbuf_pending` a 0.2.3 já responde sozinha.
+P141 retirado: 0 de 3000 imagens livres (ela entra em ~60 desenhos por quadro). P143 só com os três shaders que faltam (`7ff836a3…`, `40d7a867…`, `c073cfaf…`).
+0.2.3 x 0.2.2.1 pela fonte: mesma versão de shaders e ABI, mesmos 59 comandos, mesmas opções `DM_*`, mesmas chamadas ao Vulkan. O renderizador saiu de `dm/gfx` para `engine/gfx`, `dm/gfx/tools` virou `packer`.
+Se sair versão nova: ver no log `P25 host revision`, `P144`, `P108`, `P118`; se P108/P118 disserem "not in the library as known", compilar a biblioteca (NDK r28c, igual à publicada) e somar a assinatura.
+Ler no próximo log: `P25 host revision`, `P144`, `P95`, `P106`, `P142 GPU clock`, fps e GPU das mesmas cenas.
+Testes: `test_p144_pack.c`; `test_p1_host.c`, `test_b11_native022.c <rev> later`; `test_p118_host_lib.c <libnxhost.so>` em qemu-aarch64 com 0.2.2.1 e 0.2.3.
+Não testado em aparelho.

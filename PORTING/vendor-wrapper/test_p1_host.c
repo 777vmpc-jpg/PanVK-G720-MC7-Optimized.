@@ -4,6 +4,28 @@
 #include <stdio.h>
 #include "mc7_p1_host.h"
 int main(void){
+    /* 210: any revision after 0.2.2 is taken for the newest version known; none before it, no fork's, nothing that is not a revision. */
+    {
+        static const char *const later[]={"7ee9f0c957e9","b208b0cc8ca4","cd676cc6d68d","89abcdef0123","89abcdef0123-dirty","89abcdef0123+","0123456789abcdef0123456789abcdef01234567","7ee9f0c957e8","b208b0cc8ca5"};
+        static const char *const not[]={NULL,"","unknown","unreviewed","89abcdef","89abcdef012","89abcdef012g","89ABCDEF0123","89abcdef0123 x","0123456789abcdef0123456789abcdef012345678",
+            "0f4aecf611e7","adc1aea7b414","c9a89a14086d","0552f848679f","20d058a34b63","04cad56b9165","fd018617eb96","719d4f7b6ffd","6eb10e52955e","21d8242068b9","ee7947e016f6","e446caefbb24","663e598b3c93","24f42e1b109d",
+            "8d8214e74b60","8d8214e74b60-dirty","24f42e1b109d0123456789abcdef0123456789ab"};
+        for(unsigned i=0;i<sizeof later/sizeof *later;i++){
+            const char *b=later[i];const bool named=i<3;
+            assert(!setenv("DM_TEMP","/data/game/0100C49025D3E000",1));
+            assert(p1_host_0221(b)&&p1_host_022(b)&&p1_host_portable(b)&&p1_host_recognized(b)&&p1_021_profile(b)&&p1_host_newer(b)==!named);
+            assert(!p1_host_021(b)&&!p1_host_20(b)&&!p1_is_0111_exact(b)&&!p1_new_host(b)&&!p1_reviewed_host(b));
+            assert(!setenv("MC7_HOST_NEW","0",1)&&p1_host_0221(b)==named&&p1_host_recognized(b)==named);
+            assert(!setenv("MC7_HOST_NEW","1",1)&&p1_host_0221(b)&&!unsetenv("MC7_HOST_NEW"));
+            p1_fork_host=true;assert(p1_host_0221(b)==named);p1_fork_host=false;   /* a fork's revision; one that carries the name itself is it */
+            p1_mc7_host=true;assert(p1_host_0221(b)==named);p1_mc7_host=false;
+            assert(!setenv("DM_TEMP","/data/game/0100000000010000",1)&&!p1_host_recognized(b)&&!unsetenv("DM_TEMP"));
+        }
+        for(unsigned i=0;i<sizeof not/sizeof *not;i++)assert(!p1_host_0221(not[i])&&!p1_host_022(not[i])&&!p1_host_newer(not[i]));
+        assert(p1_host_021("8d8214e74b60")&&p1_host_20("24f42e1b109d")&&p1_is_0111_exact("663e598b3c93"));
+        assert(!setenv("MC7_HOST_NEW","0",1));   /* from here on as before */
+        puts("P1 later versions of the host: PASS");
+    }
     assert(mc7_core2_candidate("dev.peanuts.app"));
     assert(mc7_core2_candidate("dev.peanuts.app:game"));
     assert(mc7_core2_candidate("dev.peanuts.app:pack"));

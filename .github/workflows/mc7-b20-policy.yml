@@ -1,7 +1,7 @@
-name: MC7 209 unread driver policy
+name: MC7 210 universal driver policy
 on:
   push:
-    branches: [mali/mc7-209-unread]
+    branches: [mali/mc7-210-universal]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -60,6 +60,8 @@ jobs:
             env -i PATH="$PATH" "/tmp/$t"
           done
           env -i PATH="$PATH" /tmp/b11_native022 b208b0cc8ca4
+          env -i PATH="$PATH" /tmp/b11_native022 cd676cc6d68d
+          for h in 7ee9f0c957e9 b208b0cc8ca4 cd676cc6d68d 0a1b2c3d4e5f; do env -i PATH="$PATH" /tmp/b11_native022 $h later; done
           cc -std=gnu11 -O2 -Wall -Wextra -Werror "$src/test_db_defaults.c" -o /tmp/test-db-defaults
           env -i PATH="$PATH" /tmp/test-db-defaults
           cc -std=c11 -O2 -Wall -Wextra -Werror "$src/test_p82_position.c" -o /tmp/test-p82-position

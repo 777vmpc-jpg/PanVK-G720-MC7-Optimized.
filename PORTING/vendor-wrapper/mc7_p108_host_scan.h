@@ -12,7 +12,10 @@
  * the same range on the same thread: the repeated look of the same decision.
  *
  * Nothing is read outside the range. The host's other path (storage with pages the guest has not mapped) is left as it is. The code is changed only when exactly
- * one place in the library fits word for word; else nothing is written and the log says so with the library's build ID. MC7_HOST_SCAN=0 leaves the host alone. */
+ * one place in the library fits word for word; else nothing is written and the log says so with the library's build ID. MC7_HOST_SCAN=0 leaves the host alone.
+ *
+ * 210: from 0.2.3 on the loop is a function of its own (vka_tex_upload.c mem_any, 18 words, none of them an address), called by mem_any_mapped: that one is replaced
+ * as a whole then. */
 #pragma once
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -141,7 +144,27 @@ static unsigned mc7_hs_find(const uint32_t *w, size_t n, size_t *at) {
     }
     return hits;
 }
-struct mc7_hs_lib { unsigned libs, hits; uint32_t *fn; char id[41]; uintptr_t base; };
+/* mem_any of host 0.2.3 (cd676cc6d68d, vka_tex_upload.c:4), NDK r28c, word for word. */
+enum { MC7_HS_ANY_WORDS = 18 };
+static const uint32_t mc7_hs_any_code[MC7_HS_ANY_WORDS] = {
+    0xaa1f03e9, 0x91002128, 0xeb01011f, 0x540000c8, 0xf869680a, 0xaa0803e9, 0xb4ffff6a, 0x52800020, 0xd65f03c0,
+    0xeb090028, 0x540000c9, 0x8b090009, 0x3840152a, 0x35ffff4a, 0xf1000508, 0x54ffffa1, 0x2a1f03e0, 0xd65f03c0,
+};
+static unsigned mc7_hs_find_any(const uint32_t *w, size_t n, size_t *at) {
+    unsigned hits = 0;
+    for (size_t i = 0; i + MC7_HS_ANY_WORDS <= n; i++)
+        if (w[i] == mc7_hs_any_code[0] && !memcmp(w + i, mc7_hs_any_code, sizeof mc7_hs_any_code) && !hits++) *at = i;
+    return hits;
+}
+/* In its place. The host also asks it about single 16-byte blocks: those are answered without the clock and the figures. */
+__attribute__((used)) static int mc7_hs_any_whole(const uint8_t *p, uint64_t n) {
+    if (n > 256) return mc7_hs_any(p, n);
+    uint64_t i = 0, v;
+    for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; }
+    for (; i < n; i++) if (p[i]) return 1;
+    return 0;
+}
+struct mc7_hs_lib { unsigned libs, hits; uint32_t *fn; char id[41]; uintptr_t base; bool whole; unsigned any_hits; uint32_t *any; };   /* whole: fn is mem_any, else mem_any_mapped */
 static int mc7_hs_lib_cb(struct dl_phdr_info *info, size_t size, void *arg) {
     (void)size;
     struct mc7_hs_lib *l = arg;
@@ -167,6 +190,10 @@ static int mc7_hs_lib_cb(struct dl_phdr_info *info, size_t size, void *arg) {
         const unsigned h = mc7_hs_find(w, ph->p_filesz / 4, &at);
         if (h && !l->hits) { l->fn = w + at; l->base = (uintptr_t)info->dlpi_addr; }
         l->hits += h;
+        const unsigned g = mc7_hs_find_any(w, ph->p_filesz / 4, &at);
+        if (g && !l->any_hits) l->any = w + at;
+        l->any_hits += g;
+        if ((h || g) && !l->base) l->base = (uintptr_t)info->dlpi_addr;
     }
     return 0;
 }
@@ -176,9 +203,9 @@ static uintptr_t mc7_hs_ret __attribute__((used));
 __attribute__((naked, used)) static void mc7_hs_entry(void) {
     __asm__("mov x0, x19\n\tldr x1, [x20, #0x30]\n\tbl mc7_hs_any\n\tadrp x16, mc7_hs_ret\n\tldr x16, [x16, :lo12:mc7_hs_ret]\n\tbr x16");
 }
-static int mc7_hs_patch(uint32_t *fn) {   /* 0 = done, else errno */
-    const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE), a = (uintptr_t)(fn + MC7_HS_AT), lo = a & ~(pg - 1), hi = (a + 16 + pg - 1) & ~(pg - 1);
-    struct { uint32_t c[2]; uint64_t to; } j = {{0x58000050u /* ldr x16, #8 */, 0xd61f0200u /* br x16 */}, (uint64_t)(uintptr_t)mc7_hs_entry};
+static int mc7_hs_patch(uint32_t *fn, bool whole) {   /* 0 = done, else errno */
+    const uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE), a = (uintptr_t)(fn + (whole ? 0 : MC7_HS_AT)), lo = a & ~(pg - 1), hi = (a + 16 + pg - 1) & ~(pg - 1);
+    struct { uint32_t c[2]; uint64_t to; } j = {{0x58000050u /* ldr x16, #8 */, 0xd61f0200u /* br x16 */}, (uint64_t)(whole ? (uintptr_t)mc7_hs_any_whole : (uintptr_t)mc7_hs_entry)};
     mc7_hs_ret = (uintptr_t)(fn + MC7_HS_BACK);
     /* never without PROT_EXEC: other threads run code of these pages, and Android does not give it back to a changed page of a file */
     if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC)) return errno ? errno : EPERM;
@@ -193,9 +220,10 @@ static int mc7_hs_install(struct mc7_hs_lib *l, int *err) {
     memset(l, 0, sizeof *l); *err = 0;
     dl_iterate_phdr(mc7_hs_lib_cb, l);
     if (!l->libs) return 1;
+    if (!l->hits && l->any_hits) { l->hits = l->any_hits; l->fn = l->any; l->whole = true; }
     if (l->hits != 1) return l->hits ? 3 : 2;
 #if defined(__aarch64__)
-    return (*err = mc7_hs_patch(l->fn)) ? 4 : 0;
+    return (*err = mc7_hs_patch(l->fn, l->whole)) ? 4 : 0;
 #else
     return 5;
 #endif

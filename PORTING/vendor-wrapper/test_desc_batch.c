@@ -162,7 +162,7 @@ int main(int argc,char **argv){
     assert(!setenv("DM_TEMP","/tmp/01003D100E9C6000",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E0000",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_TEMP","/tmp/0100C49025D3E000",1));
-    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1));assert(!r60_desc_enabled());
+    assert(!setenv("DM_BUILD_COMMIT","7ee9f0c957e8",1)&&!setenv("MC7_HOST_NEW","0",1));assert(!r60_desc_enabled());assert(!unsetenv("MC7_HOST_NEW"));assert(r60_desc_enabled());
     assert(!setenv("DM_BUILD_COMMIT","8d8214e74b60",1));assert(!r60_desc_enabled());
     assert(!setenv("DM_BUILD_COMMIT",host,1));
     VkDescriptorPoolCreateInfo wrong=ci;wrong.maxSets=1023;

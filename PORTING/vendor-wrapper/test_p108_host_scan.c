@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         if (l) *l = 7;
         if (r) *r = 7;
         const int want = plain(p, n);
-        assert(want == !!at && mc7_hs_any(p, n) == want);
+        assert(want == !!at && mc7_hs_any_whole(p, n) == want && mc7_hs_any(p, n) == want);
         if (!want && n) {   /* asked again: the kept answer; another range, or data known at the start: looked at */
             assert(!mc7_hs_any(p, n));
             p[0] = 1; assert(mc7_hs_any(p, n)); p[0] = 0;
@@ -52,6 +52,12 @@ int main(int argc, char **argv) {
     assert(mc7_hs_find(code, 8192, &at) == 1 && at == 8192 - MC7_HS_WORDS && !mc7_hs_find(code, 8191, &at));
     for (unsigned k = 0; k < MC7_HS_WORDS; k++) { code[at + k] ^= 1u << 27; assert(!mc7_hs_find(code, 8192, &at)); code[at + k] ^= 1u << 27; }
     memcpy(code + 100, code + at, MC7_HS_WORDS * 4); assert(mc7_hs_find(code, 8192, &at) == 2 && at == 100);
+    /* 0.2.3's mem_any, of its own */
+    { size_t k = 0; memset(code, 0, sizeof code); for (size_t i = 0; i < 8192; i += 5) code[i] = mc7_hs_any_code[0];
+      assert(!mc7_hs_find_any(code, 8192, &k) && !mc7_hs_find_any(code, 3, &k)); memcpy(code + 8192 - MC7_HS_ANY_WORDS, mc7_hs_any_code, sizeof mc7_hs_any_code);
+      assert(mc7_hs_find_any(code, 8192, &k) == 1 && k == 8192 - MC7_HS_ANY_WORDS && !mc7_hs_find_any(code, 8191, &k));
+      for (unsigned i = 0; i < MC7_HS_ANY_WORDS; i++) { code[k + i] ^= 1u << 5; size_t j; assert(!mc7_hs_find_any(code, 8192, &j)); code[k + i] ^= 1u << 5; }
+      memcpy(code + 9, mc7_hs_any_code, sizeof mc7_hs_any_code); assert(mc7_hs_find_any(code, 8192, &k) == 2 && k == 9); }
     struct mc7_hs_lib l; int e; assert(mc7_hs_install(&l, &e) == 1);
 #if defined(__aarch64__)
     /* the host's own code, before and after the change (its other path, asked for with t->mem == c, is not taken here) */
@@ -73,14 +79,14 @@ int main(int argc, char **argv) {
             assert(pass || c == atomic_load(&mc7_hs_calls) + atomic_load(&mc7_hs_kept));
             memset(p, 0, n);
         }
-        if (!pass) assert(!mc7_hs_patch(f) && !memcmp(f, mc7_hs_code, MC7_HS_AT * 4) && !memcmp(f + MC7_HS_AT + 4, mc7_hs_code + MC7_HS_AT + 4, (MC7_HS_WORDS - MC7_HS_AT - 4) * 4));
+        if (!pass) assert(!mc7_hs_patch(f, false) && !memcmp(f, mc7_hs_code, MC7_HS_AT * 4) && !memcmp(f + MC7_HS_AT + 4, mc7_hs_code + MC7_HS_AT + 4, (MC7_HS_WORDS - MC7_HS_AT - 4) * 4));
     }
     puts("P108: the host's function with the new look answers as before");
 #endif
     if (argc > 1) {
         FILE *q = fopen(argv[1], "rb"); assert(q && !fseek(q, 0, SEEK_END)); const long sz = ftell(q); rewind(q);
         uint32_t *w = malloc((size_t)sz); assert(w && fread(w, 1, (size_t)sz, q) == (size_t)sz); fclose(q);
-        const unsigned h = mc7_hs_find(w, (size_t)sz / 4, &at);
+        const unsigned h = mc7_hs_find(w, (size_t)sz / 4, &at) + mc7_hs_find_any(w, (size_t)sz / 4, &at);
         printf("P108: %u place(s) in %s, first at %#zx\n", h, argv[1], at * 4); assert(h == 1); free(w);
     }
     (void)mc7_tm_scan178; (void)mc7_tm_cached182;   /* the other users of the helpers */

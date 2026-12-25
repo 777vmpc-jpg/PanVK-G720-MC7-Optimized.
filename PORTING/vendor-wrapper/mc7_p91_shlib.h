@@ -43,13 +43,17 @@ static inline bool p91_fullwrite(int fd,const void *b,size_t n){
   p+=(size_t)w;n-=(size_t)w;}
  return true;
 }
+/* The version every host from 0.2.0 to 0.2.3 makes (its shader source's hash and its Vulkan translator's), or (210) any other with the same ABI: the hash of what a host
+ * reads of a library and its modules, by which the host itself takes a library of another version. */
+static inline bool p91_known(const p91_header *h){
+ return (!memcmp(h->chain,"077302b21a05\0\0\0",16)&&!memcmp(h->vk_chain,"cbe3ef255d8a\0\0\0",16))||!memcmp(h->abi,"288a138fa7d1",12);
+}
 /* inputs: the profile digest P91 was reviewed with; P95 takes any (it edits by shape, not by key). game: whose pack it must be. */
 static inline bool p91_valid_game(const uint8_t *p,size_t n,const p91_header **hh,bool inputs,const char *game){
  if(n<sizeof(p91_header)||n>P91_MAX)return false;
  const p91_header *h=(const p91_header *)p;
  if(h->magic!=0x4b56534du||h->version!=1||
-    memcmp(h->chain,"077302b21a05\0\0\0",16)||
-    memcmp(h->vk_chain,"cbe3ef255d8a\0\0\0",16)||
+    !p91_known(h)||
     memcmp(h->game,game,16)||
     (inputs&&memcmp(h->inputs,"b1fd2e007554\0\0\0",16))||
     h->eo<128||(h->eo&7u)||(h->mo&7u)||(h->bo&7u)||(h->off&15u)||
