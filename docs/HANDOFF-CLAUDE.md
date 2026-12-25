@@ -1233,6 +1233,10 @@ Descartado: o passo final (ampliador + luz) custa perto de 1 ms, a nossa parte 0
 Falta ver: os shaders de vértice do passe principal (`472157e32a9befa7`, `d74d4f668f8d50c2`, `e1266d3b80593cbd`, `4549f771f6f8ebd1`...). `MC7_SHADER_DUMP=1` grava todos em `Download/MC7/dump`.
 Ler no próximo log: `P154 geometry` (quantos shaders, leituras em quantas linhas), GPU ms nas mesmas cenas.
 Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar para todos os jogos.
+## Teste no Termux (25/12)
+Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
+Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
+
 ## 118.40.218 — sem quadros gerados, erro da 217 na abertura, brancos no sol (P158), teste no Termux
 217 no aparelho (14:36): P157 (ZeroFG) custou 9 a 14 ms por quadro, não 4 a 10; quadros do jogo com a mesma carga de GPU: 47,6 -> 36,4 / 35,4 -> 24,1 / 29,7 -> 21,2. O painel caiu para 60 Hz e sobraram ~200 MB a menos. Removido a pedido do usuário; não tentar de novo.
 Erro da P156: aprendeu a "partida" em 49 quadros da tela de carregamento (exposição -5,63) e clareou a abertura inteira. Agora só tomada de 90 quadros conta como partida e as outras câmeras só podem descer (45 % do que têm a mais). Piso da exposição lido do jogo (-8,03).

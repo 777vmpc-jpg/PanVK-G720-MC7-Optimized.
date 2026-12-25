@@ -9,14 +9,20 @@ rm -rf "$HOME/mc7teste"; mkdir -p "$HOME/mc7teste" || exit 1
 n=$(grep -an '^__DADOS__$' "$a" | head -1 | cut -d: -f1)
 tail -n +$((n+1)) "$a" | tar xzf - -C "$HOME" || { echo "Arquivo incompleto: baixe de novo."; exit 1; }
 cd "$HOME/mc7teste" && chmod +x bench || exit 1
-echo "Teste MC7: uns 1 a 2 minutos. Deixe a tela ligada e o jogo fechado."
-./bench . 20 > saida.txt 2>&1 & p=$!
-while kill -0 $p 2>/dev/null; do printf '\r%s linhas prontas ' "$(wc -l < saida.txt)"; sleep 2; done; wait $p; r=$?
+: > saida.txt
+echo "Teste MC7 numero 2: uns 2 minutos. Deixe a tela ligada e o jogo fechado."
+(n=0; v=0
+ while [ "$v" -lt 25 ]; do ./bench . "$n" > parte.txt 2>&1; r=$?; cat parte.txt >> saida.txt
+  [ $r = 0 ] && break; f=$(grep -a '^FALHOU ' parte.txt | tail -1 | cut -d' ' -f2)
+  [ -n "$f" ] || f=$(grep -aE '^[0-9]+ ' parte.txt | tail -1 | cut -d' ' -f1)
+  [ -n "$f" ] || { echo "parou sem dizer onde, codigo $r" >> saida.txt; break; }
+  n=$((f+1)); v=$((v+1)); sleep 2; done; exit $r) & p=$!
+while kill -0 $p 2>/dev/null; do printf '\r%s linhas prontas ' "$(wc -l < saida.txt)"; sleep 1; done; wait $p; r=$?
 { echo; echo "codigo $r"; echo "$(getprop ro.product.model) Android $(getprop ro.build.version.release)"
   for c in /sys/devices/system/cpu/cpufreq/policy*; do echo "$(basename "$c") max $(cat "$c/scaling_max_freq" 2>/dev/null) de $(cat "$c/cpuinfo_max_freq" 2>/dev/null)"; done
   grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo; } >> saida.txt 2>/dev/null
-echo; grep -E '^GPU|^ERRO|^medidos|^carga|^ +[0-9]+ s:|^codigo' saida.txt
-d="$(dirname "$a")"; if cp saida.txt "$d/mc7-resultado.txt" 2>/dev/null; then echo; echo "PRONTO. Me mande o arquivo mc7-resultado.txt, que ficou em Downloads."
+echo; grep -aE '^GPU|^ERRO|^FALHOU|^parte|^parou|^codigo' saida.txt
+d="$(dirname "$a")"; if cp saida.txt "$d/mc7-resultado2.txt" 2>/dev/null; then echo; echo "PRONTO. Me mande o arquivo mc7-resultado2.txt, que ficou em Downloads."
 else echo; echo "PRONTO, mas nao consegui gravar em Downloads. O resultado esta em $HOME/mc7teste/saida.txt"; fi
 exit 0
 __DADOS__
