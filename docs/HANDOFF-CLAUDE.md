@@ -1176,3 +1176,15 @@ Se sair versão nova: ver no log `P25 host revision`, `P144`, `P108`, `P118`; se
 Ler no próximo log: `P25 host revision`, `P144`, `P95`, `P106`, `P142 GPU clock`, fps e GPU das mesmas cenas.
 Testes: `test_p144_pack.c`; `test_p1_host.c`, `test_b11_native022.c <rev> later`; `test_p118_host_lib.c <libnxhost.so>` em qemu-aarch64 com 0.2.2.1 e 0.2.3.
 Não testado em aparelho.
+
+## 118.40.211 — jogadores mais claros, sem escurecer do nada, partes gerais em todos os jogos
+210 no aparelho, duas corridas (06:21 e 06:30). Usuário: em duas cenas a cor escurece do nada e volta; jogadores muito escuros na partida e em partes de replays e cenas; torcida parada em replays; mais fps; todos os jogos.
+Medido: mesma build, 45 a 54 fps e depois 57 a 60 na partida. Na segunda a CPU foi até 3,25 GHz o tempo todo (na primeira, 2,5) e a GPU fez o mesmo trabalho uns 34 % mais rápido. É o estado de energia do aparelho; o pedido `APerformanceHint_notifyWorkloadIncrease` não muda nada (411 sem, 424 com).
+Torcida: o mosaico antes do jogo já era quase parado na gravação da 201; as tabelas da torcida receberam dados novos 40 a 82 vezes por segundo. Não é o driver.
+P145 (`mc7_p145_people.h`): curva do P122 só onde o verde lidera 8 % ou mais; o resto usa meio 1,0, escuro 2,5, expoente 4, topo 0,88. Nível + visual num bloco só (`p103_tone`), menu com caminho próprio. `p122_tone` virou `p119_shade`.
+P106: limite de subida 1,5 com gramado, 1,4 sem (era 1,3); `UP` 0,30 (era 0,15). Mudou `level.vert`? Refazer `mc7_p106_spv.h` com `embed.py` (7 variantes).
+P146 (`mc7_every_game()`, `MC7_ALL_GAMES`): P55, P78, P108, P110, P111, P113, P114, P118 (leitura e hash) e os avisos do host valem para qualquer título na 0.2.2 em diante. Ficam por jogo: luz, torcida, P104, P118 (percurso e pergunta), P120, P126, P132.
+P142 e P143 retirados (medição respondida, shaders recebidos).
+Ler no próximo log: `P146`, `P106`, `P145`, fps e a frequência máxima da CPU nas mesmas cenas.
+Testes: `test_p103_lvp.c` (curva, nível), `test_p1_host.c` (regra de todos os jogos).
+Não testado em aparelho; outros jogos além de FC e DB nunca rodaram com P110/P111.

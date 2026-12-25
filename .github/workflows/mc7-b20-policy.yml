@@ -1,7 +1,7 @@
-name: MC7 210 universal driver policy
+name: MC7 211 all games driver policy
 on:
   push:
-    branches: [mali/mc7-210-universal]
+    branches: [mali/mc7-211-all-games]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

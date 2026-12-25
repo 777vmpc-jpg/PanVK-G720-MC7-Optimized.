@@ -20,6 +20,7 @@
 static void LOGI(const char *f,...){if(getenv("T_LOG")){va_list a;va_start(a,f);vprintf(f,a);va_end(a);puts("");}}
 static bool nx_compat_mode(void){return true;}
 static bool p1_title(const char *t){return !strcmp(t,"/0100C49025D3E000");}
+static bool mc7_every_game(const char *b){(void)b;return false;}
 #include "mc7_p111_overlap.h"
 enum { NC=6,ND=2,W=64,SLOTS=64,SLOT=256 };
 static uint64_t rng;
@@ -336,7 +337,7 @@ static void setup(char **files_){
 }
 int main(int argc,char **argv){
     CHECK(argc==13);rng=strtoull(argv[2],NULL,0)*0x9e3779b97f4a7c15ull+1;classic=atoi(argv[3]);push=atoi(argv[4]);queries=atoi(argv[5]);
-    calm=getenv("T_CALM")!=NULL;setenv("DM_TEMP","/tmp",1);setvbuf(stdout,NULL,_IOLBF,0);
+    calm=getenv("T_CALM")!=NULL;setenv("DM_TEMP","/tmp",1);setenv("DM_BUILD_COMMIT","b208b0cc8ca4",1);setvbuf(stdout,NULL,_IOLBF,0);
     setup(argv+6);
     for(int i=0;i<6;i++){shape[i].a=(int)rnd(NC);shape[i].b=rnd(2)?-1:pick(1u<<shape[i].a,NC);shape[i].d=(int)rnd(3)-1;shape[i].v=(int)rnd(4);if(calm&&(i==3||i==4)&&shape[i].d<0)shape[i].d=(int)rnd(2);
         if(calm)for(int k=0;k<i;k++)if(shape[k].a==shape[i].a&&shape[k].b==shape[i].b&&shape[k].d==shape[i].d){i--;break;}}   /* (a pass is known by its targets) */

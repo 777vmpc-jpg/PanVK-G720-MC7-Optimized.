@@ -109,6 +109,16 @@ static inline bool p1_title(const char *id){
     const char *p=temp?strstr(temp,id):NULL;
     return p&&(p[17]=='\0'||p[17]=='/');
 }
+/* P146 (118.40.211): the parts of this driver that know nothing of a game run in every game, not only in the two they were measured in. True on version 0.2.2 and later once the
+ * path of the game's files names one (a folder of 16 hexadecimal digits); MC7_ALL_GAMES=0: the games each part names, as until 210. Which parts: the uses of it. Not among them is
+ * what changes a picture or what a game may rely on: the light, P126 (buffer checks), P132 (anisotropy), P104 (images kept), P120 (passes joined). */
+static inline bool mc7_every_game(const char *build){
+    const char *e=getenv("MC7_ALL_GAMES"),*t=getenv("DM_TEMP");
+    if(!t||(e&&!strcmp(e,"0"))||!p1_host_0221(build))return false;
+    for(const char *p=strchr(t,'/');p;p=strchr(p+1,'/'))
+        if(strspn(p+1,"0123456789ABCDEFabcdef")==16&&p[1]=='0'&&(p[17]=='\0'||p[17]=='/'))return true;
+    return false;
+}
 /* B19: the official hotfix FC camera keeps its native aspect plan.
  * Only allow the pipeline-local background variant, never bake the
  * P62 heuristic into a module shared by HDR/data/replay passes.

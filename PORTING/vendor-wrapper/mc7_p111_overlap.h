@@ -20,7 +20,7 @@
  * Changed is only a barrier that is exactly the host's pass end: one global memory barrier, attachment stages and writes to every stage. Passes whose shaders
  * write memory end in another one and keep it. A pass that cannot be begun again (a query or a conditional rendering is active in it, a target is not
  * stored) goes on without: counted in the log ("late"), once for each such pass, because the next one like it gets its barrier first.
- * FC 27 and Sparking! ZERO; MC7_OVERLAP=0: every barrier as the host records it. */
+ * FC 27 and Sparking! ZERO, and since 211 every game (P146); MC7_OVERLAP=0: every barrier as the host records it. */
 /* P120 (118.40.198): a pass the host ends and begins again goes on.
  *
  * Sparking! ZERO records its depth pass, its base pass and its shadows in several command lists each. At the start of each list the game sets the same targets
@@ -748,9 +748,9 @@ static bool p111_on(void){
     static atomic_int on=-1;
     int v=atomic_load_explicit(&on,memory_order_relaxed);
     if(v<0){
-        if(!getenv("DM_TEMP"))return false;                      /* asked again once the title is known */
+        if(!getenv("DM_TEMP")||!getenv("DM_BUILD_COMMIT"))return false;   /* asked again once the title and the host are known */
         const char *e=getenv("MC7_OVERLAP");
-        v=nx_compat_mode()&&(e?!!strcmp(e,"0"):(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")));
+        v=nx_compat_mode()&&(e?!!strcmp(e,"0"):(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(getenv("DM_BUILD_COMMIT"))));
         int was=-1;
         if(atomic_compare_exchange_strong(&on,&was,v))
             P111_LOG("P111 a pass's geometry waits only for pixels it reads: %s (MC7_OVERLAP=0 off)",v?"on":"off");

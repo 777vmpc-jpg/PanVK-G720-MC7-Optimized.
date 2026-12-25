@@ -99,6 +99,20 @@ int main(void){
     assert(!setenv("DM_TEMP","/data/game/0100F7E00C70E000",1));
     assert(p40_hogwarts_host("89abcdef0123")&&!p40_fc_etc_host("89abcdef0123"));
     p1_mc7_host=false;
+    /* 211, P146: any game on 0.2.2 and later, once its path is known */
+    {
+        static const char *const yes[]={"/data/game/0100C49025D3E000","/data/game/0100F2C0115B6000","/data/x/01007EF00011E000/tmp","/0100ABCDEF012000"};
+        static const char *const no[]={"","/data/game","/data/game/0100F2C0115B600","/data/game/0100F2C0115B60000","/data/game/0100F2C0115B600x","/data/game/9100F2C0115B6000","0100F2C0115B6000"};
+        assert(!setenv("DM_TEMP",yes[1],1)&&mc7_every_game("cd676cc6d68d")&&!mc7_every_game("89abcdef0123")&&!unsetenv("MC7_HOST_NEW"));
+        for(unsigned i=0;i<sizeof yes/sizeof *yes;i++){
+            assert(!setenv("DM_TEMP",yes[i],1));
+            assert(mc7_every_game("7ee9f0c957e9")&&mc7_every_game("b208b0cc8ca4")&&mc7_every_game("cd676cc6d68d")&&mc7_every_game("89abcdef0123"));
+            assert(!mc7_every_game("663e598b3c93")&&!mc7_every_game("8d8214e74b60")&&!mc7_every_game("unknown")&&!mc7_every_game(NULL));
+            assert(!setenv("MC7_ALL_GAMES","0",1)&&!mc7_every_game("cd676cc6d68d")&&!unsetenv("MC7_ALL_GAMES"));
+        }
+        for(unsigned i=0;i<sizeof no/sizeof *no;i++)assert(!setenv("DM_TEMP",no[i],1)&&!mc7_every_game("cd676cc6d68d"));
+        assert(!unsetenv("DM_TEMP")&&!mc7_every_game("cd676cc6d68d")&&!setenv("MC7_HOST_NEW","0",1));
+    }
     /* 118.40.117: Peanuts Native 0.2.0 (24f42e1b109d) takes the 0.1.11 profile
      * (family gates on); the loop guard (P64) follows the family.
      * 118.40.118: ETC2/EAC (P63) follows the family too.

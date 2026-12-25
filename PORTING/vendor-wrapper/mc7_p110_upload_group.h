@@ -55,9 +55,9 @@ static bool p110_on(void){
     static atomic_int on=-1;
     int v=atomic_load_explicit(&on,memory_order_relaxed);
     if(v<0){
-        if(!getenv("DM_TEMP"))return false;                      /* asked again once the title is known */
+        if(!getenv("DM_TEMP")||!getenv("DM_BUILD_COMMIT"))return false;   /* asked again once the title and the host are known */
         const char *e=getenv("MC7_UP_GROUP");
-        v=e?!!strcmp(e,"0"):(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"));
+        v=e?!!strcmp(e,"0"):(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(getenv("DM_BUILD_COMMIT")));   /* 211: any game */
         v=v&&cv7_astc_only();
         int was=-1;
         if(atomic_compare_exchange_strong(&on,&was,v))

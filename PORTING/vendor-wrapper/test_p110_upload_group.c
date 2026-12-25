@@ -35,6 +35,7 @@ enum { MC7_DT_SETS=1,MC7_DT_PIPE=2,MC7_DT_PC=4 };
 static bool nx_compat_mode(void){return true;}
 static bool mc7_cv2_texture_profile(const char *b){(void)b;return true;}
 static bool p1_title(const char *t){return !strcmp(t,t_db?"/010035F022078000":"/0100C49025D3E000");}
+static bool mc7_every_game(const char *b){(void)b;return false;}
 static bool p1_new_host(const char *b){(void)b;return true;}
 static bool p40_frame_host(const char *b){(void)b;return true;}
 static bool mc7_db114_tex(void){return false;}

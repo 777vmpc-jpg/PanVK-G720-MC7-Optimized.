@@ -36,8 +36,10 @@ layout(constant_id=3) const uint HIGH=0u;
 // the picture) the level stays as it was.
 // 207 (the compute shader): STEP a picture was too slow the other way round. Fading into a corner of the pitch more than twice as bright, the level needed
 // 25 pictures to come down, 0.7 s of a white blaze in the 201 video and longer the fewer pictures a second. Now a difference of more than NEAR that two pictures
-// running ask for alike (SAME) is closed by half a picture when the picture is too bright (DOWN), by 0.15 when it is too dark (UP). And points of a graphic
+// running ask for alike (SAME) is closed by half a picture when the picture is too bright (DOWN), by a smaller part when it is too dark (UP). And points of a graphic
 // wiped over the picture, bright and exactly the same as the one beside them, count for nothing: only they used to swing what is measured.
+// 211: a pitch may be brought up by RISE (1.3 until 210), a picture without one by RISE_PLAIN, and faster (UP 0.15 until 210). In the 210 run a corner and a replay near the goal went
+// dark of a sudden and came back: white boards coming into view, the game's own exposure went down for them, and what was missing was 1.38 to 1.46.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint close; } kind_;
@@ -60,7 +62,7 @@ layout(constant_id=4) const float LIFT=0.0;   // MC7_FC_RAISE / 100, of PITCH: a
 const float PITCH=0.135;                // light: what the pitch may have at most (the play camera: 0.14 to 0.16)
 const float MID=0.110,DIM=0.093;        // and a picture without one, in its points that are not bright: at most; at least, times LIFT (0.100 with 1.08)
 #endif
-const float FLOOR=0.45,RISE=1.3;
+const float FLOOR=0.45,RISE=1.5,RISE_PLAIN=1.4;
 #ifndef SEEN
 const float CUT=0.025,CUT_KIND=0.015;   // of the scale, the six parts from one picture to the next; the second when another kind is due
 const float STILL=0.015,STEP=0.012,SNAP=0.06;     // the difference let be; the most a picture moves the level by; the cut that sets it
@@ -68,12 +70,12 @@ vec3 parts(float v){ return vec3(mod(v,256.0),mod(floor(v/256.0),256.0),floor(v/
 float pack(vec3 v){ return dot(floor(clamp(v,0.0,1.0)*255.0+0.5),vec3(1.0,256.0,65536.0)); }
 vec3 light(vec3 c){ return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(0.04045))); }
 // The s for which s*s*l/(1+(s*s-1)*l), the pixel shader's tone, takes the screen value of light m to that of light t; white stays white (until 199 it
-// ended at s when the picture came down, and with it the sky, the cards and the shirts from one camera to the next). 199: up to RISE for a dark pitch,
+// ended at s when the picture came down, and with it the sky, the cards and the shirts from one camera to the next). 199: up to `cap` for a dark pitch,
 // and not one that fades in or out.
-float rise(float m,float t){
+float rise(float m,float t,float cap){
   if(!(m<t)||!(m>0.0))return 1.0;
   float M=pow(m,1.0/2.2),T=pow(t,1.0/2.2);
-  return mix(1.0,min(sqrt(T*(1.0-M)/(M*(1.0-T))),RISE),smoothstep(0.015,0.045,m));
+  return mix(1.0,min(sqrt(T*(1.0-M)/(M*(1.0-T))),cap),smoothstep(0.015,0.045,m));
 }
 float hold(float m,float t){
   if(!(m>t))return 1.0;
@@ -93,7 +95,7 @@ void point(vec3 shown,int x,int y,float of){
 }
 #endif
 #ifdef LIGHT
-const float NEAR=0.04,SAME=0.08,DOWN=0.5,UP=0.15;
+const float NEAR=0.04,SAME=0.08,DOWN=0.5,UP=0.3;
 bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
 shared vec4 sums[108];shared vec3 part[108][2];
 #endif
@@ -146,8 +148,8 @@ void main(){
 #ifdef HELD
   if(have)stay=was.x;
 #endif
-  float plain=mix(stay,hold(mid,MID*tone)*rise(mid,DIM*up),smoothstep(0.04,0.12,most/1296.0));
-  float now=clamp(mix(plain,hold(pitch,PITCH*tone)*rise(pitch,PITCH*up),share),FLOOR,RISE),to=now;
+  float plain=mix(stay,hold(mid,MID*tone)*rise(mid,DIM*up,RISE_PLAIN),smoothstep(0.04,0.12,most/1296.0));
+  float now=clamp(mix(plain,hold(pitch,PITCH*tone)*rise(pitch,PITCH*up,RISE),share),FLOOR,RISE),to=now;
 #ifdef HELD
   if(have&&!cut){
     float d=now-was.x,x=max(abs(d)-STILL,0.0);

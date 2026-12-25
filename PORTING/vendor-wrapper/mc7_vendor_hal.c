@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.210-UNIVERSAL-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.211-ALL-GAMES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -588,7 +588,6 @@ static int p76_open_dir(void){
     }
     return -1;
 }
-#include "mc7_p142_clock.h"
 static void p83_pressure_observe(unsigned available);
 static bool p76_memory_ok(void){
     unsigned available=r105_available_mib();p83_pressure_observe(available);
@@ -1418,11 +1417,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const char *heap_opt=getenv("MC7_HEAP_TELEMETRY");
     d->heap_telemetry=p1_reviewed_host(host_build)&&(!heap_opt||strcmp(heap_opt,"0"));
     if(nx_compat_mode())p76_start_device(d);
-    if(nx_compat_mode()&&single_queue&&p1_title("/0100C49025D3E000")&&p1_host_recognized(host_build)){
-        const char *clock=getenv("MC7_FC_CLOCK");PFN_vkGetPhysicalDeviceProperties p142_props=atomic_load(&p35_native_props);VkPhysicalDeviceProperties real={0};
-        if(p142_props)p142_props(pd,&real);
-        if(!(clock&&!strcmp(clock,"0"))&&real.vendorID==0x13b5u)p142_start(d->device,d->probe_family,real.limits.timestampPeriod,&d->memory,vendor_device_proc);
-    }
     pthread_mutex_lock(&memory_lock);
     d->next = devices;
     devices = d;
@@ -1450,7 +1444,6 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     r60_desc_cleanup(dev,VK_NULL_HANDLE,true);
     p84_forget_device(dev);
     bc_destroy_device(dev);
-    p142_stop(dev);
     p76_stop_device(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
@@ -2457,7 +2450,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p140_wide_reads.h"
-#include "mc7_p143_unknown.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2752,7 +2744,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     size_t bytes=0;uint64_t h=0;
     const VkShaderModuleCreateInfo *original=ci;
     uint32_t *p=mc7_shader_io_pre(ci,&bytes,&h);
-    if(ci&&ci->pCode&&p143_wanted(h)&&p1_title("/0100C49025D3E000"))p143_dump(h,ci->pCode,ci->codeSize/4);
     const char *witcher_patch=NULL;
     uint32_t *w18_previous=NULL;
     VkShaderModuleCreateInfo w18_retry={0};
@@ -3649,7 +3640,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (r == VK_SUCCESS && even) atomic_fetch_add(&p103_made, 1);
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
-        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
+        if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199); P145 what is not green (players, kits, stands) lighter than the pitch (211): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));
@@ -4609,7 +4600,6 @@ static PFN_vkVoidFunction bridge_gdpa_inner(VkDevice dev, const char *name)
     PFN_vkVoidFunction base = intercept_device(name, real);
     if(p40_fbl_emu()) base = p40_fbl_wrap(name, base);
     base=mc7_dt_wrap(name,p88_wrap(name,mc7_tm_wrap(name,mc7_tr_wrap(name,mc7_df_wrap(name,mc7_dd_wrap(name,base))))));
-    if(p1_title("/0100C49025D3E000"))base=p142_route(name,base);   /* below P68 and P101, which must see every pass begin */
     base=mc7_p68_wrap(name,base);
     if(p1_title("/0100C49025D3E000"))return p101_wrap(name,p132_wrap(name,base));
     return p1_title("/010035F022078000")?p131_wrap(name,p132_wrap(name,base)):base;
@@ -5296,8 +5286,8 @@ static void p58_wide_upload(const char *build){
 static void p78_host_pool(const char *build){
     static atomic_int once;
     const char *e=getenv("MC7_HOST_POOL");
-    if(!nx_compat_mode()||!p1_title("/0100C49025D3E000")||atomic_exchange(&once,1))return;
-    if((e&&!strcmp(e,"0"))||!p1_host_recognized(build)){LOGI("P78 host pool: left alone (%s)",e&&!strcmp(e,"0")?"MC7_HOST_POOL=0":"host revision not known to the FC policies");return;}
+    if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
+    if((e&&!strcmp(e,"0"))||!(p1_host_recognized(build)||mc7_every_game(build))){LOGI("P78 host pool: left alone (%s)",e&&!strcmp(e,"0")?"MC7_HOST_POOL=0":"host revision not known to the FC policies");return;}
     int rc=mc7_hp_install("libnxhost");
     static const char *const why[]={"patched","no library named libnxhost* is loaded","the library does not import both malloc and free","a page of its GOT would not become writable","malloc is not libc's","already patched"};
     LOGI("P78 host pool: %s (libnxhost* found %u, malloc words %u, free words %u); blocks of %u to %u MiB the host frees wait in %u slots, %u MiB at most",why[rc<6?rc:4],
@@ -5317,11 +5307,11 @@ static void p118_host_paths(void){
 }
 static void p108_host_scan(const char *build){
     static atomic_int once;
-    if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))||atomic_exchange(&once,1))return;
+    if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
     p114_say=p108_line;p114_every=p194_window;p114_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
-    if(off||!p1_host_recognized(build)){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
+    if(off||!(p1_host_recognized(build)||mc7_every_game(build))){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
     static const char *const why[]={"replaced","no library named libnxhost* is loaded","the host's function is not in the library as known: left alone","more than one place fits: left alone",
         "the page did not become writable: left alone","not this processor"};
     p118_host_paths();
@@ -5440,9 +5430,9 @@ static void p59_gpu_prof(const char *build){
     if(on){setenv("DM_VK_GPUPROF",o,0);setenv("DM_VK_GPUPROF_LIST","1",0);}
     /* 206: Sparking! ZERO's one frame in 600 is off too (it is recorded without the encoder and with full barriers: a hitch every ten seconds or so), and with it the host's
      * reading of every thread's time four times a second and its timing of one draw in 16. */
-    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000"))){setenv("DM_LONGFRAME_THREADS","0",0);setenv("DM_VK_PACE_PROF","0",0);}
+    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))){setenv("DM_LONGFRAME_THREADS","0",0);setenv("DM_VK_PACE_PROF","0",0);}
     /* 192: the host closes the game when one submission takes 6 s. The one that did (1961 uploads, P110) was slow, not stuck: 20 s before that. */
-    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")))setenv("DM_VK_HANG_S","20",0);
+    if(nx_compat_mode()&&p1_host_0221(build)&&(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build)))setenv("DM_VK_HANG_S","20",0);
     LOGI("P59 GPU time by pass: %s (one frame in %s; MC7_GPU_PROF=<n> on)",getenv("DM_VK_GPUPROF")?"on":"off",
         getenv("DM_VK_GPUPROF")?getenv("DM_VK_GPUPROF"):"none");
 }
@@ -5462,7 +5452,9 @@ static void mc7_performance_defaults(void)
      * through ADPF: off"; Hogwarts GPU-bound at 20-25 ms a frame, Sparking! ZERO's scenes at 5-37 fps) while FC 27 runs with the host's ADPF
      * work reports, GPU floor and replay priority. They get FC 27's. MC7_ADPF_TITLES=0 keeps the old fallback. */
     const char *p55_opt=getenv("MC7_ADPF_TITLES");
-    const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000"));
+    const bool every=mc7_every_game(build);   /* 211 (P146) */
+    const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&((p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
+        (every&&!p1_title("/0100C49025D3E000")&&!mc7_w5_witcher(build)));   /* those two have theirs */
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55||mc7_w5_witcher(build));
     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
         setenv("DM_VK_GPU_FLOOR","1",1);
@@ -5471,7 +5463,7 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_ADPF_GPU","1",1);
         setenv("DM_VK_ADPF_SPAN","100",1);
         setenv("DM_VK_REPLAY_NICE","-8",0);
-        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",p1_title("/010035F022078000")?"Sparking! ZERO":"Hogwarts Legacy");
+        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",p1_title("/010035F022078000")?"Sparking! ZERO":p1_title("/0100F7E00C70E000")?"Hogwarts Legacy":"this game");
     }
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
@@ -5501,6 +5493,7 @@ static void mc7_performance_defaults(void)
              p1_host_newer(build)?"not one known here, taken for a version after 0.2.3: the newest version's profile (MC7_HOST_NEW=0: without it)":
              p1_host_0221(build)?"0.2.2 or later, the newest version's profile":p1_host_portable(build)?"an older one with its own profile":"no profile for it",
              !profile||strcmp(profile,"performance"));
+        if(every)LOGI("P146 in every game: uploads grouped, geometry not held up by the pass before it, any fast core for the replay and encoder threads, the host's slow searches and big blocks, frame times told to Android (MC7_ALL_GAMES=0: only in the games each was made for)");
         if(boost&&p1_host_portable(build)){
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
@@ -5512,17 +5505,17 @@ static void mc7_performance_defaults(void)
                 setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
                 setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
             }
-            if(fc||hog||db||w3){
+            if(fc||hog||db||w3||every){
                 /* Use the existing capacity-aware scheduler only within
                  * the app's allowed CPUs and honor host affinity controls. */
                 const char *aff=getenv("MC7_THREAD_POLICY");
                 atomic_store_explicit(&p40_fc_replay_affinity,true,memory_order_relaxed);
                 atomic_store_explicit(&p22_thread_affinity,!aff||strcmp(aff,"0"),memory_order_relaxed);
                 const char *cores=getenv("MC7_CORES");
-                if((fc||db)&&p1_host_0221(build))atomic_store_explicit(&p113_wide,!cores||strcmp(cores,"0"),memory_order_relaxed);
+                if((fc||db||every)&&p1_host_0221(build))atomic_store_explicit(&p113_wide,!cores||strcmp(cores,"0"),memory_order_relaxed);
                 atomic_store_explicit(&p22_thread_audit,true,memory_order_release);
                 LOGI("P113 replay and encoder threads: %s (MC7_CORES=0/1)",atomic_load_explicit(&p113_wide,memory_order_relaxed)?"any fast core":"two cores each");
-                LOGI("CV2P13 replay scheduler exact host: FC=%d Hogwarts=%d DB=%d Witcher=%d; thermal protection retained",fc,hog,db,w3);
+                LOGI("CV2P13 replay scheduler exact host: FC=%d Hogwarts=%d DB=%d Witcher=%d other=%d; thermal protection retained",fc,hog,db,w3,every&&!fc&&!hog&&!db&&!w3);
             }
         }
         const char *fallback_temp=getenv("DM_TEMP");
