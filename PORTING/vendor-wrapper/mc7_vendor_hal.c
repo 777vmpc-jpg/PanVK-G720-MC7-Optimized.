@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.227-CROWD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.228-ROWS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2460,6 +2460,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p154_geometry.h"
 #include "mc7_p155_one_if.h"
 #include "mc7_p163_lean.h"
+#include "mc7_p168_pixel_rows.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2904,6 +2905,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             if(k==1||!(k&(k-1)))LOGI("P163 lean: %u pixel shaders, %u of them as kept, %llu ms in all",k,q,(unsigned long long)(all/1000));}
         else if(reads&&!from)LOGI("P163 module %016llx stays as it was",(unsigned long long)h);
     }
+    /* P168 (118.40.228): and read the lights, the shadows and the crowd's people in rows (mc7_p168_pixel_rows.h) */
+    uint32_t *pr=NULL;
+    static atomic_int pr_on=-1;int pro=atomic_load(&pr_on);
+    if(pro<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const char *e=getenv("MC7_FC_ROWS");pro=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&pr_on,pro);
+        if(p1_title("/0100C49025D3E000"))LOGI("P168 lights and shadows of FC's pixel shaders: %s (MC7_FC_ROWS=0 off)",pro?"read in rows":"read as the host made them");}
+    if(pro>0&&ci&&ci->pCode&&!(ci->codeSize%4)&&mc7_spv_stage(ci->pCode,ci->codeSize/4)==4){
+        size_t wn=0;unsigned uses=0,rows=0;pr=p168_pixel(ci->pCode,ci->codeSize/4,&wn,&uses,&rows);
+        if(pr){char err[160]={0};
+            if(mc7_spv_validate(pr,wn,err,sizeof err)!=1){LOGI("P168 module %016llx stays as it was: %s",(unsigned long long)h,err);free(pr);pr=NULL;}
+            else{m=*ci;m.pCode=pr;m.codeSize=wn*4;ci=&m;
+                static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,uses)+uses,l=atomic_fetch_add(&left,rows)+rows;
+                if(k==1||!(k&(k-1)))LOGI("P168 rows: %u pixel shaders, %u reads in %u rows",k,t,l);}}
+    }
     /* P41 (118.40.74): float texel buffers read only as integer bits,
      * retyped uint (mc7_tbuf_bits.h). Opt-in: MC7_TBUF_BITS=1. */
     static atomic_int tb_on=-1;
@@ -3074,7 +3089,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(le);free(nb);free(oi);free(wr);free(pc);
+    free(pr);free(le);free(nb);free(oi);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     return r;

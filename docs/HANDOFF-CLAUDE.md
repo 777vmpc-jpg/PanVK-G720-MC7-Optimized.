@@ -1237,6 +1237,15 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.228 — FC: shaders de pixel leem luzes, sombras e torcida em linhas (P168)
+Pedido: "Vamos tirar então essa limitação da GPU".
+Achado: nos shaders pesados o limite é a unidade de memória. No malioc cada leitura custa 1 ciclo, traga 1 ou 4 valores (buffer de texels: 2); as constantes fixas até 128 palavras são grátis. As 33 a 100 leituras de endereço variável (ficha de ~40 números por luz) eram quase tudo: `4b43f301` 104 -> 1 sem elas.
+P168 (`mc7_p168_pixel_rows.h`, `MC7_FC_ROWS`): `p154_rows` nos shaders de pixel de 4000 palavras ou mais, depois da P163. Na 215 tinha sido descartado só na conta, antes da P163; nunca foi ao aparelho. 298 shaders: 6468 -> 4828 ciclos de leitura, nenhum pior.
+Conta, não medida: ~8 % do custo das cenas acima do piso (37 % do custo está em chaves sem par no dump, contadas como zero).
+Tentado e deixado de fora: ler a linha inteira no primeiro bloco (4228 -> 4207, lê antes do que o jogo pede); reconhecer `(x >> 2) * 4` como x (nada). As 18 leituras de `fp_s0` presentes em todos são constantes do desenho além dos 128 registradores: perto do mínimo. Limpezas e cópias fora do passe principal: 0,5 a 1 ms ao todo.
+Prova: `check_p168.py` confere cada endereço antes e depois (170 shaders, 109 872, 0 errados; acusa erro proposital). ATENÇÃO: o teste de desenho (`samex`) não entra nos laços de luz; sozinho não prova nada sobre eles.
+Ler no próximo log: `P168 rows: N pixel shaders`; GPU das cenas contra 21,5 / 40,2 / 30,8 ms (226, quadros 2648, 2730, 3996) e a partida contra 16 ms. Primeira partida recompila ~170 shaders. Se não render, dizer e não insistir.
+
 ## 118.40.227 — FC: cores da torcida trocadas (P167)
 226 no aparelho (21:22, 48 s de partida, 2 fotos): torcida em verde-limão, rosa e azul ao acaso; "nada de ganho de fps".
 Causa: o espelho P47 ligou a tabela 16384x16 de **4 bytes** (cores de pessoas e cartões) a um endereço que não é o dela (`search 7` e `search 17`, 1 endereço cada, 0 da própria cópia da GPU) e passou a desenhar o que a GPU grava ali. Em 59 registros desde a 173 só nesse ela foi ligada. Controle: 17:37 (219), mesma abertura, 897 envios sem ligar, mosaico certo; outras com 919 a 4239 envios também sem ligar. É loteria da posição na memória: não veio da 226.
