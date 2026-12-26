@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.228-ROWS-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.229-LOD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2262,6 +2262,7 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 }
 #include "mc7_desc_batch.h"
 #include "mc7_p114_free_cores.h"
+#include "mc7_p169_detail.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -5483,6 +5484,7 @@ static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
     p114_say=p108_line;p114_every=p194_window;p114_start();
+    if(p1_title("/0100C49025D3E000"))p169_start(getenv("MC7_FC_LOD"),p108_line);   /* P169 (118.40.229) */
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!(p1_host_recognized(build)||mc7_every_game(build))){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}

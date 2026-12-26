@@ -1,7 +1,7 @@
-name: MC7 228 rows driver policy
+name: MC7 229 lod driver policy
 on:
   push:
-    branches: [mali/mc7-228-rows]
+    branches: [mali/mc7-229-lod]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

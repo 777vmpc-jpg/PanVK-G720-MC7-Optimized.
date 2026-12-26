@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.229 — FC: detalhe das malhas pelo ajuste do próprio Frostbite (P169)
+Pedido: pesquisar em sites como subir o fps das cenas. Opção "Dynamic resolution" não aparece para o usuário; bateria não é assunto.
+Pesquisa: (1) FC 27 no Switch é um jogo de 30 fps, sem modo desempenho; 60 vem de patch. (2) Patch do FPSLocker para a mesma versão (PR #1641, BID 731AE9FEAA0C8856): o regulador de resolução dinâmica mira 33,3 ms. NÃO usar: baixaria a resolução. (3) MaliPeanutGPT #38, mesmo aparelho, driver do sistema, 1.0x: mediana 58,5 fps, GPU 13,8 ms em 15 min, faixa de 400 a 600 desenhos pior janela 33,1 fps; não diz modo do console nem cenas. (4) Em PC os relatos de cena a meia taxa citam "Cutscene Quality"; no Switch não há esse menu. gbatemp, forums.ea.com e docs.veniceunleashed.net não abrem daqui.
+P169 (`mc7_p169_detail.h`, `MC7_FC_LOD`, 70): `MeshSettings.GlobalLodScale` achado por nome, tipo conferido contra `MaxSimFps`. Uma busca (71 ms num módulo de 240 MB aqui) na criação do dispositivo, em thread própria, depois uma leitura por segundo.
+NÃO PROVADO: se a classe existe no FC com esse nome, se jogadores e torcida obedecem, o sentido (menor = menos detalhe, como nos Frostbite antigos).
+Ler no próximo log: `P169 detail of the meshes: found|<motivo>`, `GlobalLodScale A -> B`, e as linhas `P169 has <Classe>: campo=valor` (aos 60 s): é o mapa para o próximo passo (sombra, corte, qualidade). Depois de lido, tirar a lista.
+Se não obedecer: não insistir no mesmo campo; escolher pela lista.
+
 ## 228 no aparelho (22:15 DB, 22:23 FC): por que as cenas param em 30
 Usuário: melhor versão, base agora. P167 e P168 em uso (128+ shaders de pixel), sem device lost.
 1. Não há trava de fps no jogo nem no host: o FC pede intervalo 2 (30) no início e o host ignora (`interval mode display`, teto 60). As cenas dão 24 a 40 fps e seguem a GPU (cenas: mediana 27,9 ms de GPU, 31,3 fps).
