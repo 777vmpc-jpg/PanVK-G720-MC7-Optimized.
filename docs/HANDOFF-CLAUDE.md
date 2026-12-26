@@ -1237,6 +1237,12 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 230 no aparelho (26/12, 07:48, 515 s, 3 vídeos): nítida; o calor corta Hz e fps
+P170 em uso (`blend 1, factors 6 7`), mais de 4000 imagens de cena sem o desfoque; nos vídeos os jogadores ficam sem o halo. Ganho de fps nas cenas não aparece na medida (500-800 desenhos: 29,1 ms x 26,4 na 228 e 30,8 na 229, planos diferentes).
+P106: 9 linhas novas "too light", 7 a 20 imagens após o corte, até 0,07 por uns 0,15 s; uma delas (07:55:40) é a dissolvência do próprio jogo no vídeo 182176 a 1:20. Não se vê a olho. Os clarões dos vídeos são as vinhetas de La Liga.
+Quem baixa o painel: voto `PRIORITY_THERMAL_LIMIT_REFRESH_RATE` (0; 60) do sistema, posto às 07:42:42 a 40,4 C, retirado quando o jogo fecha. Próximo teste: `mc7-120hz-v3.sh` (tenta `thermal_limit_refresh_rate` primeiro). O README do Enki013/hyperosunfcker diz que ADB não vence essa regra e que é preciso root; não testado aqui.
+Calor x mesma partida (380 a 470 desenhos, 371 trechos de 5 s de 24 partidas): headroom até 0,45 = 16,4 ms / 49 fps; 0,50-0,55 = 17,3 / 46; 0,55-0,60 (43,5 a 45 C) = 21,0 / 38; 0,60-0,65 = 25,3 / 36. COMPARAR BUILDS SÓ COM HEADROOM PARECIDO.
+
 ## Painel 120 -> 60 Hz: é temperatura (26/12, teste do usuário no Termux com ADB)
 `mc7-hz.txt`: cai a 40,4 C de pele, faixa pedida (0; 60), Android "thermal 0", ajustes `miui/user/peak_refresh_rate` em 120 o tempo todo; `min_refresh_rate` continua null depois de gravado. O pedido `com.xiaomi.joyose.OVERRIDE_GAME_FRESHRATE` a cada 15 s NÃO segura. Voltou a 120 por cerca de 50 s a 41,6 C (não se sabe se o jogo estava na frente).
 Nos logs do host a linha `pace ... panel N Hz` fica velha (só lida no começo): NÃO usar. Usar `on-screen for 1 / 2 / 3 / 4+`: a 60 Hz não há 1 nem 3. Assim medido em cerca de 50 partidas de FC, a queda que fica vem quase sempre com headroom 0,43-0,49 (40 a 42 C, limite severo 57 C); partida que começa quente cai antes. Trechos de menu a 60 fps firmes parecem 60 Hz nessa conta e não são.
