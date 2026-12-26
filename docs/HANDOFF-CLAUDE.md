@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 228 no aparelho (22:15 DB, 22:23 FC): por que as cenas param em 30
+Usuário: melhor versão, base agora. P167 e P168 em uso (128+ shaders de pixel), sem device lost.
+1. Não há trava de fps no jogo nem no host: o FC pede intervalo 2 (30) no início e o host ignora (`interval mode display`, teto 60). As cenas dão 24 a 40 fps e seguem a GPU (cenas: mediana 27,9 ms de GPU, 31,3 fps).
+2. O aparelho troca o painel de 120 para 60 Hz ao esquentar. Assinatura: ciclo medido 8,329 ms (120) contra 16,619 (60), que a linha `panel up to frame` divide por dois e mostra como 8,31 ms / 120,34 Hz. Depois da troca somem os quadros de 3 atualizações (40 fps): só 60 ou 30. Mais de 30 partidas, margem térmica 0,43 a 0,57, quase sempre ~0,47. Nesta: ~quadro 4800 no FC, ~13000 no DB.
+3. Pedir 120 Hz na janela NÃO segura: na partida das 14:36 a janela pedia 120 e o Android informou 60,17 Hz. `DM_VK_FRAME_RATE=0` (176) também não. Não refazer.
+4. O fps médio quase não muda com a troca (mesma faixa de GPU: 31,6 contra 31,4 nas cenas; 48,0 contra 45,8 na partida); o que muda é a fluidez.
+P168: escalação 36,3 ms (40,2 na 226; 35 a 40 nas anteriores), cenas de 500 a 800 desenhos 27,9 (30,8 na 226). São tomadas diferentes, poucas janelas: ganho não provado.
+
 ## 118.40.228 — FC: shaders de pixel leem luzes, sombras e torcida em linhas (P168)
 Pedido: "Vamos tirar então essa limitação da GPU".
 Achado: nos shaders pesados o limite é a unidade de memória. No malioc cada leitura custa 1 ciclo, traga 1 ou 4 valores (buffer de texels: 2); as constantes fixas até 128 palavras são grátis. As 33 a 100 leituras de endereço variável (ficha de ~40 números por luz) eram quase tudo: `4b43f301` 104 -> 1 sem elas.
