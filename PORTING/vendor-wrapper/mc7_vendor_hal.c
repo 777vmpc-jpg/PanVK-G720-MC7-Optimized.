@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.230-SHARP-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.231-PITCH-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -3569,7 +3569,7 @@ static atomic_uint p106_open;
 static _Thread_local bool p106_measured;   /* the vertex module made last here gives the level */
 /* 188: where the level is left between pictures. 16 bytes, 32 since 207, 64 since 214, for each pair of modules, in one small buffer the pixel shader writes and the
  * vertex shader reads, by address. Host visible, so the log can say how steady it was. Kept until the process ends. */
-enum { P106_SLOTS = 64, P106_EACH = 64, P106_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT };
+enum { P106_SLOTS = 64, P106_EACH = 80, P106_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT };
 static _Thread_local unsigned p106_slot;
 static _Thread_local bool p106_lit;   /* 190: that module only hands on what the compute shader left */
 static atomic_bool p106_can;   /* the device was made with both features */
@@ -3735,7 +3735,7 @@ static void p106_watch(unsigned total) {
         moved++;
         if (logged < 200) { logged++; const unsigned n = (unsigned)(v[1] * 0.5f); LOGI("P106 too light inside a shot: level %.3f, asked for %.3f, %u pictures after the cut, %.0f %% replay or close shot", v[0], asked[0], n, 100.0 * (v[1] - 2.0f * n)); }
     }
-    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u pictures too light inside a shot, about %u cuts, %u changes between play and close shots; P153 this match's pitch: light %.3f by the game, level %.2f", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds), own[0], own[1]);
+    if (!(total % 1500)) LOGI("P106 level held at %.3f; since the start %u pictures too light inside a shot, about %u cuts, %u changes between play and close shots; P153 this match's pitch: light %.3f by the game, level %.2f; P171 its red %.2f and blue %.2f of green in play, now taken by %.2f and %.2f", all[P106_EACH / 4 * slot], moved, cuts, atomic_load(&p106_kinds), own[0], own[1], all[P106_EACH / 4 * slot + 16], all[P106_EACH / 4 * slot + 17], all[P106_EACH / 4 * slot + 18], all[P106_EACH / 4 * slot + 19]);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p106_layout(VkDevice dev, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorSetLayout *out) {
     PFN_vkCreateDescriptorSetLayout f = atomic_load_explicit(&p106_n_dsl, memory_order_relaxed);
@@ -3837,7 +3837,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         size_t vn = 0; uint32_t *v = p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, 0, &vn);
         unsigned mine = P106_SLOTS; bool light = false;
         if (v) {   /* one of the host's two: its own place to keep the level, if the device can */
-            uint64_t at = p106_light_at(dev, percent, scene, &mine);
+            uint64_t at = p106_light_at(dev, percent, scene | P171_SAME(p195_light() ? 0 : p171_same(getenv("MC7_FC_SAME"))), &mine);
             size_t hn = 0; uint32_t *h = at ? p106_vertex_seen(ci->pCode, ci->codeSize / 4, at, &hn) : NULL;
             light = h != NULL;
             if (!h && atomic_load(&p106_can)) { at = p106_state(dev, &mine); h = at ? p106_vertex(ci->pCode, ci->codeSize / 4, percent, scene, at, &hn) : NULL; }
@@ -3867,7 +3867,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p103_shader(VkDevice dev, const VkShaderMo
         if (!said) LOGI("P119 FC light: the game's own; shots brighter than play %s; dark tones in the host's last step (%s): %s, %u %% (MC7_FC_EVEN, MC7_FC_SHADE, 0 off; MC7_FC_LIGHT=1: the driver's curves of 193)", r == VK_SUCCESS && even ? "held at its level" : "as they are", what,
             r == VK_SUCCESS && !first && shade ? "a little lighter" : first ? "as they are, the pass after it does it" : !shade ? "as they are" : *err ? err : "as they are, not this shape", shade);
         if (!said) LOGI("P122 FC light: play, replays and scenes in the light of the Switch 2 version, the dark tones opened (199); P145 what is not green (players, kits, stands) lighter than the pitch (211); P147 the pitch has its own level (%s), bright skin up to %u %% less (MC7_FC_SKIN, 0 to 20) (212): %s, %u %% (MC7_FC_LOOK, 0 to 100, 0 off)", lit ? "yes" : "no, measured in the triangle", skin, r == VK_SUCCESS && even && !first && look ? "on" : first ? "the pass after it does it" : !look ? "off" : "not without P106's level", look);
-        if (!said) LOGI("P161 FC replays and scenes softer: their light at %u %% of what it was (MC7_FC_SCENE, 60 to 110), the sun on players and stands up to %u %% less (MC7_FC_SOFT, 0 to 20); play as it was", p197_scene(), soft);
+        if (!said) LOGI("P161 FC replays and scenes softer: their light at %u %% of what it was (MC7_FC_SCENE, 60 to 110), the sun on players and stands up to %u %% less (MC7_FC_SOFT, 0 to 20); play as it was; P171 the pitch of a match made play's in them, %u %% (MC7_FC_SAME, 0 off)", p197_scene(), soft, lit ? p171_same(getenv("MC7_FC_SAME")) : 0);
         return r == VK_SUCCESS ? r : f(dev, ci, a, out);
     }
     const uint32_t top = p101_top(getenv("MC7_FC_HILIGHT")), replay = p101_replay(getenv("MC7_FC_REPLAY"));

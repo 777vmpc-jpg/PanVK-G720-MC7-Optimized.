@@ -270,17 +270,18 @@ static inline uint32_t p106_scene(const char *s){
  if(*end||v<0)return P106_SCENE;
  return !v?100u:v<40?40u:v>130?130u:(uint32_t)v;
 }
+/* 231: scene may carry in its upper half how far the pitch is made play's (ONE, P171), for the compute shader */
 /* 199: percent may carry in its upper half what a darker pitch is brought up to (LIFT), 0 nothing */
 #define P106_LIFT(low) ((uint32_t)(low)<<16)
 /* m words of a P106 shader (malloc'd) with the specialisation constants written in by their number: TONE, SCENE, the address; need: which it must have */
 static inline uint32_t *p106_fill(const uint32_t *v,size_t m,uint32_t percent,uint32_t scene,uint64_t state,uint32_t need,size_t *on){
  uint32_t *o=malloc(m*4);if(!o)return NULL;
  memcpy(o,v,m*4);
- const float t=(float)(percent&0xffffu)/100.0f,sc=(float)scene/100.0f,up=(float)(percent>>16)/100.0f;uint32_t val[5]={0,0,(uint32_t)state,(uint32_t)(state>>32),0},id[5]={0};unsigned set=0;
- memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);memcpy(&val[4],&up,4);
+ const float t=(float)(percent&0xffffu)/100.0f,sc=(float)(scene&0xffffu)/100.0f,up=(float)(percent>>16)/100.0f,same=(float)(scene>>16)/100.0f;uint32_t val[6]={0,0,(uint32_t)state,(uint32_t)(state>>32),0,0},id[6]={0};unsigned set=0;
+ memcpy(&val[0],&t,4);memcpy(&val[1],&sc,4);memcpy(&val[4],&up,4);memcpy(&val[5],&same,4);
  for(size_t i=5;i<m&&o[i]>>16;i+=o[i]>>16){
-  if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<5)id[o[i+3]]=o[i+1];
-  if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<5;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
+  if((o[i]&0xffffu)==71&&o[i]>>16==4&&o[i+2]==1&&o[i+3]<6)id[o[i+3]]=o[i+1];
+  if((o[i]&0xffffu)==50&&o[i]>>16==4)for(unsigned j=0;j<6;j++)if(id[j]&&id[j]==o[i+2]){o[i+3]=val[j];set|=1u<<j;}
  }
  if(set!=need){free(o);return NULL;}
  *on=m;return o;
@@ -299,7 +300,7 @@ static inline uint32_t *p106_vertex(const uint32_t *w,size_t n,uint32_t percent,
 }
 /* 190: the same measuring as a compute shader of 108 invocations, which leaves the level at `state`, and the vertex shader that hands it on */
 static inline uint32_t *p106_light(uint32_t percent,uint32_t scene,uint64_t state,size_t *on){
- return percent&0xffffu&&state?p106_fill(p106_light_spv,sizeof p106_light_spv/4,percent,scene,state,31u,on):NULL;
+ return percent&0xffffu&&state?p106_fill(p106_light_spv,sizeof p106_light_spv/4,percent,scene,state,63u,on):NULL;
 }
 static inline uint32_t *p106_vertex_seen(const uint32_t *w,size_t n,uint64_t state,size_t *on){
  const int k=state?p106_host_vertex(w,n):0;

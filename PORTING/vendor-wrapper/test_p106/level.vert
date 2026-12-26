@@ -6,10 +6,11 @@
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #ifdef LIGHT
-layout(buffer_reference,std430,buffer_reference_align=16) buffer State { vec4 v,w,x,y; };      // w: what the last picture asked for; the share of it that was not bright, for the log; 212: the pitch's own level; what was asked for it
+layout(buffer_reference,std430,buffer_reference_align=16) buffer State { vec4 v,w,x,y,z; };      // w: what the last picture asked for; the share of it that was not bright, for the log; 212: the pitch's own level; what was asked for it
                             // 214: x: the light the pitch has in this match's play, as the game made it, how many pictures say so, 1 where this picture is not the match's; y: the last scene's six parts
+                            // 231: z: red and blue over green of the pitch in this match's play, as shown; what its red and blue are taken by now
 #else
-layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer State { vec4 v,w,x,y; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer State { vec4 v,w,x,y,z; };
 #endif
 layout(constant_id=2) const uint LOW=0u;    // the address, written in the words
 layout(constant_id=3) const uint HIGH=0u;
@@ -61,6 +62,10 @@ layout(constant_id=3) const uint HIGH=0u;
 // all over (six parts in the same proportions), is the game's exposure and nothing else: the level goes with it at once. Within SETTLE pictures of a cut it goes up with it too.
 // 230: and where the first pictures of a shot also change in what they show, the level came down by halves again (229 run: 0.99, 0.94, 0.92, 0.91 where 0.855 was asked for, a tenth of a second
 // too bright as a replay began). Within EARLY pictures of a cut it comes down at once. What it comes down to is as before.
+// 231 (ONE, the compute shader): one pitch in one match. In the videos of the 230 run the game gives the same pitch between 0.06 and 0.33 of light and blue at 0.31 to 0.48 of green, from one
+// camera to the next; what was shown still had it a tenth darker in every scene and replay than in play (SCENE, meant for shirts, faces and the sun on them), up to a fifth with VIEW, and its colour
+// as each camera had it: olive behind the goal, cold green in a celebration in the shade. Now SCENE leaves the pitch alone, VIEW is smaller for it, and its red and blue are taken HUE of the way to
+// what play has shown in this match (nothing until play was seen), at a cut at once, inside a shot by at most HUE_STEP a picture (x.w and y.w: the last picture's own, for a cut the six parts do not tell). All else is computed from the pitch as before, so it stays as it was.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint is; } kind_;   // 1 replay, cutscene or close shot; 2 a scene was drawn since the last picture; 4 none for half a second; 8 a menu
@@ -79,6 +84,7 @@ layout(location=0) out vec2 uv;
 const vec3 Y=vec3(0.2126,0.7152,0.0722);
 layout(constant_id=0) const float TONE=1.0;   // the defaults are overwritten in the words: MC7_FC_LEVEL / 100
 layout(constant_id=1) const float SCENE=1.0;  // MC7_FC_SCENE / 100, of TONE
+layout(constant_id=5) const float ONE=0.0;   // MC7_FC_SAME / 100: how far the pitch of scenes and replays is made play's
 layout(constant_id=4) const float LIFT=0.0;   // MC7_FC_RAISE / 100, of PITCH: a darker pitch is brought up to it; 0 off
 const float PITCH=0.135;                // light: what the pitch may have at most (the play camera: 0.14 to 0.16)
 const float MID=0.110,DIM=0.093;        // and a picture without one, in its points that are not bright: at most; at least, times LIFT (0.100 with 1.08)
@@ -104,7 +110,7 @@ float hold(float m,float t){
   return sqrt(T*(1.0-M)/max(M*(1.0-T),1e-6));
 }
 const vec2 BOARD=vec2(0.03,0.10);        // the share of the picture from which bright green is a pitch
-float mid=0.0,most=0.0,pitch=0.0,weight=0.0,blaze=0.0,lit=0.0,side=0.0,sides=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
+vec2 hue=vec2(0.0);float mid=0.0,most=0.0,pitch=0.0,weight=0.0,blaze=0.0,lit=0.0,side=0.0,sides=0.0;vec3 top=vec3(0.0),low=vec3(0.0);
 vec3 look(int x,int y){ return clamp(textureLod(picture,(vec2(x,y)+0.5)/vec2(48.0,27.0),0.0).xyz,0.0,1.0); }
 void point(vec3 shown,int x,int y,float of){
   vec3 c=light(shown);
@@ -114,7 +120,7 @@ void point(vec3 shown,int x,int y,float of){
   float out_=smoothstep(0.7,0.9,l);vec4 e=mix(vec4(1.08,1.3,0.36,0.5),vec4(1.02,1.12,0.48,0.64),out_);
   float k=of*smoothstep(e.x,e.y,gr)*(1.0-smoothstep(2.2,3.0,gr))*(1.0-smoothstep(e.z,e.w,bg))*smoothstep(0.004,0.012,l),h=k*smoothstep(0.55,0.7,l);
   float u=of*(1.0-smoothstep(0.30,0.50,l)),v=u*(1.0-k); k-=h; side+=v*l; sides+=v;
-  mid+=u*l; most+=u; pitch+=k*l; weight+=k; blaze+=h*l; lit+=h;
+  mid+=u*l; most+=u; pitch+=k*l; weight+=k; hue+=k*shown.xz/max(shown.y,1e-3); blaze+=h*l; lit+=h;
   vec3 at=sqrt(l)*vec3(equal(ivec3(x/16),ivec3(0,1,2)));if(y<14)top+=at;else low+=at;
 }
 #endif
@@ -131,7 +137,8 @@ vec2 again(float a,float b,vec2 was){
 }
 const float SETTLE=8.0,EARLY=4.0;
 bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
-shared vec4 sums[108];shared vec3 part[108][2];shared vec4 high[108];
+const float VIEW_SAME=0.08,TOP_SAME=1.45,HUE=0.85,HUE_LOW=0.75,HUE_HIGH=1.25,HUE_STEP=0.01,HUE_CUT=0.02;   // 231
+shared vec2 hues[108];shared vec4 sums[108];shared vec3 part[108][2];shared vec4 high[108];
 #endif
 #ifdef HELD
 // one picture on from `at` towards what is asked for; last: what the picture before asked for (the compute shader knows it)
@@ -157,7 +164,10 @@ void main(){
   vec4 v=State(uvec2(LOW,HIGH)).v;float g=State(uvec2(LOW,HIGH)).w.z;
   bool ok=v.x>=FLOOR&&v.x<=RISE;                            // nothing measured yet, or not a number: the picture as it is
   float kind=v.y>=0.0&&v.y<=2001.0?clamp(v.y-2.0*floor(v.y*0.5),0.0,1.0):0.0;   // 221: the third is how much of a replay or scene this is, 0 to 1 (P161)
-  level=ok?vec4(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x,kind,0.0):vec4(1.0,1.0,0.0,0.0);
+  vec2 h=State(uvec2(LOW,HIGH)).z.zw;                        // 231: the pitch's red and blue, two numbers in one: red in 1024ths, half of blue as the rest
+  h=h.x>=0.5&&h.x<=1.5&&h.y>=0.5&&h.y<=1.5?h:vec2(1.0);
+  float both=floor(h.x*1024.0+0.5)+0.5*h.y;
+  level=ok?vec4(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x,kind,both):vec4(1.0,1.0,0.0,1024.5);
   gl_Position.z=State(uvec2(LOW,HIGH)).x.z==1.0?0.0:1.0;    // 214: with a viewport of two depths (nothing drawn for a while) this picks the menus' curve or play's; else both are the same
 #else
 #ifdef LIGHT
@@ -165,15 +175,16 @@ void main(){
   vec3 c[12];
   for(int i=0;i<12;i++)c[i]=look((me*12+i)%48,me/4);
   for(int i=0;i<12;i++)point(c[i],(me*12+i)%48,me/4,(i>0&&graphic(c[i],c[i-1]))||(i<11&&graphic(c[i],c[i+1]))?0.0:1.0);
-  sums[me]=vec4(mid,most,pitch,weight);high[me]=vec4(blaze,lit,side,sides);part[me][0]=top;part[me][1]=low;
+  sums[me]=vec4(mid,most,pitch,weight);high[me]=vec4(blaze,lit,side,sides);hues[me]=hue;part[me][0]=top;part[me][1]=low;
   memoryBarrierShared();barrier();
   if(me!=0)return;
-  for(int i=1;i<108;i++){vec4 a=sums[i];mid+=a.x;most+=a.y;pitch+=a.z;weight+=a.w;blaze+=high[i].x;lit+=high[i].y;side+=high[i].z;sides+=high[i].w;top+=part[i][0];low+=part[i][1];}
+  for(int i=1;i<108;i++){vec4 a=sums[i];mid+=a.x;most+=a.y;pitch+=a.z;weight+=a.w;blaze+=high[i].x;lit+=high[i].y;side+=high[i].z;sides+=high[i].w;hue+=hues[i];top+=part[i][0];low+=part[i][1];}
   const float kind_is=float(kind_.is&1u);
 #else
   for(int y=0;y<27;y++)for(int x=0;x<48;x++)point(look(x,y),x,y,1.0);
   const float kind_is=gl_InstanceIndex==1?1.0:0.0;
 #endif
+  hue/=max(weight,1e-3);float green=smoothstep(0.03,0.10,weight/1296.0);   // 231: how much pitch there is to take a colour from, without what is near white
   float field=smoothstep(BOARD.x,BOARD.y,lit/1296.0);weight+=lit*field;
   mid/=max(most,1e-3); pitch=(pitch+blaze*field)/max(weight,1e-3);
   float share=smoothstep(0.06,0.3,weight/1296.0),kind=kind_is,age=0.0;
@@ -200,9 +211,10 @@ void main(){
   bool lapsed=(kind_.is&4u)!=0u,off=false;
   if(lapsed){float u=again(a,b,then.xy).x;off=u>0.25||(cut&&u>0.20)||(own_.z==1.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
   float over=weight/1296.0,view=smoothstep(0.03,0.10,over);
+  bool learn=false;
   if((kind_.is&8u)!=0u)own_.y=0.0;
   else if(off)own_.y=max(own_.y-4.0,0.0);
-  else if(!lapsed&&kind==0.0&&age>=5.0&&over>0.5){own_.y=min(own_.y+1.0,LEARN);own_.x+=(clamp(pitch,0.03,0.9)-own_.x)/own_.y;}
+  else if(!lapsed&&kind==0.0&&age>=5.0&&over>0.5){learn=true;own_.y=min(own_.y+1.0,LEARN);own_.x+=(clamp(pitch,0.03,0.9)-own_.x)/own_.y;}
   own_.z=off?1.0:0.0;
 #endif
   // exact beside the count of pictures in one number
@@ -215,6 +227,9 @@ void main(){
 #ifdef LIGHT
   float aim=clamp(AIM*pow(own_.x/OWN,AIM_BY*min(own_.y/SURE,1.0)),AIM_LOW,AIM_HIGH)*tone/EVEN,like=sqrt(aim/OWN),raise=min(up/1.08,1.0);
   float to_=aim*pow(max(pitch,1e-4)/aim,VIEW),grass=clamp(pitch>aim?hold(pitch,to_):rise(pitch,to_*raise,PITCH_TOP),FLOOR_PITCH,RISE);
+  // 231: the pitch's own level; `grass`, from which players and stands take theirs, stays as it was
+  float base=aim/tone,mine=base*mix(tone,TONE,ONE),to_mine=mine*pow(max(pitch,1e-4)/mine,mix(VIEW,VIEW_SAME,ONE));
+  float turf=clamp(pitch>mine?hold(pitch,to_mine):rise(pitch,to_mine*raise,mix(PITCH_TOP,TOP_SAME,ONE)),FLOOR_PITCH,RISE);
   float own=hold(mid,MID_OWN*tone*like)*rise(mid,DIM_OWN*up*like,PLAIN_TOP);
   float now=clamp(mix(mix(stay,own,seen),grass<1.0?pow(grass,LESS)*max(own,1.0):max(grass,own),share),FLOOR,RISE);
   // the stands, players before them included, towards one light
@@ -231,15 +246,31 @@ void main(){
     down=same*smoothstep(1.04,1.06,e.y);if(was.y<2.0*SETTLE)back=same*(1.0-smoothstep(0.94,0.96,e.y))*smoothstep(0.4,0.6,e.y);
   }
   if(have&&!cut)now=mix(min(now,max(was.x,1.0)),now,max(view,back));                        // 214: inside a shot nothing goes up without a pitch in view, or while less and less of it is seen
-  if(two&&!cut&&back<0.5&&over<0.97*then.z)grass=min(grass,last.z);
+  if(two&&!cut&&back<0.5&&over<0.97*then.z)turf=min(turf,last.z);
   then.z=over;
-  float field_now=clamp(mix(two&&!cut?last.z:mix(two?last.z:now,now,seen),grass,view),FLOOR_PITCH,RISE);
+  float field_now=clamp(mix(two&&!cut?last.z:mix(two?last.z:now,now,seen),turf,view),FLOOR_PITCH,RISE);
   float to=now,field_to=field_now;
   if(have&&!cut){to=clamp(go(was.x,now,last.x),FLOOR,RISE);if(two)field_to=clamp(go(last.z,field_now,last.w),FLOOR_PITCH,RISE);}
   to+=down*min(now-to,0.0)+back*max(now-to,0.0);if(two)field_to+=down*min(field_now-field_to,0.0)+back*max(field_now-field_to,0.0);
   // 230: just after a cut there is nothing yet for the eye to hold on to: a picture that asks for less gets it at once, whatever changed in it (not in a dissolve or a wipe: there age is 0)
   if(have&&!cut&&age>=1.0&&age<=EARLY){if(now<to-STILL)to=now;if(two&&field_now<field_to-STILL)field_to=field_now;}
   if(lapsed&&have){to=was.x;if(two)field_to=last.z;}
+  // 231: the pitch's colour. `shown`: with the red the pixel shader takes from a pitch held back (P152)
+  vec4 tint=State(uvec2(LOW,HIGH)).z;float red=1.0-0.12*(1.0-min(field_to,1.0));
+  bool known=tint.x>0.4&&tint.x<1.2&&tint.y>0.1&&tint.y<1.0,held=tint.z>=HUE_LOW&&tint.z<=HUE_HIGH&&tint.w>=HUE_LOW&&tint.w<=HUE_HIGH;
+  vec2 shown=clamp(hue*vec2(red,1.0),vec2(0.45,0.15),vec2(1.15,0.95));
+  if(own_.y<=0.0)known=false;
+  if(learn){tint.xy=known?tint.xy+(shown-tint.xy)/own_.y:shown;known=true;}
+  if(!held)tint.zw=vec2(1.0);
+  if(!lapsed||!held){
+    vec2 want=known?clamp(1.0+HUE*ONE*min(own_.y/SURE,1.0)*(tint.xy/shown-1.0),vec2(HUE_LOW),vec2(HUE_HIGH)):vec2(1.0);
+    want=mix(tint.zw,want,green);
+    vec2 far_=abs(shown-vec2(own_.w,then.w));bool other=green>0.5&&own_.w>0.0&&max(far_.x,far_.y)>HUE_CUT;      // another colour from one picture to the next: another camera, however alike the six parts are
+    tint.zw=(kind_.is&8u)!=0u?vec2(1.0):!have||cut||other||!held?want:tint.zw+clamp((want-tint.zw)*(age>=1.0&&age<=EARLY?0.5:0.1),vec2(-HUE_STEP),vec2(HUE_STEP));
+  }
+  if(!known)tint.xy=vec2(0.0);
+  own_.w=green>0.5?shown.x:0.0;then.w=green>0.5?shown.y:0.0;
+  State(uvec2(LOW,HIGH)).z=tint;
 #else
   float own=hold(mid,MID*tone)*rise(mid,DIM*up,RISE_PLAIN),grass=hold(pitch,PITCH*tone)*rise(pitch,PITCH*up,RISE);
   float now=clamp(mix(mix(stay,own,seen),grass,share),FLOOR,RISE),to=now;

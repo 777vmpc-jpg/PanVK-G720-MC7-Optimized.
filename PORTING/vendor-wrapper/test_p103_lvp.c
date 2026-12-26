@@ -13,7 +13,7 @@
 #define CK(x) do{VkResult r_=(x);if(r_){printf("FAIL %s = %d (line %d)\n",#x,r_,__LINE__);exit(1);}}while(0)
 static VkDevice dev;static VkPhysicalDevice pd;static VkQueue q;static VkRenderPass rp;static VkFramebuffer fb;static VkPipelineLayout pl;
 static VkImage img;static VkBuffer rb;static float *px;static VkCommandPool cp;static VkDescriptorSet set;static VkBuffer tb;static VkImage tex;static float *texel;
-static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: levels held, by address; 64 bytes each since 214 */
+static uint32_t first_instance;static float *kept;static uint64_t kept_at;   /* P106: levels held, by address; 80 bytes each since 231 */
 static uint32_t told=2;   /* 214: beside replay or play, what the compute shader hears of the picture: 2 a scene was drawn for it, 4 none for half a second, 8 a menu */
 #define TW 40
 #define TH 24
@@ -86,7 +86,7 @@ static void device(void){
  VkPushConstantRange pr_={VK_SHADER_STAGE_FRAGMENT_BIT|VK_SHADER_STAGE_VERTEX_BIT,0,sizeof push};VkPipelineLayoutCreateInfo lc={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&sl,.pushConstantRangeCount=1,.pPushConstantRanges=&pr_};CK(vkCreatePipelineLayout(dev,&lc,NULL,&pl));
  VkBufferCreateInfo bc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=W*H*16,.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT};CK(vkCreateBuffer(dev,&bc,NULL,&rb));vkGetBufferMemoryRequirements(dev,rb,&r);
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,rb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&px));
- VkBufferCreateInfo kc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=256,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};VkBuffer kb;CK(vkCreateBuffer(dev,&kc,NULL,&kb));vkGetBufferMemoryRequirements(dev,kb,&r);
+ VkBufferCreateInfo kc={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=320,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};VkBuffer kb;CK(vkCreateBuffer(dev,&kc,NULL,&kb));vkGetBufferMemoryRequirements(dev,kb,&r);
  VkMemoryAllocateFlagsInfo kf={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};ma.pNext=&kf;
  ma.allocationSize=r.size;ma.memoryTypeIndex=mem(r.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CK(vkAllocateMemory(dev,&ma,NULL,&m));CK(vkBindBufferMemory(dev,kb,m,0));CK(vkMapMemory(dev,m,0,VK_WHOLE_SIZE,0,(void **)&kept));memset(kept,0,256);
  const VkBufferDeviceAddressInfo ki={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=kb};kept_at=vkGetBufferDeviceAddress(dev,&ki);assert(kept_at&&!(kept_at&15));
@@ -265,11 +265,11 @@ static VkPipeline light_pipe(uint32_t percent,uint32_t scene,uint64_t at){
 /* 190: 189's way and the compute shader side by side, each picture measured afresh (since 207 they follow at another speed): the same kind, each its level by C (213: a
  * stand has one of its own in the compute shader, P152), and without a pitch the picture on the screen is what that level makes of the plain one */
 static int same(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,73|P106_LIFT(70),74,kept_at+128,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,kept_at+128,&pn);assert(vv&&p);const VkPipeline a=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- vv=p106_vertex_seen(hv,hvn,kept_at+64,&vn);p=p103_curve_level(hw,hn,p101_top(NULL),0,2,0,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- const VkPipeline cs=light_pipe(73|P106_LIFT(70),74,kept_at+64),plain_=pipe_(mod(hv,hvn),mod(hw,hn));static float was[W*H*4];double stands=0,shown=0;unsigned cuts=0,seed=7,lawns=0;int rows=0;
+ size_t vn=0,pn=0;uint32_t *vv=p106_vertex(hv,hvn,73|P106_LIFT(70),74,kept_at+160,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,true,kept_at+160,&pn);assert(vv&&p);const VkPipeline a=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ vv=p106_vertex_seen(hv,hvn,kept_at+80,&vn);p=p103_curve_level(hw,hn,p101_top(NULL),0,2,0,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ const VkPipeline cs=light_pipe(73|P106_LIFT(70),74,kept_at+80),plain_=pipe_(mod(hv,hvn),mod(hw,hn));static float was[W*H*4];double stands=0,shown=0;unsigned cuts=0,seed=7,lawns=0;int rows=0;
  for(int i=0;i<120;i++){
-  memset(kept+16,0,96);
+  memset(kept+20,0,160);
   seed=seed*1103515245u+12345u;const unsigned n=seed>>16;
   if(i%17==0||i%29==0){rows=(int)(n%4)*6;rows+=rows?5:0;shot(rows,.30f+.05f*(float)(n%9),.2f+.05f*(float)(n%11));
    for(int q=0;q<TW*TH;q++)for(int j=0;j<3;j++)texel[q*4+j]=fminf(.95f,texel[q*4+j])*(rows?j==2?1.f-.95f*(float)(q%TW)/TW:1:q%TW%3==j?.9f:1);}   /* no two points alike side by side, whatever is mixed: no graphic */
@@ -277,25 +277,25 @@ static int same(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
   picture();
   const uint32_t scene=i/20%2;
   held_draw(a,scene);draw(plain_,-1,(VkViewport){0,0,W,H,0,1});memcpy(was,px,sizeof was);light_cs=cs;held_draw(b,scene);light_cs=VK_NULL_HANDLE;
-  cuts+=kept[33]<2;lawns+=rows>0;
+  cuts+=kept[41]<2;lawns+=rows>0;
   const double t=.73*(scene?.74:1);lift_=.70;graphics_=false;const double u=level_of(t);graphics_=true;(void)level_of(t);lift_=0;stands=fmax(stands,fabs(others_-u));
-  if(!NEAR(kept[32],u,1e-3)||!NEAR(kept[22],field_,1e-3)||!NEAR(kept[16],others_,1e-3)||!NEAR(kept[33],kept[17],3e-3)){printf("FAIL %s: picture %d (%d rows), %.5f %.5f %.5f, by C %.5f %.5f %.5f, kinds %.3f %.3f\n",name,i,rows,kept[32],kept[22],kept[16],u,field_,others_,kept[33],kept[17]);return 1;}
-  if(!rows){const p101_bend bd=p101_play(p101_top(NULL));unsigned off=0;for(int j=0;j<W*H;j++){const float *x=was+j*4,*g=px+j*4;const float l=.2126f*x[0]+.7152f*x[1]+.0722f*x[2],e=l>0?p101_curve(p106_tone(l,kept[16]),bd)/l:1;
+  if(!NEAR(kept[40],u,1e-3)||!NEAR(kept[26],field_,1e-3)||!NEAR(kept[20],others_,1e-3)||!NEAR(kept[41],kept[21],3e-3)){printf("FAIL %s: picture %d (%d rows), %.5f %.5f %.5f, by C %.5f %.5f %.5f, kinds %.3f %.3f\n",name,i,rows,kept[40],kept[26],kept[20],u,field_,others_,kept[41],kept[21]);return 1;}
+  if(!rows){const p101_bend bd=p101_play(p101_top(NULL));unsigned off=0;for(int j=0;j<W*H;j++){const float *x=was+j*4,*g=px+j*4;const float l=.2126f*x[0]+.7152f*x[1]+.0722f*x[2],e=l>0?p101_curve(p106_tone(l,kept[20]),bd)/l:1;
    for(int c=0;c<3;c++){off+=!NEAR(g[c],x[c]*e,2e-3);shown=fmax(shown,fabs(g[c]-x[c]*e));}}
    if(off>W*H/250){printf("FAIL %s: picture %d, %u values on the screen are not C's, at most %.4f off\n",name,i,off,shown);return 1;}}
  }
  printf("P106 %s: vertex stage and compute shader side by side, 120 pictures, %u afresh, %u with a pitch: each as C has it, up to %.3f apart; on the screen at most %.4f from C\n",name,cuts,lawns,stands,shown);
  if(cuts!=120||lawns<20||lawns>100)return 1;
- const float bad[4]={NAN,0,0,0};memset(kept+16,0,64);memcpy(kept+16,bad,16);draw(b,-1,(VkViewport){0,0,W,H,P101_Z_PLAY,P101_Z_PLAY});for(int j=0;j<W*H*4;j++)if(!(px[j]==px[j])){puts("FAIL not a number shown");return 1;}
+ const float bad[4]={NAN,0,0,0};memset(kept+20,0,80);memcpy(kept+20,bad,16);draw(b,-1,(VkViewport){0,0,W,H,P101_Z_PLAY,P101_Z_PLAY});for(int j=0;j<W*H*4;j++)if(!(px[j]==px[j])){puts("FAIL not a number shown");return 1;}
  return 0;
 }
 /* 212: of the compute shader's two levels the pitch's is the one these follow */
 #define PITCH_AT 6
 /* 199: a dark pitch brought up: steady while the picture trembles, never lighter while the game takes the light away, at once at a cut */
 static int raised(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+16,0,64);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+20,0,80);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;
  shot(20,.36f,.2f);held_draw(b,1);double lo=9,hi=0,mlo=9,mhi=0;const double first=k[PITCH_AT];int bad=!NEAR(first,(level_of(tone),field_),2e-3)||first<1.05||first>1.29;
  for(int i=0;i<30;i++){shot(20,.36f+.0028f*(float)((i*7)%5-2),.2f);(void)level_of(tone);const double m=field_;held_draw(b,1);lo=fmin(lo,k[PITCH_AT]);hi=fmax(hi,k[PITCH_AT]);mlo=fmin(mlo,m);mhi=fmax(mhi,m);}
  bad+=!(mhi-mlo>.008&&hi-lo<.2*(mhi-mlo));double was=2,up=0;
@@ -310,10 +310,10 @@ static int raised(const char *name,const uint32_t *hv,size_t hvn,const uint32_t 
 static void stand_(float s,int sky){for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const float v=y<sky?.97f:s*(x%3==y%2?1.4f:.7f);t[0]=v;t[1]=y<sky?v:v*.95f;t[2]=y<sky?v:v*1.05f;t[3]=1;}picture();}
 #define SKY 16   /* rows; its edge falls between two rows of points */
 static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100,&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);lift_=P124_RAISE/100.0;const double tone=P119_EVEN/100.0;double g[5];int bad=0;
-#define FRESH(s,sky) (memset(kept+16,0,64),stand_(s,sky),held_draw(b,1),(double)k[0])
+#define FRESH(s,sky) (memset(kept+20,0,80),stand_(s,sky),held_draw(b,1),(double)k[0])
  g[0]=FRESH(.29f,0);(void)level_of(tone);bad+=!NEAR(g[0],others_,2e-3)||g[0]<1.05;g[1]=FRESH(.29f,SKY);(void)level_of(tone);bad+=!NEAR(g[1],others_,2e-3)||!NEAR(g[1],g[0],.02);
  g[2]=FRESH(.55f,0);g[3]=FRESH(.55f,SKY);bad+=g[2]>.95||!NEAR(g[2],g[3],.02);
  (void)FRESH(.29f,SKY);const float was=k[0];stand_(.29f,TH);held_draw(b,1);held_draw(b,1);bad+=fabsf(k[0]-was)>1e-4f;g[4]=k[0];
@@ -324,7 +324,7 @@ static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
  if(bad){puts("FAIL P106 without a pitch");return bad;}
  /* 213, P152: the same pitch before stands from .22 to .52 of the screen: shown nearer to one another; and in play (the pitch two thirds of the picture) no stand goes down */
  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);lift_=P124_RAISE/100.0;double lo=9,hi=0;float least=9;
- for(int i=0;i<=10;i++)for(int play=0;play<2;play++){const float s=.22f+.03f*(float)i;shot(play?17:12,.36f,s);picture();memset(kept+16,0,64);held_draw(b,1);(void)level_of(tone);
+ for(int i=0;i<=10;i++)for(int play=0;play<2;play++){const float s=.22f+.03f*(float)i;shot(play?17:12,.36f,s);picture();memset(kept+20,0,80);held_draw(b,1);(void)level_of(tone);
   if(!NEAR(k[0],others_,2e-3)||!NEAR(k[PITCH_AT],field_,2e-3)){printf("FAIL P152 %s: a stand at %.2f, %d: %.4f %.4f, by C %.4f %.4f\n",name,s,play,k[0],k[PITCH_AT],others_,field_);bad++;}
   if(play)least=fminf(least,k[0]);else{const double o=pow(p106_tone((float)pow(s,2.2),k[0]),1/2.2);lo=fmin(lo,o);hi=fmax(hi,o);}}
  printf("P152 %s: stands from .22 to .52 of the screen, 1 to %.2f: shown as 1 to %.2f; in play the least level %.3f\n",name,.52/.22,hi/lo,least);light_cs=VK_NULL_HANDLE;lift_=0;
@@ -335,11 +335,11 @@ static int plain(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
 static const float *due_k;static unsigned at_;   /* 214: without a pitch in view the pitch's level stays where it is: there all else's is followed */
 static double due(bool cs,double tone){if(due_k&&due_k[9]>0){own_light=due_k[8];own_n=due_k[9];}const double one=level_of(tone);own_light=.155;own_n=0;return !cs?one:at_?field_:others_;}
 static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn,unsigned slot,bool cs){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64*slot;const float *k=kept+16*slot;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80*slot;const float *k=kept+20*slot;
  uint32_t *vv=cs?p106_vertex_seen(hv,hvn,at,&vn):p106_vertex(hv,hvn,70,80,at,&vn),*p=p103_curve_level(hw,hn,p101_top(NULL),0,cs?2:1,cs?0:at,&pn);assert(vv&&p);
- light_cs=cs?light_pipe(70,80,at):VK_NULL_HANDLE;memset(kept+16*slot,0,64);
+ light_cs=cs?light_pipe(70,80,at):VK_NULL_HANDLE;memset(kept+20*slot,0,80);
  const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- const float other=kept[16*(slot^1)];
+ const float other=kept[20*(slot^1)];
 #define AGE (floor(k[1]/2))
 #define KIND (k[1]-2*AGE)
 #define STEP .0121                       /* level.vert's STEP, and what 32 bits add */
@@ -392,15 +392,15 @@ static int held(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *h
   for(int i=1;i<=12;i++){for(int q=0;q<TW*TH;q++)if(q%TW<i*TW/16)for(int j=0;j<3;j++)texel[q*4+j]=.97f;picture();held_draw(b,0);off=fmax(off,fabs(k[at_]-steady));}
   printf("P106 %s held: a white card wiped over three quarters of it: at most %.4f\n",name,off);WANT(off<.04);
   shot(0,0,.75f);held_draw(b,0);held_draw(b,0);for(int i=0;i<90;i++)held_draw(b,0);}
- at_=0;for(int j=0;j<16;j++)kept[16*slot+j]=NAN;
+ at_=0;for(int j=0;j<20;j++)kept[20*slot+j]=NAN;
  held_draw(b,0);WANT(NEAR(k[at_],due(cs,.7),2e-3)&&k[1]==0);
- WANT(!memcmp(&other,&kept[16*(slot^1)],4));                                /* no other pair's place */
+ WANT(!memcmp(&other,&kept[20*(slot^1)],4));                                /* no other pair's place */
  light_cs=VK_NULL_HANDLE;return 0;
 }
 /* 212: a pitch the game puts on the screen near white, a stand as always behind it (a replay of the 211 run): the pitch as in play, all else hardly darker, by the pixel and in C; skin
  * less near white; and bright green on a board is no pitch */
 static int blazing(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0,on=0;const uint64_t at=kept_at+64;const float *k=kept+16;static float was[W*H*4];int bad=0;
+ size_t vn=0,pn=0,on=0;const uint64_t at=kept_at+80;const float *k=kept+20;static float was[W*H*4];int bad=0;
  const VkViewport full={0,0,W,H,0,1};const VkPipeline plain_=pipe_(mod(hv,hvn),mod(hw,hn));
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(P145_SKIN_DEFAULT),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  assert(!p119_last(hw,hn,2,at,60,100,&on)&&!p119_last(hw,hn,3,0,60,100,&on)&&!p119_last(hw,hn,2,0,60,100|P145_SKIN(21),&on));
@@ -409,7 +409,7 @@ static int blazing(const char *name,const uint32_t *hv,size_t hvn,const uint32_t
   const float lawn[8]={.28f,.40f,.50f,.62f,.78f,.90f,.96f,.99f};shot(i==5?8:14,lawn[i],.40f);
   for(int q=0;q<TW*TH/3;q++)if(q%5==2){texel[q*4]=1;texel[q*4+1]=.82f;texel[q*4+2]=.62f;}   /* faces */
   picture();light_cs=VK_NULL_HANDLE;draw(plain_,-1,full);memcpy(was,px,sizeof was);
-  light_cs=cs;memset(kept+16,0,64);held_draw(b,1);(void)level_of(tone);double sum=0,all=0,dark=0;int n=0,m_=0;unsigned off=0;
+  light_cs=cs;memset(kept+20,0,80);held_draw(b,1);(void)level_of(tone);double sum=0,all=0,dark=0;int n=0,m_=0;unsigned off=0;
   bad+=!NEAR(k[0],others_,2e-3)||!NEAR(k[PITCH_AT],field_,2e-3)||k[0]<.80;
   for(int j=0;j<W*H;j++){const float *x=was+j*4,*g=px+j*4;const float l=.2126f*x[0]+.7152f*x[1]+.0722f*x[2],lead=p152_grass(x[0],x[1],x[2]),e=(float)others_+((float)field_-(float)others_)*lead,f1=l>0?p106_tone(l,e)/l:1,m=f1*fmaxf(x[0],fmaxf(x[1],x[2])),
     f=f1*(p145_factor(m)*p145_skin_factor(p145_skin(x[0],x[1],x[2]),m,P145_SKIN_DEFAULT)*(1-lead)+p122_factor(m)*lead);
@@ -425,17 +425,17 @@ static int blazing(const char *name,const uint32_t *hv,size_t hvn,const uint32_t
  /* washed out by the game, with a little of its green left: still a pitch; a yellow shirt washed out as far: none */
  {double e[2];for(int y_=0;y_<2;y_++){shot(14,.9f,.40f);for(int q=0;q<TW*TH;q++)if(q/TW>=TH-14){texel[q*4]=y_?.99f:.94f;texel[q*4+1]=.99f;texel[q*4+2]=y_?.75f:.64f;}
    for(int q=0;q<TW*TH;q++)if(q%2)texel[q*4+2]-=.02f;
-   picture();memset(kept+16,0,64);held_draw(b,1);(void)level_of(tone);bad+=!NEAR(k[0],others_,2e-3)||!NEAR(k[PITCH_AT],field_,2e-3);e[y_]=k[PITCH_AT];}
+   picture();memset(kept+20,0,80);held_draw(b,1);(void)level_of(tone);bad+=!NEAR(k[0],others_,2e-3)||!NEAR(k[PITCH_AT],field_,2e-3);e[y_]=k[PITCH_AT];}
   printf("P147 %s: washed out with some green left %.3f, with none %.3f\n",name,e[0],e[1]);bad+=e[0]>.45||e[1]<.7;}
  /* a lime board over 2 %% of the picture, a face, a white kit, a red graphic */
- shot(0,0,.40f);for(int y=10;y<12;y++)for(int x=0;x<TW/4;x++){float *t=texel+(y*TW+x)*4;t[0]=.75f;t[1]=.98f;t[2]=.40f;}picture();memset(kept+16,0,64);held_draw(b,1);(void)level_of(tone);bad+=!NEAR(k[PITCH_AT],k[0],.05)||!NEAR(k[0],others_,2e-3);
+ shot(0,0,.40f);for(int y=10;y<12;y++)for(int x=0;x<TW/4;x++){float *t=texel+(y*TW+x)*4;t[0]=.75f;t[1]=.98f;t[2]=.40f;}picture();memset(kept+20,0,80);held_draw(b,1);(void)level_of(tone);bad+=!NEAR(k[PITCH_AT],k[0],.05)||!NEAR(k[0],others_,2e-3);
  printf("P147 %s: a lime board without a pitch: levels %.3f and %.3f\n",name,k[0],k[PITCH_AT]);light_cs=VK_NULL_HANDLE;lift_=0;
  if(bad)puts("FAIL P147");
  return bad;
 }
 /* 221 (P161): replays and scenes softer: play not a bit different from what it was; a scene as the rule in C has it, darker everywhere it was light, by the pixel */
 static int softer(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,on=0;const uint64_t at=kept_at+64;static float was[W*H*4],old[2][W*H*4];int bad=0;const float *k=kept+16;const VkViewport full={0,0,W,H,0,1};
+ size_t vn=0,on=0;const uint64_t at=kept_at+80;static float was[W*H*4],old[2][W*H*4];int bad=0;const float *k=kept+20;const VkViewport full={0,0,W,H,0,1};
  const VkPipeline plain_=pipe_(mod(hv,hvn),mod(hw,hn));uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn);VkPipeline b[2],cs[2];
  for(int i=0;i<2;i++){size_t pn=0;uint32_t *p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(P145_SKIN_DEFAULT)|P161_SOFT(i?P161_SOFT_DEFAULT:0),&pn);assert(vv&&p);b[i]=pipe_(mod(vv,vn),mod(p,pn));free(p);cs[i]=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),i?P161_SCENE_DEFAULT:100,at);}
  free(vv);assert(!p119_last(hw,hn,2,0,60,100|P161_SOFT(P161_MOST+1),&on)&&!p119_last(hw,hn,1,at,60,100|P161_SOFT(4),&on));
@@ -445,7 +445,7 @@ static int softer(const char *name,const uint32_t *hv,size_t hvn,const uint32_t 
   for(int q=0;q<TW*TH/3;q++){if(q%5==2){texel[q*4]=1;texel[q*4+1]=.82f;texel[q*4+2]=.62f;}if(q%7==3)texel[q*4]=texel[q*4+1]=texel[q*4+2]=.97f;}   /* faces, white shirts */
   picture();light_cs=VK_NULL_HANDLE;draw(plain_,-1,full);memcpy(was,px,sizeof was);
   for(uint32_t scene=0;scene<2;scene++){
-   for(int v=0;v<2;v++){light_cs=cs[v];memset(kept+16,0,64);held_draw(b[v],scene);if(!v)memcpy(old[scene],px,sizeof old[0]);}
+   for(int v=0;v<2;v++){light_cs=cs[v];memset(kept+20,0,80);held_draw(b[v],scene);if(!v)memcpy(old[scene],px,sizeof old[0]);}
    if(!scene){if(memcmp(old[0],px,sizeof old[0])){for(int j=0;j<W*H*4;j++)if(!NEAR(old[0][j],px[j],1e-6)){printf("FAIL %s: play is not as it was\n",name);bad++;break;}}continue;}
    if(k[1]-2*floorf(k[1]/2)!=1){puts("FAIL not a scene");bad++;}
    unsigned off=0,up=0;
@@ -466,9 +466,9 @@ static int softer(const char *name,const uint32_t *hv,size_t hvn,const uint32_t 
 /* 214, P153: the pitch has the light of its own match, and the other cameras of that match come near it; a menu forgets it */
 static double lawn_seen(void){double s=0;int n=0;for(int y=H*4/5;y<H;y++)for(int x=0;x<W;x++){s+=px[(y*W+x)*4+1];n++;}return s/n*255;}
 static int hours(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;double shown[4][3],own[4];
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;int bad=0;double shown[4][3],own[4];
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+16,0,64);
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+20,0,80);
  for(int h=0;h<4;h++){const float lawn[4]={.38f,.43f,.48f,.54f};
   told=8;shot(0,0,.3f);held_draw(b,0);bad+=k[9]!=0;told=2;
   shot(20,lawn[h],.3f);for(int i=0;i<(h?200:640);i++)held_draw(b,0);
@@ -479,12 +479,37 @@ static int hours(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *
   if(h)bad+=!(own[h]>own[h-1]&&shown[h][0]>shown[h-1][0]+1.5);}
  bad+=!(shown[3][0]>1.10*shown[0][0]&&shown[3][0]<125);light_cs=VK_NULL_HANDLE;if(bad)puts("FAIL P153 hours");return bad;
 }
+/* 231, P171: one pitch in one match: what the 230 run's cameras made of it (light of the screen's green, red and blue over green), shown by 230's numbers and with SAME */
+static void turf_(float g,float r,float b,int rows,float sky){shot(rows,g,sky);for(int y=TH-rows;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;const float f=1.f+.01f*(float)((x*7+y*3)%5-2);t[0]=g*r*f;t[1]=g*f;t[2]=g*b*f;}picture();}
+static void turf_seen(double *o){double s[3]={0};for(int y=H*4/5;y<H;y++)for(int x=0;x<W;x++)for(int j=0;j<3;j++)s[j]+=px[(y*W+x)*4+j];o[0]=s[1]/(W*(H-H*4/5))*255;o[1]=s[0]/s[1];o[2]=s[2]/s[1];}
+static int one_pitch(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
+ static const float cam[][3]={{.32f,.81f,.305f},{.36f,.82f,.325f},{.41f,.832f,.337f},{.44f,.832f,.35f},{.47f,.842f,.42f},{.45f,.74f,.478f},{.55f,.71f,.463f},{.64f,.85f,.431f},{.69f,.857f,.40f}};
+ enum{CAMS=sizeof cam/sizeof *cam};size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;int bad=0;static float top[2][CAMS][W*8*4];
+ uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(P145_SKIN_DEFAULT)|P161_SOFT(P161_SOFT_DEFAULT),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ for(int same=0;same<2;same++){
+  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),P161_SCENE_DEFAULT|P171_SAME(same*P171_SAME_DEFAULT),at);memset(kept+20,0,80);told=2;
+  turf_(.505f,.832f,.377f,12,.3f);held_draw(b,1);bad+=k[18]!=1||k[19]!=1;           /* before play was seen: its own colour */
+  double play[3],o[3],lo[3]={999,9,9},hi[3]={0};turf_(.505f,.832f,.377f,20,.3f);for(int i=0;i<200;i++)held_draw(b,0);turf_seen(play);
+  for(int c=0;c<CAMS;c++){turf_(cam[c][0],cam[c][1],cam[c][2],14,(c<5?c%2:c%2==0)?.65f:.35f);held_draw(b,1);memcpy(top[same][c],px,sizeof top[0][0]);turf_seen(o);
+   const float t[2]={k[18],k[19]};const double g=o[0];for(int i=0;i<30;i++)held_draw(b,1);turf_seen(o);bad+=!NEAR(g,o[0],c==5?3:1.5)||!NEAR(t[0],k[18],.004)||!NEAR(t[1],k[19],.004);   /* at once, and it stays; the sixth differs from the one before in the pitch alone */
+   for(int j=0;j<3;j++){lo[j]=fmin(lo[j],o[j]/play[j]);hi[j]=fmax(hi[j],o[j]/play[j]);}}
+  turf_(.505f,.832f,.377f,20,.3f);for(int i=0;i<30;i++)held_draw(b,0);turf_seen(o);for(int j=0;j<3;j++)bad+=!NEAR(o[j],play[j],j?.004:1.5);   /* play as it was */
+  printf("P171 %s, SAME %d: play %.0f, red %.3f, blue %.3f of green; nine cameras of one match, over play's: light %.2f to %.2f, red %.2f to %.2f, blue %.2f to %.2f\n",name,same,play[0],play[1],play[2],lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]);
+  if(same)bad+=!(lo[0]>.95&&hi[0]<1.05&&lo[1]>.96&&hi[1]<1.04&&lo[2]>.92&&hi[2]<1.08);
+  /* the light sinks into shade inside one shot, and the colour with it: no jump */
+  turf_(.64f,.85f,.431f,14,.35f);held_draw(b,1);double was=k[19],step=0;for(int i=0;i<60;i++){const float f=(float)i/59;turf_(.64f-.19f*f,.85f-.11f*f,.431f+.047f*f,14,.35f);held_draw(b,1);if(i>4)step=fmax(step,fabs(k[19]-was));was=k[19];}bad+=step>.0101;
+  told=8;turf_(.45f,.74f,.478f,14,.3f);held_draw(b,0);told=2;held_draw(b,1);bad+=k[9]!=0;turf_(.36f,.82f,.325f,14,.3f);held_draw(b,1);bad+=k[18]!=1||k[19]!=1;   /* a menu: another match */
+ }
+ double off=0;for(int c=0;c<CAMS;c++)for(int i=0;i<W*8*4;i++)off=fmax(off,fabs(top[0][c][i]-top[1][c][i]));
+ printf("P171 %s: what is not pitch at most %.5f from 230's\n",name,off);bad+=off>1e-3;
+ light_cs=VK_NULL_HANDLE;if(bad)puts("FAIL P171");return bad;
+}
 /* 214: a menu laid over the match and gone again: the pitch's level stays; and the match's last picture, which the game holds while it draws nothing, keeps its light, darkened or not, until
  * another picture comes: that one is as a menu's */
 static int last_picture(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;static float x[TW*TH*4],a[W*H*4];
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;int bad=0;static float x[TW*TH*4],a[W*H*4];
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
- light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+16,0,64);told=2;
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);memset(kept+20,0,80);told=2;
  shot(9,.70f,.30f);memcpy(x,texel,sizeof x);held_draw(b,0);for(int i=0;i<40;i++)held_draw(b,0);
  const float level_=k[PITCH_AT],all=k[0];const double lit=lawn_seen();float lo=9,hi=0,top=0;double most=0;
  for(int i=0;i<=80;i++){const float o=i<=8?(float)i/8:i<72?1:(float)(80-i)/8;static const float over[3]={.27f,.30f,.45f};
@@ -507,11 +532,11 @@ static int last_picture(const char *name,const uint32_t *hv,size_t hvn,const uin
 }
 /* 216: a cut, and the game's exposure finding its place over the next pictures, up or down: the level is what each of them asks for, so that nothing blinks. The picture moves a little. */
 static int settles(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;const double tone=P119_EVEN/100.0;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;int bad=0;const double tone=P119_EVEN/100.0;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);told=2;lift_=P124_RAISE/100.0;
  for(int r=0;r<4;r++){static const float way[2][8]={{.74f,.96f,1.08f,1.14f,1.16f,1.16f,1.16f,1.16f},{1.25f,1.08f,.99f,.95f,.94f,.94f,.94f,.94f}};double far=0,wide=0;
-  memset(kept+16,0,64);shot(18,.40f,.55f);for(int i=0;i<20;i++)held_draw(b,1);
+  memset(kept+20,0,80);shot(18,.40f,.55f);for(int i=0;i<20;i++)held_draw(b,1);
   for(int i=0;i<8;i++){const float g=way[r&1][i];shot(r<2?11:0,.52f*g,(r<2?.30f:.45f)*(g+.006f*(float)(i%3-1)));held_draw(b,1);own_light=k[8];own_n=k[9];(void)level_of(tone);own_light=.155;own_n=0;
    if(!i)bad+=k[1]>=2;
    far=fmax(far,k[0]-others_);wide=fmax(wide,others_-k[0]);if(r<2){far=fmax(far,k[PITCH_AT]-field_);wide=fmax(wide,field_-k[PITCH_AT]);}}
@@ -522,11 +547,11 @@ static int settles(const char *name,const uint32_t *hv,size_t hvn,const uint32_t
 /* 230: a cut, and the lawn, washed out in the shot's first picture, seen for a pitch from the second on, as light as before: neither a cut nor the same picture lighter all over, and what is asked for is less, and is met at once. Later in a shot it comes down as before. */
 static void washed(float lawn){shot(20,lawn,.24f);for(int y=TH-20;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;if(t[1]<.9f)t[0]=t[1]*.985f;}picture();}
 static int early(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
- size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;const double tone=P119_EVEN/100.0;
+ size_t vn=0,pn=0;const uint64_t at=kept_at+80;const float *k=kept+20;int bad=0;const double tone=P119_EVEN/100.0;
  uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
  light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);told=2;lift_=P124_RAISE/100.0;double over[2]={0,0},step=0;
  for(int r=0;r<2;r++){
-  memset(kept+16,0,64);shot(4,.40f,.75f);for(int i=0;i<20;i++)held_draw(b,1);
+  memset(kept+20,0,80);shot(4,.40f,.75f);for(int i=0;i<20;i++)held_draw(b,1);
   for(int i=0;i<(r?20:1);i++){washed(.72f);held_draw(b,1);}
   const double from=k[PITCH_AT];
   for(int i=0;i<4;i++){const float was=k[1];shot(20,.72f,.24f);held_draw(b,1);own_light=k[8];own_n=k[9];(void)level_of(tone);own_light=.155;own_n=0;bad+=k[1]<=was;if(!i)step=from-field_;over[r]=fmax(over[r],k[PITCH_AT]-field_);}
@@ -600,9 +625,9 @@ int main(int c,char **v){
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||softer("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn)||early("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||softer("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn)||early("SGSR 1",fv,fvn,sw,sn)||one_pitch("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||softer("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn)||early("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||softer("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn)||early("turned copy",rv,rvn,cw,cn)||one_pitch("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
   assert(p119_even(NULL)==115&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==115);

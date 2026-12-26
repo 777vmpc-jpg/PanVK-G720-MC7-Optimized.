@@ -1237,6 +1237,15 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 231 PITCH (P171): gramado igual em jogo, cenas e replays
+
+Pedido: "o gramado como tá diferente" e "identificar as cores automático". Eu tinha dito que a imagem da 230 não tinha defeito; estava errado. Medido nos vídeos: o jogo dá ao mesmo gramado luz
+de 0,06 a 0,33 e azul de 0,31 a 0,48 do verde conforme a câmera; o driver igualava a luz, mas 10 % mais escura nas cenas (`MC7_FC_SCENE`) e não tocava na cor. Agora aprende a cor do gramado
+no jogo da própria partida e leva cenas e replays até ela. Detalhes em `PORTING/vendor-wrapper/MC7-231-PITCH.md`. `MC7_FC_SAME=0` desliga. O estado por picture passou de 64 para 80 bytes (`P106_EACH`).
+
+**Tela em 120 Hz: resolvido no aparelho (26/12, 08:06 a 08:12).** Caiu a 60 Hz aos 41,9 °C de pele; `settings put system thermal_limit_refresh_rate 120` por ADB devolveu os 120 e segurou até 44,3 °C,
+fim do jogo. O contador do host confirma (quadros de 3 atualizações até o fim). Script simples: `mc7-120hz-v4.sh` (entregue, fora do repositório).
+
 ## 230 no aparelho (26/12, 07:48, 515 s, 3 vídeos): nítida; o calor corta Hz e fps
 P170 em uso (`blend 1, factors 6 7`), mais de 4000 imagens de cena sem o desfoque; nos vídeos os jogadores ficam sem o halo. Ganho de fps nas cenas não aparece na medida (500-800 desenhos: 29,1 ms x 26,4 na 228 e 30,8 na 229, planos diferentes).
 P106: 9 linhas novas "too light", 7 a 20 imagens após o corte, até 0,07 por uns 0,15 s; uma delas (07:55:40) é a dissolvência do próprio jogo no vídeo 182176 a 1:20. Não se vê a olho. Os clarões dos vídeos são as vinhetas de La Liga.
