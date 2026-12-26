@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 237 STOCK: a thread `mc7-images` da 236 entrava em laço (erro meu)
+
+- **Medido (236 no aparelho):** com o estoque cheio ela destruía e refazia a mesma imagem sem parar: DB 184 mil imagens em 53 s, FC 124 mil. FC na partida caiu de 55-60 para 25-43 fps (GPU 13,5 -> 18,5 ms, gravação 12 -> 20 ms; quadros >= 100 ms 25 -> 76).
+- **Correção:** lugar cedido não é reposto até a imagem ser pedida de novo; teto `made <= estoque + 2 * pedidos`. O teste novo estoura no código da 236.
+- **P178 onde funcionou:** DB imagem nova 0,70 -> 0,44 ms (quadros com >= 50: 0,64 -> 0,35).
+- **Aberto:** quadriculado preto no DB (fotos do usuário, run 236), sem nada no log; comparar com `MC7_IMAGE_STOCK=0`. FC: o usuário diz haver uma câmera com a luz não corrigida (perguntado em que segundo do vídeo).
+- Lição: contador que só cresce ("made ahead") deve ser limitado e conferido no teste.
+
 ## 236 IMAGES (P178): imagens prontas antes do pedido, todo jogo
 
 - **Resultado da 235 (medido):** FC: pipelines dentro de quadros longos 103 -> 0; quadros >= 100 ms 75 (30,0 s) -> 24 (4,9 s). DB: colocação 4,3 -> 2,3 ms, mas quadros >= 100 ms 45 (10,3 s) -> 52 (12,3 s), sem melhora no total.

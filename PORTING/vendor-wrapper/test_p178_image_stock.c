@@ -86,6 +86,14 @@ int main(void) {
       for (size_t i = 0; i < (size_t)n; i += 1777) { spoil(w, i); assert(!p178_load(box, &k)); } spoil(w, (size_t)n); f = openat(box, P178_FILE, O_WRONLY | O_APPEND); assert(write(f, "x", 1) == 1); close(f); assert(!p178_load(box, &k)); free(w);
       struct p178_kept bad[3] = { { { .w = 0, .h = 4, .d = 1, .mips = 1, .layers = 1, .format = 37, .usage = 4, .samples = 1 }, 5, 0 }, { { .w = 4, .h = 4, .d = 1, .mips = 1, .layers = 1, .format = 37, .usage = 4, .samples = 3 }, 5, 0 }, { { .w = 4, .h = 4, .d = 1, .mips = 1, .layers = 1, .format = 37, .usage = 4, .samples = 1, .listed = 12 }, 5, 0 } };
       assert(p178_save(box, bad, 3)); p178_begin(D1, &C, folder()); assert(!p178.known); p178_end(D1); all_gone(); }
+    /* full of kinds from the run before that nobody asks for, and one that is asked for again and again: the thread gives a place up once and is done (236 destroyed and made the same image forever) */
+    { unlinkat(box, P178_FILE, 0); struct p178_kept q[10]; memset(q, 0, sizeof q); for (unsigned i = 0; i < 10; i++) q[i] = (struct p178_kept){ { .type = 1, .format = F, .w = 500 + i, .h = 4, .d = 1, .mips = 1, .layers = 1, .samples = 1, .usage = 6 }, 1, 0 };
+      assert(p178_save(box, q, 10)); setenv("MC7_IMAGE_STOCK", "10", 1); p178_begin(D1, &C, folder()); until(10); const unsigned m0 = atomic_load(&made);
+      for (int i = 0; i < 3; i++) a[i] = ask(D1, 64, F, 0, 0);
+      usleep(200000); assert(atomic_load(&made) - m0 <= 3 + 4 && held() == 10);
+      for (int i = 0; i < 3; i++) n_drop(D1, a[i], NULL);
+      for (int r = 0; r < 20; r++) { for (int i = 0; i < 3; i++) a[i] = ask(D1, 64, F, 0, 0); usleep(3000); for (int i = 0; i < 3; i++) n_drop(D1, a[i], NULL); }
+      usleep(100000); assert(atomic_load(&made) - m0 <= 10 + 2 * 63); p178_end(D1); all_gone(); unsetenv("MC7_IMAGE_STOCK"); unlinkat(box, P178_FILE, 0); }
     /* many at once, and the device taken away with the thread at work */
     tries = 64; unlinkat(box, P178_FILE, 0); p178_begin(D1, &C, folder()); pthread_t th[4]; for (uintptr_t i = 0; i < 4; i++) assert(!pthread_create(&th[i], NULL, crowd, (void *)i)); for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
     const unsigned g = atomic_load(&p178.given), m = atomic_load(&p178.missed); assert(g > 0 && g + m <= 24000);   /* how many the thread keeps up with is the machine's business */ p178_end(D1); all_gone(); { uint32_t k; struct p178_kept *q = p178_load(box, &k); assert(q && k >= 80); free(q); }

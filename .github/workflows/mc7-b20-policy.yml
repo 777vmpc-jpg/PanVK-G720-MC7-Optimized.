@@ -1,7 +1,7 @@
-name: MC7 236 images driver policy
+name: MC7 237 stock driver policy
 on:
   push:
-    branches: [mali/mc7-236-images]
+    branches: [mali/mc7-237-stock]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

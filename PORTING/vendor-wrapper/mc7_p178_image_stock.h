@@ -144,7 +144,9 @@ static void *p178_main(void *none) {
             p178.looked = now; pthread_mutex_unlock(&p178.mu); const bool low = c.room() < P178_ROOM; pthread_mutex_lock(&p178.mu); p178.low = low; if (!p178.dev) break;
         }
         struct p178_kind *less = NULL; unsigned lh = 1, lw = 1;
-        if (!p178.low) for (unsigned i = 0; i < p178.n; i++) {
+        /* never more than the stock and two for each request: should a way to go round be left, it ends there */
+        const bool spent = atomic_load(&p178.ahead) >= p178.most + 2u * (atomic_load(&p178.given) + atomic_load(&p178.missed));
+        if (!p178.low && !spent) for (unsigned i = 0; i < p178.n; i++) {
             const unsigned h = p178.have[i], w = p178.want[i];
             if (h < w && h * lw < lh * w) { lh = h; lw = w; less = &p178.kind[i]; }   /* the one with the least of what it wants, the first of these */
         }
@@ -152,6 +154,7 @@ static void *p178_main(void *none) {
             struct p178_kind *old = NULL;
             if (less->last && now - less->last < 5000000u) for (unsigned i = 0; i < p178.n; i++) if (p178.have[i] && &p178.kind[i] != less && (!old || p178.kind[i].last < old->last)) old = &p178.kind[i];
             if (old && now - old->last > 30000000u) {
+                p178.want[old - p178.kind] = 0;   /* a place given up is given up, until it is asked for again: without this it was made again at once (236) */
                 const VkImage i = old->ready[--p178.have[old - p178.kind]]; p178.held--; pthread_mutex_unlock(&p178.mu); c.drop(dev, i, NULL); pthread_mutex_lock(&p178.mu); continue;
             }
             less = NULL;
