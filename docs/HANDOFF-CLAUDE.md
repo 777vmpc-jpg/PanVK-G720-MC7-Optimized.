@@ -1237,6 +1237,18 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## Pesquisa de 26/12 (antes do teste da 235): outros projetos para Mali
+
+Lidos: Peanuts `dev` (15348bac) e tag `v0.2.3-2`, MaliPeanutGPT CP3.1 e issues 23 e 38, `juyang302-droid/MaliPeanutGPT-G720` Opt1 a Opt4, `davdxpx/peanuts-native` `core-v2` (26/12), Valhall Native 2.4.0, Cherry Native 352.
+- **`v0.2.3-2` / `dev`:** só kits e interface. Nada de desempenho.
+- **Primeira parte do quadro menor (`DM_VK_CHUNK_FIRST`, davdxpx 2c71c53d; 37 -> 41,8 fps numa Mali-G57):** não serve aqui. No log da 234 a GPU do FC esperou a gravação 0,08 ms em média (5 de 1440 quadros acima de 1 ms); fps das cenas = 1000 / GPU ms. O DB já envia ~28 partes. Não fazer.
+- **Host apenas, não dá pelo driver:** Opt1 a Opt4 (medidos só no BotW), `vka_compwake.h`. O autor desfez `UBM_HASH` + `UB_INC` + `g_gwix` na G720 (28 -> 22 fps no BotW).
+- **Defeitos do driver da ARM que o davdxpx contorna (r44p1, não vistos aqui):** passe só com R11G11B10F, RGBA32F ou R8G8 e sem profundidade sai vazio ou com ruído, resolvido com um D16 provisório; `NoContraction` em vertex shaders contra manchas no chão com teste EQUAL. Lembrar se aparecer ruído ou mancha.
+- **`DM_VK_INSTANCE=1` no DB (issue 23, G720 MC8, PanVK, não o driver da ARM):** GPU ~50 -> ~42 ms. Continua sem teste nosso; é a chave "Instanced draws" do app.
+- **Caminho novo: ajustes da Unreal por nome.** O host acha `TAutoConsoleVariable` na `main` (`packer/ue_cvar.py`) e escreve o valor (`hle_uecvar.c`: ponteiro em +0x10, cópia do jogo e depois a do render). No DB 2.0.76 (UE 5.1.1) `r.Streaming.PoolSize` está em main+0x9aee6e0 e o host sobe de 500/600 para 1000 MB.
+  O driver roda no mesmo processo e pode fazer o mesmo com outros nomes, em qualquer jogo da Unreal. Falta saber quais: não chutar.
+- **Paradas do DB fora da luta (27,8 s, 30,1 s, 30,8 s, 70,6 s, 72,2 s, 72,6 s, 76,0 s: 315 a 634 ms):** `RenderThread 0` ocupada, 0 pipeline, quase 0 colocação e envio. `DM_HITCH_DUMP=200:20` (diagnóstico do próprio host, até 24 paradas, uma leitura de cada) diz onde ela está. Vai em "Extra environment", sem build.
+
 ## 235 DARK (P175, P176, P177): menus, piscada ao sair da partida, sombra mais preta
 
 - **Menu do FC:** o nosso `DM_VK_PREWARM_MAX=1024` cortava a lista (1244 a 1293 chaves; 441 das 1024 inúteis): as mais novas nunca eram preparadas em nenhuma run. 64 pipelines dentro de quadros na 234 = 4,5 s. Agora 4096.
