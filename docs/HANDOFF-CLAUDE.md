@@ -1237,6 +1237,15 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.226 — FC: volta ao padrão normal (sai a P166)
+Pedido (225 no aparelho, 20:56): "Volte ao normal... não adiantou nada. Alguma coisa tá travando o FPS nas cenas e no replay". `mc7_vendor_hal.c` = 224 com versão nova; P166, `MC7_FC_SCENE_SHADE` e testes retirados.
+225 medida: cenas 25 a 41 ms de GPU, 24 a 38 fps. A conta de 20 a 25 % estava errada. A mesma cerimônia (1000 a 1100 desenhos) custa 27 a 33 ms de GPU desde a 191.
+**Regra do usuário: "nunca repita as mesmas coisas que já foi testado."** Para cenas/replays já testado, não refazer: P151 (torcida mais grossa), P163 além do que está, P166 (cor em 2 x 2), P154 além das linhas, P155, meia precisão, sombras P148/P150, quadros gerados, resolução, relógio/ADPF, `DM_VK_PRESENT_PREWAIT` (0 já é o padrão), segunda fila P117/P123.
+Causa, pelos perfis das 16:28 e 17:10 (219; 51 e 83 quadros): cenas 2,6 a 2,8 milhões de vértices por quadro, partida 1,0 a 1,1; GPU = 16 ms + 2,8 a 2,9 ms por milhão (r2 0,58 e 0,51), cerca de metade da diferença cena/partida. Partes: torcida (`c35f44bf`) 1,7 a 2,5 ms por quadro em medição separada, jogador desenhado em pré-passe, sombra e passe principal. É regressão, não prova.
+Relógio: o último passe de tela cheia (`6c1b0704`/`ab2b6579`, 1920x1080 c0:37) leva 1,36 ms em cena e em partida (não é o relógio que cai nas cenas); a partir do quadro 31201 leva 1,80 (GPU ~25 % mais lenta com o aparelho quente). Serve de termômetro nos próximos perfis.
+Intervalo menos GPU nas cenas: 4 a 5 ms em todas as versões. Desde `PREWAIT=0`, `vkQueuePresentKHR` segura a fila 23 a 27 ms (antes 9 a 11) sem mudar o fps.
+`dc9d5ca9` no passe de sombra: o mesmo com e sem pixel shader difere só ~0,4 ms por quadro; não vale.
+
 ## 118.40.225 — FC: cenas e replays com a cor calculada em blocos de 2 x 2 (P166)
 Pedido (depois da 224, sem log novo): "Otimiza também as cenas e replays, quero ganho garantido, mesmo que use o padrão das texturas apenas nas cenas e replays". O 720p e os 30 fps da partida das 20:25 foram escolha do usuário no painel, não são defeito.
 P166 (`mc7_p166_scene_shade.h`, `MC7_FC_SCENE_SHADE` 0/1/2, padrão 2): `VK_KHR_fragment_shading_rate` nos pixel shaders de 4000 palavras ou mais (190 de 230 no dump), só no passe colorido das cenas (P101, no mesmo quadro) e até 8 quadros depois. Contorno, profundidade e tamanho da imagem ficam em 1080p. Partida: 1 x 1.
