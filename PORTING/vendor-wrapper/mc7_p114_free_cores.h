@@ -82,7 +82,7 @@ static void *p114_main(void *arg) {
     if (p114.on) p174_ask(p114.had, p114.all, p114_say);
     for (uint64_t t0 = p113_now(); t || p114_every;) {
         for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) {
-            for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) p172_tick(p114.all, p114_set, p114_mask, p114_say); }   /* P172 */
+            for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) { p174_unlock(p114_set, p114_mask, p114_say); p172_tick(p114.all, p114_set, p114_mask, p114_say); } }   /* P174, P172 */
             if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say);   /* P165 */
             if (p114.on) p174_tick(p114_set, p114_mask, p114_say);   /* P174 */
         }

@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 234 SHADOW (P174, P150 e P148 de volta): trava do app desfeita; sombras no gramado
+
+- **Na 233 o P174 nunca rodou:** nas duas runs o app prendia o vk-replay no cpu7 (chave ligada ou regra dele para janela fora da frente). DB com GPU e MHz iguais: preso 4 a 9 fps a menos (185 janelas x 299 livres).
+  Agora `p174_unlock` desfaz tudo a cada 250 ms; a chave do app tanto faz. Não medido no aparelho.
+- **Sombras:** a 212/213 não alcançou 1 dos 129 shaders que leem o mapa: `5eaf3662815ee289` (máscara da tela inteira; tamanho do mapa em inteiro, soma / 61). Com o mapa de 1536 ele seguia na grade de 1024: degraus de 0,24 na luz.
+  Corrigido, mapa 2048 e contraste 1,4. `MC7_FC_SHADOW_SIZE=0`, `MC7_FC_SHADOW_EDGE=0` desligam. Se pesar na GPU: `MC7_FC_SHADOW_SIZE=1536`.
+- Detalhes: `PORTING/vendor-wrapper/MC7-234-SHADOW.md`.
+
 ## 233 CORE (P174): núcleo mais rápido livre para o vk-replay, medido no aparelho
 - "Use fast cores" do app (= "Fact Score" do usuário) PRENDE o vk-replay só no cpu7 e deixa o resto do processo entrar lá: na run da 231 (ligado) espera 10,2 ms nos slides e 5,5 nas cenas, contra 1,6 e 1,5
   (medianas de 98 e 1200 janelas sem ele). Poucas janelas ligadas (2 e 4). Não copiar a trava. O usuário vai desligar no app.

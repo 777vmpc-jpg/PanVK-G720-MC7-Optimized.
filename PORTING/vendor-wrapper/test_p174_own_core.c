@@ -47,15 +47,19 @@ int main(void) {
     assert(p174.on && mask(rec) == 0xf0 && mask(enc) == 0x70 && mask(lt) == 0x7f && mask(getpid()) == 0x70);
     *slot(enc) = 0xf0; TICK; assert(p174.on && mask(enc) == 0x70);          /* a thread that came since */
     TICK; assert(!p174.on && mask(rec) == 0xf0 && mask(enc) == 0xf0 && mask(lt) == 0xff && mask(getpid()) == 0xf0); assert(!said[0]);
-    TICK; assert(strstr(said, "P174 vk-replay and the game's busiest thread") && p174.on == (strstr(said, "it stays free") != NULL));
+    TICK; assert(strstr(said, "P174 vk-replay, vk-enc and the game's busiest thread") && p174.on == (strstr(said, "it stays free") != NULL));
     /* the app's undoing: the two back from every core; not while P172 or P165 has them there */
     *slot(rec) = 0xff; *slot(enc) = 0xff; TICK; assert(mask(rec) == 0xf0 && mask(enc) == p174_now(0xf0));
     atomic_store(&p172_wide, true); atomic_store(&p172_moved, true); *slot(rec) = 0xff; TICK; assert(mask(rec) == 0xff); atomic_store(&p172_wide, false); TICK; assert(mask(rec) == 0xf0);
-    /* the app's switch: aside, everything as it was, said once, nothing touched after */
-    p174.on = true; TICK; said[0] = 0; *slot(rec) = 0x80; *slot(enc) = 0x70; TICK; assert(!p174.on && strstr(said, "Use fast cores")); const size_t len = strlen(said); *slot(enc) = 0x70; const unsigned k = sets;
-    for (int i = 0; i < 5; i++) TICK;
-    assert(sets == k && mask(enc) == 0x70 && mask(rec) == 0x80 && strlen(said) == len);
-    *slot(rec) = 0xf0; TICK; TICK; TICK; assert(p174.on);                   /* off again: measured from the start */
+    /* the app's switch: everything it set is undone, with the core kept free and without; said once, then ever more rarely */
+    #define UNLOCK p174_unlock(set, mask, say)
+    said[0] = 0; const unsigned k = sets; UNLOCK; assert(sets == k && !said[0]);
+    for (int on = 0; on < 2; on++) { p174.on = on; *slot(rec) = 0x80; *slot(enc) = 0x70; *slot(getpid()) = 0x70; *slot(lt) = on ? 0x7f : 0xff; UNLOCK;
+        assert(p174.on == on && mask(rec) == 0xf0 && mask(enc) == (on ? 0x70u : 0xf0u) && mask(getpid()) == (on ? 0x70u : 0xf0u) && mask(lt) == (on ? 0x7fu : 0xffu)); }
+    assert(strstr(said, "Use fast cores")); said[0] = 0; for (int i = 0; i < 1000; i++) { *slot(rec) = 0x80; UNLOCK; assert(mask(rec) == 0xf0); }
+    atomic_store(&p172_wide, true); *slot(rec) = 0x80; UNLOCK; assert(mask(rec) == 0xff); atomic_store(&p172_wide, false); *slot(rec) = 0xf0;   /* P172 had it on all of them */
+    unsigned lines = 0; for (const char *q = said; (q = strstr(q, "undone")); q++) lines++;
+    assert(lines == 8);
     atomic_store(&stop, true); for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
     puts("P174 ok"); return 0;
 }

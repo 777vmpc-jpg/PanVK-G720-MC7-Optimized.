@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.233-CORE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.234-SHADOW-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -529,10 +529,11 @@ static unsigned memory_bucket(VkDevice dev, VkDeviceMemory mem)
     return (unsigned)(h & 4095u);
 }
 
+#include "mc7_p150_shadow_size.h"
 static PFN_vkVoidFunction vendor_device_proc(VkDevice device, const char *name)
 {
     PFN_vkGetDeviceProcAddr fn = atomic_load(&native_gdpa);
-    return fn ? fn(device, name) : NULL;
+    return fn ? p150_route(name, fn(device, name), p1_title("/0100C49025D3E000")) : NULL;   /* P150 (118.40.234): below everything, the driver's own calls too */
 }
 /* Cache only internal calls with static string literals. Device destruction
  * invalidates all thread-local entries before a handle can be reused.
@@ -2459,6 +2460,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p131_gather.h"
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
+#include "mc7_p148_shadow_edge.h"
 #include "mc7_p154_geometry.h"
 #include "mc7_p155_one_if.h"
 #include "mc7_p163_lean.h"
@@ -2876,6 +2878,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             LOGI("P40 NaN bit tests: %s (OpIsNan/OpIsInf kept from fast-math folding; FC 27 / Sparking float profile; MC7_NAN_BITS=0/1)",on?"on":"off");
         }
     }
+    /* P150 (118.40.234): the materials' grid in the shadow map, asked of the map (mc7_p150_shadow_size.h). Before P140, which joins reads of the constants */
+    uint32_t *sg=NULL;
+    static atomic_int sg_on=-1;int sgo=atomic_load(&sg_on);
+    if(sgo<0&&nx_compat_mode()&&getenv("DM_TEMP")){sgo=p1_title("/0100C49025D3E000")&&p150_size()!=P150_SIDE;atomic_store(&sg_on,sgo);}
+    if(sgo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        size_t sn=0;unsigned reads=0;sg=p150_lookup(ci->pCode,ci->codeSize/4,&sn,&reads);
+        if(sg){m=*ci;m.pCode=sg;m.codeSize=sn*4;ci=&m;
+            static atomic_uint mods;const unsigned k=atomic_fetch_add(&mods,1)+1;
+            if(k==1||!(k&(k-1)))LOGI("P150 shadow map: %u pixel shaders ask it for its size (%u reads in this one)",k,reads);}
+    }
     /* P138 (118.40.207): FC 27's pixel shaders read their textures without a test in front (mc7_p138_coords.h) */
     uint32_t *pc=NULL;
     static atomic_int pc_on=-1;int pco=atomic_load(&pc_on);
@@ -2973,6 +2985,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             else{m=*ci;m.pCode=pr;m.codeSize=wn*4;ci=&m;
                 static atomic_uint mods,all,left;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,uses)+uses,l=atomic_fetch_add(&left,rows)+rows;
                 if(k==1||!(k&(k-1)))LOGI("P168 rows: %u pixel shaders, %u reads in %u rows",k,t,l);}}
+    }
+    /* P148 (118.40.234): the edge of the game's shadows, less blurred (mc7_p148_shadow_edge.h) */
+    uint32_t *ed=NULL;
+    static atomic_int ed_on=-1;int edo=atomic_load(&ed_on);
+    if(edo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const bool fc=p1_title("/0100C49025D3E000");const char *e=getenv("MC7_FC_SHADOW_EDGE");
+        edo=!fc?0:(!e||!*e)&&p150_size()>P150_SIDE?P148_EDGE_LARGER:(int)p148_percent(e);atomic_store(&ed_on,edo);
+        if(fc)LOGI("P148 edge of FC's shadows: contrast %d %% (MC7_FC_SHADOW_EDGE, 100 to 300, 0 off)",edo?edo:100);}
+    if(edo>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        size_t en=0;unsigned sums=0;ed=p148_edge(ci->pCode,ci->codeSize/4,(uint32_t)edo,&en,&sums);
+        if(ed){m=*ci;m.pCode=ed;m.codeSize=en*4;ci=&m;
+            static atomic_uint mods,all;const unsigned k=atomic_fetch_add(&mods,1)+1,t=atomic_fetch_add(&all,sums)+sums;
+            if(k==1||!(k&(k-1)))LOGI("P148 shadow edges: %u pixel shaders, %u sums",k,t);}
     }
     /* P41 (118.40.74): float texel buffers read only as integer bits,
      * retyped uint (mc7_tbuf_bits.h). Opt-in: MC7_TBUF_BITS=1. */
@@ -3144,7 +3169,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(pr);free(le);free(nb);free(oi);free(wr);free(pc);
+    free(ed);free(pr);free(le);free(nb);free(oi);free(wr);free(pc);free(sg);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     if(r==VK_SUCCESS&&out&&original&&p170_on())p170_note(*out,p170_module(original->pCode,original->codeSize/4));

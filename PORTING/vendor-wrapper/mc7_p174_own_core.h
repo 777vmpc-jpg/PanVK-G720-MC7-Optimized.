@@ -7,12 +7,13 @@
  *
  * The app's "Use fast cores" locks the thread to the one fastest core and puts the game's own threads on the other fast ones. The rest of the process may still go there,
  * and then the thread cannot leave: in the 231 run, with the switch on, it waited 10 ms a frame for 7 of work on the slides before a match (1.5 without the switch, the
- * middle of 98 such windows) and 5.5 in scenes (1.5). Few windows, one run; reason enough not to copy it.
+ * middle of 98 such windows) and 5.5 in scenes (1.5). In Sparking! ZERO, at the same GPU time and the same clock of the cores, it cost 4 to 9 pictures a second (185 windows of two runs against
+ * 299 without). 234: its masks are undone within a quarter of a second, so the switch may stay as it is.
  *
  * Here the best core (cpu 7 on this phone) is taken from every other thread of the process, and 'vk-replay' keeps all four. The game's threads then share three, so this
- * can lose too: it is measured. 5 s without, 10 s with, 5 s without; what counts is how long 'vk-replay' and the busiest thread of the game stood ready without a core.
+ * can lose too: it is measured. 5 s without, 10 s with, 5 s without; what counts is how long 'vk-replay', 'vk-enc' and the busiest thread of the game stood ready without a core.
  * A twelfth less: it stays. Asked again after 60 s, then 120, then 240 while the answer is the same. Windows in which P172 moved the thread, or it hardly worked, do not
- * count. With the app's switch on this stands aside. Every game P165 looks at. MC7_OWN_CORE=0: as in 232. */
+ * count. Every game P165 looks at. MC7_OWN_CORE=0: as in 232. */
 #pragma once
 #include "mc7_p165_enc_cores.h"
 
@@ -63,40 +64,45 @@ static unsigned p174_pass(int rec, struct p174_use *u, unsigned cap, bool (*set)
     }
     closedir(d); return n;
 }
+/* Every P172_MS: the app's switch puts its masks back every 5 s (every second while another app's window is in front). All of them are undone here, so its lock lasts a quarter of a second. */
+static void p174_unlock(bool (*set)(int, unsigned long long), unsigned long long (*mask)(int), void (*say)(const char *)) {
+    static unsigned told; const int rec = atomic_load(&p165_rec);
+    if (!p174.top || !rec || mask(rec) != p174.top) return;
+    (void)set(rec, atomic_load(&p172_wide) ? p174.all : p174.had); const bool on = p174.on; p174.on = false; (void)p174_pass(rec, NULL, 0, set, mask);   /* its other mask is the one 'without' */
+    if (on) { p174.on = true; (void)p174_pass(rec, NULL, 0, set, mask); }
+    if (!(told & (told + 1)) && say) { char l[220]; snprintf(l, sizeof l, "P174 vk-replay was locked to one core by the app (Use fast cores): undone, %u times so far", told + 1); say(l); }
+    told++;
+}
 /* Every P165_TICK seconds, after P165. */
 static void p174_tick(bool (*set)(int, unsigned long long), unsigned long long (*mask)(int), void (*say)(const char *)) {
-    static struct p174_t s; static struct p174_use a[2][P113_MAX]; static unsigned n[2], cur, lines; static uint64_t t0; static bool aside;
+    static struct p174_t s; static struct p174_use a[2][P113_MAX]; static unsigned n[2], cur, lines; static uint64_t t0; static bool enc_wide;
     const int rec = atomic_load(&p165_rec), enc = atomic_load(&p165_enc);
     if (!p174.top || !rec) return;
     const bool moved = atomic_exchange(&p172_moved, false);
     unsigned long long m = mask(rec);
-    if (m == p174.top) {   /* the app's switch: it puts its masks back every 5 s, two at it would only push each other */
-        if (!aside && say) say("P174: vk-replay is locked to one core, the app's \"Use fast cores\" is on. Switched off, the driver does this itself");
-        if (p174.on) { p174.on = false; (void)p174_pass(rec, a[0], 0, set, mask); }
-        aside = true; s = (struct p174_t){0}; n[0] = n[1] = 0; t0 = 0; return;
-    }
-    aside = false;
     /* The app gives the two every core when another app's window was in front for a moment: back to the fast ones, unless P172 or P165 has them there */
     if (m == p174.all && !atomic_load(&p172_wide) && !moved) (void)set(rec, p174.had);
     if (enc && !atomic_load(&p165_wide)) { m = mask(enc); if (m == p174.all || m == p174.light) (void)set(enc, p174_now(p174.had)); }
     struct p174_use *const was = a[cur], *const is = a[cur ^ 1]; const unsigned nw = n[cur];
     const uint64_t t = p113_now(); const unsigned ni = n[cur ^ 1] = p174_pass(rec, is, P113_MAX, set, mask);
-    unsigned long long run = 0, wait = 0, top = 0, top_wait = 0;
+    unsigned long long run = 0, wait = 0, top = 0, top_wait = 0, enc_wait = 0;
     for (unsigned i = 0; i < ni; i++) for (unsigned k = 0; k < nw; k++) {
         const struct p174_use *o = &was[(i + k) % nw];
         if (o->tid != is[i].tid) continue;
         const unsigned long long r = is[i].run - o->run, w = is[i].wait - o->wait;
-        if (is[i].tid == rec) { run = r; wait = w; } else if (is[i].tid != enc && r > top) { top = r; top_wait = w; }
+        if (is[i].tid == rec) { run = r; wait = w; } else if (is[i].tid == enc) enc_wait = w; else if (r > top) { top = r; top_wait = w; }
         break;
     }
-    const unsigned long long ns = nw && t0 && !moved ? (t - t0) * 1000000ull : 0;
+    const bool ew = atomic_load(&p165_wide), same = ew == enc_wide; enc_wide = ew;   /* P165 at a trial of its own */
+    top_wait += enc_wait;
+    const unsigned long long ns = nw && t0 && !moved && same ? (t - t0) * 1000000ull : 0;
     cur ^= 1; t0 = t;
     const double w0 = s.w[0], w1 = s.w[1]; const bool last = s.on; int said;
     const bool on = p174_step(&s, run, wait + top_wait, ns, &said);
     if (on != p174.on) { p174.on = on; n[cur] = p174_pass(rec, a[cur], P113_MAX, set, mask); t0 = p113_now(); }
     if (said >= 0 && lines < P174_LINES && say) {
         const double x = ns ? (double)(wait + top_wait) / (double)ns : 0; char l[260]; lines++;
-        snprintf(l, sizeof l, "P174 vk-replay and the game's busiest thread stood ready without a core %.0f ms a second, with the fastest core kept free for vk-replay %.0f: %s (MC7_OWN_CORE=0 off)",
+        snprintf(l, sizeof l, "P174 vk-replay, vk-enc and the game's busiest thread stood ready without a core %.0f ms a second, with the fastest core kept free for vk-replay %.0f: %s (MC7_OWN_CORE=0 off)",
                  (w0 + (last ? 0 : x)) * 500, (w1 + (last ? x : 0)) * 500, said ? "it stays free" : "shared as before");
         say(l);
     }

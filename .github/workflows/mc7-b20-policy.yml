@@ -1,7 +1,7 @@
-name: MC7 233 core driver policy
+name: MC7 234 shadow driver policy
 on:
   push:
-    branches: [mali/mc7-233-core]
+    branches: [mali/mc7-234-shadow]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
