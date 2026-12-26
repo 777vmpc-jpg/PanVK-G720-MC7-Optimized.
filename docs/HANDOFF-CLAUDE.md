@@ -1237,6 +1237,18 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 232 SLIDES (P172): travadas do carregamento; HUD ainda sem causa
+
+Pedido: "na tela laranja tá dando umas travas os slides, e o hud na parte de baixo tá piscando às vezes quando vai sumir". Detalhes em `PORTING/vendor-wrapper/MC7-232-SLIDES.md`.
+Carregamento na 231: `vk-replay` trabalha 6 a 8 ms por quadro e espera núcleo 10 ms; GPU 13 a 14 ms; 31 fps. P172 abre os oito núcleos só enquanto essa espera dura e mede se compensou. `MC7_REPLAY_CORES=0` desliga.
+Só testado aqui, não no aparelho. Não resolve paradas únicas de 0,3 a 0,8 s (180 texturas num quadro; páginas voltando da memória comprimida).
+HUD: barras somem 1 a 3 quadros, voltam e apagam; acontece desde 23/12; não é P62/P69 (nada se desloca) nem 230/231. Causa em aberto. P173 anota os alvos de 8 bits criados na partida (até 40 linhas).
+Ler no próximo log: `P172 vk-replay without a core`, `P173 picture`, e "waited for a core" nas janelas do carregamento.
+
+**231 no aparelho (26/12, 09:24):** partida 57 a 60 fps (GPU 13 a 14 ms), cenas 31 a 44; P171 aprendeu vermelho 0,83 e azul 0,36 a 0,37. Sem [RED], nenhum desenho pulado.
+**Cenas:** não há trava de 30 (o host troca os três 30 por 60). Orçamento 29 ms de GPU: 3D 16,7, tela cheia 12,6; 2,69 M vértices contra 1,12 M na partida. Baixar a resolução não resolve. Com os núcleos grandes a 2500 MHz
+ou menos a partida fica em 45 fps, a 3250 MHz em 58,5; causa do limite não provada. O usuário não quer Termux nem Wild Boost.
+
 ## 231 PITCH (P171): gramado igual em jogo, cenas e replays
 
 Pedido: "o gramado como tá diferente" e "identificar as cores automático". Eu tinha dito que a imagem da 230 não tinha defeito; estava errado. Medido nos vídeos: o jogo dá ao mesmo gramado luz

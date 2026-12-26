@@ -11,6 +11,7 @@
  * minutes; then the fast cores again, and the same question. Neither the game's picture nor its order of work depends on it. MC7_ENC_CORES=0: always the fast ones. */
 #pragma once
 #include "mc7_p113_cores.h"
+#include "mc7_p172_replay_cores.h"
 
 enum { P165_TICK = 5, P165_TURNS = 6, P165_HOLD = 36, P165_LINES = 8 };   /* seconds; turns; ticks */
 struct p165_use { unsigned long long run, wait, rec; };                    /* ns: vk-enc on a core and ready without one, vk-replay on a core */
@@ -50,7 +51,9 @@ static void p165_tick(unsigned long long all, bool (*set)(int, unsigned long lon
         if (!fast || fast == all || (fast & all) != fast) { off = true; return; }   /* nothing to choose from */
         was = is; t0 = t; return;
     }
-    const struct p165_use u = {is.run - was.run, is.wait - was.wait, is.rec - was.rec}; const unsigned long long ns = (t - t0) * 1000000ull;
+    struct p165_use u = {is.run - was.run, is.wait - was.wait, is.rec - was.rec};
+    if (atomic_exchange(&p172_was_wide, false)) u.rec = 0;   /* 232: P172 moved the thread the work is measured by: these 5 s are no measure */
+    const unsigned long long ns = (t - t0) * 1000000ull;
     was = is; t0 = t;
     const double f0 = s.part[0], r0 = s.rec[0], f1 = s.part[1], r1 = s.rec[1]; const bool last_all = now == 1;
     int won; const int next = p165_step(&s, u, ns, &won);

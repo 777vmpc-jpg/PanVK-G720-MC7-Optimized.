@@ -1,7 +1,7 @@
-name: MC7 231 pitch driver - reference shader identity and ARM64
+name: MC7 232 slides driver - reference shader identity and ARM64
 on:
   push:
-    branches: [mali/mc7-231-pitch]
+    branches: [mali/mc7-232-slides]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -416,7 +416,7 @@ jobs:
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
           grep 'MC7_CV11_QUALIFIED_MASK' bc-upstream/src/compat/bc/mc7_astc_spv.h
       - name: Fetch pinned ScarletNX and independent BC reference
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           git init scarlet-upstream
@@ -430,7 +430,7 @@ jobs:
           git -C bcdec-reference checkout --detach FETCH_HEAD
           test "$(git -C bcdec-reference rev-parse HEAD)" = 80859ed3b7afb1c527a2a99d70c61457bea72d0c
       - name: Compile and measure CV2P12 ASTC encoder port
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -460,7 +460,7 @@ jobs:
           python3 "$p/select_cv12_ldr.py" dist/research --install --require-complete
           python3 "$p/build_astc_probe.py" /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Compile signed and unsigned HDR shader candidates
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -475,7 +475,7 @@ jobs:
             spirv-val --target-env vulkan1.1 dist/research/hdr-$mode.spv
           done
       - name: Measure signed and HDR output with independent decoders
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=PORTING/vendor-wrapper
@@ -554,7 +554,7 @@ jobs:
           fi
           /tmp/cv12-quality 10 dist/research/cv12-input-9.bin dist/research/cv12-output-10.bin dist/research/cv12-output-11.bin
       - name: Validate GPU scalar HDR CEM2 and CEM3 candidates
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -569,14 +569,14 @@ jobs:
           /tmp/cv12-quality --scalar-gpu 9 "$p/cv12-input-9.bin" "$p"/scalar-9-{0,1,2}.bin | tee "$p/cv12-gpu-scalar9.txt"
           /tmp/cv12-quality --scalar-gpu 10 "$p/cv12-input-9.bin" "$p"/scalar-10-{0,1,2}.bin "$p"/scalar-11-{0,1,2}.bin | tee "$p/cv12-gpu-scalar10.txt"
       - name: Enforce scalar HDR quality regression gates
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=dist/research
           grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar9.txt"
           grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv12-gpu-scalar10.txt"
       - name: Compare deterministic integer HDR encoder on independent decoder
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -593,7 +593,7 @@ jobs:
           grep -E '^CV12 scalar HDR GPU signed=0 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr9.txt"
           grep -E '^CV12 scalar HDR GPU signed=1 .*sign_gate=1 error_gate=1 runtime_ready=0$' "$p/cv16-integer-hdr10.txt"
       - name: Validate single-dispatch multiplane ASTC conversion
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           p=dist/research
@@ -616,29 +616,29 @@ jobs:
             cmp "$p/hdr-multi-$mode.bin" "$p/hdr-multi-$mode-expected.bin"
           done
       - name: Embed independently screened unsigned HDR converter
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           python3 PORTING/vendor-wrapper/build_astc_probe.py /tmp/pr112.so dist/research/mc7_astc.spv dist/research/mc7_astc bc-upstream/src/compat/bc/mc7_astc_spv.h dist/research
       - name: Test CV2P12 encoded image copy compatibility
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_copy.c -o /tmp/test-cv12-copy
           /tmp/test-cv12-copy
       - name: Test P89 decoded BC7 texture with its sRGB twin
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_p89_bc7_twin.c -o /tmp/test-p89-bc7-twin
           /tmp/test-p89-bc7-twin
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_db_bc7_vk.c -o /tmp/test-db-bc7-vk -l:libvulkan.so.1
           VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)" /tmp/test-db-bc7-vk
       - name: Test P88 uploads into small textures skip the crowd mirror's lock
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include -IPORTING/vendor-wrapper PORTING/vendor-wrapper/test_p88_upload_route.c -o /tmp/test-p88-upload-route
           /tmp/test-p88-upload-route 1
           MC7_P88=0 /tmp/test-p88-upload-route 0
       - name: Test signed view reconstruction contract
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iheaders/include PORTING/vendor-wrapper/test_cv12_signed_view.c -o /tmp/test-cv12-signed-view
           /tmp/test-cv12-signed-view
@@ -842,6 +842,7 @@ jobs:
           t="cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -pthread"
           $t $p/test_p114_free_cores.c -o /tmp/test-p114; /tmp/test-p114
           $t $p/test_p165_enc_cores.c -o /tmp/test-p165; /tmp/test-p165
+          $t $p/test_p172_replay_cores.c -o /tmp/test-p172; /tmp/test-p172
           $t -Wno-missing-field-initializers -Iheaders/include -I$p $p/test_p125_shadow_bias.c -o /tmp/test-p125; /tmp/test-p125
           glslangValidator -V $p/test_p101.vert -o /tmp/p126-v.spv; glslangValidator -V $p/test_p126.frag -o /tmp/p126-f.spv
           $t -Wno-missing-field-initializers -Iheaders/include -I$p $p/test_p126_free_constants.c -o /tmp/test-p126 -l:libvulkan.so.1
@@ -1043,7 +1044,7 @@ jobs:
           grep -F '[libvulkan_mc7_vendor.so]' dist/elf-dynamic.txt
           ! grep -E 'NEEDED.*(libvulkan|libLLVM|libc\+\+)' dist/elf-dynamic.txt
       - name: Record CV2P12 ARM64 link preflight (not an installable driver)
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           mkdir -p dist/link-preflight
@@ -1052,7 +1053,7 @@ jobs:
           printf '%s\n' 'ARM64 link and ELF validation only. Strict ASTC multi-plane sampling and Mali game validation remain required. Separate compatibility test package uses native signed/HDR formats.' > dist/link-preflight/STATUS.txt
           echo "::notice::CV2P12 definitive release remains blocked. A clearly labeled compatibility test artifact may follow."
       - name: Upload CV2P12 link preflight reports
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         uses: actions/upload-artifact@v4
         with:
           name: CV2P12-ARM64-link-preflight-NOT-A-DRIVER
@@ -1062,33 +1063,33 @@ jobs:
       - name: MC7 lab log regression selftest
         run: python3 lab/analyze.py --selftest
       - name: Package CV2P12 Cherry compatibility test driver
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         run: |
           set -euxo pipefail
           python3 PORTING/vendor-wrapper/select_cv12_ldr.py dist/research --require-complete
           python3 - <<'PY'
           import json
           from pathlib import Path
-          meta = dict(schemaVersion=1, name="MC7-231-PITCH-ID9",
-                      description="ID9: FC 27: the pitch of scenes and replays in the light and colour it has in play, found by itself in each match",
-                      author="MC7", packageVersion="MC7-231-PITCH-ID9",
+          meta = dict(schemaVersion=1, name="MC7-232-SLIDES-ID9",
+                      description="ID9: FC 27: the thread that records the pictures gets every core while a match loads and the fast ones are full",
+                      author="MC7", packageVersion="MC7-232-SLIDES-ID9",
                       vendor="MC7 vendor bridge", driverVersion="vendor-native",
                       minApi=31, libraryName="libvulkan_mc7_vendor.so")
           Path("dist/package/meta.json").write_text(json.dumps(meta, indent=2)+"\n")
           PY
           python3 PORTING/vendor-wrapper/verify_fc148_shader_identity.py dist/package/libvulkan_mc7_vendor.so
-          grep -aFq '118.40.231-PITCH-ID9' dist/package/libvulkan_mc7_vendor.so
-          archive=MC7-231-PITCH-ID9.zip
+          grep -aFq '118.40.232-SLIDES-ID9' dist/package/libvulkan_mc7_vendor.so
+          archive=MC7-232-SLIDES-ID9.zip
           (cd dist/package && zip -9 "../$archive" libvulkan_mc7_vendor.so meta.json)
           unzip -tq "dist/$archive"
           test "$(unzip -Z1 "dist/$archive" | sort)" = "$(printf '%s\n' libvulkan_mc7_vendor.so meta.json)"
           sha256sum "dist/$archive"
       - name: Upload single CV2P12 compatibility test ZIP
-        if: github.ref_name == 'mali/mc7-231-pitch'
+        if: github.ref_name == 'mali/mc7-232-slides'
         uses: actions/upload-artifact@v4
         with:
-          name: MC7-231-PITCH-ID9
-          path: dist/MC7-231-PITCH-ID9.zip
+          name: MC7-232-SLIDES-ID9
+          path: dist/MC7-232-SLIDES-ID9.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14

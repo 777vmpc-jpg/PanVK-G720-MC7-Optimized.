@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.231-PITCH-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.232-SLIDES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2322,6 +2322,8 @@ static void p22_thread_policy(void){
         if(after){   /* P165: the second of them may get the other cores too while these are full */
             const char *ec=getenv("MC7_ENC_CORES");
             if(!ec||strcmp(ec,"0"))atomic_store(encoder?&p165_enc:&p165_rec,(int)gettid());
+            const char *rc_=getenv("MC7_REPLAY_CORES");   /* P172 */
+            if(replay&&(!rc_||strcmp(rc_,"0")))atomic_store(&p172_rec,(int)gettid());
         }
     }else if((encoder||replay_tune)&&!host_aff&&atomic_load_explicit(&p22_thread_affinity,memory_order_relaxed)&&complete&&sys_cpus>=4u&&max>min){
         unsigned threshold=max*80u/100u,non_max=0;
@@ -3902,6 +3904,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     const VkViewport was = p101_cb.v; VkViewport z = was;
     if (present) {
         const uint64_t now = p99_now_ms();
+        atomic_fetch_add_explicit(&p172_pics, 1, memory_order_relaxed);   /* P172 */
         p105_picture(now);
         if (!atomic_load_explicit(&p103_made, memory_order_relaxed)) { f(cb, vc, ic, fv, fi); return; }
         pthread_mutex_lock(&p103_mu);
@@ -4675,6 +4678,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_create_framebuffer(
 }
 
 
+/* P173 (118.40.232): the bars at the bottom of FC 27's picture are gone for one to three pictures before they fade out. Are they drawn as a group into a target of its own
+ * then? The first 40 8-bit targets made once a match may run (the pictures counted are FC 27's, P172): one line each, nothing per picture and nothing in other games. */
+static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
+    const VkResult r = bc_create_image(dev, ci, a, out);
+    const unsigned pic = atomic_load_explicit(&p172_pics, memory_order_relaxed);
+    if (r == VK_SUCCESS && pic > 3000u && (ci->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && (ci->format == VK_FORMAT_R8G8B8A8_UNORM || ci->format == VK_FORMAT_R8G8B8A8_SRGB)) {
+        static atomic_uint n;
+        if (atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) < 40u) LOGI("P173 picture %u: 8-bit target %ux%u made", pic, ci->extent.width, ci->extent.height);
+    }
+    return r;
+}
 static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction real)
 {
     if (!real) return NULL;
@@ -4733,7 +4747,7 @@ static PFN_vkVoidFunction intercept_device(const char *name, PFN_vkVoidFunction 
         BC_ROUTE(vkResetDescriptorPool,r60_reset_desc_pool);
         BC_ROUTE(vkDestroyDescriptorPool,r60_destroy_desc_pool);
         BC_ROUTE(vkDestroyDescriptorSetLayout,r60_destroy_desc_layout);
-        BC_ROUTE(vkCreateImage,bc_create_image);
+        BC_ROUTE(vkCreateImage,p173_create_image);
         BC_ROUTE(vkDestroyImage,bc_destroy_image);
         BC_ROUTE(vkGetImageMemoryRequirements,mc7_img_req);
         BC_ROUTE(vkCreateBufferView,mc7_bview_log);

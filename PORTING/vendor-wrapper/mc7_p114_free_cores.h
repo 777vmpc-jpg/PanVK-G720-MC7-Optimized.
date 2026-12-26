@@ -8,7 +8,7 @@
  * Whether that can be changed depends on who set it. A mask of the threads themselves can be widened; the cpuset Android puts the process in cannot, not from inside.
  * So this asks first: a thread of the driver's own takes every core and looks at what it got. Only if that is more than the game's threads have, every 30 s each thread that
  * used less than 20 % of a core gets the same cores; the scheduler goes on choosing among them. A thread that uses 28 % or more goes back to the cores it had, and
- * 'vk-replay' and 'vk-enc' are never touched here: a slow core under them would cost more than the wait (for the second, while its wait is long, P165 measures that). MC7_FREE_CORES=0: only the line about it. */
+ * 'vk-replay' and 'vk-enc' are never touched here: a slow core under them would cost more than the wait (while their wait is long, P172 and P165 measure that). MC7_FREE_CORES=0: only the line about it. */
 #pragma once
 #include <pthread.h>
 #include <stdatomic.h>
@@ -79,7 +79,10 @@ static void *p114_main(void *arg) {
     struct p113_t *t = p114.on ? malloc(2 * P113_MAX * sizeof *t) : NULL, *was = t, *is = t ? t + P113_MAX : NULL;
     unsigned na = t ? p113_take(was, P113_MAX) : 0;
     for (uint64_t t0 = p113_now(); t || p114_every;) {
-        for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) { sleep(P165_TICK); if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say); }   /* P165 */
+        for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) {
+            for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) p172_tick(p114.all, p114_set, p114_mask, p114_say); }   /* P172 */
+            if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say);   /* P165 */
+        }
         if (t) {
             const uint64_t now = p113_now(); const unsigned nb = p113_take(is, P113_MAX);
             p113_since(was, na, is, nb); (void)p114_window(is, nb, now - t0);
