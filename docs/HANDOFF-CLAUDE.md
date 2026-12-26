@@ -1237,6 +1237,17 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 236 IMAGES (P178): imagens prontas antes do pedido, todo jogo
+
+- **Resultado da 235 (medido):** FC: pipelines dentro de quadros longos 103 -> 0; quadros >= 100 ms 75 (30,0 s) -> 24 (4,9 s). DB: colocação 4,3 -> 2,3 ms, mas quadros >= 100 ms 45 (10,3 s) -> 52 (12,3 s), sem melhora no total.
+- **Paradas do DB (`DM_HITCH_DUMP`, 19 lidas):** quase sempre a RenderThread espera e a GameThread roda código do jogo (carga main+0x1494778 / 0x1b0bbb4, limpeza de memória main+0x20a9cb4). "ended by RenderThread 0" no log do host engana.
+- **Luta do DB a 20-32 fps na 235:** cenário pesado (textura virtual do chão, 4488x4488; 28-42 fps também nas 190-195) + partículas em compute (46ba5b48 20x, 248dc53f, 1930110c, b90c2289, 7ced2c0d 6x por quadro) nunca vistas em 17 runs. Custo exato desconhecido: falta run com `MC7_GPU_PROF=600`.
+- **"Instanced draws" (`DM_VK_INSTANCE=1`):** não junta nada em nenhum dos dois jogos. Não repetir.
+- **P178:** imagem nova = 0,65-0,73 ms na vk-replay (até 325 num quadro); `vkCreateImage` da ARM é 0,17-0,40 disso. Thread `mc7-images` mantém VkImages sem memória, iguais em todos os campos; lista por jogo no cache privado. `MC7_IMAGE_STOCK=0` desliga.
+  Ganho calculado, não medido: -0,2 a -0,3 ms por imagem. Só vale a partir da segunda abertura do jogo.
+- Próximo candidato: `over_evict` de `vka_tex_get` percorre todas as imagens vivas a cada imagem comprimida nova (não medido; exigiria mexer no código do host).
+- Detalhes: `PORTING/vendor-wrapper/MC7-236-IMAGES.md`.
+
 ## Pesquisa de 26/12 (antes do teste da 235): outros projetos para Mali
 
 Lidos: Peanuts `dev` (15348bac) e tag `v0.2.3-2`, MaliPeanutGPT CP3.1 e issues 23 e 38, `juyang302-droid/MaliPeanutGPT-G720` Opt1 a Opt4, `davdxpx/peanuts-native` `core-v2` (26/12), Valhall Native 2.4.0, Cherry Native 352.

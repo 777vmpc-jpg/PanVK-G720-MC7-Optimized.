@@ -1,7 +1,7 @@
-name: MC7 235 dark driver policy
+name: MC7 236 images driver policy
 on:
   push:
-    branches: [mali/mc7-235-dark]
+    branches: [mali/mc7-236-images]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

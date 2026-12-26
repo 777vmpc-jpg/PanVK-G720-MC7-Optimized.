@@ -794,6 +794,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_bview_log(VkDevice dev,const VkBufferV
     }
     return r;
 }
+#include "mc7_p178_image_stock.h"
 static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImageCreateInfo *ci,const VkAllocationCallbacks *a,VkImage *out){
     p22_thread_policy();
     BC_FN(PFN_vkCreateImage,fn,"vkCreateImage",dev);if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
@@ -808,7 +809,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
                 static atomic_uint nf;if(atomic_fetch_add(&nf,1)<8)LOGI("P41 3D image %ux%ux%u VkFormat %d made without the 2D-array flag (MC7_3D_FLAT=1)",
                     ci->extent.width,ci->extent.height,ci->extent.depth,(int)ci->format);}
         }
-        VkResult r=fn(dev,ci,a,out);
+        VkResult r=p178_create(fn,dev,ci,a,out);
         if(r==VK_SUCCESS&&nx_compat_mode()){mc7_pad3d_note(*out,ci);mc7_fs_note(dev,*out,ci);}
         if(r==VK_SUCCESS&&ci==&flat){pthread_mutex_lock(&r47_image_mu);
             for(int k=0;k<256;k++)if(!mc7_flat3d[k]){mc7_flat3d[k]=*out;break;}
@@ -859,7 +860,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
         VkImageCreateInfo mod=*ci;mod.format=compat;mod.pNext=next;
         struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        VkResult r=fn(dev,&mod,a,out);
+        VkResult r=p178_create(fn,dev,&mod,a,out);
         if(r){free(i);return r;}
         VkFormat twin=mc7_bc7_twin_permission(ci->format,compat,ci->flags,&chain.list);
         bc_register_image(i,dev,*out,ci,ci->format,VK_FORMAT_UNDEFINED,compat,twin);
@@ -989,7 +990,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         }fl.pViewFormats=formats;mod.pNext=&fl;
     }
     struct bc_image *i=calloc(1,sizeof(*i));if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkResult r=fn(dev,&mod,a,out);
+    VkResult r=p178_create(fn,dev,&mod,a,out);
     if(r&&!strict&&r44_is_astc(etc)){
         /* Retry the previously validated ETC/EAC representation before
          * falling all the way back to expanded texels. */
@@ -1001,7 +1002,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
             etc=ef;mod.format=ef;
             if(ci->pNext)for(uint32_t j=0;j<fl.viewFormatCount;j++)
                 formats[j]=r32_etc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
-            r=fn(dev,&mod,a,out);
+            r=p178_create(fn,dev,&mod,a,out);
         }
     }
     if(r&&!strict&&etc){
@@ -1009,7 +1010,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_create_image(VkDevice dev,const VkImage
         etc=VK_FORMAT_UNDEFINED;mod.format=mc7_bc_format(ci->format);
         if(ci->pNext)for(uint32_t j=0;j<fl.viewFormatCount;j++)
             formats[j]=mc7_bc_format(((const VkImageFormatListCreateInfo *)ci->pNext)->pViewFormats[j]);
-        r=fn(dev,&mod,a,out);
+        r=p178_create(fn,dev,&mod,a,out);
     }
     if(r){free(i);return r;}
     if(fc_copy_fallback){

@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.235-DARK-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.236-IMAGES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1434,6 +1434,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     return r;
 }
 static void pending_end(VkDevice dev);
+static void p178_stop(VkDevice dev);
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
@@ -1451,6 +1452,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     bc_destroy_device(dev);
     p76_stop_device(dev);
     pending_end(dev);   /* P176: what was made ahead */
+    p178_stop(dev);
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
@@ -2613,6 +2615,16 @@ static void *p71_bg_main(void *arg){
     atomic_store(&p71_bg_dev,VK_NULL_HANDLE);
     return NULL;
 }
+/* P178: the game's images made ahead, from the moment its device is ready for them (or, should that moment not be seen, from its first image on) */
+static _Atomic(VkDevice) p178_begun;
+static void p178_stop(VkDevice dev){VkDevice d=dev;atomic_compare_exchange_strong(&p178_begun,&d,VK_NULL_HANDLE);p178_end(dev);}
+static void p178_start(VkDevice dev){
+    if(!nx_compat_mode()||atomic_load_explicit(&p178_begun,memory_order_relaxed)==dev)return;
+    const char *temp=getenv("DM_TEMP");if(!temp||temp[0]!='/')return;
+    atomic_store(&p178_begun,dev);
+    const struct p178_calls c={(PFN_vkCreateImage)r56_cached_proc(dev,"vkCreateImage"),(PFN_vkDestroyImage)r56_cached_proc(dev,"vkDestroyImage"),r105_available_mib};
+    p178_begin(dev,&c,p76_open_dir());
+}
 static void p71_bc_early(VkDevice dev){
     const char *e=getenv("MC7_BC_EARLY");
     if((e&&!strcmp(e,"0"))||!bc_device_enabled(dev))return;
@@ -2654,12 +2666,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
         forced=d->probe_forced;
     }
     pthread_mutex_unlock(&memory_lock);
-    if(!queue)return result;
+    if(!queue){p178_start(dev);return result;}
 
     int mark_dir=p63_app_cache_dir();
     if(!p63_probe_begin_at(mark_dir,forced)){
         LOGI("P63 texture probe skipped: an earlier run stopped inside it, BC decoder kept (MC7_ETC_PROBE=1 retries)");
         close(mark_dir);
+        p178_start(dev);
         return result;
     }
     LOGI("P40 startup: running texture probe after host queue acquisition (crash marker %s)",mark_dir>=0?"on":"unavailable");
@@ -2675,6 +2688,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_create_semaphore(VkDevice dev,
     LOGI("P63 texture probe done: ETC2/EAC %s, runtime modes 0x%x",
         atomic_load(&r32_etc_passed_device)==dev?"on":"off",atomic_load(&r42_etc_runtime_modes));
     p71_bc_early(dev);
+    p178_start(dev);
     return result;
 }
 
@@ -4786,6 +4800,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_create_framebuffer(
 /* P173 (118.40.232): the bars at the bottom of FC 27's picture are gone for one to three pictures before they fade out. Are they drawn as a group into a target of its own
  * then? The first 40 8-bit targets made once a match may run (the pictures counted are FC 27's, P172): one line each, nothing per picture and nothing in other games. */
 static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
+    p178_start(dev);
     const VkResult r = bc_create_image(dev, ci, a, out);
     const unsigned pic = atomic_load_explicit(&p172_pics, memory_order_relaxed);
     if (r == VK_SUCCESS && pic > 3000u && (ci->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && (ci->format == VK_FORMAT_R8G8B8A8_UNORM || ci->format == VK_FORMAT_R8G8B8A8_SRGB)) {

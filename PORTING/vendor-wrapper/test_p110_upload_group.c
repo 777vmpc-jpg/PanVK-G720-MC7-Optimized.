@@ -148,6 +148,7 @@ static uint32_t mip(uint32_t v,uint32_t l){return v>>l?v>>l:1;}
 static void *load(const char *p,size_t *n){FILE *f=fopen(p,"rb");if(!f){printf("cannot read %s\n",p);exit(2);}fseek(f,0,SEEK_END);*n=(size_t)ftell(f);rewind(f);void *b=malloc(*n);CHECK(fread(b,1,*n,f)==*n);fclose(f);return b;}
 enum { IMGS=60,SRC=48<<20 };
 static VKAPI_ATTR void VKAPI_CALL no_command(VkCommandBuffer cb){(void)cb;CHECK(!"called");}
+static unsigned plenty(void){return 4000;}
 int main(int argc,char **argv){
     if(argc!=6&&argc!=8){printf("usage: %s out seed db fail game.spv [blocks.spv texels.spv]\n",argv[0]);return 2;}
     if(argc==8)for(int k=0;k<2;k++)t_conv[k]=load(argv[6+k],&t_convn[k]);
@@ -164,6 +165,9 @@ int main(int argc,char **argv){
     atomic_store(&r44_astc_device,dev);atomic_store(&r45_astc_modes,0x35fu);atomic_store(&r45_astc_inplace,0x35fu);
     atomic_store(&bc_native_format,vkGetPhysicalDeviceFormatProperties);atomic_store(&bc_native_image_format,c_ifp);
     atomic_store(&bc_native_format2,vkGetPhysicalDeviceFormatProperties2);
+    /* P178: the images made ahead, from what the run before asked for, hold the same bytes in the end */
+    if(getenv("P178_DIR")){const struct p178_calls ic={vkCreateImage,vkDestroyImage,plenty};p178_begin(dev,&ic,open(getenv("P178_DIR"),O_RDONLY|O_DIRECTORY));
+        for(unsigned last=1;p178.known&&last!=p178.held;){last=p178.held;usleep(100000);}}
     PFN_vkCmdCopyBufferToImage up=(PFN_vkCmdCopyBufferToImage)get(dev,"vkCmdCopyBufferToImage");
     PFN_vkCmdPipelineBarrier bar=(PFN_vkCmdPipelineBarrier)get(dev,"vkCmdPipelineBarrier");
     PFN_vkCmdCopyBuffer copy=(PFN_vkCmdCopyBuffer)get(dev,"vkCmdCopyBuffer");
@@ -310,5 +314,6 @@ int main(int argc,char **argv){
         getenv("MC7_UP_GROUP"),argv[2],t_db?"DB":"FC",fail?" without group scratch":"",uploads,shown,copies,game_n,n_bar,n_disp,n_b2i,n_i2i,(unsigned long long)atomic_load(&p110_groups),(unsigned long long)atomic_load(&p110_largest),(unsigned long long)atomic_load(&p110_alone));
     if(atomic_load(&bc_errors)){printf("FAIL %u rejected\n",atomic_load(&bc_errors));return 1;}
     bc_free_cmd(dev,pool,1,&cb);CHECK(!atomic_load(&bc_bytes));
+    if(getenv("P178_DIR")){const unsigned known=p178.known,g=atomic_load(&p178.given),n=atomic_load(&p178.missed);printf("P178 %u known, %u given at once, %u made when asked for\n",known,g,n);p178_end(dev);CHECK(!known||(g&&!n));}
     return 0;
 }
