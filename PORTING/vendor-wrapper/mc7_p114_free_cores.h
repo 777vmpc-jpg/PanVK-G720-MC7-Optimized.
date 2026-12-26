@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <sys/resource.h>
 #include "mc7_p165_enc_cores.h"
+#include "mc7_p174_own_core.h"
 
 enum { P114_LIGHT = 20, P114_BUSY = 28, P114_EVERY = 30 };
 static void (*p114_say)(const char *);
@@ -60,13 +61,13 @@ static unsigned p114_window(const struct p113_t *t, unsigned n, uint64_t ms) {
     if (!p114.on || !ms) return 0;
     for (unsigned i = 0; i < n; i++) {
         char name[32]; p113_file(t[i].tid, "comm", name, sizeof name); name[strcspn(name, "\r\n")] = 0;
-        const unsigned long long to = p114_choice(name, p114_mask(t[i].tid), p114.had, p114.all, (double)t[i].run / (double)ms / 1e4);
+        const unsigned long long now = p114_mask(t[i].tid), to = p114_choice(name, p174.on ? p174_with(now) : now, p114.had, p114.all, (double)t[i].run / (double)ms / 1e4);
         if (!to) continue;
-        if (!p114_set(t[i].tid, to)) failed++; else if (to == p114.all) wide++; else back++;
+        if (!p114_set(t[i].tid, p174_now(to))) failed++; else if (to == p114.all) wide++; else back++;   /* P174: the same without the core it keeps free */
     }
     if ((wide || back || failed) && lines < 6 && p114_say) {
         char s[200]; lines++;
-        snprintf(s, sizeof s, "P114 cores: %u light threads now on %llx, %u busy ones back on %llx, %u could not be changed", wide, p114.all, back, p114.had, failed);
+        snprintf(s, sizeof s, "P114 cores: %u light threads now on %llx, %u busy ones back on %llx, %u could not be changed", wide, p174_now(p114.all), back, p174_now(p114.had), failed);
         p114_say(s);
     }
     return wide + back;
@@ -78,10 +79,12 @@ static void *p114_main(void *arg) {
     p114_ask();
     struct p113_t *t = p114.on ? malloc(2 * P113_MAX * sizeof *t) : NULL, *was = t, *is = t ? t + P113_MAX : NULL;
     unsigned na = t ? p113_take(was, P113_MAX) : 0;
+    if (p114.on) p174_ask(p114.had, p114.all, p114_say);
     for (uint64_t t0 = p113_now(); t || p114_every;) {
         for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) {
             for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) p172_tick(p114.all, p114_set, p114_mask, p114_say); }   /* P172 */
             if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say);   /* P165 */
+            if (p114.on) p174_tick(p114_set, p114_mask, p114_say);   /* P174 */
         }
         if (t) {
             const uint64_t now = p113_now(); const unsigned nb = p113_take(is, P113_MAX);

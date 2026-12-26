@@ -1237,6 +1237,14 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 233 CORE (P174): núcleo mais rápido livre para o vk-replay, medido no aparelho
+- "Use fast cores" do app (= "Fact Score" do usuário) PRENDE o vk-replay só no cpu7 e deixa o resto do processo entrar lá: na run da 231 (ligado) espera 10,2 ms nos slides e 5,5 nas cenas, contra 1,6 e 1,5
+  (medianas de 98 e 1200 janelas sem ele). Poucas janelas ligadas (2 e 4). Não copiar a trava. O usuário vai desligar no app.
+- P174 tira os OUTROS threads do cpu7 e deixa o vk-replay nos quatro; teste no aparelho 5 s sem / 10 com / 5 sem, fica se a espera dele + a do thread mais ocupado cair 1/12. `MC7_OWN_CORE=0`.
+- 25 runs: 1 ms de espera do vk-replay ~ 0,9 ms de GPU parada; espera do vk-enc sem essa ligação.
+- Shaders do DB não são públicos (issues igawa6/peanuts-native 92 e seedds/nxnative 714: dentro dos pacotes criptografados); só com `MC7_SHADER_DUMP=1` no aparelho.
+- Detalhes: `PORTING/vendor-wrapper/MC7-233-CORE.md`.
+
 ## 232 SLIDES (P172): travadas do carregamento; HUD ainda sem causa
 
 Pedido: "na tela laranja tá dando umas travas os slides, e o hud na parte de baixo tá piscando às vezes quando vai sumir". Detalhes em `PORTING/vendor-wrapper/MC7-232-SLIDES.md`.

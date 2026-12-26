@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.232-SLIDES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.233-CORE-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -5569,6 +5569,8 @@ static void p118_host_paths(void){
 static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
+    { const char *own=getenv("MC7_OWN_CORE");   /* P174 */
+      if(!(own&&!strcmp(own,"0"))&&!getenv("DM_VK_AFF_ALL")&&!getenv("DM_VK_AFF_REPLAY"))p174_cap=p22_cpu_capacity; }
     p114_say=p108_line;p114_every=p194_window;p114_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");

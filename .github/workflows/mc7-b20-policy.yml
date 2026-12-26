@@ -1,7 +1,7 @@
-name: MC7 232 slides driver policy
+name: MC7 233 core driver policy
 on:
   push:
-    branches: [mali/mc7-232-slides]
+    branches: [mali/mc7-233-core]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

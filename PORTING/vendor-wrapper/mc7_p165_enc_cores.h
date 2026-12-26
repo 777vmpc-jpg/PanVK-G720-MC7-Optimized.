@@ -35,6 +35,7 @@ static int p165_step(struct p165_t *s, struct p165_use u, unsigned long long ns,
     return s->wide;
 }
 
+static atomic_bool p165_wide;            /* vk-enc has all cores now */
 static atomic_int p165_enc, p165_rec;   /* the two threads, once they run (0: not yet, or not to be touched) */
 static bool p165_stat(int tid, unsigned long long *run, unsigned long long *wait) {
     char b[96]; return p113_file(tid, "schedstat", b, sizeof b) && sscanf(b, "%llu %llu", run, wait) == 2;
@@ -57,7 +58,13 @@ static void p165_tick(unsigned long long all, bool (*set)(int, unsigned long lon
     was = is; t0 = t;
     const double f0 = s.part[0], r0 = s.rec[0], f1 = s.part[1], r1 = s.rec[1]; const bool last_all = now == 1;
     int won; const int next = p165_step(&s, u, ns, &won);
-    if (next != now) { if (set(enc, next ? all : fast)) now = next; else { off = true; if (now) (void)set(enc, fast); return; } }
+    if (next && !now) {   /* 233: as P172, back to the cores it has at this moment */
+        const unsigned long long m = mask(enc);
+        if (!m || m == all || (m & all) != m) { s = (struct p165_t){0}; return; }
+        fast = m;
+    }
+    if (next != now) { if (set(enc, next ? all : fast)) now = next; else { off = true; atomic_store(&p165_wide, false); if (now) (void)set(enc, fast); return; } }
+    atomic_store(&p165_wide, now != 0);
     if (won >= 0 && lines < P165_LINES && say) {
         const double a = f0 / r0, b = (f1 + (last_all ? (double)(u.run + u.wait) : 0)) / (r1 + (last_all ? (double)u.rec : 0)); char l[260]; lines++;
         snprintf(l, sizeof l, "P165 vk-enc waited for a core as long as it worked: from ready to done %.2f of the recording's time on the fast cores, %.2f on all: %s for %d s (MC7_ENC_CORES=0 off)",

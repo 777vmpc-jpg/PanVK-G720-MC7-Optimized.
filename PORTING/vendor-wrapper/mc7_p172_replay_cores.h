@@ -46,6 +46,7 @@ static int p172_step(struct p172_t *s, struct p172_use u, unsigned long long ns,
 static atomic_int p172_rec;        /* the thread, once it runs with the fast cores (0: not yet, or not to be touched) */
 static atomic_uint p172_pics;      /* pictures shown */
 static atomic_bool p172_was_wide;  /* since P165 looked last */
+static atomic_bool p172_wide, p172_moved;   /* now; since P174 looked last */
 static void p172_tick(unsigned long long all, bool (*set)(int, unsigned long long), unsigned long long (*mask)(int), void (*say)(const char *)) {
     static struct p172_t s; static struct p172_use was; static uint64_t t0; static unsigned long long fast; static int now, lines, told; static bool off;
     const int rec = atomic_load(&p172_rec); char b[96]; struct p172_use is;
@@ -53,14 +54,20 @@ static void p172_tick(unsigned long long all, bool (*set)(int, unsigned long lon
     const uint64_t t = p113_now(); is.pics = atomic_load_explicit(&p172_pics, memory_order_relaxed);
     if (!fast) {
         fast = mask(rec);
-        if (!fast || fast == all || (fast & all) != fast) { off = true; return; }   /* nothing to choose from */
+        if (!fast || (fast & all) != fast) { off = true; return; }
         was = is; t0 = t; return;
     }
     const struct p172_use u = {is.run - was.run, is.wait - was.wait, is.pics - was.pics}; const unsigned long long ns = (t - t0) * 1000000ull;
     was = is; t0 = t;
     int said; const int next = p172_step(&s, u, ns, &said);
-    if (next || now) atomic_store(&p172_was_wide, true);
-    if (next != now) { if (set(rec, next ? all : fast)) now = next; else { off = true; if (now) (void)set(rec, fast); return; } }
+    if (next || now) { atomic_store(&p172_was_wide, true); atomic_store(&p172_moved, true); }
+    if (next && !now) {   /* 233: back to the cores it has at this moment: the app's "Use fast cores" and P174 move it meanwhile */
+        const unsigned long long m = mask(rec);
+        if (!m || m == all || (m & all) != m) { memset(&s, 0, sizeof s); return; }   /* nothing to choose from */
+        fast = m;
+    }
+    if (next != now) { if (set(rec, next ? all : fast)) now = next; else { off = true; atomic_store(&p172_wide, false); if (now) (void)set(rec, fast); return; } }
+    atomic_store(&p172_wide, now != 0);
     if (said >= 0 && said + 1 != told && lines < P172_LINES && say) {   /* told when the answer changes */
         char l[220]; lines++; told = said + 1;
         snprintf(l, sizeof l, "P172 vk-replay without a core: %.1f ms a picture from ready to done on the fast cores, %.1f on all: %s (MC7_REPLAY_CORES=0 off)",
