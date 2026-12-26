@@ -7,7 +7,7 @@
  * copy textures there. Here every lane reads its own five depths and five colours, at the places and through the clamps the copies used, with the same arithmetic after
  * it; the copies, their three barriers and 1600 of the 2624 shared bytes go. The last barrier stays: the half-size picture is averaged over it.
  *
- * Only this module, by hash and length; ids are the module's own. test_p131_run.c draws both on a device and compares every bit. MC7_DB_GATHER=0: off. */
+ * Only this module, by hash and length; ids are the module's own. test_p131_run.c draws both on a device and compares every bit. Off unless MC7_DB_GATHER=1 (239): stripes over the background in the World Tournament arena went away on the phone with this and P176 off. */
 #ifndef MC7_P131_GATHER_H
 #define MC7_P131_GATHER_H
 #include <stdbool.h>

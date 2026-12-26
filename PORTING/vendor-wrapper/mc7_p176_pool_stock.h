@@ -9,7 +9,7 @@
  * of them gets a pair; anything else goes the old way. What a pair holds does not matter: the host writes the whole range, zeros included, before it is mapped.
  *
  * Sizes are learned: kept from the third request on, more of what is asked for more. At most 48 MiB, none while less than 1200 MiB are free, given back below 900.
- * MC7_POOL_STOCK=<MiB, 0 to 128>, 48 unless set, 0 off. */
+ * MC7_POOL_STOCK=<MiB, 0 to 128>, off unless set (239: with it on, or with P131, Sparking! ZERO showed stripes in one arena). 48 is what 235 to 238 used. */
 #ifndef MC7_P176_POOL_STOCK_H
 #define MC7_P176_POOL_STOCK_H
 #include <vulkan/vulkan.h>
@@ -24,7 +24,7 @@
 #ifndef P176_LOG
 #define P176_LOG LOGI
 #endif
-enum { P176_KINDS = 8, P176_DEEP = 10, P176_MIB = 48, P176_ROOM = 1200, P176_SHORT = 900, P176_LEARN = 3, P176_BIGGEST = 16 };
+enum { P176_KINDS = 8, P176_DEEP = 10, P176_ROOM = 1200, P176_SHORT = 900, P176_LEARN = 3, P176_BIGGEST = 16 };
 struct p176_kind { VkDeviceSize size, bytes; VkBufferUsageFlags usage; uint32_t type; bool address; float asked; unsigned have; struct { VkBuffer buffer; VkDeviceMemory memory; } ready[P176_DEEP]; };
 struct p176_calls {   /* the driver's own; make: a pair as the host's request would get it, false when there is none */
     bool (*make)(VkDevice dev, const struct p176_kind *k, VkBuffer *b, VkDeviceMemory *m);
@@ -35,9 +35,9 @@ static struct { pthread_mutex_t mu; pthread_cond_t work, idle; VkDevice dev; str
     unsigned taken, missed; bool on, running, busy, low; } p176 = { .mu = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER };
 static inline uint64_t p176_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static inline uint32_t p176_mib(const char *s) {
-    if (!s || !*s) return P176_MIB;
+    if (!s || !*s) return 0;
     char *end; const long v = strtol(s, &end, 10);
-    return *end || v < 0 ? (uint32_t)P176_MIB : v > 128 ? 128u : (uint32_t)v;
+    return *end || v < 0 ? 0u : v > 128 ? 128u : (uint32_t)v;
 }
 /* how many of a kind are wanted: its share of the room, by how much of the bytes asked for lately were its */
 static unsigned p176_want(const struct p176_kind *k) {
@@ -105,7 +105,7 @@ static void p176_asked(VkDevice dev, const struct p176_calls *c, VkDeviceSize si
     if (!size || bytes != size || size > (VkDeviceSize)P176_BIGGEST << 20) return;
     pthread_mutex_lock(&p176.mu);
     static int on = -1;
-    if (on < 0) { p176.most = (uint64_t)p176_mib(getenv("MC7_POOL_STOCK")) << 20; on = p176.most > 0; P176_LOG("P176 memory for the game's pools: %s (MC7_POOL_STOCK=<MiB>, 0 off)", on ? "the sizes it asks for again and again are made ahead" : "made when asked for"); }
+    if (on < 0) { p176.most = (uint64_t)p176_mib(getenv("MC7_POOL_STOCK")) << 20; on = p176.most > 0; P176_LOG("P176 memory for the game's pools: %s (MC7_POOL_STOCK=<MiB> asks, 48 as before)", on ? "the sizes it asks for again and again are made ahead" : "made when asked for"); }
     if (on && !p176.dev && !p176.running) {
         p176.dev = dev; p176.c = *c; p176.running = true; pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
         if (pthread_create(&t, &a, p176_main, NULL)) { p176.dev = VK_NULL_HANDLE; p176.running = false; on = 0; }

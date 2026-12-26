@@ -1482,3 +1482,11 @@ Luz: depois de um corte a exposição do próprio jogo ainda muda por 2 a 4 quad
 Os quadros quase brancos 0,1 a 0,5 s depois de carregamentos longos são as transições do próprio jogo: não mexer.
 Ler no próximo log: `P155 one if` (shaders, "se" antes e depois), `P106 too light inside a shot` (deve ser raro), `P154 geometry`, GPU ms nas mesmas cenas.
 Testes: `test_p155.c` (interpretador próprio), `test_p154.c`, `test_tbuf_twins.c` modos `l` e `r`, `settles()` em `test_p103_lvp.c`. Não testado em aparelho.
+
+## 239 STRIPES: P131 e P176 desligadas por padrão
+
+- Listras/quadriculado no fundo da arena do Torneio de Artes Marciais (DB): sumiram no aparelho com `MC7_DB_GATHER=0` e `MC7_POOL_STOCK=0` juntas. 239 = essa combinação sem digitar nada. Qual das duas era, não se sabe.
+- `MC7_DB_GATHER=1` religa a P131; `MC7_POOL_STOCK=48` religa a P176. Não religar por padrão sem a causa achada.
+- O usuário não quer mais testar com "Extra environment": entregar a solução pronta no driver.
+- Aberto: torcida do DB piscando (também com as duas desligadas; não visto nos vídeos); FPS baixo na arena com plateia (GPU 34 a 43 ms). As medições de 47 a 50 fps eram em arenas sem plateia: não comparar com esta.
+- FC na 238: 50,8 fps de mediana em jogo (450 a 800 draws), entre os melhores das versões anteriores (234: 53,6; 235: 52,6).

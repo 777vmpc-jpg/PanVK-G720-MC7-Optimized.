@@ -21,7 +21,7 @@ static bool ask(VkDeviceSize s,uint32_t type,bool address){   /* as the driver d
 static uint64_t held(void){pthread_mutex_lock(&p176.mu);const uint64_t h=p176.held;uint64_t s=0;for(int i=0;i<P176_KINDS;i++)s+=p176.kind[i].have*p176.kind[i].bytes;assert(h==s&&h<=p176.most);pthread_mutex_unlock(&p176.mu);return h;}
 static void *many(void *x){unsigned seed=(unsigned)(uintptr_t)x;for(int i=0;i<250;i++){static const unsigned q[]={64,64,64,32,24,8};ask((VkDeviceSize)q[rand_r(&seed)%6]<<16,0,true);if(!(i%64))held();}return NULL;}
 int main(void){
- assert(p176_mib(NULL)==48&&p176_mib("")==48&&!p176_mib("0")&&p176_mib("20")==20&&p176_mib("999")==128&&p176_mib("x")==48&&p176_mib("-1")==48);
+ assert(!p176_mib(NULL)&&!p176_mib("")&&!p176_mib("0")&&p176_mib("20")==20&&p176_mib("999")==128&&!p176_mib("x")&&!p176_mib("-1"));setenv("MC7_POOL_STOCK","48",1);
  VkBuffer b;VkDeviceMemory m;uint32_t t;bool a;
  assert(!p176_take(D(),4u<<20,0x1ff,&b,&m,&t,&a));
  for(int i=0;i<3;i++)assert(!ask(4u<<20,0,true));

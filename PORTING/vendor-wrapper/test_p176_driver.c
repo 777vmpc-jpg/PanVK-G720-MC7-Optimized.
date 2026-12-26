@@ -54,6 +54,7 @@ static VkDeviceMemory memory(VkBuffer b,uint32_t type,bool address){VkMemoryRequ
  const unsigned n=B(m),k=B(b);assert(atomic_load(&mem_[n].state)==1&&atomic_load(&buf[k].state)==1&&mem_[n].size==q.size&&mem_[n].type==type&&mem_[n].address==address&&mem_[n].exported&&mem_[n].buffer==k&&buf[k].external);
  bool found=false;for(struct tracked_memory *t=memories[memory_bucket(D,m)];t;t=t->next)if(t->memory==m){assert(!found&&t->ahb_export&&t->placed_eligible&&t->heap_accounted&&t->alias_fd==-1&&t->size==q.size);found=true;}assert(found);return m;}
 int main(void){
+ setenv("MC7_POOL_STOCK","48",1);
  D=(VkDevice)&the;the.device=D;the.ahb_enabled=the.map2_enabled=the.heap_telemetry=true;the.memory.memoryTypeCount=2;the.memory.memoryHeapCount=1;
  for(int i=0;i<2;i++)the.memory.memoryTypes[i].propertyFlags=7;
  atomic_store(&native_extbuf,n_ext);

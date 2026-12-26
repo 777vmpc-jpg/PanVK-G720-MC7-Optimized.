@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.238-NOSTOCK-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.239-STRIPES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4065,14 +4065,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL p131_shader(VkDevice dev, const VkShaderMo
         if (w && mc7_spv_validate(w, n, err, sizeof err) != 1) { free(w); w = NULL; }
         VkResult r = VK_ERROR_INITIALIZATION_FAILED;
         if (w) { VkShaderModuleCreateInfo m = *ci; m.pCode = w; m.codeSize = n * 4; r = f(dev, &m, a, out); free(w); }
-        LOGI("P131 DB temporal filter: %s (%u -> %zu words, result %d%s%s; MC7_DB_GATHER=0 off)", r == VK_SUCCESS ? "neighbours read from the textures, no copies in shared memory" : "as the game has it", P131_WORDS, n, r, *err ? ", " : "", err);
+        LOGI("P131 DB temporal filter: %s (%u -> %zu words, result %d%s%s; MC7_DB_GATHER=1 asks)", r == VK_SUCCESS ? "neighbours read from the textures, no copies in shared memory" : "as the game has it", P131_WORDS, n, r, *err ? ", " : "", err);
         if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) return r;
     }
     return f(dev, ci, a, out);
 }
 static PFN_vkVoidFunction p131_wrap(const char *name, PFN_vkVoidFunction real) {
     const char *e = getenv("MC7_DB_GATHER");
-    if (!real || !name || strcmp(name, "vkCreateShaderModule") || (e && !strcmp(e, "0"))) return real;
+    if (!real || !name || strcmp(name, "vkCreateShaderModule") || !e || strcmp(e, "1")) return real;   /* 239: only when asked for */
     PFN_vkCreateShaderModule none = NULL, t = (PFN_vkCreateShaderModule)real;
     return atomic_compare_exchange_strong(&p131_n_sm, &none, t) || none == t ? (PFN_vkVoidFunction)p131_shader : real;
 }
