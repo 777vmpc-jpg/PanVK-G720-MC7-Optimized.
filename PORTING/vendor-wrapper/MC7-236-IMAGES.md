@@ -8,7 +8,7 @@ Base: 235, everything of it kept. One new part, for every game on Peanuts 0.2.2 
 - Sparking! ZERO: 1024 of 1184 pools given at once, 4.3 -> 2.3 ms each; pictures of 100 ms or more 45 (10.3 s) -> 52 (12.3 s): **not better as a whole**. In 19 stalls read with the host's `DM_HITCH_DUMP` the
   drawing thread mostly waits while the game's own thread loads a level or clears its memory. That is the game's code.
 - Its fight ran at 20 to 32 fps (GPU 28 to 48 ms; the 234 run 45 to 58). Another, heavier stage (its ground is a virtual texture; 28 to 42 fps in 190 to 195 too) and a chain of particle shaders seen in none of 17 earlier runs.
-  Menus' GPU times are inside the range of those runs. What costs the time there is not known: it needs a run with `MC7_GPU_PROF=600`.
+  Menus' GPU times are inside the range of those runs. What costs the time there is not known: it needs a run with `DM_VK_GPUPROF=300` and `DM_VK_GPUPROF_LIST=1` (`MC7_GPU_PROF` reaches only host 0.1.11).
 - The app's "Instanced draws" joined nothing in either game.
 
 ## Images made ahead (P178, `mc7_p178_image_stock.h`)
