@@ -1245,6 +1245,12 @@ Só testado aqui, não no aparelho. Não resolve paradas únicas de 0,3 a 0,8 s 
 HUD: barras somem 1 a 3 quadros, voltam e apagam; acontece desde 23/12; não é P62/P69 (nada se desloca) nem 230/231. Causa em aberto. P173 anota os alvos de 8 bits criados na partida (até 40 linhas).
 Ler no próximo log: `P172 vk-replay without a core`, `P173 picture`, e "waited for a core" nas janelas do carregamento.
 
+**Dragon Ball: o que dá para otimizar (estudo de 26/12 sobre os logs da 198, 206, 221 e 228; nenhuma mudança feita).** Pedido: otimizar o DB inteiro, dos menus ao fim.
+- Menus: 289 de 300 quadros no ritmo de 60; a média cai por paradas isoladas de 240 a 360 ms com a `RenderThread 0` do jogo ocupada, sem pipeline nova e quase sem trabalho de gravação. Carga e entrada da luta: 440 a 1050 ms, a mesma thread, mais 800 a 1000 faltas de página.
+- Luta: limite da GPU, 17 a 25 ms. Passe principal 1280x720 (122 + 77) 5 a 6 ms, TAA `721151ec` 1,65 (3,2 antes da P131), `222c5c31` com `0b58fdee` 0,84.
+- P172 não serve: nas 363 janelas dos três logs mais novos (206, 221, 228) só agiria em 1. P168 e P163 também não: `6ebe5aed`, `85574393` e `05b25b6e` têm no máximo 2 ciclos no malioc, e as constantes fixas já são grátis.
+- Falta: os shaders de material do passe principal (temos 8 de 53, 25 % do custo medido; o maior, `1cf99bf8546ce9a9`, não). Pedir uma luta curta com `MC7_SHADER_DUMP=1`.
+
 **231 no aparelho (26/12, 09:24):** partida 57 a 60 fps (GPU 13 a 14 ms), cenas 31 a 44; P171 aprendeu vermelho 0,83 e azul 0,36 a 0,37. Sem [RED], nenhum desenho pulado.
 **Cenas:** não há trava de 30 (o host troca os três 30 por 60). Orçamento 29 ms de GPU: 3D 16,7, tela cheia 12,6; 2,69 M vértices contra 1,12 M na partida. Baixar a resolução não resolve. Com os núcleos grandes a 2500 MHz
 ou menos a partida fica em 45 fps, a 3250 MHz em 58,5; causa do limite não provada. O usuário não quer Termux nem Wild Boost.
