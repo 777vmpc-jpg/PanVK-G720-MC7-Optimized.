@@ -1237,6 +1237,12 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 238 NOSTOCK: P178 desligada por padrão
+
+- O usuário: o quadriculado preto na luta do DB apareceu na 236. A única mudança de funcionamento da 236 foi a P178; causa não identificada (laço da 236? handle reaproveitado em tabela por `VkImage`? nada no log).
+- 238: `MC7_IMAGE_STOCK` ausente = desligada (imagens como na 235). `MC7_IMAGE_STOCK=1024` religa só para investigar. Não religar por padrão sem a causa achada e um teste no aparelho na mesma luta.
+- Ganho perdido: imagem nova no DB 0,70 -> 0,44 ms.
+
 ## 237 STOCK: a thread `mc7-images` da 236 entrava em laço (erro meu)
 
 - **Medido (236 no aparelho):** com o estoque cheio ela destruía e refazia a mesma imagem sem parar: DB 184 mil imagens em 53 s, FC 124 mil. FC na partida caiu de 55-60 para 25-43 fps (GPU 13,5 -> 18,5 ms, gravação 12 -> 20 ms; quadros >= 100 ms 25 -> 76).

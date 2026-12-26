@@ -1,7 +1,7 @@
-name: MC7 237 stock driver policy
+name: MC7 238 nostock driver policy
 on:
   push:
-    branches: [mali/mc7-237-stock]
+    branches: [mali/mc7-238-nostock]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

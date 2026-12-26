@@ -8,7 +8,8 @@
  * the same in every field gets one, anything else goes the old way. Which descriptions: those seen twice in this run, as many as were asked for within two seconds; and those of the runs before, kept
  * in a small file for each game, so that the first menu finds its images too.
  *
- * MC7_IMAGE_STOCK=<images, 0 to 4096>, 1024 unless set, 0 off. */
+ * Off unless asked (238): on the phone, from 236 on, Sparking! ZERO showed a rectangle of small black shapes in the fight, never before. Why is not known.
+ * MC7_IMAGE_STOCK=<images, 1 to 4096> turns it on (1024 was 236's and 237's). */
 #ifndef MC7_P178_IMAGE_STOCK_H
 #define MC7_P178_IMAGE_STOCK_H
 #include <vulkan/vulkan.h>
@@ -44,9 +45,9 @@ static struct { pthread_mutex_t mu; pthread_cond_t work, idle; VkDevice dev; str
     atomic_uint given, missed, ahead; atomic_uint_fast64_t missed_us, ahead_us; uint64_t looked, saved; bool running, low, dirty; } p178 = { .mu = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER, .dir = -1 };
 static inline uint64_t p178_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u; }
 static inline uint32_t p178_most(const char *s) {
-    if (!s || !*s) return P178_ALL;
+    if (!s || !*s) return 0;
     char *end; const long v = strtol(s, &end, 10);
-    return *end || v < 0 ? (uint32_t)P178_ALL : v > 4096 ? 4096u : (uint32_t)v;
+    return *end || v < 0 ? 0u : v > 4096 ? 4096u : (uint32_t)v;
 }
 static uint64_t p178_hash(const void *p, size_t n, uint64_t h) { for (const uint8_t *b = p; n--; b++) { h ^= *b; h *= UINT64_C(0x100000001b3); } return h; }
 #define P178_SEED UINT64_C(0xcbf29ce484222325)
@@ -196,7 +197,7 @@ static void p178_begin(VkDevice dev, const struct p178_calls *c, int dir) {
     const unsigned known = p178.known; const bool ok = p178.running;
     if (!ok) { free(p178.kind); p178.kind = NULL; p178.dev = VK_NULL_HANDLE; p178.dir = -1; p178.n = p178.known = 0; memset(p178.slot, 0, sizeof p178.slot); memset(p178.want, 0, sizeof p178.want); if (dir >= 0) close(dir); }
     pthread_mutex_unlock(&p178.mu);
-    if (ok) P178_LOG("P178 images made before they are asked for: up to %u, %u kinds known from before (MC7_IMAGE_STOCK=<images>, 0 off)", most, known);
+    if (ok) P178_LOG("P178 images made before they are asked for: up to %u, %u kinds known from before (MC7_IMAGE_STOCK)", most, known);
 }
 /* the host's request, as it would go to ARM's driver */
 static VkResult p178_create(PFN_vkCreateImage create, VkDevice dev, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
