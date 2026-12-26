@@ -1237,6 +1237,18 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 235 DARK (P175, P176, P177): menus, piscada ao sair da partida, sombra mais preta
+
+- **Menu do FC:** o nosso `DM_VK_PREWARM_MAX=1024` cortava a lista (1244 a 1293 chaves; 441 das 1024 inúteis): as mais novas nunca eram preparadas em nenhuma run. 64 pipelines dentro de quadros na 234 = 4,5 s. Agora 4096.
+- **P176 (todo jogo):** estoque de pares buffer + memória AHB dedicada nos tamanhos que se repetem, feito por thread própria (`mc7-pools`); até 48 MiB, zero com menos de 1200 MiB livres. `MC7_POOL_STOCK=0` desliga.
+- **P177:** a leitura de `/proc/self/maps` antes de cada mapa (0,65 ms) nunca recusou nada: depois de 64 certas, 1 em 32.
+- DB, 1024 colocações: alocação 1955 ms, proteções 545, cópia 708, mapas 1041. Esperado cerca de 60 % a menos (conta, não medido). O DB usa o caminho AHB dedicado (`X7`), não o mremap.
+- **Piscada:** `level.vert`: `own_.z` virou um caminho de 5 quadros (0 partida, 1 menu); nível preso acima de 1 desce devagar. Teste `leaves` (P235): salto da tela inteira 8,7 -> 2,0 de 255.
+- **P175:** sombra de jogadores e trave 50 % mais escura, só nos 4 shaders do gramado (`95a95d7d`, `7bfafd11`, `24c5f6fa`, `7610bc91`; ladrilho 40x60 e 24). Luz fora da sombra igual ao bit. `MC7_FC_SHADOW_DARK`.
+  Dois mapas: `105A005C` (jogadores e trave) e `105A005A` (estádio); fica o menor. Se ficar preta demais: 30.
+- Sem alavanca achada: quadros de 370 a 690 ms do DB com a `RenderThread 0` ocupada; carga de GPU das cenas do FC.
+- Detalhes: `PORTING/vendor-wrapper/MC7-235-DARK.md`.
+
 ## 234 SHADOW (P174, P150 e P148 de volta): trava do app desfeita; sombras no gramado
 
 - **Na 233 o P174 nunca rodou:** nas duas runs o app prendia o vk-replay no cpu7 (chave ligada ou regra dele para janela fora da frente). DB com GPU e MHz iguais: preso 4 a 9 fps a menos (185 janelas x 299 livres).

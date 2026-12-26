@@ -66,6 +66,9 @@ layout(constant_id=3) const uint HIGH=0u;
 // camera to the next; what was shown still had it a tenth darker in every scene and replay than in play (SCENE, meant for shirts, faces and the sun on them), up to a fifth with VIEW, and its colour
 // as each camera had it: olive behind the goal, cold green in a celebration in the shade. Now SCENE leaves the pitch alone, VIEW is smaller for it, and its red and blue are taken HUE of the way to
 // what play has shown in this match (nothing until play was seen), at a cut at once, inside a shot by at most HUE_STEP a picture (x.w and y.w: the last picture's own, for a cut the six parts do not tell). All else is computed from the pitch as before, so it stays as it was.
+// 235: a blink when the game is paused, left, or a match ends. Half a second after the last scene its level was held whatever followed (234 run: 1.226 for fourteen pictures, 1.08 to 0.94 asked for), and the
+// picture that was no longer the match's went from play's level and curve to the game's own at once. Now a level above 1 that is held comes down when clearly less is asked for (LESS_BY), never below 1, by LEAVE a picture;
+// and own_.z is a way of five pictures, 0 the match's to 1 the menu's: level, kind and colour go along, the curve changes at its end. At a cut it is all there at once, as before.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint is; } kind_;   // 1 replay, cutscene or close shot; 2 a scene was drawn since the last picture; 4 none for half a second; 8 a menu
@@ -135,7 +138,7 @@ vec2 again(float a,float b,vec2 was){
   vec3 p=parts(a),q=parts(b),r=parts(was.x),s=parts(was.y);float k=(dot(p,r)+dot(q,s))/max(dot(r,r)+dot(s,s),1.0);
   return vec2(dot(abs(p-k*r)+abs(q-k*s),vec3(1.0))/max(dot(p+q,vec3(1.0)),30.0),k);
 }
-const float SETTLE=8.0,EARLY=4.0;
+const float SETTLE=8.0,EARLY=4.0,WAY=0.2,LEAVE=0.024,LESS_BY=0.05;
 bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
 const float VIEW_SAME=0.08,TOP_SAME=1.45,HUE=0.85,HUE_LOW=0.75,HUE_HIGH=1.25,HUE_STEP=0.01,HUE_CUT=0.02;   // 231
 shared vec2 hues[108];shared vec4 sums[108];shared vec3 part[108][2];shared vec4 high[108];
@@ -166,9 +169,11 @@ void main(){
   float kind=v.y>=0.0&&v.y<=2001.0?clamp(v.y-2.0*floor(v.y*0.5),0.0,1.0):0.0;   // 221: the third is how much of a replay or scene this is, 0 to 1 (P161)
   vec2 h=State(uvec2(LOW,HIGH)).z.zw;                        // 231: the pitch's red and blue, two numbers in one: red in 1024ths, half of blue as the rest
   h=h.x>=0.5&&h.x<=1.5&&h.y>=0.5&&h.y<=1.5?h:vec2(1.0);
+  float way=State(uvec2(LOW,HIGH)).x.z;if(!(way>0.0&&way<=1.0))way=0.0;   // 235: how far this has gone from the match to a menu
+  h=mix(h,vec2(1.0),way);
   float both=floor(h.x*1024.0+0.5)+0.5*h.y;
-  level=ok?vec4(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x,kind,both):vec4(1.0,1.0,0.0,1024.5);
-  gl_Position.z=State(uvec2(LOW,HIGH)).x.z==1.0?0.0:1.0;    // 214: with a viewport of two depths (nothing drawn for a while) this picks the menus' curve or play's; else both are the same
+  level=ok?vec4(mix(vec2(v.x,g>=FLOOR_PITCH&&g<=RISE?g:v.x),vec2(1.0),way),kind*(1.0-way),both):vec4(1.0,1.0,0.0,1024.5);
+  gl_Position.z=way==1.0?0.0:1.0;    // 214: with a viewport of two depths (nothing drawn for a while) this picks the menus' curve or play's; else both are the same
 #else
 #ifdef LIGHT
   int me=int(gl_LocalInvocationIndex);
@@ -191,12 +196,12 @@ void main(){
   float a=pack(top/224.0),b=pack(low/208.0);
 #ifdef HELD
   vec4 was=State(uvec2(LOW,HIGH)).v;
-  bool cut=false,have=was.x>=FLOOR&&was.x<=RISE&&was.y>=0.0&&was.y<=2001.0;      // false for not a number
+  bool cut=false,anew=false,have=was.x>=FLOOR&&was.x<=RISE&&was.y>=0.0&&was.y<=2001.0;      // false for not a number
   if(have){
     float last=floor(was.y*0.5),old=clamp(was.y-2.0*last,0.0,1.0);
     vec3 d=abs(parts(a)-parts(was.z))+abs(parts(b)-parts(was.w));
     float far=(d.x+d.y+d.z)/1530.0;
-    cut=far>=SNAP&&last>=1.0;
+    anew=far>=SNAP;cut=anew&&last>=1.0;
     if(far<=(old==kind?CUT:CUT_KIND)){               // the same shot
       age=min(last+1.0,1000.0);
       if(age>=5.0)kind=clamp(kind,old-1.0/45.0,old+1.0/45.0);         // (the kind can come a picture or two after the cut)
@@ -209,13 +214,13 @@ void main(){
   if(!(own_.x>=0.01&&own_.x<=1.0&&own_.y>=0.0&&own_.y<=LEARN))own_=vec4(OWN,0.0,0.0,0.0);
   if((kind_.is&2u)!=0u)then.xy=vec2(a,b);
   bool lapsed=(kind_.is&4u)!=0u,off=false;
-  if(lapsed){float u=again(a,b,then.xy).x;off=u>0.25||(cut&&u>0.20)||(own_.z==1.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
+  if(lapsed){float u=again(a,b,then.xy).x;off=u>0.25||(cut&&u>0.20)||(own_.z>0.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
   float over=weight/1296.0,view=smoothstep(0.03,0.10,over);
   bool learn=false;
   if((kind_.is&8u)!=0u)own_.y=0.0;
   else if(off)own_.y=max(own_.y-4.0,0.0);
   else if(!lapsed&&kind==0.0&&age>=5.0&&over>0.5){learn=true;own_.y=min(own_.y+1.0,LEARN);own_.x+=(clamp(pitch,0.03,0.9)-own_.x)/own_.y;}
-  own_.z=off?1.0:0.0;
+  own_.z=clamp(own_.z,0.0,1.0);own_.z=anew||!have?(off?1.0:0.0):off?min(own_.z+WAY,1.0):max(own_.z-WAY,0.0);if(own_.z>0.99)own_.z=1.0;else if(own_.z<0.01)own_.z=0.0;
 #endif
   // exact beside the count of pictures in one number
   kind=min(floor(kind*1024.0+0.5)/1024.0,1.0);
@@ -254,7 +259,10 @@ void main(){
   to+=down*min(now-to,0.0)+back*max(now-to,0.0);if(two)field_to+=down*min(field_now-field_to,0.0)+back*max(field_now-field_to,0.0);
   // 230: just after a cut there is nothing yet for the eye to hold on to: a picture that asks for less gets it at once, whatever changed in it (not in a dissolve or a wipe: there age is 0)
   if(have&&!cut&&age>=1.0&&age<=EARLY){if(now<to-STILL)to=now;if(two&&field_now<field_to-STILL)field_to=field_now;}
-  if(lapsed&&have){to=was.x;if(two)field_to=last.z;}
+  if(lapsed&&have){
+    to=now<was.x-LESS_BY?max(max(now,min(was.x,1.0)),was.x-LEAVE):was.x;
+    if(two)field_to=field_now<last.z-LESS_BY?max(max(field_now,min(last.z,1.0)),last.z-LEAVE):last.z;
+  }
   // 231: the pitch's colour. `shown`: with the red the pixel shader takes from a pitch held back (P152)
   vec4 tint=State(uvec2(LOW,HIGH)).z;float red=1.0-0.12*(1.0-min(field_to,1.0));
   bool known=tint.x>0.4&&tint.x<1.2&&tint.y>0.1&&tint.y<1.0,held=tint.z>=HUE_LOW&&tint.z<=HUE_HIGH&&tint.w>=HUE_LOW&&tint.w<=HUE_HIGH;

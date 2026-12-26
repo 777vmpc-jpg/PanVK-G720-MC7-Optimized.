@@ -1,0 +1,72 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; P175: a small shader with the form of FC 27's pitch, written for the test: the lesser of two shadows (in_.x players and goal, in_.y the stadium), three sums with haze (in_.w)
+OpCapability Shader
+%glsl = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %in_ %out_
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %in_ Location 0
+OpDecorate %out_ Location 0
+OpDecorate %map DescriptorSet 0
+OpDecorate %map Binding 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%int = OpTypeInt 32 1
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%pi4 = OpTypePointer Input %v4
+%po4 = OpTypePointer Output %v4
+%pf = OpTypePointer Function %float
+%img = OpTypeImage %float 2D 1 0 0 1 Unknown
+%simg = OpTypeSampledImage %img
+%pimg = OpTypePointer UniformConstant %simg
+%in_ = OpVariable %pi4 Input
+%out_ = OpVariable %po4 Output
+%map = OpVariable %pimg UniformConstant
+%c0 = OpConstant %float 0
+%c1 = OpConstant %float 1
+%c24 = OpConstant %float 24
+%c40 = OpConstant %float 40
+%c60 = OpConstant %float 60
+%half = OpConstant %float 0.5
+%third = OpConstant %float 0.25
+%main = OpFunction %void None %fn
+%e = OpLabel
+%F = OpVariable %pf Function
+%T = OpVariable %pf Function
+%i = OpLoad %v4 %in_
+%d = OpCompositeExtract %float %i 0
+%s = OpCompositeExtract %float %i 1
+%c = OpCompositeExtract %float %i 2
+%a = OpCompositeExtract %float %i 3
+%u = OpFMul %float %c %c24
+%v = OpFMul %float %d %c24
+%x = OpFMul %float %c %c40
+%y = OpFMul %float %c %c60
+%uv = OpCompositeConstruct %v2 %u %v
+%si = OpLoad %simg %map
+%g = OpImageDrefGather %v4 %si %uv %x
+OpStore %F %c1
+OpStore %T %d
+OpStore %F %d
+%o = OpExtInst %float %glsl NClamp %s %c0 %c1
+%m = OpExtInst %float %glsl NMin %o %d
+OpStore %T %m
+%l = OpLoad %float %T
+OpStore %F %l
+%r0 = OpLoad %float %F
+%r1 = OpFAdd %float %r0 %half
+%r = OpFMul %float %c %r1
+%gg = OpFMul %float %r %half
+%b = OpFMul %float %r %third
+%n0 = OpFNegate %float %a
+%h0 = OpExtInst %float %glsl Fma %r %n0 %r
+%n1 = OpFNegate %float %a
+%h1 = OpExtInst %float %glsl Fma %gg %n1 %gg
+%n2 = OpFNegate %float %a
+%h2 = OpExtInst %float %glsl Fma %b %n2 %b
+%w = OpCompositeConstruct %v4 %h0 %h1 %h2 %c1
+OpStore %out_ %w
+OpReturn
+OpFunctionEnd

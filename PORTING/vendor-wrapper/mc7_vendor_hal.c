@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.234-SHADOW-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.235-DARK-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1433,6 +1433,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     LOGI("P40 startup: SDK=%d device created, texture probe pending=%d",sdk,d->probe_etc_pending);
     return r;
 }
+static void pending_end(VkDevice dev);
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     VkDevice dev, const VkAllocationCallbacks *alloc)
 {
@@ -1449,6 +1450,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_destroy_device(
     p84_forget_device(dev);
     bc_destroy_device(dev);
     p76_stop_device(dev);
+    pending_end(dev);   /* P176: what was made ahead */
     LOGI("P77 duplicate global barriers removed=%llu",(unsigned long long)atomic_load(&p77_saved));
     pthread_mutex_lock(&memory_lock);
     for(unsigned bucket=0;bucket<4096;bucket++){
@@ -1573,7 +1575,26 @@ static _Thread_local struct {
     VkBuffer buffer;
     VkMemoryRequirements req;
     bool has_req;
+    VkDeviceMemory memory;   /* P176: made ahead with this buffer, not yet asked for */
+    uint32_t type;
+    bool address;
+    VkDeviceSize size;
+    VkBufferUsageFlags usage;
 } pending_guest;
+#include "mc7_p176_pool_stock.h"
+static void pending_clear(void)
+{
+    if(pending_guest.memory){
+        PFN_vkFreeMemory fr=(PFN_vkFreeMemory)r56_cached_proc(pending_guest.dev,"vkFreeMemory");
+        if(fr)fr(pending_guest.dev,pending_guest.memory,NULL);
+    }
+    memset(&pending_guest,0,sizeof(pending_guest));
+}
+static void pending_end(VkDevice dev)
+{
+    if(pending_guest.dev==dev)pending_clear();
+    p176_end(dev);
+}
 static const VkBufferUsageFlags guest_usage =
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|
     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|
@@ -1585,7 +1606,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
 {
     PFN_vkCreateBuffer fn=(PFN_vkCreateBuffer)r56_cached_proc(dev,"vkCreateBuffer");
     if(!fn)return VK_ERROR_INITIALIZATION_FAILED;
-    memset(&pending_guest,0,sizeof(pending_guest));
+    pending_clear();
     /* Ordinary buffers cannot enter the placed-memory export path. Avoid
      * taking the tracking lock or querying Android for those allocations. */
     if(info->pNext||info->flags||info->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
@@ -1617,13 +1638,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_buffer(VkDevice dev,
         pthread_mutex_unlock(&memory_lock);
     }
     if(!exportable)return fn(dev,info,alloc,out);
+    if(!alloc&&p176_take(dev,info->size,info->usage,out,&pending_guest.memory,&pending_guest.type,&pending_guest.address)){
+        pending_guest.dev=dev;pending_guest.buffer=*out;pending_guest.size=info->size;pending_guest.usage=info->usage;
+        atomic_store(&export_stage,2);return VK_SUCCESS;
+    }
     VkExternalMemoryBufferCreateInfo ex={.sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
         .handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
     VkBufferCreateInfo ci=*info;ci.pNext=&ex;
     atomic_store(&export_stage,1);
     VkResult r=fn(dev,&ci,alloc,out);
     atomic_store(&export_result,r);
-    if(r==VK_SUCCESS){pending_guest.dev=dev;pending_guest.buffer=*out;atomic_store(&export_stage,2);}
+    if(r==VK_SUCCESS){pending_guest.dev=dev;pending_guest.buffer=*out;pending_guest.size=info->size;pending_guest.usage=info->usage;atomic_store(&export_stage,2);}
     else if(r==VK_ERROR_INVALID_EXTERNAL_HANDLE||r==VK_ERROR_FORMAT_NOT_SUPPORTED||r==VK_ERROR_FEATURE_NOT_PRESENT||r==VK_ERROR_EXTENSION_NOT_PRESENT)
         r=fn(dev,info,alloc,out);
     return r;
@@ -1639,7 +1664,7 @@ static VKAPI_ATTR void VKAPI_CALL bridge_buffer_req(VkDevice dev,VkBuffer buffer
 }
 static VKAPI_ATTR void VKAPI_CALL bridge_destroy_buffer(VkDevice dev,VkBuffer buffer,const VkAllocationCallbacks *alloc)
 {
-    if(pending_guest.dev==dev&&pending_guest.buffer==buffer)memset(&pending_guest,0,sizeof(pending_guest));
+    if(pending_guest.dev==dev&&pending_guest.buffer==buffer)pending_clear();
     PFN_vkDestroyBuffer fn=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
     if(fn)fn(dev,buffer,alloc);
 }
@@ -1693,6 +1718,34 @@ static void p40_zero_new_memory(VkDevice dev,const VkMemoryAllocateInfo *info,Vk
     uint64_t n=atomic_fetch_add(&zeroed_n,1)+1,b=atomic_fetch_add(&zeroed_bytes,info->allocationSize)+info->allocationSize;
     if(n<=2||!(n&255u))LOGI("P40 zeroed allocations: %llu (%llu MiB)",(unsigned long long)n,(unsigned long long)(b>>20));
 }
+/* P176: the pair bridge_create_buffer, bridge_buffer_req and bridge_allocate would make for the host */
+static void p176_drop(VkDevice dev,VkBuffer b,VkDeviceMemory mem)
+{
+    PFN_vkDestroyBuffer db=(PFN_vkDestroyBuffer)r56_cached_proc(dev,"vkDestroyBuffer");
+    PFN_vkFreeMemory fr=(PFN_vkFreeMemory)r56_cached_proc(dev,"vkFreeMemory");
+    if(b&&db)db(dev,b,NULL);
+    if(mem&&fr)fr(dev,mem,NULL);
+}
+static bool p176_make(VkDevice dev,const struct p176_kind *k,VkBuffer *b,VkDeviceMemory *mem)
+{
+    PFN_vkCreateBuffer cb=(PFN_vkCreateBuffer)r56_cached_proc(dev,"vkCreateBuffer");
+    PFN_vkGetBufferMemoryRequirements rq=(PFN_vkGetBufferMemoryRequirements)r56_cached_proc(dev,"vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory al=(PFN_vkAllocateMemory)r56_cached_proc(dev,"vkAllocateMemory");
+    if(!cb||!rq||!al)return false;
+    *b=VK_NULL_HANDLE;*mem=VK_NULL_HANDLE;
+    VkExternalMemoryBufferCreateInfo xb={.sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
+    VkBufferCreateInfo ci={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.pNext=&xb,.size=k->size,.usage=k->usage,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+    if(cb(dev,&ci,NULL,b)!=VK_SUCCESS)return false;
+    VkMemoryRequirements mr={0};rq(dev,*b,&mr);
+    VkMemoryAllocateFlagsInfo af={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+    VkMemoryDedicatedAllocateInfo ded={.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,.pNext=k->address?&af:NULL,.buffer=*b};
+    VkExportMemoryAllocateInfo ex={.sType=VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,.pNext=&ded,.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
+    VkMemoryAllocateInfo ai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.pNext=&ex,.allocationSize=mr.size,.memoryTypeIndex=k->type};
+    if(mr.size==k->bytes&&k->type<32&&(mr.memoryTypeBits&(1u<<k->type))&&al(dev,&ai,NULL,mem)==VK_SUCCESS)return true;
+    p176_drop(dev,*b,VK_NULL_HANDLE);*b=VK_NULL_HANDLE;*mem=VK_NULL_HANDLE;
+    return false;
+}
+static const struct p176_calls p176_native={p176_make,p176_drop,r105_available_mib};
 static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
     VkDevice dev, const VkMemoryAllocateInfo *info,
     const VkAllocationCallbacks *alloc, VkDeviceMemory *out)
@@ -1722,17 +1775,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_allocate(
         pending_guest.req.size==info->allocationSize&&info->memoryTypeIndex<32&&
         (pending_guest.req.memoryTypeBits&(1u<<info->memoryTypeIndex));
     VkBuffer buffer=pending_guest.buffer;
-    memset(&pending_guest,0,sizeof(pending_guest));
     const VkBaseInStructure *p=(const VkBaseInStructure *)info->pNext;
     bool flags_ok=!p||(p->sType==VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO&&!p->pNext&&
         ((const VkMemoryAllocateFlagsInfo *)p)->flags==VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT);
     bool exported=m&&ahb&&candidate&&flags_ok;
-    if(exported){
+    /* P176: the memory was made with the buffer, by the same call with the same numbers */
+    const VkDeviceSize guest_size=pending_guest.size;const VkBufferUsageFlags guest_use=pending_guest.usage;
+    const bool ready=exported&&!alloc&&pending_guest.memory&&pending_guest.type==info->memoryTypeIndex&&pending_guest.address==(p!=NULL);
+    if(ready){*out=pending_guest.memory;pending_guest.memory=VK_NULL_HANDLE;}
+    pending_clear();
+    if(ready){atomic_store(&export_stage,4);atomic_store(&export_result,0);atomic_fetch_add(&export_count,1);
+        p176_asked(dev,&p176_native,guest_size,info->allocationSize,guest_use,info->memoryTypeIndex,p!=NULL,true);
+    }else if(exported){
         VkMemoryDedicatedAllocateInfo ded={.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,.pNext=info->pNext,.buffer=buffer};
         VkExportMemoryAllocateInfo ex={.sType=VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,.pNext=&ded,.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
         VkMemoryAllocateInfo ai=*info;ai.pNext=&ex;
         atomic_store(&export_stage,3);r=fn(dev,&ai,alloc,out);atomic_store(&export_result,r);
-        if(r==VK_SUCCESS){atomic_store(&export_stage,4);atomic_fetch_add(&export_count,1);}
+        if(r==VK_SUCCESS){atomic_store(&export_stage,4);atomic_fetch_add(&export_count,1);if(!alloc)p176_asked(dev,&p176_native,guest_size,info->allocationSize,guest_use,info->memoryTypeIndex,p!=NULL,false);}
     }else {
         /* Whole-allocation maps are also valid before a resource is bound.
          * NXNative's runtime first allocation is unbound, unlike readiness.
@@ -2156,11 +2215,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_map2(
     else atomic_fetch_add_explicit(&mc7_fast_fallbacks,1,memory_order_relaxed);
     bool source_ok=fast||m->alias_fd>=0,target_ok=fast;
     static atomic_uint_fast64_t p3_text_ok,p3_text_fail;
+    /* P177 (118.40.235): the text of /proc/self/maps read before each map, 0.65 ms of the drawing thread each time. In no log so far did it refuse one, and the bytes come
+     * from a descriptor that was itself compared with the driver's map. After 64 in a row that were right, one in 32 is read; one refusal, and all are again. */
+    static atomic_uint p177_right;
+    if(!fast&&m->alias_fd>=0){
+        const unsigned k=atomic_fetch_add_explicit(&p177_right,1,memory_order_relaxed);
+        if(k>=64&&(k&31u))fast=source_ok=target_ok=true;
+        if(k==64)LOGI("P177 placed maps: 64 checked and right, from here one in 32");
+    }
     if(!fast){
         bool valid=r49_maps_validate(src,dst,len,m->alias_fd>=0,&source_ok,&target_ok);
         if(valid)atomic_fetch_add_explicit(&p3_text_ok,1,memory_order_relaxed);
         else {
             atomic_fetch_add_explicit(&p3_text_fail,1,memory_order_relaxed);
+            atomic_store_explicit(&p177_right,0,memory_order_relaxed);
             target_ok=false;
         }
     }
@@ -2461,6 +2529,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p132_aniso.h"
 #include "mc7_p138_coords.h"
 #include "mc7_p148_shadow_edge.h"
+#include "mc7_p175_shadow_dark.h"
 #include "mc7_p154_geometry.h"
 #include "mc7_p155_one_if.h"
 #include "mc7_p163_lean.h"
@@ -2888,6 +2957,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
             static atomic_uint mods;const unsigned k=atomic_fetch_add(&mods,1)+1;
             if(k==1||!(k&(k-1)))LOGI("P150 shadow map: %u pixel shaders ask it for its size (%u reads in this one)",k,reads);}
     }
+    /* P175 (118.40.235): the shadows of players and goal on the pitch, darker (mc7_p175_shadow_dark.h). On the game's own words: the parts below change their form */
+    uint32_t *dk=NULL;
+    static atomic_int dk_on=-1;int dko=atomic_load(&dk_on);
+    if(dko<0&&nx_compat_mode()&&getenv("DM_TEMP")){
+        const bool fc=p1_title("/0100C49025D3E000");dko=fc?(int)p175_percent(getenv("MC7_FC_SHADOW_DARK")):0;atomic_store(&dk_on,dko);
+        if(fc)LOGI("P175 shadows on FC's pitch: %d %% darker where no sun comes through (MC7_FC_SHADOW_DARK, 0 to 90, 0 off)",dko);}
+    if(dko>0&&ci&&ci->pCode&&!(ci->codeSize%4)){
+        size_t dn=0;dk=p175_dark(ci->pCode,ci->codeSize/4,(uint32_t)dko,&dn);
+        if(dk){m=*ci;m.pCode=dk;m.codeSize=dn*4;ci=&m;
+            static atomic_uint mods;LOGI("P175 shadows on the pitch: shader %u (%016llx)",atomic_fetch_add(&mods,1)+1,(unsigned long long)h);}
+    }
     /* P138 (118.40.207): FC 27's pixel shaders read their textures without a test in front (mc7_p138_coords.h) */
     uint32_t *pc=NULL;
     static atomic_int pc_on=-1;int pco=atomic_load(&pc_on);
@@ -3169,7 +3249,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
         if(pw)mc7_bg69_put(*out,h,pw,pn);
     }
     free(lg);free(ce);free(uw);free(ta);free(tb);free(sb);   /* (after the last use of ci, which may point at them) */
-    free(ed);free(pr);free(le);free(nb);free(oi);free(wr);free(pc);free(sg);
+    free(ed);free(pr);free(le);free(nb);free(oi);free(wr);free(pc);free(dk);free(sg);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
     if(r==VK_SUCCESS&&out&&original&&p170_on())p170_note(*out,p170_module(original->pCode,original->codeSize/4));
