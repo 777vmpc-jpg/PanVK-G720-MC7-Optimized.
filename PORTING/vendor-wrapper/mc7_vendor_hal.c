@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.226-NORMAL-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.227-CROWD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -5579,6 +5579,9 @@ static void p59_gpu_prof(const char *build){
     if(nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_0221(build)){
         setenv("DM_VK_PRESENT_PREWAIT","0",0);
         LOGI("P162 FC picture handed over without waiting for it: DM_VK_PRESENT_PREWAIT=%s (1: as the app has it)",getenv("DM_VK_PRESENT_PREWAIT"));
+        /* P167 (118.40.227): the mirror of the crowd's tables leaves those of 4-byte texels, its colours, to the host (mc7_tbuf_mirror.h) */
+        setenv("MC7_TM_FOUR","0",0);
+        LOGI("P167 FC crowd's colour tables: %s (MC7_TM_FOUR=1 as before)",strcmp(getenv("MC7_TM_FOUR"),"0")?"mirrored where they are found":"the host's own bytes");
     }
     p78_host_pool(build);
     p108_host_scan(build);

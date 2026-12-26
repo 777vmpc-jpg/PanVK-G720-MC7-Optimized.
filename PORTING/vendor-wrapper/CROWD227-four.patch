@@ -1,0 +1,14 @@
+diff --git a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+index 486bf0c..c542783 100644
+--- a/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
++++ b/PORTING/vendor-wrapper/mc7_tbuf_mirror.h
+@@ -678,0 +679,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_cimg(VkDevice dev,const VkImageCrea
++        /* 118.40.227: a table of 4-byte texels (the people's and their cards' colours, written by the CPU) is left to the host. In the 226 run its bytes were found at a
++         * place that is not its own, twice, and the crowd was drawn in whatever the GPU wrote there; in the 58 runs before it, up to 4239 uploads each, it had never been
++         * found, and its colours were right. MC7_TM_FOUR=0 is set by the driver for FC 27. */
++        const char *four=bpt==4?getenv("MC7_TM_FOUR"):NULL;
++        if(four&&!strcmp(four,"0")){
++            static atomic_int told;
++            if(atomic_fetch_add(&told,1)<6)LOGI("P167 crowd: image 16384x%u (4-byte texels, VkFormat %d) is the host's own",ci->extent.height,(int)ci->format);
++            bpt=0;
++        }

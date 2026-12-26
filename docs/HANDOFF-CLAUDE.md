@@ -1237,6 +1237,13 @@ Testes: `test_p154.c`. Não testado em aparelho; se der ganho, estudar levar par
 Teste 1 rodou no aparelho: Termux acessa a GPU; parou no 95º shader (escrita em buffer derrubou a GPU). `9d6361aacc5ba0cc` (sombra suave) 7,6 ms em tela cheia, estável por 20 s. Valores 0,000 não valem (cortados).
 Teste 2 (`mc7-teste2.sh`): original x driver, 3 conjuntos de dados, retoma depois de falha. Usar para escolher o que otimizar no passo principal das cenas (perfil da 197: 14,4 ms com só 82 desenhos, profundidade dos mesmos objetos 0,8 ms -> peso nos pixels).
 
+## 118.40.227 — FC: cores da torcida trocadas (P167)
+226 no aparelho (21:22, 48 s de partida, 2 fotos): torcida em verde-limão, rosa e azul ao acaso; "nada de ganho de fps".
+Causa: o espelho P47 ligou a tabela 16384x16 de **4 bytes** (cores de pessoas e cartões) a um endereço que não é o dela (`search 7` e `search 17`, 1 endereço cada, 0 da própria cópia da GPU) e passou a desenhar o que a GPU grava ali. Em 59 registros desde a 173 só nesse ela foi ligada. Controle: 17:37 (219), mesma abertura, 897 envios sem ligar, mosaico certo; outras com 919 a 4239 envios também sem ligar. É loteria da posição na memória: não veio da 226.
+P167: `MC7_TM_FOUR=0` no FC (posto junto do P162); `mc7_tm_cimg` não segue imagem de 4 bytes por texel. `CROWD227-four.patch`: o CI desfaz 227, 216, 201, 164 nessa ordem. Teste `test_tbuf_four.c` (1 mostra o defeito, 0 a correção). Os testes travados usam R32_SFLOAT de 4 bytes: por isso é variável e não regra fixa.
+Ver no próximo log: `P167 crowd: image 16384x16 (4-byte texels, VkFormat N)`; `images mapped` 3 a 4, nenhuma de 4 bytes. Se a torcida errar de novo, olhar a segunda tabela 16384x16 de 8 bytes.
+FPS na 226: partida 50 fps (GPU 16 ms); cenas GPU 21 a 40 ms, 16 a 40 fps, igual às anteriores. Na abertura há quadros de 100 a 290 ms com até 5009 faltas de página e replay 14 ms por quadro à espera de núcleo: memória e CPU, além da GPU.
+
 ## 118.40.226 — FC: volta ao padrão normal (sai a P166)
 Pedido (225 no aparelho, 20:56): "Volte ao normal... não adiantou nada. Alguma coisa tá travando o FPS nas cenas e no replay". `mc7_vendor_hal.c` = 224 com versão nova; P166, `MC7_FC_SCENE_SHADE` e testes retirados.
 225 medida: cenas 25 a 41 ms de GPU, 24 a 38 fps. A conta de 20 a 25 % estava errada. A mesma cerimônia (1000 a 1100 desenhos) custa 27 a 33 ms de GPU desde a 191.

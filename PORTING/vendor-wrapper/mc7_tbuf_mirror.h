@@ -676,6 +676,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_tm_cimg(VkDevice dev,const VkImageCrea
     if(r==VK_SUCCESS&&ci&&out&&*out&&ci->imageType==VK_IMAGE_TYPE_2D&&ci->extent.width==MC7_TM_ROW&&ci->extent.height>=1&&
        ci->mipLevels==1&&ci->arrayLayers==1&&ci->samples==VK_SAMPLE_COUNT_1_BIT){
         uint32_t bpt=mc7_tm_bpt(ci->format);
+        /* 118.40.227: a table of 4-byte texels (the people's and their cards' colours, written by the CPU) is left to the host. In the 226 run its bytes were found at a
+         * place that is not its own, twice, and the crowd was drawn in whatever the GPU wrote there; in the 58 runs before it, up to 4239 uploads each, it had never been
+         * found, and its colours were right. MC7_TM_FOUR=0 is set by the driver for FC 27. */
+        const char *four=bpt==4?getenv("MC7_TM_FOUR"):NULL;
+        if(four&&!strcmp(four,"0")){
+            static atomic_int told;
+            if(atomic_fetch_add(&told,1)<6)LOGI("P167 crowd: image 16384x%u (4-byte texels, VkFormat %d) is the host's own",ci->extent.height,(int)ci->format);
+            bpt=0;
+        }
         if(bpt&&(uint64_t)ci->extent.height*MC7_TM_ROW*bpt>MC7_TM_MAXBYTES){
             static atomic_int said;
             if(atomic_fetch_add(&said,1)<4)LOGI("P47 mirror: image 16384x%u (%u-byte texels, %llu MiB of rows) is not followed: too big",ci->extent.height,bpt,(unsigned long long)((uint64_t)ci->extent.height*MC7_TM_ROW*bpt>>20));

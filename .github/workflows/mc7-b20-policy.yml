@@ -1,7 +1,7 @@
-name: MC7 226 normal driver policy
+name: MC7 227 crowd driver policy
 on:
   push:
-    branches: [mali/mc7-226-normal]
+    branches: [mali/mc7-227-crowd]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -30,10 +30,11 @@ jobs:
             while read -r want f; do
               if [ "$f" = mc7_tbuf_mirror.h ]; then
                 tmp="$(mktemp)"
-                patch --batch -s -R -o "$tmp.216" "$f" < CROWD216-owner.patch
+                patch --batch -s -R -o "$tmp.227" "$f" < CROWD227-four.patch
+                patch --batch -s -R -o "$tmp.216" "$tmp.227" < CROWD216-owner.patch
                 patch --batch -s -R -o "$tmp.201" "$tmp.216" < CROWD201-twins.patch
                 patch --batch -s -R -o "$tmp" "$tmp.201" < CROWD164-search.patch
-                rm "$tmp.201" "$tmp.216"
+                rm "$tmp.201" "$tmp.216" "$tmp.227"
                 got="$(git hash-object "$tmp")"
                 rm "$tmp"
               else
@@ -46,7 +47,7 @@ jobs:
           # the image cache limit that keeps the crowd's textures (P49: 1600 MiB as in 114 / b5) and the 16-submit hold are not lowered
           grep -q 'if(!il||!\*il)il="1600";' mc7_vendor_hal.c
           grep -q '^static int mc7_df_hold=16;' mc7_defer_destroy.h
-          echo "crowd files verified against 114 / b5, with explicit 164 search and 201 patches: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
+          echo "crowd files verified against 114 / b5, with explicit 164 search, 201, 216 and 227 patches: $(cat CROWD114.blobs CROWDB5.blobs | wc -l) files; P49 1600 MiB, P41 hold 16"
           # P80 (118.40.134): the lighting set follows the console mode; the feedback-loop emulation file is bd52a21's (classic render passes)
           grep -q 'static bool p80_light_a(void)' mc7_vendor_hal.c
           grep -q 'p40_fbl_create_rp' mc7_fbl_emu.h
