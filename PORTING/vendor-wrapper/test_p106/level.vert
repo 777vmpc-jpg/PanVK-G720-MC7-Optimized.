@@ -59,6 +59,8 @@ layout(constant_id=3) const uint HIGH=0u;
 // 216: a blink after a cut. The game's own exposure needs some pictures to find its place there: the first is dark, the next ones lighter by up to a half, and the level, which had met the first
 // one, came down by halves behind them (1.09, 1.00, 0.95 in the 215 run): two to four pictures too bright, seen but gone before a finger is on the screenshot. The same picture as the last one, lighter
 // all over (six parts in the same proportions), is the game's exposure and nothing else: the level goes with it at once. Within SETTLE pictures of a cut it goes up with it too.
+// 230: and where the first pictures of a shot also change in what they show, the level came down by halves again (229 run: 0.99, 0.94, 0.92, 0.91 where 0.855 was asked for, a tenth of a second
+// too bright as a replay began). Within EARLY pictures of a cut it comes down at once. What it comes down to is as before.
 #ifdef LIGHT
 layout(local_size_x=108) in;
 layout(push_constant) uniform K { uint is; } kind_;   // 1 replay, cutscene or close shot; 2 a scene was drawn since the last picture; 4 none for half a second; 8 a menu
@@ -127,7 +129,7 @@ vec2 again(float a,float b,vec2 was){
   vec3 p=parts(a),q=parts(b),r=parts(was.x),s=parts(was.y);float k=(dot(p,r)+dot(q,s))/max(dot(r,r)+dot(s,s),1.0);
   return vec2(dot(abs(p-k*r)+abs(q-k*s),vec3(1.0))/max(dot(p+q,vec3(1.0)),30.0),k);
 }
-const float SETTLE=8.0;
+const float SETTLE=8.0,EARLY=4.0;
 bool graphic(vec3 a,vec3 b){ vec3 d=abs(a-b); return max(a.x,max(a.y,a.z))>=0.55&&max(b.x,max(b.y,b.z))>=0.55&&max(d.x,max(d.y,d.z))<=0.0045; }
 shared vec4 sums[108];shared vec3 part[108][2];shared vec4 high[108];
 #endif
@@ -235,6 +237,8 @@ void main(){
   float to=now,field_to=field_now;
   if(have&&!cut){to=clamp(go(was.x,now,last.x),FLOOR,RISE);if(two)field_to=clamp(go(last.z,field_now,last.w),FLOOR_PITCH,RISE);}
   to+=down*min(now-to,0.0)+back*max(now-to,0.0);if(two)field_to+=down*min(field_now-field_to,0.0)+back*max(field_now-field_to,0.0);
+  // 230: just after a cut there is nothing yet for the eye to hold on to: a picture that asks for less gets it at once, whatever changed in it (not in a dissolve or a wipe: there age is 0)
+  if(have&&!cut&&age>=1.0&&age<=EARLY){if(now<to-STILL)to=now;if(two&&field_now<field_to-STILL)field_to=field_now;}
   if(lapsed&&have){to=was.x;if(two)field_to=last.z;}
 #else
   float own=hold(mid,MID*tone)*rise(mid,DIM*up,RISE_PLAIN),grass=hold(pitch,PITCH*tone)*rise(pitch,PITCH*up,RISE);

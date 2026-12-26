@@ -519,6 +519,22 @@ static int settles(const char *name,const uint32_t *hv,size_t hvn,const uint32_t
   bad+=far>.035||((r&1)&&r<2&&wide>.06);}
  light_cs=VK_NULL_HANDLE;lift_=0;if(bad)printf("FAIL 216 after a cut (%d)\n",bad);return bad;
 }
+/* 230: a cut, and the lawn, washed out in the shot's first picture, seen for a pitch from the second on, as light as before: neither a cut nor the same picture lighter all over, and what is asked for is less, and is met at once. Later in a shot it comes down as before. */
+static void washed(float lawn){shot(20,lawn,.24f);for(int y=TH-20;y<TH;y++)for(int x=0;x<TW;x++){float *t=texel+(y*TW+x)*4;if(t[1]<.9f)t[0]=t[1]*.985f;}picture();}
+static int early(const char *name,const uint32_t *hv,size_t hvn,const uint32_t *hw,size_t hn){
+ size_t vn=0,pn=0;const uint64_t at=kept_at+64;const float *k=kept+16;int bad=0;const double tone=P119_EVEN/100.0;
+ uint32_t *vv=p106_vertex_seen(hv,hvn,at,&vn),*p=p119_last(hw,hn,2,0,P119_SHADE,100|P145_SKIN(16),&pn);assert(vv&&p);const VkPipeline b=pipe_(mod(vv,vn),mod(p,pn));free(vv);free(p);
+ light_cs=light_pipe(P119_EVEN|P106_LIFT(P124_RAISE),100,at);told=2;lift_=P124_RAISE/100.0;double over[2]={0,0},step=0;
+ for(int r=0;r<2;r++){
+  memset(kept+16,0,64);shot(4,.40f,.75f);for(int i=0;i<20;i++)held_draw(b,1);
+  for(int i=0;i<(r?20:1);i++){washed(.72f);held_draw(b,1);}
+  const double from=k[PITCH_AT];
+  for(int i=0;i<4;i++){const float was=k[1];shot(20,.72f,.24f);held_draw(b,1);own_light=k[8];own_n=k[9];(void)level_of(tone);own_light=.155;own_n=0;bad+=k[1]<=was;if(!i)step=from-field_;over[r]=fmax(over[r],k[PITCH_AT]-field_);}
+ }
+ printf("P106 %s, a pitch told a picture late: %.3f less asked for; at most %.3f too light just after a cut, %.3f later in a shot\n",name,step,over[0],over[1]);
+ bad+=step<.05||over[0]>.02||over[1]<.03;
+ light_cs=VK_NULL_HANDLE;lift_=0;if(bad)printf("FAIL 230 just after a cut (%d)\n",bad);return bad;
+}
 int main(int c,char **v){
  assert(c==5||c==13);size_t vn,fn,tn,on=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*tw=load(v[3],&tn);
  passes();
@@ -584,9 +600,9 @@ int main(int c,char **v){
    if(level("turned copy",rv,rvn,cw,cn,100,&g)||level("turned copy",rv,rvn,cw,cn,130,&g))return 1;
   }
   memset(push,0,sizeof push);{const int32_t m[6]={1,0,0,1,0,0};const float q_[10]={W,H,0,0,1,1,1.0f/TW,1.0f/TH,TW,TH};memcpy(push,m,sizeof m);memcpy(push+6,q_,sizeof q_);}
-  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||softer("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn))return 1;
+  if(held("SGSR 1",fv,fvn,sw,sn,0,false)||held("SGSR 1, compute",fv,fvn,sw,sn,0,true)||same("SGSR 1",fv,fvn,sw,sn)||raised("SGSR 1",fv,fvn,sw,sn)||plain("SGSR 1",fv,fvn,sw,sn)||blazing("SGSR 1",fv,fvn,sw,sn)||softer("SGSR 1",fv,fvn,sw,sn)||hours("SGSR 1",fv,fvn,sw,sn)||last_picture("SGSR 1",fv,fvn,sw,sn)||settles("SGSR 1",fv,fvn,sw,sn)||early("SGSR 1",fv,fvn,sw,sn))return 1;
   {const float r_[6]={1,0,0,1,0,0};memset(push,0,sizeof push);memcpy(push,r_,sizeof r_);}
-  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||softer("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn))return 1;
+  if(held("turned copy",rv,rvn,cw,cn,1,false)||held("turned copy, compute",rv,rvn,cw,cn,1,true)||same("turned copy",rv,rvn,cw,cn)||raised("turned copy",rv,rvn,cw,cn)||plain("turned copy",rv,rvn,cw,cn)||blazing("turned copy",rv,rvn,cw,cn)||softer("turned copy",rv,rvn,cw,cn)||hours("turned copy",rv,rvn,cw,cn)||last_picture("turned copy",rv,rvn,cw,cn)||settles("turned copy",rv,rvn,cw,cn)||early("turned copy",rv,rvn,cw,cn))return 1;
  }
  {/* P119: the values, that they rise with the input at every strength, and refusals */
   assert(p119_even(NULL)==115&&!p119_even("0")&&p119_even("5")==40&&p119_even("999")==160&&p119_even("x")==115);

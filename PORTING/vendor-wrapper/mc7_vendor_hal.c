@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.229-LOD-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.230-SHARP-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -2262,7 +2262,6 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 }
 #include "mc7_desc_batch.h"
 #include "mc7_p114_free_cores.h"
-#include "mc7_p169_detail.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -2462,6 +2461,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_wait_semaphores(VkDevice dev,const VkS
 #include "mc7_p155_one_if.h"
 #include "mc7_p163_lean.h"
 #include "mc7_p168_pixel_rows.h"
+#include "mc7_p170_dof.h"
 #include "mc7_p110_upload_group.h"
 #include "mc7_p125_shadow_bias.h"
 #include "mc7_etc_probe.h"
@@ -2748,6 +2748,58 @@ static bool mc7_w16_native16(VkDevice dev){
     const VkSubgroupFeatureFlags need=VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
     return sg.subgroupSize==16 && (sg.supportedStages&VK_SHADER_STAGE_COMPUTE_BIT) &&
            (sg.supportedOperations&need)==need;
+}
+/* P170 (118.40.230): see mc7_p170_dof.h. The modules (few, looked up when a pipeline is made), the pipelines, and what this thread has bound. */
+static pthread_mutex_t p170_mu = PTHREAD_MUTEX_INITIALIZER;
+static p170_set p170_pipes; static p170_state p170_now;
+static struct { VkShaderModule m; int kind; } p170_mods[64]; static atomic_uint p170_nmods;
+static _Thread_local struct { VkCommandBuffer cb; int kind; uint32_t w, h; } p170_cb;
+static bool p170_on(void) {
+    static atomic_int st = -1; int v = atomic_load_explicit(&st, memory_order_relaxed);
+    if (v < 0) { const char *e = getenv("MC7_FC_DOF"); v = nx_compat_mode() && p1_title("/0100C49025D3E000") && !(e && !strcmp(e, "1")); if (getenv("DM_TEMP")) atomic_store(&st, v); }
+    return v > 0;
+}
+static void p170_note(VkShaderModule m, int kind) {   /* kind 0: the module is gone, or is something else */
+    if (!m || (!kind && !atomic_load_explicit(&p170_nmods, memory_order_acquire))) return;
+    pthread_mutex_lock(&p170_mu);
+    unsigned free_ = 64, n = atomic_load(&p170_nmods);
+    for (unsigned i = 0; i < n; i++) { if (p170_mods[i].m == m) { free_ = i; break; } if (!p170_mods[i].m && free_ == 64) free_ = i; }
+    if (kind) { if (free_ == 64 && n < 64) { free_ = n; atomic_store(&p170_nmods, n + 1); } if (free_ < 64) { p170_mods[free_].m = m; p170_mods[free_].kind = kind; } }
+    else if (free_ < 64 && p170_mods[free_].m == m) p170_mods[free_].m = VK_NULL_HANDLE;
+    pthread_mutex_unlock(&p170_mu);
+}
+static void p170_made(uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkPipeline *out) {
+    if (!atomic_load_explicit(&p170_nmods, memory_order_acquire)) return;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!out[i] || !ci[i].pStages) continue;
+        int kind = P170_NONE;
+        pthread_mutex_lock(&p170_mu);
+        for (uint32_t k = 0; k < ci[i].stageCount; k++) if (ci[i].pStages[k].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+            for (unsigned j = 0, all = atomic_load(&p170_nmods); j < all; j++) if (p170_mods[j].m == ci[i].pStages[k].module) kind = p170_mods[j].kind;
+        const int is = p170_pipeline(kind, ci[i].pColorBlendState);
+        if (is) p170_put(&p170_pipes, (uint64_t)(uintptr_t)out[i], is);
+        pthread_mutex_unlock(&p170_mu);
+        if (kind == P170_BLEND) {
+            static atomic_uint said; const VkPipelineColorBlendStateCreateInfo *b = ci[i].pColorBlendState; const VkPipelineColorBlendAttachmentState *x = b && b->attachmentCount ? b->pAttachments : NULL;
+            if (atomic_fetch_add(&said, 1) < 4) LOGI("P170 FC depth of field of scenes and replays: its last draw %s (blend %d, factors %d %d; MC7_FC_DOF=1 as the game has it)", is ? "left out" : "not as known, drawn",
+                x ? (int)x->blendEnable : -1, x ? (int)x->srcColorBlendFactor : -1, x ? (int)x->dstColorBlendFactor : -1);
+        }
+    }
+}
+static void p170_begin(VkCommandBuffer cb, VkExtent2D e) {
+    if (!atomic_load_explicit(&p170_pipes.used, memory_order_relaxed)) return;
+    if (p170_cb.cb != cb) { p170_cb.cb = cb; p170_cb.kind = P170_NONE; }
+    p170_cb.w = e.width; p170_cb.h = e.height;
+}
+static uint64_t p99_now_ms(void);
+static inline bool p170_left_out(VkCommandBuffer cb) {
+    if (!p170_cb.kind || p170_cb.cb != cb) return false;
+    const bool skip = p170_skip(&p170_now, p170_cb.kind, p170_cb.w, p170_cb.h, p99_now_ms());
+    if (skip && p170_cb.kind == P170_BLEND) {
+        const unsigned k = atomic_load_explicit(&p170_now.blends, memory_order_relaxed);
+        if (k == 1 || (k >= 256 && !(k & (k - 1)))) LOGI("P170 FC scenes and replays sharp: %u pictures of %ux%u without the blur, %u smaller passes left out with it", k, p170_cb.w, p170_cb.h, atomic_load_explicit(&p170_now.others, memory_order_relaxed));
+    }
+    return skip;
 }
 /* P40 shader io (mc7_shader_io.h): patches from Download/MC7/patches, dumps
  * and the module-to-hash map the pipeline index uses. */
@@ -3093,11 +3145,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     free(pr);free(le);free(nb);free(oi);free(wr);free(pc);
     free(p);free(w18_previous);
     if(r==VK_SUCCESS&&h&&out&&((atomic_load(&mc7_io_state)&1)||mc7_dd_init()>0||p1_title("/0100C49025D3E000")))mc7_mod_remember(*out,h);
+    if(r==VK_SUCCESS&&out&&original&&p170_on())p170_note(*out,p170_module(original->pCode,original->codeSize/4));
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL p40_io_destroy_module(VkDevice dev,VkShaderModule m,const VkAllocationCallbacks *a){
     p84_forget(dev,m);
-    mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
+    p170_note(m,P170_NONE);mc7_mod_forget(m);mc7_nr_forget(m);mc7_uw_forget(m);mc7_ds_forget(m);mc7_bg69_forget(m);
     PFN_vkDestroyShaderModule fn=(PFN_vkDestroyShaderModule)r56_cached_proc(dev,"vkDestroyShaderModule");
     if(fn)fn(dev,m,a);
 }
@@ -3181,6 +3234,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p41_fork_pipelines(VkDevice dev,VkPipeline
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    if(dr==VK_SUCCESS)p170_made(n,ci,out);
     return dr;
 }
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL p41_fork_gdpa(VkDevice dev,const char *name){
@@ -3211,6 +3265,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p40_io_pipelines(VkDevice dev,VkPipelineCa
     if(!next)return VK_ERROR_INITIALIZATION_FAILED;
     VkResult dr=p40_dual_create(next,dev,cache,n,ci,a,out);
     if(dr==VK_SUCCESS)mc7_dd_notes(n,ci,out);
+    if(dr==VK_SUCCESS)p170_made(n,ci,out);
     return dr;
 }
 static VkResult p40_dual_create2(PFN_vkCreateGraphicsPipelines next,VkDevice dev,VkPipelineCache cache,uint32_t n,
@@ -3389,6 +3444,7 @@ static bool p68_area_256x1(VkRect2D area) {
     return area.extent.width > 0 && area.extent.width <= 256 && area.extent.height == 1;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL p68_begin_cb(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi) {
+    if (p170_cb.cb == cb) p170_cb.kind = P170_NONE;
     p68_cb_set(cb, false);
     PFN_vkBeginCommandBuffer f = atomic_load(&p68_n_begin);
     return f ? f(cb, bi) : VK_ERROR_INITIALIZATION_FAILED;
@@ -3839,7 +3895,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     PFN_vkCmdDraw f = atomic_load_explicit(&p101_n_draw, memory_order_relaxed);
     PFN_vkCmdSetViewport s = atomic_load_explicit(&p101_n_vp, memory_order_relaxed);
     p106_begin_now(cb);
-    if (!f) return;
+    if (!f || p170_left_out(cb)) return;
     if (p101_cb.cb != cb || !p101_cb.vp || vc != 3 || ic != 1 || !s || !(p101_cb.show || p101_cb.present)) { f(cb, vc, ic, fv, fi); return; }
     const bool present = p101_cb.present;
     p101_cb.show = p101_cb.present = false;
@@ -3872,6 +3928,11 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     static atomic_uint n; const unsigned k = atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) + 1;
     if (k == 1 || k == 1000 || k == 100000) LOGI("P101 menu scene: %u frames zoomed (viewport %.0f,%.0f %.0fx%.0f -> %.0f,%.0f %.0fx%.0f)", k, was.x, was.y, was.width, was.height, z.x, z.y, z.width, z.height);
 }
+static _Atomic(PFN_vkCmdDrawIndexed) p170_n_drawi;
+static VKAPI_ATTR void VKAPI_CALL p170_draw_indexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t first) {
+    PFN_vkCmdDrawIndexed f = atomic_load_explicit(&p170_n_drawi, memory_order_relaxed);
+    if (f && !p170_left_out(cb)) f(cb, n, ic, fi, vo, first);
+}
 /* P131 (118.40.203): see mc7_p131_gather.h. Sparking! ZERO's temporal filter, one module; everything else goes on as it came. */
 static _Atomic(PFN_vkCreateShaderModule) p131_n_sm;
 static VKAPI_ATTR VkResult VKAPI_CALL p131_shader(VkDevice dev, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {
@@ -3897,6 +3958,7 @@ static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
     if (!real || !name) return real;
     if (!strcmp(name, "vkCmdSetViewport")) { atomic_store(&p101_n_vp, (PFN_vkCmdSetViewport)real); return (PFN_vkVoidFunction)p101_set_viewport; }
     if (!strcmp(name, "vkCmdDraw")) { atomic_store(&p101_n_draw, (PFN_vkCmdDraw)real); return (PFN_vkVoidFunction)p101_draw; }
+    if (!strcmp(name, "vkCmdDrawIndexed") && p170_on()) { atomic_store(&p170_n_drawi, (PFN_vkCmdDrawIndexed)real); return (PFN_vkVoidFunction)p170_draw_indexed; }
     if (!strcmp(name, "vkCmdBindDescriptorSets")) { atomic_store(&p106_n_sets, (PFN_vkCmdBindDescriptorSets)real); return (PFN_vkVoidFunction)p106_sets; }
     if (!strcmp(name, "vkCreateDescriptorSetLayout")) { atomic_store(&p106_n_dsl, (PFN_vkCreateDescriptorSetLayout)real); return (PFN_vkVoidFunction)p106_layout; }
     if (!strcmp(name, "vkCreateShaderModule")) { atomic_store(&p103_n_sm, (PFN_vkCreateShaderModule)real); return (PFN_vkVoidFunction)p103_shader; }
@@ -3905,22 +3967,26 @@ static PFN_vkVoidFunction p101_wrap(const char *name, PFN_vkVoidFunction real) {
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, VkSubpassContents sc) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
     if (bi) p99_area(bi->renderArea);
+    p170_begin(cb, bi ? bi->renderArea.extent : (VkExtent2D){0, 0});
     p101_begin(cb, bi);
     PFN_vkCmdBeginRenderPass f = atomic_load(&p68_n_rp);
     if (f) f(cb, bi, sc);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    p170_begin(cb, bi ? bi->renderArea.extent : (VkExtent2D){0, 0});
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2);
     if (f) f(cb, bi, si);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rp2khr(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi, const VkSubpassBeginInfo *si) {
     p68_cb_set(cb, bi && p68_area_256x1(bi->renderArea));
+    p170_begin(cb, bi ? bi->renderArea.extent : (VkExtent2D){0, 0});
     PFN_vkCmdBeginRenderPass2 f = atomic_load(&p68_n_rp2khr);
     if (f) f(cb, bi, si);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    p170_begin(cb, ri ? ri->renderArea.extent : (VkExtent2D){0, 0});
     p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rend);
     if (p106_later(cb, ri, f)) return;
@@ -3928,6 +3994,7 @@ static VKAPI_ATTR void VKAPI_CALL p68_begin_rend(VkCommandBuffer cb, const VkRen
 }
 static VKAPI_ATTR void VKAPI_CALL p68_begin_rendkhr(VkCommandBuffer cb, const VkRenderingInfo *ri) {
     p68_cb_set(cb, ri && p68_area_256x1(ri->renderArea));
+    p170_begin(cb, ri ? ri->renderArea.extent : (VkExtent2D){0, 0});
     p103_begin(cb, ri);
     PFN_vkCmdBeginRendering f = atomic_load(&p68_n_rendkhr);
     if (p106_later(cb, ri, f)) return;
@@ -3961,6 +4028,10 @@ static VKAPI_ATTR void VKAPI_CALL p68_end_rendkhr(VkCommandBuffer cb) {
     if (f) f(cb);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline pipe) {
+    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && atomic_load_explicit(&p170_pipes.used, memory_order_relaxed)) {
+        if (p170_cb.cb != cb) { p170_cb.cb = cb; p170_cb.w = p170_cb.h = 0; }
+        p170_cb.kind = p170_kind(&p170_pipes, (uint64_t)(uintptr_t)pipe);
+    }
     if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && p68_cb_get(cb)) {
         VkPipeline twin = p68_twin_find(pipe);
         if (twin) {
@@ -3975,6 +4046,7 @@ static VKAPI_ATTR void VKAPI_CALL p68_bind_pipe(VkCommandBuffer cb, VkPipelineBi
     if (f) f(cb, point, pipe);
 }
 static VKAPI_ATTR void VKAPI_CALL p68_destroy_pipe(VkDevice dev, VkPipeline pipe, const VkAllocationCallbacks *a) {
+    if (p170_kind(&p170_pipes, (uint64_t)(uintptr_t)pipe)) { pthread_mutex_lock(&p170_mu); p170_put(&p170_pipes, (uint64_t)(uintptr_t)pipe, P170_NONE); pthread_mutex_unlock(&p170_mu); }
     VkPipeline twin = p68_twin_take(pipe);
     PFN_vkDestroyPipeline f = atomic_load(&p68_n_dp);
     if (twin && f) f(dev, twin, a);
@@ -5484,7 +5556,6 @@ static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
     p114_say=p108_line;p114_every=p194_window;p114_start();
-    if(p1_title("/0100C49025D3E000"))p169_start(getenv("MC7_FC_LOD"),p108_line);   /* P169 (118.40.229) */
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
     if(off||!(p1_host_recognized(build)||mc7_every_game(build))){LOGI("P108 host scan: left alone (%s)",off?"MC7_HOST_SCAN=0":"host revision not known");return;}
