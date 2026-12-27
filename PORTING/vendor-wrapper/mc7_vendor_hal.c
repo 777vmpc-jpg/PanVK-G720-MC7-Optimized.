@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.239-STRIPES-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.240-ARENA-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1071,7 +1071,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
     const bool cv7_astc_only=nx_compat_mode()&&mc7_cv2_texture_profile(astc_host);
     bool astc_requested=!mc7_db114_tex()&&(cv7_astc_only||(nx_compat_mode()&&astc_host&&!strcmp(astc_host,"21d8242068b9")&&(!astc_switch||strcmp(astc_switch,"0"))&&r47_astc_mask()!=0));
     bool add_astc=astc_requested&&have_astc&&!astc_ext&&(!decode_switch||strcmp(decode_switch,"0"));
-    const bool free_title=fc_title||p1_title("/010035F022078000");   /* 201: Sparking! ZERO too, whose buffer checks are the driver's own doing as well */
+    /* 240: leave Sparking! ZERO's fragment UBO behaviour at the device default.
+     * A pre-existing FC override must not opt another title out of bounds checks. */
+    const bool arena_title=mc7_db114();
+    const bool free_title=fc_title&&!arena_title;
     bool rule=!p8_has_ext(info,P126_EXT)&&p126_ask(pd,free_title,have_rule,atomic_load(&native_features2),getenv("MC7_FC_UB_FREE")),ruled=false;   /* P126 */
     VkPhysicalDevicePipelineRobustnessFeaturesEXT rule_f={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT,.pipelineRobustness=VK_TRUE};
     if ((add_ahb||add_dma||add_astc||p8||rule) && info->enabledExtensionCount<4096) {
@@ -1197,7 +1200,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             fc_title?"FC 27":"Hogwarts",c2.features.robustBufferAccess,c13.robustImageAccess);
         const char *rob_buf=getenv("MC7_ROBUST_BUF");
         const bool fc_buf_robust=fc_title&&!(rob_buf&&!strcmp(rob_buf,"0"));
-        if(allow_robust&&(!host_robust||fc_buf_robust))c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
+        if(allow_robust&&(!host_robust||fc_buf_robust||arena_title))c2.features.robustBufferAccess |= supported.features.robustBufferAccess;
         if(etc_requested)c2.features.textureCompressionETC2 |= supported.features.textureCompressionETC2;
         if(astc_requested)c2.features.textureCompressionASTC_LDR |= supported.features.textureCompressionASTC_LDR;
         /* Core 1.3 HDR feature is enabled only on the reviewed chain and
@@ -1236,7 +1239,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
         astc_ext |= add_astc;
     }
     if(fc_title&&r==VK_SUCCESS)atomic_store(&p140_records,robust&&accepted==&ci&&ci.pNext==&c2&&c12.scalarBlockLayout);   /* P140 reads records of any size */
-    if(free_title&&r==VK_SUCCESS)p126_result(ruled&&robust&&accepted==&ci&&ci.pNext==&c2);
+    if((free_title||arena_title)&&r==VK_SUCCESS){
+        const bool enabled=robust&&accepted==&ci&&ci.pNext==&c2;
+        p126_result(free_title&&ruled&&enabled);
+        if(arena_title)LOGI("P179 DB fragment UBO override=0, buffer robustness requested by bridge=%u",
+                            (unsigned)(enabled&&c2.features.robustBufferAccess));
+    }
     LOGI("R118 robustness chain=%d buffer=%d image=%d",robust&&r==VK_SUCCESS,
         robust&&r==VK_SUCCESS?c2.features.robustBufferAccess:0,
         robust&&r==VK_SUCCESS?c13.robustImageAccess:0);
@@ -2565,6 +2573,8 @@ static void p83_pressure_observe(unsigned available){
     }
     p85_prev_us=now;
     const unsigned next=p85_pressure_level(available,p83_level,psi,fault_rate);
+    if((mc7_db114()||p1_title("/0100C49025D3E000"))&&nx_compat_mode())
+        mc7_hp_pressure(next);
     if(next!=p83_level){
         unsigned removed=p83_trim_ram(next);p83_level=next;
         LOGI("P83/P85 shader RAM cache pressure=%u available=%u MiB psi=%.2f major_faults/s=%.1f evicted=%u (live images unchanged)",next,available,psi,fault_rate,removed);
@@ -3013,11 +3023,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL r63_create_shader(VkDevice dev,const VkSha
     /* P154 (118.40.215, 216): FC 27's vertex shaders, and the two that move its players, reach their buffers in fewer steps (mc7_p154_geometry.h) */
     static atomic_int ge_on=-1;int geo=atomic_load(&ge_on);
     if(geo<0&&nx_compat_mode()&&getenv("DM_TEMP")){
-        const char *e=getenv("MC7_FC_GEOMETRY");geo=p1_title("/0100C49025D3E000")&&!(e&&!strcmp(e,"0"));atomic_store(&ge_on,geo);
+        const bool db=mc7_db114();
+        const char *e=getenv(db?"MC7_DB_GEOMETRY":"MC7_FC_GEOMETRY");
+        geo=(e&&!strcmp(e,"0"))?P154_OFF:db?P154_DB:p1_title("/0100C49025D3E000")?P154_FC:P154_OFF;
+        atomic_store(&ge_on,geo);
+        if(db)LOGI("P179 DB vertex rows=%d (compute and fragment unchanged)",geo==P154_DB);
         if(p1_title("/0100C49025D3E000"))LOGI("P154 buffers of FC's vertex shaders and the two that move the players: %s (MC7_FC_GEOMETRY=0 off)",geo?"neighbours in one step":"as the host made them");}
     if(geo>0&&!wr&&ci&&ci->pCode&&!(ci->codeSize%4)){
         const int stage=mc7_spv_stage(ci->pCode,ci->codeSize/4);size_t wn=0;unsigned uses=0,rows=0;
-        if(stage==0||stage==5)wr=p154_geometry(ci->pCode,ci->codeSize/4,(uint32_t)stage,&wn,&uses,&rows);
+        if(p154_stage(geo,stage))wr=p154_geometry(ci->pCode,ci->codeSize/4,(uint32_t)stage,&wn,&uses,&rows);
+        if(wr&&geo==P154_DB){
+            char err[160]={0};
+            if(mc7_spv_validate(wr,wn,err,sizeof err)!=1){
+                LOGI("P179 DB vertex %016llx kept original: %s",(unsigned long long)h,err);
+                free(wr);wr=NULL;
+            }
+        }
         if(wr){m=*ci;m.pCode=wr;m.codeSize=wn*4;ci=&m;
             static atomic_uint mods[2],all,left;const unsigned k=atomic_fetch_add(&mods[stage==5],1)+1,t=atomic_fetch_add(&all,uses)+uses,l=atomic_fetch_add(&left,rows)+rows;
             if(k==1||!(k&(k-1)))LOGI("P154 geometry: %u vertex and %u compute shaders, %u reads and writes in %u rows",atomic_load(&mods[0]),atomic_load(&mods[1]),t,l);}
@@ -5678,7 +5699,20 @@ static void p78_host_pool(const char *build){
  * and FC 27's for 2.6 s; mc7_p108_host_scan.h puts a faster one with the same answer in its place. Both titles, reviewed hosts; MC7_HOST_SCAN=0 leaves the host alone. */
 static void p108_line(const char *s){LOGI("%s",s);}
 /* On the thread of mc7_p114_free_cores.h, every 30 s. */
-static void p194_window(void){char s[640];if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);if(mc7_hs_format(s,sizeof s)>0)LOGI("%s",s);}
+static void p194_window(void){
+    char s[640];
+    if(mc7_hx_format(s,sizeof s)>0)LOGI("%s",s);
+    if(mc7_hs_format(s,sizeof s)>0)LOGI("%s",s);
+    if(!mc7_db114()&&!p1_title("/0100C49025D3E000"))return;
+    const unsigned avail=r105_available_mib();
+    p83_pressure_observe(avail);
+    mc7_hp_trim(false);
+    struct rusage ru={0};getrusage(RUSAGE_SELF,&ru);
+    LOGI("P181 %s available=%u MiB, idle staging=%zu/%zu KiB, hits=%llu/%llu, trims=%llu, major faults=%ld, peak RSS=%ld KiB; P180 merged=%llu saved=%llu KiB",
+         mc7_db114()?"DB":"FC",avail,atomic_load(&mc7_hp_bytes)>>10,atomic_load(&mc7_hp_limit)>>10,
+         atomic_load(&mc7_hp_n_hit),atomic_load(&mc7_hp_n_big),atomic_load(&mc7_hp_n_trim),ru.ru_majflt,ru.ru_maxrss,
+         atomic_load(&mc7_tm_joined),atomic_load(&mc7_tm_saved_bytes)>>10);
+}
 /* P118 (118.40.196): see mc7_p118_host_paths.h. The question and the walk are Sparking! ZERO's: FC 27's records are in memory the CPU caches, and it has few stores. */
 static void p118_host_paths(void){
     static const struct{const char *env;unsigned bit;bool db;}k[]={{"MC7_HOST_READ",MC7_HX_WANT_READ,false},{"MC7_HOST_PENDING",MC7_HX_WANT_PENDING,true},{"MC7_HOST_WALK",MC7_HX_WANT_WALK,true},{"MC7_HOST_HASH",MC7_HX_WANT_HASH,false}};

@@ -54,6 +54,9 @@ static atomic_uintptr_t mc7_hp_slot[MC7_HP_SLOTS];
 static atomic_llong mc7_hp_last[MC7_HP_SLOTS];     /* CLOCK_MONOTONIC seconds the slot was filled */
 static atomic_uintptr_t mc7_hp_reg[MC7_HP_REG];    /* the big blocks handed out through the pool functions */
 static atomic_uint mc7_hp_live;                    /* entries in mc7_hp_reg */
+/* P181: trim only the idle CPU staging pool under pressure. A reservation
+ * belongs to the publishing thread until its slot becomes visible. */
+static atomic_size_t mc7_hp_limit=MC7_HP_CAP;
 static atomic_size_t mc7_hp_bytes;                 /* usable bytes waiting in the slots */
 static atomic_ullong mc7_hp_n_big, mc7_hp_n_hit, mc7_hp_n_put, mc7_hp_n_drop, mc7_hp_n_trim;
 static long long mc7_hp_idle_s = 8;                /* a block waiting this long is freed (tests change it) */
@@ -116,32 +119,64 @@ static inline void *mc7_hp_pool_get(size_t n) {
 /* A block of the host's freed: kept when it is one of ours, in the size range, and there is room (the oldest waiting block makes room once). */
 static inline void mc7_hp_trim(bool all);
 static atomic_llong mc7_hp_lazy;
+static inline bool mc7_hp_reserve(size_t u){
+    size_t used=atomic_load(&mc7_hp_bytes);
+    for(unsigned i=0;i<MC7_HP_SLOTS;i++){
+        const size_t limit=atomic_load(&mc7_hp_limit);
+        if(u>limit||used>limit-u)return false;
+        if(atomic_compare_exchange_weak(&mc7_hp_bytes,&used,used+u))return true;
+    }
+    return false;
+}
+/* No live allocation can be here. Take at most one pass over the slots.
+ * A racing release observes the new limit at its next reservation. */
+static inline void mc7_hp_pressure(unsigned level){
+    const size_t cap=level>=2?((size_t)24<<20):level?((size_t)32<<20):MC7_HP_CAP;
+    atomic_store(&mc7_hp_limit,cap);
+    for(unsigned n=0;n<MC7_HP_SLOTS&&atomic_load(&mc7_hp_bytes)>cap;n++){
+        unsigned oldest=MC7_HP_SLOTS;long long when=0;
+        for(unsigned i=0;i<MC7_HP_SLOTS;i++){
+            if(!atomic_load(&mc7_hp_slot[i]))continue;
+            const long long t=atomic_load(&mc7_hp_last[i]);
+            if(oldest==MC7_HP_SLOTS||t<when){oldest=i;when=t;}
+        }
+        if(oldest==MC7_HP_SLOTS)break;
+        uintptr_t p=atomic_exchange(&mc7_hp_slot[oldest],0);
+        if(!p)continue;
+        atomic_fetch_sub(&mc7_hp_bytes,mc7_hp_real_usable((void *)p));
+        atomic_fetch_add(&mc7_hp_n_trim,1);
+        mc7_hp_real_free((void *)p);
+    }
+}
 static inline bool mc7_hp_pool_put(void *p) {
     long long t0 = mc7_hp_now();   /* no thread of its own: the idle blocks are looked at about once a second, here */
     if (atomic_exchange(&mc7_hp_lazy, t0) != t0) mc7_hp_trim(false);
     size_t u = mc7_hp_real_usable(p);
     if (u < MC7_HP_MIN || u > MC7_HP_MAX + 65536) return false;
     for (int round = 0; round < 2; round++) {
-        if (atomic_load(&mc7_hp_bytes) + u <= MC7_HP_CAP) {
+        if (u>atomic_load(&mc7_hp_limit)) return false;
+        if (mc7_hp_reserve(u)) {
             long long now = mc7_hp_now();
             for (unsigned i = 0; i < MC7_HP_SLOTS; i++) {
                 uintptr_t z = 0;
                 if (atomic_load_explicit(&mc7_hp_slot[i], memory_order_relaxed)) continue;   /* the age of a waiting block is not touched */
                 atomic_store(&mc7_hp_last[i], now);
                 if (atomic_compare_exchange_strong(&mc7_hp_slot[i], &z, (uintptr_t)p)) {
-                    atomic_fetch_add(&mc7_hp_bytes, u);
                     atomic_fetch_add(&mc7_hp_n_put, 1);
                     return true;
                 }
             }
+            atomic_fetch_sub(&mc7_hp_bytes,u);
         }
         if (round) break;
-        unsigned oldest = 0;   /* room: the block that has waited longest goes back to the allocator */
-        long long ol = atomic_load(&mc7_hp_last[0]);
-        for (unsigned i = 1; i < MC7_HP_SLOTS; i++) {
+        unsigned oldest = MC7_HP_SLOTS;
+        long long ol = 0;
+        for (unsigned i = 0; i < MC7_HP_SLOTS; i++) {
+            if (!atomic_load(&mc7_hp_slot[i])) continue;
             long long l = atomic_load(&mc7_hp_last[i]);
-            if (l < ol) { ol = l; oldest = i; }
+            if (oldest==MC7_HP_SLOTS || l < ol) { ol = l; oldest = i; }
         }
+        if(oldest==MC7_HP_SLOTS)break;
         uintptr_t old = atomic_exchange(&mc7_hp_slot[oldest], 0);
         if (!old) continue;
         atomic_fetch_sub(&mc7_hp_bytes, mc7_hp_real_usable((void *)old));

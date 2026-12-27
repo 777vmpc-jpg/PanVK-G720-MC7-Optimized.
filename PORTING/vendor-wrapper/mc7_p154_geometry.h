@@ -71,7 +71,7 @@ static uint32_t *p154_rows(const uint32_t *w,size_t n,uint32_t stage,size_t *on,
         for(;k<ng;k++){
             struct p154_group *a=&g[k];if(a->var!=w[i+3]||a->fn!=fn||((s.k-a->s.k)&3u)||!p154_alike(p,&a->s,&s))continue;
             const int32_t d=(int32_t)(s.k-a->s.k),lo=(int32_t)(a->lo-a->s.k),hi=(int32_t)(a->hi-a->s.k);
-            if((d>hi?d:hi)-(d<lo?d:lo)>P154_SPAN||d>P154_SPAN||d<-P154_SPAN)continue;
+            if(d>P154_SPAN||d<-P154_SPAN||(d>hi?d:hi)-(d<lo?d:lo)>P154_SPAN)continue;
             if(!p140_before(p,first,a->blk,block,seen,todo))continue;
             if(d>hi)a->hi=s.k;
             if(d<lo)a->lo=s.k;
@@ -110,6 +110,11 @@ static uint32_t *p154_rows(const uint32_t *w,size_t n,uint32_t stage,size_t *on,
 done:
     if(!out)*uses=*groups=0;
     free(todo);free(seen);free(g);free(u);p140_free(p);free(p);return out;
+}
+/* 240: the two compute kernels were identified in FC only. */
+enum { P154_OFF, P154_FC, P154_DB };
+static inline bool p154_stage(int game,int stage){
+    return (game==P154_FC&&(stage==0||stage==5))||(game==P154_DB&&stage==0);
 }
 /* For a vertex (0) or compute (5) shader; NULL: it stays as it is. */
 static uint32_t *p154_geometry(const uint32_t *w,size_t n,uint32_t stage,size_t *on,unsigned *uses,unsigned *rows){

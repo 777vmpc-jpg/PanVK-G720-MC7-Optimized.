@@ -457,18 +457,45 @@ static void mc7_tm_known_add(const struct mc7_tm_img *im){
 static void mc7_tm_known_drop(unsigned k){
     memmove(&mc7_tm_kn[k],&mc7_tm_kn[k+1],(mc7_tm_nkn-k-1)*sizeof(mc7_tm_kn[0]));mc7_tm_nkn--;
 }
+/* P180: coalesce only consecutive pending ranges from the same buffer with
+ * identical source-to-image mapping. The remembered intervals stay separate
+ * for the next frame. Never copy a gap, change owners or absorb a one-shot. */
+static atomic_ullong mc7_tm_joined,mc7_tm_saved_bytes;
+static inline bool mc7_tm_join(struct mc7_tm_range *a,const struct mc7_tm_range *b){
+    if(a->once||b->once||a->buf!=b->buf||!a->buf||a->n<MC7_TM_MIN||b->n<MC7_TM_MIN)return false;
+    if(a->io>UINT64_MAX-a->n||b->io>UINT64_MAX-b->n||
+       a->boff>UINT64_MAX-a->n||b->boff>UINT64_MAX-b->n)return false;
+    const struct mc7_tm_range *lo=a->io<=b->io?a:b,*hi=lo==a?b:a;
+    uint64_t delta=hi->io-lo->io;
+    if(delta>lo->n||lo->boff+delta!=hi->boff)return false;
+    const uint64_t end=delta+hi->n;
+    struct mc7_tm_range out=*lo;
+    if(end>out.n)out.n=end;
+    *a=out;
+    return true;
+}
 /* The rows the host just uploaded are put back from the pool buffer before the next pass: its upload holds the CPU's older bytes, and a
  * range of the table may be gone (the game's ring is longer than the table) or may not have been written by a GPU copy at all. */
 static void mc7_tm_span(struct mc7_tm_img *im,uint32_t row0,uint32_t rows){
     if(!im->base||!im->sbuf||!im->sn||!rows)return;
-    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt,io=(uint64_t)row0*pitch;
+    const uint64_t pitch=(uint64_t)MC7_TM_ROW*im->bpt;
+    uint64_t io=(uint64_t)row0*pitch;
     uint64_t n=(uint64_t)rows*pitch;
     if(io>=im->sn)return;
     if(n>im->sn-io)n=im->sn-io;
-    for(unsigned k=0;k<im->nsp;k++)if(im->spio[k]==io&&im->spn[k]==n)goto mark;
+    /* The same storage backs every row. Merge before the four-span overflow
+     * fallback to a full texture, including a span bridging two older ones. */
+    for(unsigned k=0;k<im->nsp;){
+        const uint64_t a=im->spio[k],b=a+im->spn[k];
+        if(b<io||io+n<a){k++;continue;}
+        const uint64_t end=io+n>b?io+n:b;
+        if(a<io)io=a;
+        n=end-io;
+        --im->nsp;im->spio[k]=im->spio[im->nsp];im->spn[k]=im->spn[im->nsp];
+        k=0;
+    }
     if(im->nsp==4){im->spio[0]=0;im->spn[0]=im->sn;im->nsp=1;}      /* too many pieces waiting: the whole storage */
     else{im->spio[im->nsp]=io;im->spn[im->nsp]=n;im->nsp++;}
-mark:
     atomic_store_explicit(&mc7_tm_dirty,1,memory_order_release);
 }
 /* The whole storage once, from the pool buffer: the host's first upload of a new image holds the CPU's bytes and its overlays, not the GPU's. */
@@ -963,15 +990,24 @@ static void mc7_tm_replay(VkCommandBuffer cb){
             if(nj==MC7_TM_JOBS){left=1;break;}
             struct job *j=&jobs[nj];
             const int once=im->r[k].once;
-            j->n=mc7_tm_regions(j->r,im->r[k].boff,im->r[k].io,im->r[k].n,im->bpt,im->rows,im->aspect);
+            struct mc7_tm_range span=im->r[k];unsigned end=k+1;
+            uint64_t before=span.n;
+            while(end<im->nr&&im->pending[end]&&mc7_tm_join(&span,&im->r[end])){
+                before+=im->r[end].n;end++;
+            }
+            j->n=mc7_tm_regions(j->r,span.boff,span.io,span.n,im->bpt,im->rows,im->aspect);
+            if(end>k+1){
+                atomic_fetch_add_explicit(&mc7_tm_joined,end-k-1,memory_order_relaxed);
+                atomic_fetch_add_explicit(&mc7_tm_saved_bytes,before-span.n,memory_order_relaxed);
+            }
             if(j->n){
                 j->buf=(VkBuffer)(uintptr_t)im->r[k].buf;j->img=(VkImage)(uintptr_t)im->h;j->layout=im->layout;
-                bytes+=im->r[k].n;nj++;
+                bytes+=span.n;nj++;
             }
             if(once){                                  /* a one-time range goes: the last one takes its place and is looked at next */
                 im->r[k]=im->r[im->nr-1];im->pending[k]=im->pending[im->nr-1];im->nr--;
                 if(im->next>=im->nr)im->next=0;
-            }else{im->pending[k]=0;k++;}
+            }else{while(k<end)im->pending[k++]=0;}
         }
     }
     for(unsigned i=0;i<mc7_tm_nimg&&!left;i++){

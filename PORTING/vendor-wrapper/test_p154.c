@@ -59,6 +59,12 @@ static void hurt(const uint32_t *w,size_t n,uint32_t stage){                    
     free(s);assert(!p154_rows(w,n,5-stage,&on,&u,&g)&&!on&&!u&&!g&&!p154_geometry(w,n,4,&on,&u,&g)&&!p154_geometry(NULL,9,stage,&on,&u,&g)&&!p154_rows(w,4,stage,&on,&u,&g));
 }
 int main(int c,char **v){
+    for(int st=-1;st<=6;st++){
+        assert(!p154_stage(P154_OFF,st));
+        assert(p154_stage(P154_DB,st)==(st==0));
+        assert(p154_stage(P154_FC,st)==(st==0||st==5));
+    }
+
     assert(c>2);setup();const size_t all=(size_t)SB*(BUFS-1);uint8_t *a=malloc(all),*b=malloc(all);
     for(int i=2;i<c;i++){
         size_t n,on,nn;unsigned u,g,u2,g2;uint32_t *w=load(v[i],&n),stage=9;for(size_t k=5;k<n;k+=w[k]>>16)if((w[k]&65535u)==S140_ENTRY)stage=w[k+1];

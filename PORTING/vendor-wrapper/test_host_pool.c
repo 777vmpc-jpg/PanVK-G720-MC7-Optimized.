@@ -135,6 +135,21 @@ int main(int argc, char **argv) {
     mc7_hp_trim(false);
     assert(atomic_load(&mc7_hp_bytes) == 0);
     mc7_hp_idle_s = 8;
+    /* 240: pressure trims only freed blocks. Keep a caller-owned allocation alive. */
+    unsigned char *live=host_alloc(3u<<20);
+    assert(live);live[0]=17;live[(3u<<20)-1]=23;
+    for(int i=0;i<4;i++){many[i]=host_alloc(9u<<20);assert(many[i]);}
+    for(int i=0;i<4;i++)host_free(many[i]);
+    assert(atomic_load(&mc7_hp_bytes)>32u<<20);
+    for(unsigned level=1;level<=2;level++){
+        mc7_hp_pressure(level);
+        size_t cap=(size_t)(level==1?32:24)<<20;
+        assert(atomic_load(&mc7_hp_limit)==cap&&atomic_load(&mc7_hp_bytes)<=cap);
+        assert(!mc7_hp_reserve(cap+1));
+        assert(live[0]==17&&live[(3u<<20)-1]==23);
+    }
+    mc7_hp_pressure(0);assert(atomic_load(&mc7_hp_limit)==MC7_HP_CAP);
+    host_free(live);mc7_hp_trim(true);assert(!atomic_load(&mc7_hp_bytes));
     /* the statistics line */
     struct mc7_hp_stats s0, s1;
     memset(&s0, 0, sizeof s0);
