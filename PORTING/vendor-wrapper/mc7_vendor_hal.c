@@ -4995,7 +4995,8 @@ static void mc7_performance_defaults(void)
      * command rewriting. Report the exact revision instead of silently
      * pretending the tuned path was active. */
     if(!p1_reviewed_host(build)){
-        if(p1_021_profile(build))LOGI("%s: portable title profiles enabled; legacy command hooks disabled",p1_host_022(build)?"N022":"N021");
+        if(p1_host_023(build))LOGI("N023 exact release recognized: conservative native-forwarding profile; 0.2.2-only hooks disabled");
+        else if(p1_021_profile(build))LOGI("%s: portable title profiles enabled; legacy command hooks disabled",p1_host_022(build)?"N022":"N021");
         const char *profile=getenv("MC7_POWER_PROFILE");
         if((!profile||strcmp(profile,"performance"))&&!p55&&!(boost&&mc7_w6_witcher(build))&&
            !(boost&&p1_host_portable(build)&&p1_title("/0100C49025D3E000"))){
