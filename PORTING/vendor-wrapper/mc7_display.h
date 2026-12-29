@@ -22,10 +22,10 @@ static inline bool mc7_display_plan(void){
     return false;
 }
 static inline bool mc7_display_enabled(void){
+    /* P245 recovery: no automatic aspect-ratio or ultrawide injection.
+     * Preserve host/game display settings for every title. */
     const char *opt=getenv("MC7_AUTO_20_9");
-    /* 187: Sparking! ZERO keeps the launcher's picture shape, as in 163; MC7_AUTO_20_9=1 widens it. */
-    if(!opt)return !mc7_db114();
-    return strcmp(opt,"0")!=0;
+    return opt && strcmp(opt,"0")!=0;
 }
 static inline bool mc7_display_20_9(const char *s){
     unsigned w,h;char end;
@@ -34,6 +34,8 @@ static inline bool mc7_display_20_9(const char *s){
 /* Called before the loader consumes native camera rows and again after
  * the launcher's final env. Never change resolution scale or opmode. */
 static inline enum mc7_display_mode mc7_display_prepare(void){
+    /* Native-default policy: no automatic aspect, stretch, camera-plan or scale injection. */
+    if(!mc7_display_enabled())return MC7_DISPLAY_HOST;
     const char *tmp=getenv("DM_TEMP");
     bool ready=!tmp||!*tmp;
     const bool fcplan=mc7_fc_camera_plan_active()||mc7_fc_camera_selected();
