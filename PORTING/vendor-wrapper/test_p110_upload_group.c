@@ -33,7 +33,7 @@ static atomic_uint r45_astc_modes,r45_astc_inplace,r42_etc_runtime_modes,p40_fc_
 static _Thread_local unsigned mc7_dt_flags;
 enum { MC7_DT_SETS=1,MC7_DT_PIPE=2,MC7_DT_PC=4 };
 static bool nx_compat_mode(void){return true;}
-static bool mc7_cv2_texture_profile(const char *b){(void)b;return true;}
+static bool mc7_cv2_texture_profile(const char *b){(void)b;return false;}
 static bool p1_title(const char *t){return !strcmp(t,t_db?"/010035F022078000":"/0100C49025D3E000");}
 static bool mc7_every_game(const char *b){(void)b;return false;}
 static bool p1_new_host(const char *b){(void)b;return true;}
