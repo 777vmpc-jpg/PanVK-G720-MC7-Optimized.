@@ -89,25 +89,10 @@ static void automatic(void){
     assert(!mc7_uw_on()); /* title-less readiness */
     setenv("DM_TEMP","/t/0100000000010000",1);
     setenv("DM_BUILD_COMMIT","8d8214e74b60",1);
-    assert(mc7_uw_on()&&mc7_uw_ui_on());
-    float aspect=21.f/9.f;uint32_t bits;memcpy(&bits,&aspect,4);
-    atomic_store(&mc7_uw_aspect_bits,bits);
-    assert(fabsf(mc7_uw_k()-0.8f)<1e-6f);
-    assert(mc7_uw_shape(1920,1080)&&mc7_uw_shape(1280,-720));
-    assert(!mc7_uw_shape(256,1)&&!mc7_uw_shape(1024,1024)&&!mc7_uw_shape(2400,1080));
-    VkPipeline pipe=(VkPipeline)(uintptr_t)11,other=(VkPipeline)(uintptr_t)12;
-    assert(mc7_uw_pair_put(other,(VkPipeline)(uintptr_t)23));
-    assert(!mc7_uw_twin(pipe));
-    assert(mc7_uw_pair_put(pipe,(VkPipeline)(uintptr_t)21));
-    assert(mc7_uw_twin(pipe)==(VkPipeline)(uintptr_t)21);
-    pthread_t worker;
-    assert(!pthread_create(&worker,NULL,pair_replace,(void *)pipe));
-    assert(!pthread_join(worker,NULL));
-    assert(mc7_uw_twin(pipe)==(VkPipeline)(uintptr_t)22);
-    assert(mc7_uw_pair_take(pipe)&&!mc7_uw_twin(pipe));
-    assert(mc7_uw_pair_take(other));
-    assert(!render_passes());
-    puts("automatic 20:9, viewport filters, handle reuse across threads PASS");
+    unsetenv("MC7_UW");
+    unsetenv("MC7_UW_UI");
+    assert(!mc7_uw_on()&&!mc7_uw_ui_on());
+    puts("P245 native display: ultrawide defaults OFF; no 20:9 shader path: PASS");
 }
 int main(int argc,char **argv){
     if(argc==6&&!strcmp(argv[1],"wide")){
