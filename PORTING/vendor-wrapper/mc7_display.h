@@ -24,8 +24,8 @@ static inline bool mc7_display_plan(void){
 static inline bool mc7_display_enabled(void){
     /* P245 recovery: no automatic aspect-ratio or ultrawide injection.
      * Preserve host/game display settings for every title. */
-    const char *opt=getenv("MC7_AUTO_20_9");
-    return opt && strcmp(opt,"0")!=0;
+    /* MC7-246: always preserve the host/game aspect and display policy. */
+    return false;
 }
 static inline bool mc7_display_20_9(const char *s){
     unsigned w,h;char end;
