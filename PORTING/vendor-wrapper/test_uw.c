@@ -79,6 +79,7 @@ static int run(const char *in,const char *out){
     free(o);free(w);
     return o?cls:0;
 }
+/* P245: only native-default behavior is asserted here; legacy shader transform cases stay opt-in. */
 static void automatic(void){
     assert(!mc7_uw_on()); /* title-less readiness */
     setenv("DM_TEMP","/t/0100000000010000",1);
