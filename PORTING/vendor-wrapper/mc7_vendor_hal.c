@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.242-PACE60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.243-FLOOR60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -6008,8 +6008,13 @@ static void mc7_performance_defaults(void)
                     setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
                     setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
                 }else{
-                    setenv("DM_VK_GPU_FLOOR","0",0);
-                    setenv("DM_VK_GPU_FLOOR_ADPF","0",0);
+                    /* P191 (243): 242 log showed GPU busy 15-29 ms with CPU 1000-2200 MHz under
+                     * 26 ms span only; keep the ADPF floor on for FC (MC7_GPU_FLOOR=0 turns it off). */
+                    const char *fo=getenv("MC7_GPU_FLOOR");
+                    const char *on=(fo&&!strcmp(fo,"0"))?"0":"1";
+                    setenv("DM_VK_GPU_FLOOR",on,1);
+                    setenv("DM_VK_GPU_FLOOR_ADPF",on,1);
+                    if(*on=='1')setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
                 }
                 setenv("DM_VK_GPU_FLOOR_PERIOD",period_def,(fp_ovr&&*fp_ovr)||max_floor?1:0);
                 LOGI("P185 ADPF 2-stage span mode (FC 27): floor=%s span=%s period=%s ms (MC7_GPU_FLOOR=1 or MC7_POWER_PROFILE=performance forces max floor)",
