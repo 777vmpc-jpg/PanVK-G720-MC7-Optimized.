@@ -57,28 +57,10 @@ static inline bool mc7_fc_camera_plan_active(void){
  * -1 late (no attempt to patch already sealed code), -2 conflicting aspect,
  * -3 environment failure. The launcher's final env may override defaults.
  */
+/* P245: leave FC27 camera and aspect selection entirely to the game/host.
+ * Do not inject DM_ASPECT_PLAN, DM_VK_PICTURE_ASPECT, stretch, or UW state.
+ * The former camera patch was tied to a single executable build and could
+ * override the user's native display shape. */
 static inline int mc7_fc_camera_prepare(void){
-    if(!mc7_fc_camera_selected()||!mc7_fc_camera_enabled())return 0;
-    const char *temp=getenv("DM_TEMP");
-    if(temp&&*temp)return -1;
-    const char *old=getenv("DM_ASPECT_PLAN"),*aspect=getenv("DM_VK_PICTURE_ASPECT");
-    if(old&&*old){
-        if(!mc7_fc_camera_plan_active())return 2;
-        if(!aspect||!*aspect){if(setenv("DM_VK_PICTURE_ASPECT","20:9",1))return -3;}
-        if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
-        return 2;
-    }
-    if(aspect&&*aspect&&strcmp(aspect,"20:9"))return -2;
-    /* Set aspect first, then the checked-build plan. On failure restore the
-     * previous aspect state (empty and absent are equivalent to the loader). */
-    const bool had_empty=aspect!=NULL,had_aspect=aspect&&*aspect;
-    if(!had_aspect&&setenv("DM_VK_PICTURE_ASPECT","20:9",1))return -3;
-    if(setenv("DM_ASPECT_PLAN",mc7_fc_camera_plan,1)){
-        if(!had_aspect){if(had_empty)(void)setenv("DM_VK_PICTURE_ASPECT","",1);else (void)unsetenv("DM_VK_PICTURE_ASPECT");}
-        return -3;
-    }
-    /* Same four settings as the confirmed manual profile; retain explicit
-     * launcher preferences, and the dedicated package always bypasses UW. */
-    if(setenv("MC7_UW","0",0)||setenv("DM_VK_STRETCH","0",0))return -3;
-    return 1;
+    return 0;
 }
