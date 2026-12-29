@@ -18,7 +18,7 @@
 #include <pthread.h>
 #include <vulkan/vulkan_core.h>
 #define LOGI(...) (printf(__VA_ARGS__),printf("\n"))
-static bool nx_compat_mode(void){return true;}
+/* Native-default policy no longer queries the legacy NX ultrawide stub. */
 static PFN_vkVoidFunction vendor_device_proc(VkDevice d,const char *n){(void)d;(void)n;return NULL;}
 #include "mc7_p1_host.h"
 #include "mc7_uw.h"
