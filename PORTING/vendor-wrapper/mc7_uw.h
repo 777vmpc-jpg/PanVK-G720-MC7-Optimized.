@@ -58,7 +58,7 @@ static int mc7_uw_on(void){
     e=getenv("MC7_UW");
     if(mode==MC7_DISPLAY_NATIVE||mode==MC7_DISPLAY_FC||
        mc7_fc_camera_selected()||mc7_fc_camera_plan_active())v=0;
-    else v=e?strcmp(e,"0")!=0:(mode==MC7_DISPLAY_SHADER||MC7_UW_BUILD);
+    else v=e?strcmp(e,"0")!=0:0;
     int pending=-1;
     if(atomic_compare_exchange_strong(&on,&pending,v)){
         const char *shape=getenv("DM_VK_PICTURE_ASPECT");
