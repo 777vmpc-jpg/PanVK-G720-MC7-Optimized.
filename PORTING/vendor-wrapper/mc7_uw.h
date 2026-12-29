@@ -46,27 +46,8 @@ enum { MC7_UW_SPEC=19779, MC7_UW_MODS=32768, MC7_UW_PAIRS=16384 };
 /* P79: Decide only after the game environment is available. The
  * launcher's Vulkan check has no title and must not cache a decision. */
 static int mc7_uw_on(void){
-    static atomic_int on=-1;
-    int v=atomic_load_explicit(&on,memory_order_acquire);
-    if(v>=0)return v;
-    if(!nx_compat_mode())return 0;
-    const char *e=getenv("MC7_UW");
-    const char *tmp=getenv("DM_TEMP"),*build=getenv("DM_BUILD_COMMIT");
-    if((!tmp||!*tmp||!build||!*build)&&!e)return 0;
-    enum mc7_display_mode mode=mc7_display_prepare();
-    /* Preparation can replace MC7_UW, invalidating the previous pointer. */
-    e=getenv("MC7_UW");
-    if(mode==MC7_DISPLAY_NATIVE||mode==MC7_DISPLAY_FC||
-       mc7_fc_camera_selected()||mc7_fc_camera_plan_active())v=0;
-    else v=e?strcmp(e,"0")!=0:0;
-    int pending=-1;
-    if(atomic_compare_exchange_strong(&on,&pending,v)){
-        const char *shape=getenv("DM_VK_PICTURE_ASPECT");
-        LOGI("P79 display shape=%s route=%s host=%.12s (MC7_AUTO_20_9=0 uses launcher defaults)",
-            shape?shape:"host",v?"shader":mode==MC7_DISPLAY_NATIVE?"native":
-            mode==MC7_DISPLAY_FC?"FC27 camera unverified":"host",build?build:"unknown");
-    }
-    return atomic_load(&on);
+    /* MC7-246: disable all shader-level ultrawide injection globally. */
+    return 0;
 }
 static int mc7_uw_ui_on(void){
     static atomic_int on=-1;int v=atomic_load(&on);
