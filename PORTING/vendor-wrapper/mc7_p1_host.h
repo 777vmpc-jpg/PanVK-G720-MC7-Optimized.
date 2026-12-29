@@ -46,6 +46,14 @@ static inline bool p1_host_0221(const char *build){
 static inline bool p1_host_022(const char *build){
     return (build&&!strcmp(build,"7ee9f0c957e9"))||p1_host_0221(build);
 }
+/* Peanuts Native v0.2.3-1, tag commit cd676cc6d68d. The release changes
+ * Vulkan replay and removes several 0.2.2 workarounds. Identify it exactly,
+ * but keep it out of the 0.2.1/0.2.2 tuning family until its new ABI and
+ * Mali behavior are reviewed. Unknown later commits stay on P25 native
+ * forwarding rather than inheriting stale version-specific hooks. */
+static inline bool p1_host_023(const char *build){
+    return build&&!strcmp(build,"cd676cc6d68d");
+}
 static inline bool p1_host_portable(const char *build){
     return p1_host_021(build)||p1_host_022(build);
 }
