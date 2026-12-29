@@ -139,7 +139,7 @@ static void picture(bool larger,VkShaderModule vs,VkShaderModule fs,float *out){
 static float post(int x,int y){const float px=.44f+((float)x+.5f)/SIDE*.02f,py=.49f+((float)y+.5f)/SIDE*.02f,c=.40f+.10f*py;return fabsf(px-c)<1.25f/1024?0.f:1.f;}
 int main(int c,char **v){
  assert(c==4||c==5);if(c==5)setenv("MC7_FC_SHADOW_SIZE",v[4],1);else unsetenv("MC7_FC_SHADOW_SIZE");   /* 1536: the numbers that reach the driver, written out for that size */
- assert(p150_size_of(NULL)==2048&&p150_size_of("")==2048&&p150_size_of("0")==1024&&p150_size_of("1024")==1024&&p150_size_of("1300")==1280&&p150_size_of("9999")==2048&&p150_size_of("-1")==2048&&p150_size_of("x")==2048);
+ assert(p150_size_of(NULL)==1536&&p150_size_of("")==1536&&p150_size_of("0")==1024&&p150_size_of("1024")==1024&&p150_size_of("1300")==1280&&p150_size_of("9999")==2048&&p150_size_of("-1")==1536&&p150_size_of("x")==1536);
  if(p150_size()==1536)written();
  size_t vn,fn,on=0;unsigned reads=0;uint32_t *vw=load(v[1],&vn),*fw=load(v[2],&fn),*o=p150_lookup(fw,fn/4,&on,&reads),*was=malloc(fn);memcpy(was,fw,fn);
  assert(o&&(reads>=10||reads==1)&&!p150_lookup(vw,vn/4,&on,&reads));FILE *f=fopen(v[3],"wb");assert(f&&fwrite(o,4,on,f)==on);fclose(f);

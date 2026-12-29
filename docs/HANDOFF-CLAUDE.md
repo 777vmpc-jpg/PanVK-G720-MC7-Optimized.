@@ -1490,3 +1490,14 @@ Testes: `test_p155.c` (interpretador próprio), `test_p154.c`, `test_tbuf_twins.
 - O usuário não quer mais testar com "Extra environment": entregar a solução pronta no driver.
 - Aberto: torcida do DB piscando (também com as duas desligadas; não visto nos vídeos); FPS baixo na arena com plateia (GPU 34 a 43 ms). As medições de 47 a 50 fps eram em arenas sem plateia: não comparar com esta.
 - FC na 238: 50,8 fps de mediana em jogo (450 a 800 draws), entre os melhores das versões anteriores (234: 53,6; 235: 52,6).
+
+## 241 TURBO60: AFBC, ADPF proporcional, latência sem pre-wait, sombra 1536 e luz pós-wipe
+
+Base: `mali/mc7-240-arena` (`97df6109`: P179 UBO/vértices do DB, faixa estreita de gramado do FC, P180 cópias da torcida, P181 trim sob pressão). P131, P176 e P178 seguem desligadas por padrão.
+- **P182 (AFBC e RAM saver no FC 0.2.2+):** `DM_VK_UBWC=0` não é mais forçado em hosts `0.2.2+` (mantém AFBC nos alvos 1080p enquanto o host `DM_VK_VIEW_RELIST=1` trata só a textura cruzada; `MC7_FC_MUTABLE=1` volta ao antigo). Fileback de shader-pool no FC 0.2.2+ fica só para aparelhos <= 9 GiB ou com < 2560 MiB livres (ou `MC7_RAM_SAVER=1`).
+- **P183 (ADPF proporcional / temperatura):** `DM_VK_ADPF_SPAN=0`, `DM_VK_GPU_FLOOR=0` e `DM_VK_GPU_FLOOR_ADPF=0` por padrão (evita trava de clock/tensão pelo span de 2 estágios em 60 fps). `DM_VK_ENC_SPIN=8` e `PN_LOCK_SPIN=20`. `MC7_POWER_PROFILE=performance` ou `MC7_GPU_FLOOR=1` religam o piso máximo.
+- **P184 (latência):** `DM_VK_PRESENT_PREWAIT=0` para todos os jogos em `0.2.2+` (`MC7_PRESENT_PREWAIT=1` volta à espera na CPU).
+- **Sombra 1536:** `P150_SIZE` de 2048 para 1536 (-44% pixels/PCF; `5eaf3662815ee289` já consulta `textureSize`; `MC7_FC_SHADOW_SIZE=2048` volta).
+- **Iluminação FC (`level.vert` / `mc7_p106_spv.h`):** `reveal` agora cobre volta do wipe ao jogo ao vivo (`livePlay`, bit 1 ou 0) e reduz também boost > 1,0 dos jogadores/arquibancada; cortes médios (`CUT < far < SNAP`, `e.x > 0.12`) após tomada estável descem no quadro 0.
+- Não testado em aparelho.
+

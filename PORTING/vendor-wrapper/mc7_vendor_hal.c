@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.240-ARENA-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.241-TURBO60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -1345,7 +1345,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
      * DM_MEM_FILEBACK_KINDS. MC7_RAM_SAVER=0 turns it off. */
     if(r==VK_SUCCESS&&(p40_totk_upload_host(host_build)||p40_fc_etc_host(host_build))){
         const char *saver=getenv("MC7_RAM_SAVER");
-        if(!saver||strcmp(saver,"0")){
+        const bool fc_022=p40_fc_etc_host(host_build)&&p1_host_022(host_build);
+        const unsigned total_ram=fc_022?mc7_total_ram_mib():0,avail_ram=fc_022?r105_available_mib():0;
+        const bool want_fileback=fc_022
+            ?((saver&&!strcmp(saver,"1"))||(!(saver&&!strcmp(saver,"0"))&&((total_ram>0&&total_ram<=9216u)||(avail_ram>0&&avail_ram<2560u))))
+            :(!saver||strcmp(saver,"0"));
+        if(want_fileback){
             /* 118.40.52: FC 27 file-backs shader code only. Its 1.8d.f570
              * match had texture prepare at 4-10 ms of a 12-38 ms recording,
              * up to 12,100 major faults in a frame, with texture pools
@@ -1357,18 +1362,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             getenv("DM_MEM_FILEBACK")?getenv("DM_MEM_FILEBACK"):"host",
             getenv("DM_MEM_FILEBACK_KINDS")?getenv("DM_MEM_FILEBACK_KINDS"):"host");
     }
-    /* P40 FC 27: the 118.40.23 log has texture ID 2883 (NVN 0x2c, 256x256,
-     * 9 levels, made as VkFormat 95 R16G16B16A16_UINT) asked for a view as
-     * VkFormat 97 (SFLOAT) that its format list lacks, so the shader read it
-     * as unbound. The host's DM_VK_UBWC=0 makes every colour image
-     * MUTABLE_FORMAT without a format list (any view format), as it did
-     * before its learned format lists. Costs framebuffer compression on
-     * those images. FC only; MC7_FC_MUTABLE=0 keeps the format lists. */
+    /* P40 FC 27: on pre-0.2.2 hosts texture ID 2883 (NVN 0x2c, 256x256,
+     * 9 levels, made as VkFormat 95 R16G16B16A16_UINT) lacked SFLOAT in its
+     * format list, so DM_VK_UBWC=0 forced MUTABLE_FORMAT on every colour
+     * image. P182 (241): on 0.2.2+, DM_VK_UBWC=1 keeps Mali AFBC on all
+     * 1080p render targets while host DM_VK_VIEW_RELIST=1 learns and remakes
+     * only the cross-class texture. MC7_FC_MUTABLE=1 forces legacy mutable. */
     if(r==VK_SUCCESS&&p40_fc_etc_host(host_build)){
         const char *mut=getenv("MC7_FC_MUTABLE");
-        if(!mut||strcmp(mut,"0"))setenv("DM_VK_UBWC","0",0);
-        LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
-            getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
+        if(p1_host_022(host_build)){
+            if(mut&&!strcmp(mut,"1"))setenv("DM_VK_UBWC","0",0);
+            LOGI("P182 FC framebuffer compression (AFBC): %s (host view relist active; MC7_FC_MUTABLE=1 forces mutable)",
+                getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"on");
+        }else{
+            if(!mut||strcmp(mut,"0"))setenv("DM_VK_UBWC","0",0);
+            LOGI("P40 FC mutable colour images ubwc=%s (MC7_FC_MUTABLE=0 keeps format lists)",
+                getenv("DM_VK_UBWC")?getenv("DM_VK_UBWC"):"host");
+        }
     }
     if (r != VK_SUCCESS || !props) return r;
     struct tracked_device *d = calloc(1, sizeof(*d));
@@ -5401,19 +5411,20 @@ static void p30_mali_defaults(void){
         /* Readiness is not gameplay. Defer the policy until the actual
          * title environment is present, even if revision appeared earlier. */
         if(!temp||temp[0]!='/')goto done;
-        const char *power=getenv("MC7_POWER_PROFILE");
+        const char *power=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
         bool cool=power&&(!strcmp(power,"cool")||!strcmp(power,"battery"));
+        bool max_floor=!cool&&((power&&!strcmp(power,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1")));
         if(cool){
             setenv("DM_VK_GPU_FLOOR","0",1);
             setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
             setenv("DM_VK_ADPF_SPAN","0",1);
         }else{
-            setenv("DM_VK_GPU_FLOOR","1",0);
-            setenv("DM_VK_GPU_FLOOR_ADPF","1",0);
-            setenv("DM_VK_ADPF_SPAN","100",0);
+            setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",0);
+            setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",0);
+            setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0"),0);
             setenv("DM_VK_REPLAY_NICE","-8",0);
         }
-        setenv("DM_VK_ENC_SPIN","25",0);
+        setenv("DM_VK_ENC_SPIN","8",0);
         /* P33: exact reviewed fork, tested title IDs, M6G staging only.
          * Do not enable bridge BC/ETC, alter sync, or force native capabilities.
          * Keep Basic/FlowState and other games untouched. */
@@ -5832,11 +5843,13 @@ static void p59_gpu_prof(const char *build){
         setenv("DM_VK_DEFER_FREE","1",0);
         LOGI("P160 pools the game gives back: DM_VK_DEFER_FREE=%s (MC7_POOL_ROOM=0 off)",getenv("DM_VK_DEFER_FREE"));
     }
-    /* P162 (118.40.221): the present's copy is handed over right behind its picture and does not wait for it first. In FC 27, one match with and one without on the same device: the same
-     * 49 pictures a second in play and 33 in scenes, but the slowest twentieth of them 23 ms and not 32 in play, 36 and not 48 in scenes. Not measured in another game. */
+    /* P162 (118.40.221), P184 (241): the present's copy is handed over right behind its picture and does not wait for it on CPU, for every title on 0.2.2+. */
+    if(nx_compat_mode()&&p1_host_0221(build)){
+        const char *pw=getenv("MC7_PRESENT_PREWAIT");
+        if(!(pw&&!strcmp(pw,"1")))setenv("DM_VK_PRESENT_PREWAIT","0",0);
+        LOGI("P162 picture handed over without waiting for it: DM_VK_PRESENT_PREWAIT=%s (MC7_PRESENT_PREWAIT=1 waits on CPU)",getenv("DM_VK_PRESENT_PREWAIT")?getenv("DM_VK_PRESENT_PREWAIT"):"host");
+    }
     if(nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_0221(build)){
-        setenv("DM_VK_PRESENT_PREWAIT","0",0);
-        LOGI("P162 FC picture handed over without waiting for it: DM_VK_PRESENT_PREWAIT=%s (1: as the app has it)",getenv("DM_VK_PRESENT_PREWAIT"));
         /* P167 (118.40.227): the mirror of the crowd's tables leaves those of 4-byte texels, its colours, to the host (mc7_tbuf_mirror.h) */
         setenv("MC7_TM_FOUR","0",0);
         LOGI("P167 FC crowd's colour tables: %s (MC7_TM_FOUR=1 as before)",strcmp(getenv("MC7_TM_FOUR"),"0")?"mirrored where they are found":"the host's own bytes");
@@ -5885,22 +5898,27 @@ static void mc7_performance_defaults(void)
     const bool every=mc7_every_game(build);   /* 211 (P146) */
     const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&((p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
         (every&&!p1_title("/0100C49025D3E000")&&!mc7_w5_witcher(build)));   /* those two have theirs */
+    const char *pwr_prof=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
+    const bool max_floor=(pwr_prof&&!strcmp(pwr_prof,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1"));
+    const char *span_def=(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0");
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55||mc7_w5_witcher(build));
     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
-        setenv("DM_VK_GPU_FLOOR","1",1);
-        setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
+        setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",max_floor?1:0);
+        setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",max_floor?1:0);
         setenv("DM_VK_ADPF","1",1);
         setenv("DM_VK_ADPF_GPU","1",1);
-        setenv("DM_VK_ADPF_SPAN","100",1);
+        setenv("DM_VK_ADPF_SPAN",span_def,(sp_ovr&&*sp_ovr)||max_floor?1:0);
         setenv("DM_VK_REPLAY_NICE","-8",0);
-        LOGI("P55 ADPF work reports, GPU floor and replay priority for %s (MC7_ADPF_TITLES=0 off)",p1_title("/010035F022078000")?"Sparking! ZERO":p1_title("/0100F7E00C70E000")?"Hogwarts Legacy":"this game");
+        LOGI("P55/P183 ADPF %s mode, floor=%s span=%s and replay priority for %s (MC7_ADPF_TITLES=0 off)",
+             max_floor?"performance":"proportional",getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),
+             p1_title("/010035F022078000")?"Sparking! ZERO":p1_title("/0100F7E00C70E000")?"Hogwarts Legacy":"this game");
     }
     if(frame_work){
         /* Report actual completed work to Android's governor. The host
          * derives the target from its frame limit and game cadence. */
         setenv("DM_VK_ADPF","1",0);
         setenv("DM_VK_ADPF_GPU","1",0);
-        setenv("DM_VK_ADPF_SPAN","100",0);
+        setenv("DM_VK_ADPF_SPAN",span_def,0);
         setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
         LOGI("P40 frame timing: ADPF span=%s period=%s (0 uses the host frame limit)",
             getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
@@ -5928,11 +5946,18 @@ static void mc7_performance_defaults(void)
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
             if(fc){
-                /* Actual FC trace reports GPU floor off despite ADPF
-                 * being present; restore governor hint, not fixed clocks. */
-                setenv("DM_VK_GPU_FLOOR","1",1);
-                setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
-                setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
+                /* P183 (241): proportional ADPF by default so PowerHAL receives
+                 * wall interval + CPU + GPU time instead of 2-stage span lock. */
+                if(max_floor){
+                    setenv("DM_VK_GPU_FLOOR","1",1);
+                    setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
+                    setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
+                }else{
+                    setenv("DM_VK_GPU_FLOOR","0",0);
+                    setenv("DM_VK_GPU_FLOOR_ADPF","0",0);
+                    LOGI("P183 ADPF proportional mode (FC 27): floor=%s span=%s (MC7_GPU_FLOOR=1 or MC7_POWER_PROFILE=performance forces max floor)",
+                        getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"));
+                }
                 setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
             }
             if(fc||hog||db||w3||every){
@@ -5975,7 +6000,7 @@ static void mc7_performance_defaults(void)
         setenv("DM_VK_GPU_FLOOR","0",1);
         setenv("DM_VK_GPU_FLOOR_ADPF","0",1);
         setenv("DM_VK_ADPF_SPAN","0",1);
-        setenv("DM_VK_ENC_SPIN","25",1);
+        setenv("DM_VK_ENC_SPIN","8",1);
         setenv("DM_VK_CHUNK_PASS","0",1);
         setenv("DM_THERMAL_CAP","1",1);
     }else if(balanced){

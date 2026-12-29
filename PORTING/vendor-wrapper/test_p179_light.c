@@ -62,6 +62,39 @@ int main(void){
     for(unsigned i=0;i<10;i++)frame(2);
     frame(4);frame(8);
     assert(kept[9]==0);
-    puts("P179 narrow turf, wipe, continuous shot, board, play and menu PASS");
+    /* 241: wipe returning to live gameplay (flags=2) snaps both turf and >1.0 player/stand boost */
+    stripe(0,TH,0);
+    kept[0]=1.25f;kept[1]=1;kept[2]=fresh[2];kept[3]=fresh[3];
+    kept[5]=0.04f;kept[6]=kept[7]=1.0f;kept[14]=0.0f;
+    frame(2);
+    printf("P241 wipe->play turf %.3f, stand %.3f\n",kept[6],kept[0]);
+    assert(kept[6]<0.90f&&kept[6]<kept[7]+0.002f&&kept[0]<=1.001f);
+    /* 241: medium camera cut (CUT < far < SNAP, e.x > 0.12) after a settled shot snaps down on frame 0.
+     * z1=(0.10,0.10,0.10) -> z2=(0.25,0.10,0.10) gives far=0.0418 (0.025 < far < 0.06) and e.x=0.388 > 0.12. */
+    memset(kept,0,80);
+    for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){
+        float *t=texel+4*(TW*y+x);
+        t[0]=0.10f;t[1]=0.10f;t[2]=0.10f;t[3]=1.0f;
+    }
+    picture();
+    for(unsigned i=0;i<12;i++)frame(2);
+    const float prev_a=kept[2],prev_b=kept[3];
+    for(int y=0;y<TH;y++)for(int x=0;x<TW;x++){
+        float *t=texel+4*(TW*y+x);
+        const float v=(x<TW/3)?0.25f:0.10f;
+        t[0]=v;t[1]=v;t[2]=v;t[3]=1.0f;
+    }
+    picture();
+    kept[0]=1.40f;kept[1]=24.0f;kept[2]=prev_a;kept[3]=prev_b;kept[4]=1.40f;
+    frame(2);
+    printf("P241 medCut settled stand 1.400 -> %.3f (now %.3f, age %.1f)\n",kept[0],kept[4],kept[1]);
+    assert(kept[1]<2.0f&&fabsf(kept[0]-kept[4])<0.002f&&kept[0]<1.30f);
+    const float snapped=kept[0];
+    /* Negative control: same medium change when shot is NOT settled (was.y < 2*SETTLE) must NOT snap on frame 0 */
+    kept[0]=1.40f;kept[1]=4.0f;kept[2]=prev_a;kept[3]=prev_b;kept[4]=1.40f;
+    frame(2);
+    printf("P241 medCut unsettled stand 1.400 -> %.3f (snapped %.3f, age %.1f)\n",kept[0],snapped,kept[1]);
+    assert(kept[0]>snapped+0.05f);
+    puts("P179 narrow turf, wipe, continuous shot, board, play, menu, wipe->play and medCut PASS");
     return 0;
 }

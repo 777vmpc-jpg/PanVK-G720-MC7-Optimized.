@@ -115,6 +115,17 @@ int main(void){
     reset("/t/0100C49025D3E000");
     mc7_peanut_gpt_apply_defaults(false);
     assert(!strcmp(getenv("DM_VK_MALI_BC_DECODE"),"1")&&!strcmp(getenv("DM_VK_MALI_STAGING"),"1")&&!getenv("MC7_TRUNC_OPT"));
+    /* 241: proportional ADPF by default; performance profile restores max floor/span */
+    assert(!unsetenv("DM_VK_GPU_FLOOR")&&!unsetenv("DM_VK_GPU_FLOOR_ADPF")&&!unsetenv("DM_VK_ADPF_SPAN")&&!unsetenv("DM_VK_ENC_SPIN")&&!unsetenv("PN_LOCK_SPIN")&&!unsetenv("MC7_POWER_PROFILE")&&!unsetenv("MC7_GPU_FLOOR")&&!unsetenv("MC7_ADPF_SPAN"));
+    reset("/t/010035F022078000");
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"0")&&!strcmp(getenv("DM_VK_GPU_FLOOR"),"0")&&!strcmp(getenv("DM_VK_GPU_FLOOR_ADPF"),"0"));
+    assert(!strcmp(getenv("DM_VK_ADPF"),"1")&&!strcmp(getenv("DM_VK_ADPF_GPU"),"1")&&!strcmp(getenv("DM_VK_ADPF_PIPELINE"),"1"));
+    assert(!strcmp(getenv("DM_VK_ENC_SPIN"),"8")&&!strcmp(getenv("PN_LOCK_SPIN"),"20"));
+    assert(!unsetenv("DM_VK_GPU_FLOOR")&&!unsetenv("DM_VK_GPU_FLOOR_ADPF")&&!unsetenv("DM_VK_ADPF_SPAN")&&!setenv("MC7_POWER_PROFILE","performance",1));
+    mc7_peanut_gpt_apply_defaults(false);
+    assert(!strcmp(getenv("DM_VK_ADPF_SPAN"),"100")&&!strcmp(getenv("DM_VK_GPU_FLOOR"),"1")&&!strcmp(getenv("DM_VK_GPU_FLOOR_ADPF"),"1"));
+    assert(!unsetenv("MC7_POWER_PROFILE"));
     puts("118.40.145 Sparking! ZERO / FC 27 / Hogwarts texel-buffer write-back defaults PASS");
     return 0;
 }

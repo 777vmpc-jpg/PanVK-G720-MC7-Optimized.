@@ -84,15 +84,17 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);
 
-    /* 60 FPS stability on Mali-G720 MC7 (avoid lock handoff stutter & GPU downclocking) */
-    setenv("PN_LOCK_SPIN","50",0);
-    setenv("DM_VK_GPU_FLOOR","1",0);
-    setenv("DM_VK_GPU_FLOOR_ADPF","1",0);
+    /* Proportional ADPF on Mali-G720 MC7 (keep boost on deadline pressure without locking clocks on 2-stage span) */
+    const char *pwr_prof=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
+    const bool max_floor=(pwr_prof&&!strcmp(pwr_prof,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1"));
+    setenv("PN_LOCK_SPIN","20",0);
+    setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",0);
+    setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",0);
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
-    setenv("DM_VK_ADPF_SPAN","100",0);
-    setenv("DM_VK_ENC_SPIN",fc?"20":"25",0);
+    setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0"),0);
+    setenv("DM_VK_ENC_SPIN","8",0);
 
     /* Texture pipeline defaults */
     if(fork_env)setenv("DM_VK_MALI_BC_DECODE",fc?"1":"2",0);

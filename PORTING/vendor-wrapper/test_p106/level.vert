@@ -197,6 +197,7 @@ void main(){
   // A strip in a close shot can cover just two rows. Require a live camera and
   // grass concentrated at the bottom. Keep the old board and colour tests elsewhere.
   bool closeLive=(kind_.is&13u)==1u;
+  bool livePlay=(kind_.is&12u)==0u&&(kind_.is&3u)!=0u;
   float totalGrass=weight+lit;
   float strip=closeLive?smoothstep(0.042,0.065,totalGrass/1296.0)*smoothstep(0.55,0.85,bottom/max(totalGrass,1.0)):0.0;
   field=max(field,strip);
@@ -228,10 +229,10 @@ void main(){
   if(lapsed){float u=again(a,b,then.xy).x;off=u>0.25||(cut&&u>0.20)||(own_.z>0.0&&u>0.12);if(have)kind=clamp(was.y-2.0*floor(was.y*0.5),0.0,1.0);}
   float over=weight/1296.0,view=max(strip,smoothstep(0.03,0.10,over));
   // A wipe can hide the cut for several pictures. When the live pitch reappears
-  // after the flat graphic, let only the pitch darken at once. Never relearn the
-  // match, snap the stands, brighten a face or count a menu as a replay here.
+  // after the flat graphic, let the pitch (and players/stands held above 1.0)
+  // darken at once. Never relearn the match, brighten a face or count a menu here.
   vec4 last=State(uvec2(LOW,HIGH)).w;
-  bool reveal=have&&closeLive&&view>=0.8&&then.z<0.04&&over>=then.z+0.025&&
+  bool reveal=have&&livePlay&&view>=0.8&&then.z<0.04&&over>=then.z+0.025&&
               (last.y<0.12||(was.y<2.0&&last.y<0.68&&most/1296.0>last.y+0.045));
   bool learn=false;
   if((kind_.is&8u)!=0u)own_.y=0.0;
@@ -263,9 +264,11 @@ void main(){
   now=clamp(mix(now,even,smoothstep(0.12,0.26,sides/1296.0)),FLOOR,RISE);
   bool two=have&&last.z>=FLOOR_PITCH&&last.z<=RISE;
   float down=0.0,back=0.0;                                                         // 216: the same picture, lighter all over; or darker, just after a cut
+  bool medCut=false;
   if(have&&!cut){
     vec2 e=again(a,b,was.zw);float same=1.0-smoothstep(0.05,0.10,e.x);
     down=same*smoothstep(1.04,1.06,e.y);if(was.y<2.0*SETTLE)back=same*(1.0-smoothstep(0.94,0.96,e.y))*smoothstep(0.4,0.6,e.y);
+    medCut=livePlay&&age==0.0&&was.y>=2.0*SETTLE&&e.x>0.12;
   }
   if(have&&!cut)now=mix(min(now,max(was.x,1.0)),now,max(view,back));                        // 214: inside a shot nothing goes up without a pitch in view, or while less and less of it is seen
   if(two&&!cut&&back<0.5&&over<0.97*then.z)turf=min(turf,last.z);
@@ -274,9 +277,10 @@ void main(){
   float to=now,field_to=field_now;
   if(have&&!cut){to=clamp(go(was.x,now,last.x),FLOOR,RISE);if(two)field_to=clamp(go(last.z,field_now,last.w),FLOOR_PITCH,RISE);}
   to+=down*min(now-to,0.0)+back*max(now-to,0.0);if(two)field_to+=down*min(field_now-field_to,0.0)+back*max(field_now-field_to,0.0);
-  // 230: just after a cut there is nothing yet for the eye to hold on to: a picture that asks for less gets it at once, whatever changed in it (not in a dissolve or a wipe: there age is 0)
-  if(have&&!cut&&age>=1.0&&age<=EARLY){if(now<to-STILL)to=now;if(two&&field_now<field_to-STILL)field_to=field_now;}
+  // 230/241: just after a cut (including medium cuts after a settled shot) there is nothing yet for the eye to hold on to: a picture that asks for less gets it at once
+  if(have&&!cut&&((age>=1.0&&age<=EARLY)||medCut)){if(now<to-STILL)to=now;if(two&&field_now<field_to-STILL)field_to=field_now;}
   if(two&&reveal&&field_now<field_to-STILL)field_to=field_now;
+  if(reveal&&to>1.0&&now<to-STILL)to=max(now,1.0);
   if(lapsed&&have){
     to=now<was.x-LESS_BY?max(max(now,min(was.x,1.0)),was.x-LEAVE):was.x;
     if(two)field_to=field_now<last.z-LESS_BY?max(max(field_now,min(last.z,1.0)),last.z-LEAVE):last.z;

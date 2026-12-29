@@ -17,7 +17,7 @@
  * by the grid of 1024 and its light jumped by a quarter at every texel (0.24; 0.014 in the game's own, 0.028 now), stairs where the larger map should have made them smaller. It asks as well.
  * The constants are known by that very shape, on a texture that is read by gathers with a depth test. Where they are not found the game's grid stays.
  *
- * It sits below every other part of the driver (P125 still sees the pass of 1024). MC7_FC_SHADOW_SIZE=<1024 to 2048, steps of 128>, 2048 unless set; 0 or 1024 off. */
+ * It sits below every other part of the driver (P125 still sees the pass of 1024). 241 defaults to 1536 x 1536 now that 5eaf3662815ee289 queries textureSize (44% less raster/PCF work than 2048); MC7_FC_SHADOW_SIZE=<1024 to 2048, steps of 128>, 1536 unless set; 0 or 1024 off. */
 #ifndef MC7_P150_SHADOW_SIZE_H
 #define MC7_P150_SHADOW_SIZE_H
 #include <vulkan/vulkan.h>
@@ -29,7 +29,7 @@
 #ifndef P150_LOG
 #define P150_LOG LOGI
 #endif
-enum { P150_SIDE = 1024, P150_SIZE = 2048, P150_KEPT = 128, P150_VPS = 16, P150_RECTS = 32 };
+enum { P150_SIDE = 1024, P150_SIZE = 1536, P150_KEPT = 128, P150_VPS = 16, P150_RECTS = 32 };
 static inline uint32_t p150_size_of(const char *s) {
     if (!s || !*s) return P150_SIZE;
     char *end; const long v = strtol(s, &end, 10);

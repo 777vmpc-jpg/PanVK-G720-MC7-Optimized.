@@ -16,13 +16,15 @@ static bool p1_host_0221(const char *b){return b&&newer;}
 #define IS(k,v) do{const char *e=getenv(k);if((v)==NULL?e!=NULL:!e||strcmp(e,(v)?(v):"")){printf("FAIL %s is %s\n",k,e?e:"unset");return 1;}}while(0)
 int main(int c,char **v){
     if(c<2)return 2;
-    const bool other=!strcmp(v[1],"other"),off=!strcmp(v[1],"off"),own=!strcmp(v[1],"own");
+    const bool other=!strcmp(v[1],"other"),off=!strcmp(v[1],"off"),own=!strcmp(v[1],"own"),pw_off=!strcmp(v[1],"pw_off");
     title=other?"/010035F022078000":"/0100C49025D3E000";
     if(off)setenv("MC7_POOL_ROOM","0",1);
+    if(pw_off)setenv("MC7_PRESENT_PREWAIT","1",1);
     if(own){setenv("DM_VK_DEFER_FREE","0",1);setenv("DM_VK_PRESENT_PREWAIT","1",1);setenv("MC7_TM_FOUR","1",1);}
     p59_gpu_prof("a host");
     const char *none=NULL;
-    IS("DM_VK_DEFER_FREE",off?none:own?"0":"1");IS("DM_VK_PRESENT_PREWAIT",other?none:own?"1":"0");
+    IS("DM_VK_DEFER_FREE",off?none:own?"0":"1");
+    IS("DM_VK_PRESENT_PREWAIT",pw_off?none:own?"1":"0");
     IS("MC7_TM_FOUR",other?none:own?"1":"0");
     printf("P162 %s PASS\n",v[1]);return 0;
 }
