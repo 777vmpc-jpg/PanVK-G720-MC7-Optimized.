@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.246-CROWD60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.247-LIGHT60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4876,7 +4876,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkIm
             if (b1->sType == VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT &&
                 icc->flags == VK_IMAGE_COMPRESSION_DISABLED_EXT && !icc->compressionControlPlaneCount) {
                 const char *ar = getenv("MC7_AFBC_RAWVIEW");
-                if ((ar && !strcmp(ar, "all")) || (!(ar && !strcmp(ar, "0")) && p1_title("/0100C49025D3E000"))) {
+                if ((ar && !strcmp(ar, "all")) || (ar && !strcmp(ar, "1") && p1_title("/0100C49025D3E000"))) {
                     fli_afbc = *(const VkImageFormatListCreateInfo *)b0;
                     fli_afbc.pNext = b1->pNext;
                     ci_afbc = *ci;
@@ -5661,7 +5661,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
             const char *chk=getenv("MC7_FC_CHUNK");
             setenv("DM_VK_ENC_BATCH",h022?"4096":"8192",1);
             setenv("DM_VK_ENC_TAIL",h022?"16384":"32768",1);
-            if(h022)setenv("DM_VK_CHUNK",(chk&&*chk)?chk:"150",(chk&&*chk)?1:0);
+            if(h022)setenv("DM_VK_CHUNK",(chk&&*chk)?chk:"2048",(chk&&*chk)?1:0);
             LOGI("CV2P15 FC encoder=%s/%s chunk=%s prune_ms=%s table_premake=%s pool_feedback=%s",
                 getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
                 getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
@@ -5931,7 +5931,7 @@ static void p59_gpu_prof(const char *build){
         else setenv("DM_VK_PSO_ASYNC","2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);
         if(chk&&*chk)setenv("DM_VK_CHUNK",chk,1);
-        else setenv("DM_VK_CHUNK","150",0);
+        else setenv("DM_VK_CHUNK","2048",0);
         if(!(rs&&!strcmp(rs,"0")))setenv("DM_VK_REUP_SAME","1",0);
         if(!(ui&&!strcmp(ui,"0")))setenv("DM_VK_UB_INC","1",0);
         setenv("DM_VK_IMG_GPU_ONCE","1",0);
