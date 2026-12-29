@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.248-STEADY60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.249-FAST60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4876,7 +4876,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkIm
             if (b1->sType == VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT &&
                 icc->flags == VK_IMAGE_COMPRESSION_DISABLED_EXT && !icc->compressionControlPlaneCount) {
                 const char *ar = getenv("MC7_AFBC_RAWVIEW");
-                if ((ar && !strcmp(ar, "all")) || (ar && !strcmp(ar, "1") && p1_title("/0100C49025D3E000"))) {
+                if ((ar && !strcmp(ar, "all")) || (!(ar && !strcmp(ar, "0")) && p1_title("/0100C49025D3E000"))) {
                     fli_afbc = *(const VkImageFormatListCreateInfo *)b0;
                     fli_afbc.pNext = b1->pNext;
                     ci_afbc = *ci;
