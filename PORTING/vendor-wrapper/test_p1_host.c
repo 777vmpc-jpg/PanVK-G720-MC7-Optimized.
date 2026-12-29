@@ -12,6 +12,14 @@ int main(void){
     assert(!mc7_core2_candidate("dev.nxnative.android.peanuts:game"));
     assert(!mc7_core2_candidate(NULL));
     assert(!p1_host_021("core-v2"));
+    /* Peanuts Native 0.2.3: recognize the exact release without inheriting
+     * 0.2.2-only workarounds or reviewed legacy command hooks. */
+    assert(p1_host_023("cd676cc6d68d"));
+    assert(!p1_host_023("cd676cc6d68e")&&!p1_host_023(NULL));
+    assert(!p1_host_portable("cd676cc6d68d"));
+    assert(!p1_host_recognized("cd676cc6d68d"));
+    assert(!p1_reviewed_host("cd676cc6d68d"));
+    assert(p1_host_portable("b208b0cc8ca4")&&p1_host_portable("8d8214e74b60"));
     puts("CV2P1 package isolation PASS");
     assert(setenv("DM_TEMP","/data/game/0100F2C0115B6000",1)==0);
     assert(p1_new_host("e446caefbb24"));
