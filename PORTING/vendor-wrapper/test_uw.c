@@ -79,12 +79,6 @@ static int run(const char *in,const char *out){
     free(o);free(w);
     return o?cls:0;
 }
-static void *__attribute__((unused)) pair_replace(void *arg){
-    VkPipeline pipe=(VkPipeline)arg;
-    assert(mc7_uw_pair_take(pipe)==(VkPipeline)(uintptr_t)21);
-    assert(mc7_uw_pair_put(pipe,(VkPipeline)(uintptr_t)22));
-    return NULL;
-}
 static void automatic(void){
     assert(!mc7_uw_on()); /* title-less readiness */
     setenv("DM_TEMP","/t/0100000000010000",1);
