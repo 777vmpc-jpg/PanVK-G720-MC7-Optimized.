@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.244-WIDE169-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.245-169FIX-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -499,21 +499,6 @@ static void p39_native_audit(VkPhysicalDevice pd,
 static unsigned r47_astc_mask(void);
 #include "mc7_p99_scene_size.h"
 #include "mc7_p1_host.h"
-/* P192 (243): FC 27 renders 16:9 (no 20:9 camera, no ultrawide layers, no aspect plan): fewer
- * pixels and draws in heavy scenes. MC7_FC_20_9=1 brings the old 20:9 back. */
-static void p192_fc_16_9(void){
-    if(!p1_title("/0100C49025D3E000"))return;
-    const char *k=getenv("MC7_FC_20_9");
-    if(k&&!strcmp(k,"1"))return;
-    setenv("MC7_FC_NATIVE_CAMERA","0",1);
-    setenv("MC7_UW","0",1);
-    setenv("MC7_UW_UI","0",1);
-    setenv("MC7_AUTO_20_9","0",1);
-    setenv("DM_VK_STRETCH","0",1);
-    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
-    unsetenv("DM_ASPECT_PLAN");
-    unsetenv("MC7_FC_CAMERA_ROWS");
-}
 #include "mc7_peanut_gpt.h"
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
@@ -909,6 +894,35 @@ static unsigned long long p65_crowd_refreshes(void){
 }
 __attribute__((constructor)) static void p65_uw_crowd_signal(void){ mc7_uw_crowd_count=p65_crowd_refreshes; }
 #include "mc7_fc_bg_fill.h"
+/* P192 (245): FC 27 renders 16:9 (no 20:9 camera, no ultrawide layers, no aspect plan, no stretch):
+ * must also detect FC 27 at bridge_open() readiness before DM_TEMP is set (via build/profile hint)
+ * so P67 does not patch main to 20:9. MC7_FC_20_9=1 restores the old 20:9 path. */
+static bool p192_env_has_fc(const char *name){
+    const char *v=getenv(name),*q=v?strstr(v,"/0100C49025D3E000"):NULL;
+    return q&&(q[17]=='\0'||q[17]=='/');
+}
+static bool p192_is_fc27(void){
+    if(p1_title("/0100C49025D3E000")||p192_env_has_fc("DM_SAVE")||p192_env_has_fc("DM_AOC_DIR")||
+       mc7_fc27_build()||mc7_fc_camera_selected())return true;
+    const char *b=mc7_fcs_build_hint();
+    return b&&(!strncasecmp(b,MC7_FC_BUILD_655360,32)||!strncasecmp(b,MC7_FC_CAMERA_BUILD,32));
+}
+static void p192_fc_16_9(void){
+    if(!p192_is_fc27())return;
+    const char *k=getenv("MC7_FC_20_9");
+    if(k&&!strcmp(k,"1"))return;
+    setenv("MC7_FC_NATIVE_CAMERA","0",1);
+    setenv("MC7_UW","0",1);
+    setenv("MC7_UW_UI","0",1);
+    setenv("MC7_AUTO_20_9","0",1);
+    setenv("DM_VK_STRETCH","0",1);
+    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
+    unsetenv("DM_ASPECT_PLAN");
+    unsetenv("MC7_FC_CAMERA_ROWS");
+    static atomic_int logged;
+    if(!atomic_exchange(&logged,1))
+        LOGI("P192 FC 27 16:9 forced: 20:9 camera/plan/stretch off (MC7_FC_20_9=1 restores)");
+}
 static void p40_fbl_features(VkPhysicalDeviceFeatures2 *f);
 static bool p40_fbl_name(const char *e);
 /* P80 (118.40.134, rewritten in 118.40.139): FC 27's lighting set. Three sets, one per piece of evidence:
