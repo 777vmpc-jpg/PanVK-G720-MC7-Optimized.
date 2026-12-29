@@ -1,7 +1,7 @@
 name: MC7 242 pace60 driver policy
 on:
   push:
-    branches: [mali/mc7-243-floor60]
+    branches: [mali/mc7-244-wide169]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

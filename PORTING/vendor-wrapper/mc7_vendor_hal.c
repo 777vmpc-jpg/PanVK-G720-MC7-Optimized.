@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.243-FLOOR60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.244-WIDE169-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -499,6 +499,21 @@ static void p39_native_audit(VkPhysicalDevice pd,
 static unsigned r47_astc_mask(void);
 #include "mc7_p99_scene_size.h"
 #include "mc7_p1_host.h"
+/* P192 (243): FC 27 renders 16:9 (no 20:9 camera, no ultrawide layers, no aspect plan): fewer
+ * pixels and draws in heavy scenes. MC7_FC_20_9=1 brings the old 20:9 back. */
+static void p192_fc_16_9(void){
+    if(!p1_title("/0100C49025D3E000"))return;
+    const char *k=getenv("MC7_FC_20_9");
+    if(k&&!strcmp(k,"1"))return;
+    setenv("MC7_FC_NATIVE_CAMERA","0",1);
+    setenv("MC7_UW","0",1);
+    setenv("MC7_UW_UI","0",1);
+    setenv("MC7_AUTO_20_9","0",1);
+    setenv("DM_VK_STRETCH","0",1);
+    setenv("DM_VK_PICTURE_ASPECT","16:9",1);
+    unsetenv("DM_ASPECT_PLAN");
+    unsetenv("MC7_FC_CAMERA_ROWS");
+}
 #include "mc7_peanut_gpt.h"
 #include "mc7_dual_spv.h"
 #include "mc7_p33_budget.h"
@@ -1119,6 +1134,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bridge_create_device(
             LOGI("MC7 b5: preserved b2 performance profile and compatible cache=%s compile_slots=%s; preserve async, textures, resolution, thermal and fences",
                 getenv("DM_VK_PCACHE")?getenv("DM_VK_PCACHE"):"host",
                 getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host");
+        p192_fc_16_9();
         (void)mc7_display_prepare();
     }
     const char *host_build=getenv("DM_BUILD_COMMIT"),*etc_mode=getenv("MC7_ETC_BC1");
@@ -6535,6 +6551,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
                 getenv("DM_VK_INSTANCE")?getenv("DM_VK_INSTANCE"):"host",p84_on());
         (void)mc7_w5_witcher_defaults(getenv("DM_BUILD_COMMIT"));
         (void)mc7_alt021_start(getenv("DM_BUILD_COMMIT"),r105_available_mib());
+        p192_fc_16_9();
         (void)mc7_display_prepare();
     }
     /* Let update 655360 keep its native docked mode. */
@@ -6547,6 +6564,7 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
     /* P67 (118.40.121): the 114 camera on FC 27's other main builds
      * (mc7_fc_camera_scan.h), at the same readiness point as its rows. */
     bool fc_camera=false;
+    p192_fc_16_9();
     if(nx_compat_mode()&&!mc7_fc_camera_selected()){
         static atomic_int p67_once;
         struct mc7_fcs_report rep={0};
