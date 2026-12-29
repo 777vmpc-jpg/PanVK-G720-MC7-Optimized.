@@ -36,6 +36,7 @@ static bool p174_step(struct p174_t *s, unsigned long long run, unsigned long lo
 }
 
 static unsigned (*p174_cap)(unsigned);                                       /* a core's capacity; NULL: not wanted */
+static bool p174_trial = true;                                               /* P191: 3-core trial (off on FC 27 unless MC7_OWN_CORE=1; p174_unlock stays on) */
 static struct { unsigned long long had, all, top, rest, light; bool on; } p174;   /* top 0: off */
 static unsigned p174_count(unsigned long long m) { return (unsigned)__builtin_popcountll(m); }
 static void p174_ask(unsigned long long had, unsigned long long all, void (*say)(const char *)) {

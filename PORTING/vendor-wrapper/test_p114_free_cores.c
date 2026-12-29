@@ -12,6 +12,7 @@ int main(void) { setvbuf(stdout, NULL, _IONBF, 0);
     assert(p114_choice("AudioTrack", f0, f0, ff, 3) == ff && p114_choice("AudioTrack", f0, f0, ff, 19.9) == ff);
     assert(!p114_choice("AudioTrack", f0, f0, ff, 20) && !p114_choice("AudioTrack", f0, f0, ff, 90));          /* busy: stays */
     assert(p114_choice("0x100a Pthread_", ff, f0, ff, 28) == f0 && !p114_choice("0x100a Pthread_", ff, f0, ff, 24) && !p114_choice("x", ff, f0, ff, 3));   /* back, and no flapping in between */
+    assert(p114_choice("0x100a Job0", f0, f0, ff, 95) == ff && !p114_choice("0x100a Job0", ff, f0, ff, 95) && p114_choice("vk-upload", f0, f0, ff, 80) == ff && p114_choice("vk-psoasync", f0, f0, ff, 90) == ff);
     assert(!p114_choice("vk-replay", f0, f0, ff, 1) && !p114_choice("vk-enc", f0, f0, ff, 1) && p114_choice("vk-encx", f0, f0, ff, 1) == ff);
     assert(!p114_choice("a", 0x30, f0, ff, 1) && !p114_choice("a", 0, f0, ff, 1) && !p114_choice("a", f0, f0, f0, 1) && !p114_choice("a", f0, f0, 0x7f, 1) && !p114_choice("a", f0, f0, 0x0f, 1));
     p114_say = say; const unsigned long long me = p114_mask((int)gettid()); assert(me);

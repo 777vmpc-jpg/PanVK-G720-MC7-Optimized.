@@ -49,10 +49,11 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
 
     /* 8GB RAM saver (<= 9 GiB total RAM): FC 27 file-backs shader code only so
      * texture pools never suffer thousands of major flash faults during gameplay;
-     * other titles keep shader,texture. */
+     * other titles keep shader,texture. Cap post-close .nup zstd cache to 24 MiB. */
     if(total_mib>0&&total_mib<=9216u){
         setenv("DM_MEM_FILEBACK","1",0);
         setenv("DM_MEM_FILEBACK_KINDS",fc?"shader":"shader,texture",fc?1:0);
+        setenv("DM_NUP_CACHE_MB","24",0);
     }
 
     /* Render-pass & TBDR compatibility:
@@ -75,7 +76,14 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
         else setenv("DM_VK_TBUF_GW",mc7_mali_tbuf_writeback_default(hogwarts,ds2)?"1":"0",1);
         if(mc7_db114()&&tgw_ovr&&!strcmp(tgw_ovr,"1"))setenv("DM_VK_SB_GW","1",0);
     }
-    if(fc)setenv("DM_VK_PSO_ASYNC","0",1);
+    /* P188 (242): on 0.2.2+ vka_psosync.h builds kept-result/small-RT/memory-writing
+     * pipelines synchronously and probes the Vulkan cache first, so keeping background
+     * pipelines (2) avoids 100-385 ms mid-cutscene static-vertex-input stalls. */
+    if(fc){
+        const char *fpa=getenv("MC7_FC_PSO_ASYNC");
+        if(fpa&&*fpa)setenv("DM_VK_PSO_ASYNC",fpa,1);
+        else if(!p1_host_0221(build))setenv("DM_VK_PSO_ASYNC","0",1);
+    }
     /* 118.40.142: Sparking! ZERO makes a missing pipeline on the frame path, the pipeline half of what the host's README for the game asks on
      * Android (DM_VK_PSO_ASYNC=0: no skipped draws, no missing cel-shaded slashes and auras); a skipped draw's result the game keeps stays wrong for
      * the session (host docs, rendering.md). The launcher's Background pipelines (2) skipped 696 draws in the 134 log and 151 in the 136 one (and
@@ -84,16 +92,21 @@ static inline void mc7_peanut_gpt_apply_defaults(bool is_mali_fork){
     if(botw)setenv("DM_VK_MALI_PASS_DUP_NULL","1",0);
     if(ds2)setenv("DM_VK_MALI_CLIP_EMU","1",0);
 
-    /* Proportional ADPF on Mali-G720 MC7 (keep boost on deadline pressure without locking clocks on 2-stage span) */
+    /* P185 (242): 26 ms 2-stage ADPF span target with GPU floor off by default:
+     * cruising 60 fps spans (21-25 ms) stay under target (cool, 120 Hz preserved),
+     * while camera cuts, slides, replays and cutscenes (>26 ms) immediately ramp
+     * big/prime Cortex-A725 clocks instead of starving at 1.8 GHz. */
     const char *pwr_prof=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
+    const char *fp_ovr=getenv("MC7_FLOOR_PERIOD"),*ls_ovr=getenv("MC7_LOCK_SPIN");
     const bool max_floor=(pwr_prof&&!strcmp(pwr_prof,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1"));
-    setenv("PN_LOCK_SPIN","20",0);
+    setenv("PN_LOCK_SPIN",(ls_ovr&&*ls_ovr)?ls_ovr:"50",0);
     setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",0);
     setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",0);
     setenv("DM_VK_ADPF","1",0);
     setenv("DM_VK_ADPF_GPU","1",0);
     setenv("DM_VK_ADPF_PIPELINE","1",0);
-    setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0"),0);
+    setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:"100",0);
+    setenv("DM_VK_GPU_FLOOR_PERIOD",(fp_ovr&&*fp_ovr)?fp_ovr:(max_floor?"0":"26"),0);
     setenv("DM_VK_ENC_SPIN","8",0);
 
     /* Texture pipeline defaults */

@@ -30,9 +30,18 @@ static bool p114_set(int tid, unsigned long long m) {
     for (unsigned c = 0; c < 64; c++) if (m >> c & 1) CPU_SET(c, &s);
     return m && !sched_setaffinity(tid, sizeof s, &s);
 }
+/* P191 (118.40.242): Frostbite's Job0/Job1/Job2 and background upload/PSO helpers may use all 8 Cortex-A725 cores so they never stall main on a condvar while 4 cores sit idle. */
+static bool p114_worker(const char *name) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("MC7_JOB_CORES"); on = !(e && !strcmp(e, "0")); }
+    if (!on || !name) return false;
+    return strstr(name, " Job") || !strcmp(name, "vk-upload") || !strncmp(name, "vk-pso", 6) || !strcmp(name, "vk-prewarm")
+        || !strcmp(name, "vk-cslane") || !strcmp(name, "vk-cswarm") || !strcmp(name, "vk-pcache") || !strcmp(name, "dm-giveback");
+}
 /* The mask a thread of the game gets: 0 = leave it. had: the cores the game's threads came with, all: what can be had. */
 static unsigned long long p114_choice(const char *name, unsigned long long now, unsigned long long had, unsigned long long all, double pct) {
     if (!now || !had || (had & all) != had || had == all || !strcmp(name, "vk-replay") || !strcmp(name, "vk-enc")) return 0;
+    if (p114_worker(name)) return now == had ? all : 0;
     if (pct < P114_LIGHT && now == had) return all;
     if (pct >= P114_BUSY && now == all) return had;
     return 0;   /* another mask is somebody's choice (the host's scan helpers, a thread the game pinned) */
@@ -84,7 +93,7 @@ static void *p114_main(void *arg) {
         for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) {
             for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) { p174_unlock(p114_set, p114_mask, p114_say); p172_tick(p114.all, p114_set, p114_mask, p114_say); } }   /* P174, P172 */
             if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say);   /* P165 */
-            if (p114.on) p174_tick(p114_set, p114_mask, p114_say);   /* P174 */
+            if (p114.on && p174_trial) p174_tick(p114_set, p114_mask, p114_say);   /* P174 */
         }
         if (t) {
             const uint64_t now = p113_now(); const unsigned nb = p113_take(is, P113_MAX);

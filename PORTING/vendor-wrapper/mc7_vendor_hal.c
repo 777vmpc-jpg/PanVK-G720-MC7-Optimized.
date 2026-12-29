@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.241-TURBO60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.242-PACE60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4828,10 +4828,35 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc7_create_framebuffer(
 }
 
 
-/* P173 (118.40.232): the bars at the bottom of FC 27's picture are gone for one to three pictures before they fade out. Are they drawn as a group into a target of its own
- * then? The first 40 8-bit targets made once a match may run (the pictures counted are FC 27's, P172): one line each, nothing per picture and nothing in other games. */
+/* P173 (118.40.232) & P186 (118.40.242): keep Mali AFBC on FC 27 2D optimal render targets by stripping Peanuts 0.2.3's Adreno Turnip
+ * UBWC_RAWVIEW VK_IMAGE_COMPRESSION_DISABLED_EXT wrapper while preserving VkImageFormatListCreateInfo for Mali's own AFBC validator. */
 static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
     p178_start(dev);
+    VkImageCreateInfo ci_afbc;
+    VkImageFormatListCreateInfo fli_afbc;
+    if (ci && ci->extent.height > 1u && ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->pNext) {
+        const VkBaseInStructure *b0 = (const VkBaseInStructure *)ci->pNext;
+        if (b0->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO && b0->pNext) {
+            const VkBaseInStructure *b1 = b0->pNext;
+            const VkImageCompressionControlEXT *icc = (const VkImageCompressionControlEXT *)b1;
+            if (b1->sType == VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT &&
+                icc->flags == VK_IMAGE_COMPRESSION_DISABLED_EXT && !icc->compressionControlPlaneCount) {
+                const char *ar = getenv("MC7_AFBC_RAWVIEW");
+                if ((ar && !strcmp(ar, "all")) || (!(ar && !strcmp(ar, "0")) && p1_title("/0100C49025D3E000"))) {
+                    fli_afbc = *(const VkImageFormatListCreateInfo *)b0;
+                    fli_afbc.pNext = b1->pNext;
+                    ci_afbc = *ci;
+                    ci_afbc.pNext = &fli_afbc;
+                    ci = &ci_afbc;
+                    static atomic_uint n186;
+                    const unsigned c = atomic_fetch_add_explicit(&n186, 1, memory_order_relaxed) + 1u;
+                    if (c <= 8u || !(c & (c - 1u)))
+                        LOGI("P186 FC AFBC kept on %ux%u format %d (view formats %u; %u so far, MC7_AFBC_RAWVIEW=0 off)",
+                             ci->extent.width, ci->extent.height, (int)ci->format, fli_afbc.viewFormatCount, c);
+                }
+            }
+        }
+    }
     const VkResult r = bc_create_image(dev, ci, a, out);
     const unsigned pic = atomic_load_explicit(&p172_pics, memory_order_relaxed);
     if (r == VK_SUCCESS && pic > 3000u && (ci->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && (ci->format == VK_FORMAT_R8G8B8A8_UNORM || ci->format == VK_FORMAT_R8G8B8A8_SRGB)) {
@@ -5411,7 +5436,7 @@ static void p30_mali_defaults(void){
         /* Readiness is not gameplay. Defer the policy until the actual
          * title environment is present, even if revision appeared earlier. */
         if(!temp||temp[0]!='/')goto done;
-        const char *power=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
+        const char *power=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN"),*fp_ovr=getenv("MC7_FLOOR_PERIOD");
         bool cool=power&&(!strcmp(power,"cool")||!strcmp(power,"battery"));
         bool max_floor=!cool&&((power&&!strcmp(power,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1")));
         if(cool){
@@ -5421,7 +5446,8 @@ static void p30_mali_defaults(void){
         }else{
             setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",0);
             setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",0);
-            setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0"),0);
+            setenv("DM_VK_ADPF_SPAN",(sp_ovr&&*sp_ovr)?sp_ovr:"100",0);
+            setenv("DM_VK_GPU_FLOOR_PERIOD",(fp_ovr&&*fp_ovr)?fp_ovr:(max_floor?"0":"26"),0);
             setenv("DM_VK_REPLAY_NICE","-8",0);
         }
         setenv("DM_VK_ENC_SPIN","8",0);
@@ -5595,12 +5621,13 @@ static void p38_fc_defaults(const char *build,bool reviewed){
         setenv("DM_VK_PSO_SLOTS","2",0);
         setenv("DM_VK_PREWARM_OVERLAP","0",0);
         if(p1_host_portable(build)){
-            /* Feed the encoder earlier (4K/16K on 0.2.2+) and split heavy
-             * >512-draw cutscenes/replays without fragmenting normal frames. */
+            /* Feed the encoder earlier (4K/16K on 0.2.2+) and avoid splitting
+             * 500-1100 draw cutscenes into mid-frame part_submits that block on V.qmu. */
             const bool h022=p1_host_022(build);
+            const char *chk=getenv("MC7_FC_CHUNK");
             setenv("DM_VK_ENC_BATCH",h022?"4096":"8192",1);
             setenv("DM_VK_ENC_TAIL",h022?"16384":"32768",1);
-            if(h022)setenv("DM_VK_CHUNK","512",0);
+            if(h022)setenv("DM_VK_CHUNK",(chk&&*chk)?chk:"2048",(chk&&*chk)?1:0);
             LOGI("CV2P15 FC encoder=%s/%s chunk=%s prune_ms=%s table_premake=%s pool_feedback=%s",
                 getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
                 getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
@@ -5734,7 +5761,9 @@ static void p118_host_paths(void){
 static void p108_host_scan(const char *build){
     static atomic_int once;
     if(!nx_compat_mode()||!(p1_title("/0100C49025D3E000")||p1_title("/010035F022078000")||mc7_every_game(build))||atomic_exchange(&once,1))return;   /* 211: any game (P146) */
-    { const char *own=getenv("MC7_OWN_CORE");   /* P174 */
+    { const char *own=getenv("MC7_OWN_CORE");   /* P174 / P191 */
+      const bool fc_title=p1_title("/0100C49025D3E000");
+      p174_trial=fc_title?(own&&!strcmp(own,"1")):!(own&&!strcmp(own,"0"));
       if(!(own&&!strcmp(own,"0"))&&!getenv("DM_VK_AFF_ALL")&&!getenv("DM_VK_AFF_REPLAY"))p174_cap=p22_cpu_capacity; }
     p114_say=p108_line;p114_every=p194_window;p114_start();
     const char *e=getenv("MC7_HOST_SCAN");
@@ -5843,16 +5872,42 @@ static void p59_gpu_prof(const char *build){
         setenv("DM_VK_DEFER_FREE","1",0);
         LOGI("P160 pools the game gives back: DM_VK_DEFER_FREE=%s (MC7_POOL_ROOM=0 off)",getenv("DM_VK_DEFER_FREE"));
     }
-    /* P162 (118.40.221), P184 (241): the present's copy is handed over right behind its picture and does not wait for it on CPU, for every title on 0.2.2+. */
+    /* P162 (118.40.221), P184 (241), P187 (242): zero-prewait present handoff and native 120 Hz panel-grid pacing when launched offline. */
     if(nx_compat_mode()&&p1_host_0221(build)){
         const char *pw=getenv("MC7_PRESENT_PREWAIT");
         if(!(pw&&!strcmp(pw,"1")))setenv("DM_VK_PRESENT_PREWAIT","0",0);
         LOGI("P162 picture handed over without waiting for it: DM_VK_PRESENT_PREWAIT=%s (MC7_PRESENT_PREWAIT=1 waits on CPU)",getenv("DM_VK_PRESENT_PREWAIT")?getenv("DM_VK_PRESENT_PREWAIT"):"host");
+        const char *coop=getenv("DM_COOP"),*mc_coop=getenv("MC7_COOP");
+        if(!(mc_coop&&!strcmp(mc_coop,"1"))&&coop&&!strcmp(coop,"auto")){
+            const char *disc=getenv("DM_COOP_DISCOVERY"),*inet=getenv("DM_COOP_INTERNET"),*join=getenv("DM_COOP_JOIN"),*room=getenv("DM_COOP_ROOM");
+            if((!disc||!*disc||!strcmp(disc,"0"))&&(!inet||!*inet||!strcmp(inet,"0"))&&(!join||!*join)&&(!room||!*room)){
+                setenv("DM_COOP","0",1);
+                LOGI("P187 panel-grid frame pacing: DM_COOP=0 while offline (unlocks 120 Hz 2-refresh acquire pacer; Link Play rooms/discovery unaffected, MC7_COOP=1 keeps idle node)");
+            }
+        }
     }
     if(nx_compat_mode()&&p1_title("/0100C49025D3E000")&&p1_host_0221(build)){
         /* P167 (118.40.227): the mirror of the crowd's tables leaves those of 4-byte texels, its colours, to the host (mc7_tbuf_mirror.h) */
         setenv("MC7_TM_FOUR","0",0);
         LOGI("P167 FC crowd's colour tables: %s (MC7_TM_FOUR=1 as before)",strcmp(getenv("MC7_TM_FOUR"),"0")?"mirrored where they are found":"the host's own bytes");
+        /* P188-P190 (242): keep vka_psosync-guarded background pipelines (eliminates 100-385 ms cutscene stalls),
+         * single-submit 2048-draw chunking (eliminates mid-frame V.qmu lock contention), and unchanged-page skip + incremental UBOs. */
+        const char *fpa=getenv("MC7_FC_PSO_ASYNC"),*chk=getenv("MC7_FC_CHUNK"),*rs=getenv("MC7_REUP_SAME"),*ui=getenv("MC7_UB_INC");
+        if(fpa&&*fpa)setenv("DM_VK_PSO_ASYNC",fpa,1);
+        else setenv("DM_VK_PSO_ASYNC","2",0);
+        setenv("DM_VK_PSO_SLOTS","2",0);
+        if(chk&&*chk)setenv("DM_VK_CHUNK",chk,1);
+        else setenv("DM_VK_CHUNK","2048",0);
+        if(!(rs&&!strcmp(rs,"0")))setenv("DM_VK_REUP_SAME","1",0);
+        if(!(ui&&!strcmp(ui,"0")))setenv("DM_VK_UB_INC","1",0);
+        setenv("DM_VK_IMG_GPU_ONCE","1",0);
+        LOGI("P188-P190 FC 0.2.2+ pacing & upload pipeline: async_pso=%s slots=%s chunk=%s reup_same=%s ub_inc=%s img_gpu_once=%s",
+            getenv("DM_VK_PSO_ASYNC")?getenv("DM_VK_PSO_ASYNC"):"host",
+            getenv("DM_VK_PSO_SLOTS")?getenv("DM_VK_PSO_SLOTS"):"host",
+            getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
+            getenv("DM_VK_REUP_SAME")?getenv("DM_VK_REUP_SAME"):"host",
+            getenv("DM_VK_UB_INC")?getenv("DM_VK_UB_INC"):"host",
+            getenv("DM_VK_IMG_GPU_ONCE")?getenv("DM_VK_IMG_GPU_ONCE"):"host");
     }
     p78_host_pool(build);
     p108_host_scan(build);
@@ -5898,29 +5953,30 @@ static void mc7_performance_defaults(void)
     const bool every=mc7_every_game(build);   /* 211 (P146) */
     const bool p55=(!p55_opt||strcmp(p55_opt,"0"))&&((p1_is_0111(build)&&(p1_title("/010035F022078000")||p1_title("/0100F7E00C70E000")))||
         (every&&!p1_title("/0100C49025D3E000")&&!mc7_w5_witcher(build)));   /* those two have theirs */
-    const char *pwr_prof=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN");
+    const char *pwr_prof=getenv("MC7_POWER_PROFILE"),*fl_ovr=getenv("MC7_GPU_FLOOR"),*sp_ovr=getenv("MC7_ADPF_SPAN"),*fp_ovr=getenv("MC7_FLOOR_PERIOD");
     const bool max_floor=(pwr_prof&&!strcmp(pwr_prof,"performance"))||(fl_ovr&&!strcmp(fl_ovr,"1"));
-    const char *span_def=(sp_ovr&&*sp_ovr)?sp_ovr:(max_floor?"100":"0");
+    const char *span_def=(sp_ovr&&*sp_ovr)?sp_ovr:"100";
+    const char *period_def=(fp_ovr&&*fp_ovr)?fp_ovr:((max_floor||mc7_w5_witcher(build))?"0":"26");
     bool frame_work=boost&&(p40_fc_etc_host(build)||totk_pacing||p55||mc7_w5_witcher(build));
     if(frame_work&&p55){   /* over what an earlier call without DM_TEMP set (the fallback forces the floor off) */
         setenv("DM_VK_GPU_FLOOR",max_floor?"1":"0",max_floor?1:0);
         setenv("DM_VK_GPU_FLOOR_ADPF",max_floor?"1":"0",max_floor?1:0);
         setenv("DM_VK_ADPF","1",1);
         setenv("DM_VK_ADPF_GPU","1",1);
-        setenv("DM_VK_ADPF_SPAN",span_def,(sp_ovr&&*sp_ovr)||max_floor?1:0);
+        setenv("DM_VK_ADPF_SPAN",span_def,1);
+        setenv("DM_VK_GPU_FLOOR_PERIOD",period_def,(fp_ovr&&*fp_ovr)||max_floor?1:0);
         setenv("DM_VK_REPLAY_NICE","-8",0);
-        LOGI("P55/P183 ADPF %s mode, floor=%s span=%s and replay priority for %s (MC7_ADPF_TITLES=0 off)",
-             max_floor?"performance":"proportional",getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),
+        LOGI("P55/P185 ADPF %s mode, floor=%s span=%s period=%s ms and replay priority for %s (MC7_ADPF_TITLES=0 off)",
+             max_floor?"performance":"26ms-span",getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"),
              p1_title("/010035F022078000")?"Sparking! ZERO":p1_title("/0100F7E00C70E000")?"Hogwarts Legacy":"this game");
     }
     if(frame_work){
-        /* Report actual completed work to Android's governor. The host
-         * derives the target from its frame limit and game cadence. */
+        /* Report actual completed work to Android's governor against the 2-stage span target. */
         setenv("DM_VK_ADPF","1",0);
         setenv("DM_VK_ADPF_GPU","1",0);
         setenv("DM_VK_ADPF_SPAN",span_def,0);
-        setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
-        LOGI("P40 frame timing: ADPF span=%s period=%s (0 uses the host frame limit)",
+        setenv("DM_VK_GPU_FLOOR_PERIOD",period_def,0);
+        LOGI("P40 frame timing: ADPF span=%s period=%s (26 = 2-stage 60fps span target; 0 = host frame limit)",
             getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
     }
     /* Unknown revisions keep native feature checks and no forced host
@@ -5946,8 +6002,7 @@ static void mc7_performance_defaults(void)
             const bool fc=p1_title("/0100C49025D3E000"),hog=p1_title("/0100F7E00C70E000"),
                 db=p1_title("/010035F022078000"),w3=p1_title("/01003D100E9C6000");
             if(fc){
-                /* P183 (241): proportional ADPF by default so PowerHAL receives
-                 * wall interval + CPU + GPU time instead of 2-stage span lock. */
+                /* P185 (242): 26 ms 2-stage ADPF span target with GPU floor off by default. */
                 if(max_floor){
                     setenv("DM_VK_GPU_FLOOR","1",1);
                     setenv("DM_VK_GPU_FLOOR_ADPF","1",1);
@@ -5955,10 +6010,10 @@ static void mc7_performance_defaults(void)
                 }else{
                     setenv("DM_VK_GPU_FLOOR","0",0);
                     setenv("DM_VK_GPU_FLOOR_ADPF","0",0);
-                    LOGI("P183 ADPF proportional mode (FC 27): floor=%s span=%s (MC7_GPU_FLOOR=1 or MC7_POWER_PROFILE=performance forces max floor)",
-                        getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"));
                 }
-                setenv("DM_VK_GPU_FLOOR_PERIOD","0",0);
+                setenv("DM_VK_GPU_FLOOR_PERIOD",period_def,(fp_ovr&&*fp_ovr)||max_floor?1:0);
+                LOGI("P185 ADPF 2-stage span mode (FC 27): floor=%s span=%s period=%s ms (MC7_GPU_FLOOR=1 or MC7_POWER_PROFILE=performance forces max floor)",
+                    getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
             }
             if(fc||hog||db||w3||every){
                 /* Use the existing capacity-aware scheduler only within
