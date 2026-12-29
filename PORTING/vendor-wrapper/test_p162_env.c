@@ -35,7 +35,7 @@ int main(int c,char **v){
     IS("MC7_TM_FOUR",other?none:own?"1":"0");
     IS("DM_VK_PSO_ASYNC",other?none:own?"0":"2");
     IS("DM_VK_PSO_SLOTS",other?none:own?"1":"2");
-    IS("DM_VK_CHUNK",other?none:own?"512":"2048");
+    IS("DM_VK_CHUNK",other?none:own?"512":"150");
     IS("DM_VK_REUP_SAME",other?none:own?"0":"1");
     IS("DM_VK_UB_INC",other?none:own?"0":"1");
     IS("DM_VK_IMG_GPU_ONCE",other?none:own?"0":"1");

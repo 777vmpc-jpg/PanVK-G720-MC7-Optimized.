@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.245-169FIX-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.246-CROWD60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -4864,7 +4864,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL p173_create_image(VkDevice dev, const VkIm
     p178_start(dev);
     VkImageCreateInfo ci_afbc;
     VkImageFormatListCreateInfo fli_afbc;
-    if (ci && ci->extent.height > 1u && ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->pNext) {
+    /* P195 (246): only keep AFBC on 2D render targets (<4096 wide, >=64 tall); never strip
+     * VK_IMAGE_COMPRESSION_DISABLED_EXT on 16384xN crowd/skinning texel-buffer images. */
+    if (ci && ci->extent.width < 4096u && ci->extent.height >= 64u &&
+        (ci->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) &&
+        ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->pNext) {
         const VkBaseInStructure *b0 = (const VkBaseInStructure *)ci->pNext;
         if (b0->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO && b0->pNext) {
             const VkBaseInStructure *b1 = b0->pNext;
@@ -5657,7 +5661,7 @@ static void p38_fc_defaults(const char *build,bool reviewed){
             const char *chk=getenv("MC7_FC_CHUNK");
             setenv("DM_VK_ENC_BATCH",h022?"4096":"8192",1);
             setenv("DM_VK_ENC_TAIL",h022?"16384":"32768",1);
-            if(h022)setenv("DM_VK_CHUNK",(chk&&*chk)?chk:"2048",(chk&&*chk)?1:0);
+            if(h022)setenv("DM_VK_CHUNK",(chk&&*chk)?chk:"150",(chk&&*chk)?1:0);
             LOGI("CV2P15 FC encoder=%s/%s chunk=%s prune_ms=%s table_premake=%s pool_feedback=%s",
                 getenv("DM_VK_ENC_BATCH"),getenv("DM_VK_ENC_TAIL"),
                 getenv("DM_VK_CHUNK")?getenv("DM_VK_CHUNK"):"host",
@@ -5927,7 +5931,7 @@ static void p59_gpu_prof(const char *build){
         else setenv("DM_VK_PSO_ASYNC","2",0);
         setenv("DM_VK_PSO_SLOTS","2",0);
         if(chk&&*chk)setenv("DM_VK_CHUNK",chk,1);
-        else setenv("DM_VK_CHUNK","2048",0);
+        else setenv("DM_VK_CHUNK","150",0);
         if(!(rs&&!strcmp(rs,"0")))setenv("DM_VK_REUP_SAME","1",0);
         if(!(ui&&!strcmp(ui,"0")))setenv("DM_VK_UB_INC","1",0);
         setenv("DM_VK_IMG_GPU_ONCE","1",0);
@@ -6046,8 +6050,10 @@ static void mc7_performance_defaults(void)
                     setenv("DM_VK_GPU_FLOOR_ADPF",on,1);
                     if(*on=='1')setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
                 }
-                setenv("DM_VK_GPU_FLOOR_PERIOD",period_def,(fp_ovr&&*fp_ovr)||max_floor?1:0);
-                LOGI("P185 ADPF 2-stage span mode (FC 27): floor=%s span=%s period=%s ms (MC7_GPU_FLOOR=1 or MC7_POWER_PROFILE=performance forces max floor)",
+                /* P193 (246): 26 ms period held Cortex-A725 at 1300-1600 MHz in 37 fps walkout/cutscene frames;
+                 * use 0 (game's 16.67 ms 60 fps period) so ADPF boosts CPU+GPU clocks on heavy scenes. */
+                setenv("DM_VK_GPU_FLOOR_PERIOD",(fp_ovr&&*fp_ovr)?fp_ovr:"0",1);
+                LOGI("P193 ADPF 60fps span mode (FC 27): floor=%s span=%s period=%s ms (0=16.67ms; MC7_FLOOR_PERIOD=<ms> overrides)",
                     getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
             }
             if(fc||hog||db||w3||every){
