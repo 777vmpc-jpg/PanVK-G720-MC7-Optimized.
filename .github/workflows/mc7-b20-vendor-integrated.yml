@@ -4,6 +4,7 @@ on:
     branches: [mali/mc7-245-native-default-id9]
   workflow_dispatch:
 concurrency:
+  # P245 native aspect defaults; build the ID9 vendor bridge without game-specific stretch.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
