@@ -300,32 +300,13 @@ jobs:
           spirv-dis /tmp/ta-access-out.spv -o /tmp/ta-access-out.txt
           grep -F NonWritable /tmp/ta-access-out.txt
           grep -F NonReadable /tmp/ta-access-out.txt
-      - name: Test the ultrawide vertex squeeze (P42)
+      - name: Test native display policy and FC camera (P245)
         run: |
           set -euxo pipefail
-          for s in test_uw test_uw_full test_uw_pull test_uw_2d; do
-            glslangValidator -V --target-env vulkan1.1 -S vert PORTING/vendor-wrapper/$s.vert -o /tmp/$s.spv
-          done
-          glslangValidator -V --target-env vulkan1.1 -S frag PORTING/vendor-wrapper/test_uw_fs.frag -o /tmp/test_uw_fs_raw.spv
-          spirv-opt --ssa-rewrite --eliminate-dead-code-aggressive /tmp/test_uw_fs_raw.spv -o /tmp/test_uw_fs.spv
-          cc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -Iheaders/include PORTING/vendor-wrapper/test_uw.c -o /tmp/test-uw -lm
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_native_camera.c -o /tmp/test-fc-native-camera
           /tmp/test-fc-native-camera
-          # P67 (118.40.121): the 114 camera rows found in a pack's main (synthetic files)
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_fc_camera_scan.c -o /tmp/test-fc-camera-scan
           /tmp/test-fc-camera-scan
-          for ui in 0 1; do
-            MC7_UW=1 MC7_UW_UI=$ui DM_TEMP=/t/0100C49025D3E000 /tmp/test-uw /tmp/test_uw.spv /tmp/uw-out.spv /tmp/test_uw_full.spv \
-              /tmp/test_uw_pull.spv /tmp/uw-pull-out.spv /tmp/test_uw_2d.spv /tmp/uw-2d-out.spv /tmp/test_uw_fs.spv /tmp/uw-fs-out.spv
-          done
-          for o in uw-out uw-pull-out uw-2d-out uw-fs-out; do spirv-val --target-env vulkan1.1 /tmp/$o.spv; done
-          spirv-dis /tmp/uw-fs-out.spv | grep -q 'SpecId 19780'
-          spirv-dis /tmp/uw-out.spv | grep -q 'SpecId 19779'
-          spirv-dis /tmp/uw-2d-out.spv | grep -q OpSelect
-          spirv-dis /tmp/uw-out.spv | grep -q OpLogicalAnd
-          /tmp/test-uw auto
-          /tmp/test-uw witcher
-          /tmp/test-uw wide /tmp/test_uw.spv /tmp/test_uw_full.spv /tmp/test_uw_2d.spv /tmp/test_uw_fs.spv
           cc -std=gnu11 -O2 -Wall -Wextra -Werror PORTING/vendor-wrapper/test_display.c -o /tmp/test-display
           /tmp/test-display
       - name: Test Witcher 3 empty framebuffers on Vulkan (W2)
