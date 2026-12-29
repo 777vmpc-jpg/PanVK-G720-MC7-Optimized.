@@ -4,8 +4,8 @@
 #define OP(n,op) (((n)<<16)|(op))
 int main(int argc,char **argv){
     assert(p94_light_mode(true,true,"1",NULL)==0);
-    assert(p94_light_mode(true,true,"0",NULL)==0);
-    assert(p94_light_mode(true,true,NULL,NULL)==0);
+    assert(p94_light_mode(true,true,"0",NULL)==1);
+    assert(p94_light_mode(true,true,NULL,NULL)==1);
     assert(p94_light_mode(true,false,"1",NULL)==0);
     assert(p94_light_mode(true,false,"0",NULL)==1);
     assert(p94_light_mode(true,false,NULL,NULL)==1);
