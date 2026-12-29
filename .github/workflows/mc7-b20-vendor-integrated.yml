@@ -1,7 +1,7 @@
 name: MC7 242 pace60 driver - reference shader identity and ARM64
 on:
   push:
-    branches: [mali/mc7-244-wide169]
+    branches: [mali/mc7-245-native-default-id9]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
