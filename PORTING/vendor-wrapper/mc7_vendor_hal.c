@@ -100,7 +100,7 @@ static void open_public_log(void)
         return;
     }
     char header[512];
-    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.249-FAST60-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
+    int n=snprintf(header,sizeof(header),"MC7 Vendor HAL R118 P40 HyperOS 4 118.40.250-HZ120-ID9 | native ID9 bridge\napp=%s time=%s pid=%ld\n",app,date,(long)getpid());
     if(n>0&&(size_t)n<sizeof(header)){
         ssize_t wr=write(log_fd,header,(size_t)n);
         if(wr>0)log_bytes+=(size_t)wr;
@@ -887,6 +887,7 @@ static bool p68_hold_on(void){
 #include "mc7_draw_time.h"
 #include "mc7_uw.h"
 #include "mc7_fc_camera_scan.h"
+#include "mc7_p200_fps_patch.h"
 /* 118.40.118: P42's match gate also opens while P47 refreshes the crowd's rows
  * (the pack Peanuts Native 2.0 made has another crowd shader hash). */
 static unsigned long long p65_crowd_refreshes(void){
@@ -2381,6 +2382,7 @@ static bool r32_etc_device(VkDevice dev,VkPhysicalDevice *pd){
 }
 #include "mc7_desc_batch.h"
 #include "mc7_p114_free_cores.h"
+#include "mc7_p199_adpf_boost.h"
 /* P24: narrow the encoder's own mask to at least two sufficiently fast
  * non-peak CPUs. The reviewed FC profile also favors high-capacity CPUs
  * on replay. Explicit host affinity settings take precedence. */
@@ -4085,6 +4087,7 @@ static VKAPI_ATTR void VKAPI_CALL p101_draw(VkCommandBuffer cb, uint32_t vc, uin
     if (present) {
         const uint64_t now = p99_now_ms();
         atomic_fetch_add_explicit(&p172_pics, 1, memory_order_relaxed);   /* P172 */
+        p199_present();
         p105_picture(now);
         if (!atomic_load_explicit(&p103_made, memory_order_relaxed)) { f(cb, vc, ic, fv, fi); return; }
         pthread_mutex_lock(&p103_mu);
@@ -5770,6 +5773,7 @@ static void p78_host_pool(const char *build){
 /* P108 (118.40.191): the host's look for data in every new texture's storage, 8 uncached bytes at a time, held Sparking! ZERO's replay thread for 16.3 s of the 190 log
  * and FC 27's for 2.6 s; mc7_p108_host_scan.h puts a faster one with the same answer in its place. Both titles, reviewed hosts; MC7_HOST_SCAN=0 leaves the host alone. */
 static void p108_line(const char *s){LOGI("%s",s);}
+static void p199_tick5_cb(void){p199_tick(p108_line);}
 /* On the thread of mc7_p114_free_cores.h, every 30 s. */
 static void p194_window(void){
     char s[640];
@@ -5798,6 +5802,7 @@ static void p108_host_scan(const char *build){
     { const char *own=getenv("MC7_OWN_CORE");   /* P174 / P198 (248): measure prime-core (0x80) isolation for vk-replay in FC 27 too */
       p174_trial=!(own&&!strcmp(own,"0"));
       if(!(own&&!strcmp(own,"0"))&&!getenv("DM_VK_AFF_ALL")&&!getenv("DM_VK_AFF_REPLAY"))p174_cap=p22_cpu_capacity; }
+    if(p1_title("/0100C49025D3E000"))p114_tick5=p199_tick5_cb;
     p114_say=p108_line;p114_every=p194_window;p114_start();
     const char *e=getenv("MC7_HOST_SCAN");
     const bool off=e&&!strcmp(e,"0");
@@ -6049,11 +6054,20 @@ static void mc7_performance_defaults(void)
                     setenv("DM_VK_GPU_FLOOR_ADPF",on,1);
                     if(*on=='1')setenv("DM_VK_GPU_FLOOR_VIA","adpf",1);
                 }
-                /* P193 (246): 26 ms period held Cortex-A725 at 1300-1600 MHz in 37 fps walkout/cutscene frames;
-                 * use 0 (game's 16.67 ms 60 fps period) so ADPF boosts CPU+GPU clocks on heavy scenes. */
-                setenv("DM_VK_GPU_FLOOR_PERIOD",(fp_ovr&&*fp_ovr)?fp_ovr:"0",1);
-                LOGI("P193 ADPF 60fps span mode (FC 27): floor=%s span=%s period=%s ms (0=16.67ms; MC7_FLOOR_PERIOD=<ms> overrides)",
-                    getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"));
+                /* P199 (250): 120 Hz window (DM_VK_FRAME_RATE=0 skips ANativeWindow_setFrameRate(60)),
+                 * supported plain ADPF session (DM_VK_ADPF_PIPELINE=0; device reports graphics_pipeline=0),
+                 * and 8.33 ms (120 Hz) ADPF/floor period so 10-14 ms CPU & 13-28 ms GPU trigger max boost. */
+                const char *hz120=getenv("MC7_120HZ_BOOST"),*apl=getenv("MC7_ADPF_PIPELINE"),*vfr=getenv("MC7_VK_FRAME_RATE");
+                const bool boost120=!(hz120&&!strcmp(hz120,"0"));
+                if(boost120){
+                    if(!(apl&&!strcmp(apl,"1")))setenv("DM_VK_ADPF_PIPELINE","0",1);
+                    if(!(vfr&&!strcmp(vfr,"1")))setenv("DM_VK_FRAME_RATE","0",0);
+                }
+                setenv("DM_VK_GPU_FLOOR_PERIOD",(fp_ovr&&*fp_ovr)?fp_ovr:(boost120?"8.33":"0"),1);
+                LOGI("P199 120Hz ADPF mode (FC 27): floor=%s span=%s period=%s ms pipeline=%s win_rate=%s (MC7_120HZ_BOOST=0 off)",
+                    getenv("DM_VK_GPU_FLOOR"),getenv("DM_VK_ADPF_SPAN"),getenv("DM_VK_GPU_FLOOR_PERIOD"),
+                    getenv("DM_VK_ADPF_PIPELINE")?getenv("DM_VK_ADPF_PIPELINE"):"host",
+                    getenv("DM_VK_FRAME_RATE")?getenv("DM_VK_FRAME_RATE"):"host");
             }
             if(fc||hog||db||w3||every){
                 /* Use the existing capacity-aware scheduler only within
@@ -6584,6 +6598,16 @@ static int bridge_open(const struct hw_module_t *mod, const char *id,
      * (mc7_fc_camera_scan.h), at the same readiness point as its rows. */
     bool fc_camera=false;
     p192_fc_16_9();
+    if(nx_compat_mode()){
+        static atomic_int p200_once;
+        struct mc7_p200_report p200={0};
+        const int pst=!atomic_exchange(&p200_once,1)?mc7_p200_prepare(&p200):0;
+        if(pst==1)
+            LOGI("P200 FC 27 30fps regulator reset patched in main %.8s at +0x%llx via DM_OPTION_PATCHES (MC7_FC_30_PATCH=0 off)",
+                 p200.build,(unsigned long long)p200.stur_off);
+        else if(pst==2)
+            LOGI("P200 FC 27 30fps regulator patch: existing DM_OPTION_PATCHES kept");
+    }
     if(nx_compat_mode()&&!mc7_fc_camera_selected()){
         static atomic_int p67_once;
         struct mc7_fcs_report rep={0};

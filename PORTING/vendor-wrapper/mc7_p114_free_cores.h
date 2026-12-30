@@ -19,7 +19,7 @@
 
 enum { P114_LIGHT = 20, P114_BUSY = 28, P114_EVERY = 30 };
 static void (*p114_say)(const char *);
-static void (*p114_every)(void);                                             /* told every 30 s */
+static void (*p114_every)(void), (*p114_tick5)(void);                                             /* told every 30 s */
 static unsigned long long p114_mask(int tid) {   /* cores 0-63; 0: cannot be read */
     cpu_set_t s; unsigned long long m = 0; CPU_ZERO(&s);
     if (!sched_getaffinity(tid, sizeof s, &s)) for (unsigned c = 0; c < 64; c++) if (CPU_ISSET(c, &s)) m |= 1ull << c;
@@ -89,11 +89,13 @@ static void *p114_main(void *arg) {
     struct p113_t *t = p114.on ? malloc(2 * P113_MAX * sizeof *t) : NULL, *was = t, *is = t ? t + P113_MAX : NULL;
     unsigned na = t ? p113_take(was, P113_MAX) : 0;
     if (p114.on) p174_ask(p114.had, p114.all, p114_say);
-    for (uint64_t t0 = p113_now(); t || p114_every;) {
+    if (p114_tick5) p114_tick5();
+    for (uint64_t t0 = p113_now(); t || p114_every || p114_tick5;) {
         for (unsigned i = 0; i < P114_EVERY / P165_TICK; i++) {
             for (unsigned k = 0; k < P165_TICK * 1000 / P172_MS; k++) { usleep(P172_MS * 1000); if (p114.on) { p174_unlock(p114_set, p114_mask, p114_say); p172_tick(p114.all, p114_set, p114_mask, p114_say); } }   /* P174, P172 */
             if (p114.on) p165_tick(p114.all, p114_set, p114_mask, p114_say);   /* P165 */
             if (p114.on && p174_trial) p174_tick(p114_set, p114_mask, p114_say);   /* P174 */
+            if (p114_tick5) p114_tick5();   /* P199 */
         }
         if (t) {
             const uint64_t now = p113_now(); const unsigned nb = p113_take(is, P113_MAX);
